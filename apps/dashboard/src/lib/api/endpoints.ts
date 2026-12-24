@@ -40,6 +40,9 @@ export const endpoints = {
     storage: (id: string | number) => `projects/${id}/storage`,
     connection: (id: string | number, linkId: string) => `projects/${id}/connections/${linkId}`,
     env: (id: string | number) => `projects/${id}/env`,
+    // GH-1836: POST { keys } — real (unmasked) values for named keys in the
+    // shared (project-level) environment store.
+    envReveal: (id: string | number) => `projects/${id}/env-reveal`,
     git: (id: string | number) => `projects/${id}/git`,
     gitLink: (id: string | number) => `projects/${id}/git/link`,
     releaseImageSource: (id: string | number) => `projects/${id}/release-image-source`,
@@ -68,6 +71,7 @@ export const endpoints = {
     serverLogsStream: (id: string | number) => `projects/${id}/server-logs/stream`,
     ensure: "projects/ensure",
     folderSession: "projects/folder/session",
+    folderStatic: "projects/folder/static",
     folderScan: (sessionId: string) => `projects/folder/scan/${sessionId}`,
     // #336: POST { service, keys } — real (unmasked) values for one folder-scan
     // service's named keys.
@@ -185,6 +189,7 @@ export const endpoints = {
     providers: "dns/providers",
     credentials: "dns/credentials",
     credentialById: (id: string) => `dns/credentials/${encodeURIComponent(id)}`,
+    inspectRoute: "dns/inspect-route",
     verifyZone: "dns/verify-zone",
   },
 
@@ -331,6 +336,8 @@ export const endpoints = {
     installSession: "system/install/session",
     monitorStream: "system/monitor/stream",
     servers: "system/servers",
+    serverPurchaseProviders: "system/servers/purchase-providers",
+    serverPurchaseLink: "system/servers/purchase-link",
     server: (id: string) => `system/servers/${id}`,
     serverReachability: (id: string) => `system/servers/${id}/reachability`,
     serverDeletionPreview: (id: string) => `system/servers/${id}/deletion-preview`,
@@ -481,8 +488,18 @@ export const endpoints = {
   },
 
   /* ---------------------------------------------------------------- */
-  /*  Docker migration (inspect + adopt an existing Docker server)    */
+  /*  Provider imports and Docker migration                           */
   /* ---------------------------------------------------------------- */
+  providerImport: {
+    discover: "migration/providers/discover",
+    inventory: "migration/providers/inventory",
+    review: "migration/providers/review",
+    import: "migration/providers/import",
+    controls: "migration/providers/controls",
+    change: "migration/providers/change",
+    refresh: "migration/providers/refresh",
+    unlink: "migration/providers/unlink",
+  },
   dockerMigration: {
     sources: "migration/sources",
     testSource: "migration/sources/test",
@@ -539,6 +556,7 @@ export const endpoints = {
     channels: "notifications/channels",
     channel: (id: string) => `notifications/channels/${id}`,
     channelTest: (id: string) => `notifications/channels/${id}/test`,
+    channelXAuthorize: (id: string) => `notifications/channels/${id}/x/authorize`,
     subscriptions: "notifications/subscriptions",
     subscription: (id: string) => `notifications/subscriptions/${id}`,
     defaults: "notifications/defaults",
@@ -621,6 +639,7 @@ export const endpoints = {
   /*  Billing (Oblien-managed — SaaS + local proxy)                  */
   /* ---------------------------------------------------------------- */
   billing: {
+    namespaceLink: "billing/namespace-link",
     actions: "billing/actions",
     actionsPurchase: "billing/actions/purchase",
     actionsCheckout: "billing/actions/checkout",

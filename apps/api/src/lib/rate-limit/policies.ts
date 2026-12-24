@@ -29,6 +29,7 @@ export type PolicyId =
   | "default-authed"
   | "auth-tight"
   | "auth-loose"
+  | "auth-otp-mail"
   | "transfer-chunk"
   | "mcp"
   | "read-authed"
@@ -36,6 +37,9 @@ export type PolicyId =
   | "webhook-ingress"
   | "webhook-flood"
   | "billing-portal"
+  | "static-ticket"
+  | "static-publish"
+  | "mail-test-send"
   | "support-contact"
   | "support-reply"
   | "support-contact-ip";
@@ -118,6 +122,14 @@ export const POLICIES: Record<PolicyId, RateLimitPolicy> = {
     description: "Login/signup/reset endpoints — per-IP, brute-force gate.",
   },
 
+  "auth-otp-mail": {
+    id: "auth-otp-mail",
+    limit: 30,
+    windowMs: 60 * MINUTE_MS,
+    subject: "ip",
+    description: "Cloud verification and password-reset email requests per trusted client IP.",
+  },
+
   /** Authed auth operations (logout, switch org, session refresh).
    *  Looser than the login gate because session is already proven. */
   "auth-loose": {
@@ -194,6 +206,27 @@ export const POLICIES: Record<PolicyId, RateLimitPolicy> = {
     windowMs: MINUTE_MS,
     subject: "org",
     description: "Stripe portal / checkout creation — per-org.",
+  },
+  "static-ticket": {
+    id: "static-ticket",
+    limit: 15,
+    windowMs: 60 * MINUTE_MS,
+    subject: "org",
+    description: "Bound pending Pages uploads independently of completed publications.",
+  },
+  "static-publish": {
+    id: "static-publish",
+    limit: 10,
+    windowMs: 60 * MINUTE_MS,
+    subject: "org",
+    description: "Free static publications and replacements across all Cloud spaces in the account.",
+  },
+  "mail-test-send": {
+    id: "mail-test-send",
+    limit: 5,
+    windowMs: MINUTE_MS,
+    subject: "org",
+    description: "Dashboard test emails per organization.",
   },
 };
 

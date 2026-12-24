@@ -1,0 +1,22 @@
+---
+title: "ما الصلاحيات السحابية التي تحتاج إليها عملية النشر؟"
+description: "اختر بين الاتصال المباشر بخادم قائم ومنح OpenShip صلاحية إنشاء موارد جديدة."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "مفتاح نشر يتصل بخدمات AWS وGoogle Cloud وAzure وCloudflare"
+author: "OpenShip Team"
+---
+
+ابدأ بتحديد الموارد التي تريد أن يغيّرها OpenShip. إذا كان لديك خادم لينكس جاهز فقد يكفي [الاتصال المباشر عبر SSH](/docs/guides/custom-servers). احمِ هذا الحساب لأن التحكم في Docker يمنح صلاحيات واسعة على المضيف.
+
+## قبل إنشاء موارد جديدة
+
+راجع [إعدادات الاتصال السحابي](/docs/guides/cloud-account-destinations) قبل تنفيذ الأمر الذي تم إنشاؤه. قد تكون صلاحيات الإدارة الواسعة محددة مسبقًا.
+
+في AWS عطّل صلاحيات المدير واختر الخدمات اللازمة. تأكّد من الاتصالات الأخرى التي تستخدم الدور نفسه. في Google Cloud راجع خيار Compute Admin داخل مشروع مخصّص. في Azure جرّب Contributor على مجموعة موارد مخصّصة. في Cloudflare ابدأ بالقراءة للاستكشاف وأضف النشر أو تعديل DNS عند الحاجة.
+
+## اختبر دورة النشر
+
+جرّب نشر إصدار ثانٍ والتراجع عنه في بيئة اختبار. عند رفض عملية راجع المورد والصلاحية الناقصة قبل توسيع الوصول.
+
+[دليل AWS للصلاحيات](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html) · [نطاق رموز Cloudflare](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)

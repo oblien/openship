@@ -1,16 +1,16 @@
+import { BreadcrumbData, StructuredData } from "@/components/marketing/structured-data";
 import { localizedMetadata } from "@/i18n/metadata";
 
+import { getCloudPricing } from "@/lib/pricing";
+import { featureQuestions, featureUsesPricing } from "@/lib/features";
 import { getCopy } from "@/i18n/copy-server";
 import { getLocale } from "next-intl/server";
 import type { AppLocale } from "@repo/core/locale";
-import { localizedHref } from "@/i18n/routing";
-import { SITE_URL } from "@/lib/sitemap-builder";
-import { StructuredData } from "@/components/marketing/structured-data";
 import type { Metadata, ResolvingMetadata } from "next";
 import { inheritSocialImages } from "@/lib/social-metadata";
 import { Link } from "@/i18n/Link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ArrowRight, Check } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { Navbar, Footer } from "@/components/landing";
 import { FEATURES, getFeature, relatedFeatures } from "../_data";
 import { FeatureIllustration } from "@repo/ui/illustrations";
@@ -32,7 +32,7 @@ export async function generateMetadata(
 ): Promise<Metadata> {
   const { slug } = await params;
   const f = getFeature(slug);
-  if (!f) return localizedMetadata(await { title: "Feature — OpenShip" });
+  if (!f) return localizedMetadata(await { title: "Feature" });
   const title = `${f.title} — Features`;
   const metadata: Metadata = {
     title,
@@ -61,34 +61,23 @@ export default async function FeatureDetailPage({ params }: { params: Params }) 
   const feature = getFeature(slug);
   if (!feature) notFound();
   const related = relatedFeatures(feature);
+  const freeStatic = featureUsesPricing(feature) && !!(await getCloudPricing(locale)).freeTier;
+  const faq = featureQuestions(feature, freeStatic);
 
   return (
     <>
       <Navbar />
       <main className="marketing-page">
-        <StructuredData
-          data={{
-            "@context": "https://schema.org",
-            "@type": "BreadcrumbList",
-            itemListElement: [
-              {
-                "@type": "ListItem",
-                position: 1,
-                name: copy("Features"),
-                item: SITE_URL + localizedHref("/features", locale),
-              },
-              {
-                "@type": "ListItem",
-                position: 2,
-                name: copy(feature.title),
-                item: SITE_URL + localizedHref(`/features/${feature.slug}`, locale),
-              },
-            ],
-          }}
+        <BreadcrumbData
+          locale={locale}
+          items={[
+            [copy("Features"), "/features"],
+            [copy(feature.title), `/features/${feature.slug}`],
+          ]}
         />
         <section className="site-container ft-detail-intro">
           <Link href="/features" className="ft-back">
-            <ArrowLeft className="size-4" aria-hidden="true" />
+            <Icon name="arrow-left" className="size-4" aria-hidden="true" />
             {copy("All features")}
           </Link>
           <div
@@ -115,8 +104,14 @@ export default async function FeatureDetailPage({ params }: { params: Params }) 
                   : feature.guide === "/download"
                     ? copy("Choose your download")
                     : copy("Open the guide")}
-                <ArrowRight className="size-4" aria-hidden="true" />
+                <Icon name="arrow-right" className="size-4" aria-hidden="true" />
               </Link>
+              {feature.overview && (
+                <Link href={feature.overview.href} className="ft-guide-link">
+                  {copy(feature.overview.label)}
+                  <Icon name="arrow-right" className="size-4" aria-hidden="true" />
+                </Link>
+              )}
             </div>
             {feature.screenshot && (
               <FeatureShot
@@ -141,7 +136,7 @@ export default async function FeatureDetailPage({ params }: { params: Params }) 
               <ul>
                 {feature.highlights.map((highlight) => (
                   <li key={highlight.title}>
-                    <Check className="ft-check" aria-hidden="true" />
+                    <Icon name="check" className="ft-check" aria-hidden="true" />
                     <div>
                       <h3>{copy(highlight.title)}</h3>
                       <p>{copy(highlight.desc)}</p>
@@ -153,12 +148,37 @@ export default async function FeatureDetailPage({ params }: { params: Params }) 
           </div>
         </section>
 
+        {faq?.length ? (
+          <section className="site-container">
+            <StructuredData
+              data={{
+                "@context": "https://schema.org",
+                "@type": "FAQPage",
+                mainEntity: faq.map((item) => ({
+                  "@type": "Question",
+                  name: copy(item.q),
+                  acceptedAnswer: { "@type": "Answer", text: copy(item.a) },
+                })),
+              }}
+            />
+            <div className="ft-faq">
+              <h2>{copy("Common questions")}</h2>
+              {faq.map((item) => (
+                <div key={item.q}>
+                  <h3>{copy(item.q)}</h3>
+                  <p>{copy(item.a)}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
         <section className="site-container ft-related">
           <header>
             <h2>{copy("Keep exploring")}</h2>
             <Link href="/features">
               {copy("All features")}
-              <ArrowRight className="size-4" aria-hidden="true" />
+              <Icon name="arrow-right" className="size-4" aria-hidden="true" />
             </Link>
           </header>
           <div className="marketing-grid">

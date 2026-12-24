@@ -1,0 +1,41 @@
+---
+title: "Why uploads disappear after a Docker redeploy"
+description: "Prove which path survives container replacement with a disposable volume and two tiny files."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "The file in /data survived container replacement and the file in /tmp disappeared"
+author: "OpenShip Team"
+---
+
+A successful upload proves that the app can write. It says little about where the file lives. A volume mounted at `/data` cannot preserve files written to `/app/uploads` unless that directory actually resolves inside the mount.
+
+## Replace the container, keep the volume
+
+Run these commands in one shell on a development Docker host. The first command creates a new volume with a generated name. The first container writes one file inside the mount and another in its temporary writable layer. Both containers remove themselves on exit.
+
+```sh
+vol=$(docker volume create) &&
+docker run --rm -v "$vol:/data" alpine:3.21 sh -c '
+  echo saved > /data/photo
+  echo transient > /tmp/photo
+' &&
+docker run --rm -v "$vol:/data:ro" alpine:3.21 sh -c '
+  cat /data/photo
+  test -f /tmp/photo || echo missing
+' &&
+docker volume rm "$vol"
+```
+
+## Read the evidence before changing a mount
+
+Expect the second container to print `saved` followed by `missing`. A restart of the first container would have been a poor test because a restart normally preserves the writable layer. The second container has a fresh one.
+
+## When the old file is still there but hidden
+
+Mounting a directory over existing files can hide the previous contents. A fresh volume can also be populated from the image. An example file bundled with your image makes an unreliable persistence test. Upload a uniquely named file through the actual application instead.
+
+Before replacing a container on a real server, record the configured upload path, existing mount source and destination, and the account used by the application. Back up both the current files and the volume. If the old container is still the only place that holds uploads, take a copy before any redeployment.
+
+[Choose a persistent path in OpenShip](/docs/guides/persistent-storage)
+
+Reference · [Docker · Volumes](https://docs.docker.com/engine/storage/volumes/)

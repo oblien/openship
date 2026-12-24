@@ -26,7 +26,11 @@ const nextConfig = {
     root: path.resolve(__dirname, "../.."),
   },
   async redirects() {
-    return [{ source: "/affiliates/:path*", destination: "/referrals/:path*", permanent: true }];
+    return [
+      { source: "/affiliates/:path*", destination: "/referrals/:path*", permanent: true },
+      { source: "/servers/new", has: [{ type: "query", key: "provider", value: "oblien" }], missing: [{ type: "query", key: "setup" }, { type: "query", key: "edit" }], destination: "/providers/oblien/compute", permanent: false },
+      { source: "/servers", has: [{ type: "query", key: "tab", value: "accounts" }], destination: "/providers", permanent: false },
+    ];
   },
   async headers() {
     // The control plane is never embedded, including login and OAuth consent.

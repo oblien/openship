@@ -117,7 +117,7 @@
       "mcp": "MCP",
       "team": "Equipo",
       "notifications": "Notificaciones",
-      "credentials": "Conexiones",
+      "credentials": "Integraciones",
       "cloud": "Cloud",
       "infrastructure": "Infraestructura",
       "instance": "Instancia",
@@ -136,7 +136,6 @@
     "connectPrompt": "Conecta tu cuenta de GitHub para desplegar repositorios",
     "checkingConnection": "Comprobando conexión…",
     "addAccount": "Añadir cuenta",
-    "installApp": "Instalar la App de GitHub",
     "manageOnGithub": "Gestionar en GitHub",
     "disconnect": "Desconectar",
     "disconnectTitle": "Desconectar {label}",
@@ -519,6 +518,7 @@
         "stopped": "Detenido",
         "pauseTitle": "Pausar todo",
         "pauseBody": "Detiene todos los proyectos pero conserva el espacio de trabajo — reanuda en cualquier momento.",
+        "pauseManagedUnavailable": "Uno de los proyectos de este espacio de trabajo no se puede pausar en su estado actual.",
         "pauseButton": "Detener todos los proyectos",
         "deleteTitle": "Eliminar espacio de trabajo",
         "deleteBody": "Elimina todos los {count} proyectos (contenedores y rutas) y borra el espacio de trabajo. Los datos de los volúmenes permanecen recuperables. No se puede deshacer.",
@@ -816,13 +816,20 @@
       "enabled": "Activado",
       "disabled": "Desactivado",
       "edit": "Editar",
-      "updated": "Canal actualizado"
+      "updated": "Canal actualizado",
+      "connectX": "Conectar X",
+      "reconnectX": "Reconectar X",
+      "xConnected": "Cuenta de X conectada. Envía una prueba para verificar la entrega.",
+      "xCancelled": "Conexión con X cancelada",
+      "xExpired": "La conexión con X caducó. Inténtalo de nuevo.",
+      "xFailed": "La conexión con X falló. Inténtalo de nuevo."
     },
     "describe": {
       "slackWebhook": "Webhook de Slack",
       "discordWebhook": "Webhook de Discord",
       "msteamsWebhook": "Webhook de Microsoft Teams",
-      "inApp": "Icono de campana del panel"
+      "inApp": "Icono de campana del panel",
+      "xNotConnected": "Cuenta de X no conectada"
     },
     "kinds": {
       "email": "Correo electrónico",
@@ -831,7 +838,8 @@
       "discord": "Discord",
       "msteams": "Microsoft Teams",
       "telegram": "Telegram",
-      "in_app": "En la app"
+      "in_app": "En la app",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "Etiqueta (p. ej. Correo de guardia)",
@@ -842,6 +850,7 @@
       "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
       "telegramTokenPlaceholder": "Token del bot de @BotFather",
       "telegramChatPlaceholder": "ID del chat (p. ej. -1001234567890)",
+      "telegramTopicPlaceholder": "Opcional: ID del tema del foro (p. ej. 42)",
       "telegramHint": "Crea un bot con @BotFather y luego envíale un mensaje (o añádelo a tu grupo) para que pueda responder.",
       "adding": "Añadiendo…",
       "addChannel": "Añadir canal",
@@ -852,7 +861,8 @@
         "address": "Dirección de correo",
         "url": "URL del webhook",
         "botToken": "Token del bot",
-        "chatId": "ID del chat"
+        "chatId": "ID del chat",
+        "topicId": "ID del tema"
       },
       "saving": "Guardando…",
       "editHint": "Deja las credenciales vacías para conservar los secretos guardados. Los cambios de destino requieren una nueva prueba de entrega.",
@@ -860,7 +870,8 @@
       "secretHint": "Copia este secreto ahora para verificar las firmas del webhook. Solo se muestra una vez.",
       "noEmailTransport": "No hay ningún servidor de correo configurado en esta instancia, por lo que las notificaciones por correo no se entregarán.",
       "setUpSmtp": "Configurar SMTP →",
-      "otherAddress": "Otra dirección…"
+      "otherAddress": "Otra dirección…",
+      "xHint": "Las publicaciones en X son públicas. Guarda el canal y luego conecta tu cuenta de X. Solo se publican titulares, nombres de proyecto y enlaces, nunca detalles de errores ni logs."
     },
     "subscriptions": {
       "title": "Sobre qué recibir notificaciones",
@@ -1581,14 +1592,25 @@
     "connect": "Añadir credencial",
     "delete": "Eliminar",
     "verify": "Volver a comprobar con el proveedor",
-    "badgeActive": "Funciona",
+    "badgeActive": "Última verificación correcta",
+    "badgeSaved": "Guardada",
+    "lastVerified": "Última verificación: {date}",
     "badgeInvalid": "Requiere atención",
     "fieldName": "Etiqueta",
     "namePlaceholder": "p. ej. GHCR solo lectura",
     "secretKeptPlaceholder": "•••••••• (guardado — déjalo vacío para conservarlo)",
     "selectPlaceholder": "Elige…",
+    "gitlab": {
+      "continue": "Continuar con GitLab",
+      "useToken": "Usar un token de acceso",
+      "useCli": "Usar la CLI de GitLab",
+      "createToken": "Crear token en GitLab",
+      "oauthHelp": "Autoriza a OpenShip a leer tus repositorios y gestionar los webhooks de despliegue con tu cuenta de GitLab.",
+      "cliHelp": "Inicia sesión en el equipo donde se ejecuta OpenShip. Al conectar, este espacio de trabajo podrá usar la cuenta de la CLI para acceder a los repositorios y compilar en ese equipo.",
+      "connectionName": "Nombre de la conexión (opcional)"
+    },
     "verifyNote": "OpenShip comprueba la credencial con el proveedor antes de guardarla.",
-    "confirmDelete": "¿Eliminar \"{name}\"? Todo lo que dependa de ella dejará de funcionar.",
+    "confirmDelete": "OpenShip eliminará las credenciales guardadas en este espacio de trabajo. Los recursos se conservarán en el proveedor.",
     "toast": {
       "loadFailed": "No se pudieron cargar las credenciales",
       "created": "Credencial añadida",
@@ -1600,6 +1622,32 @@
       "verifyFailed": "El proveedor rechazó la credencial"
     },
     "providers": {
+      "gitea": {
+        "summary": "Despliega repositorios desde una instancia de Gitea.",
+        "createToken": "Crear token en Gitea",
+        "selector": {
+          "label": "URL de Gitea",
+          "help": "Usa la dirección HTTPS pública sin puerto ni ruta de repositorio."
+        },
+        "fields": {
+          "apiToken": {
+            "label": "Token de acceso",
+            "help": "Usa read:user y read:repository. Los despliegues por push requieren además write:repository y permisos de administración del repositorio."
+          }
+        }
+      },
+      "gitlab": {
+        "selector": {
+          "label": "URL de GitLab",
+          "help": "Déjala en blanco para usar GitLab.com."
+        },
+        "fields": {
+          "apiToken": {
+            "label": "Token de acceso",
+            "help": "Usa read_api y read_repository para explorar y clonar repositorios. Para desplegar con cada push, selecciona también api y usa una cuenta que pueda gestionar los webhooks del proyecto."
+          }
+        }
+      },
       "docker-registry": {
         "label": "Registro de contenedores",
         "summary": "Descarga imágenes privadas de un registro durante el despliegue.",
@@ -1619,11 +1667,21 @@
       },
       "cloudflare": {
         "label": "Cloudflare",
-        "summary": "Permite que OpenShip escriba los registros DNS necesarios en lugar de copiarlos manualmente.",
+        "summary": "Gestiona DNS y publica Workers con una conexión de Cloudflare.",
         "fields": {
           "apiToken": {
             "label": "Token de API",
-            "help": "Un token con Zone:Read y DNS:Edit en las zonas que desea que OpenShip administre. Créelo en My Profile → API Tokens."
+            "help": "Usa un token con Zone Read y DNS Edit para los dominios, o Workers Scripts Write para la cuenta de Workers."
+          },
+          "manageDns": {
+            "label": "Gestionar registros DNS"
+          },
+          "manageWorkers": {
+            "label": "Desplegar Workers"
+          },
+          "accountId": {
+            "label": "ID de la cuenta de Workers",
+            "help": "La cuenta de Cloudflare donde OpenShip publica los Workers."
           }
         }
       },
@@ -1636,8 +1694,33 @@
             "help": "Un token con permisos personalizados para leer, crear, actualizar y eliminar dominios. Créelo en API → Tokens."
           }
         }
+      },
+      "azure-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Owner de la suscripción de Azure",
+            "help": "Otorga a la aplicación el rol Owner en la suscripción seleccionada, incluida la gestión del acceso. Desactívalo para otorgar Contributor en el grupo de recursos seleccionado."
+          }
+        }
+      },
+      "gcp-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Owner del proyecto de Google Cloud",
+            "help": "Otorga a la cuenta de servicio el rol Owner en el proyecto seleccionado, incluida la gestión del acceso. Desactívalo para otorgar Compute Admin."
+          }
+        }
       }
-    }
+    },
+    "cloudSection": "Nube",
+    "otherConnections": "Otras conexiones",
+    "notConnected": "Sin conectar",
+    "addAccount": "Añadir cuenta",
+    "connectionName": "Nombre de la conexión",
+    "connectionType": "Tipo de conexión",
+    "integrationUnavailable": "Esta integración no está disponible en este espacio de trabajo.",
+    "cloudAccounts": "Cuentas en la nube",
+    "disconnectTitle": "¿Desconectar «{name}»?"
   },
   "accountSecurity": {
     "title": "Autenticación de dos factores",

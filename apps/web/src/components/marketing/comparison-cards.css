@@ -1,25 +1,13 @@
-.compare-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
 .compare-card {
-  display: flex;
-  flex-direction: column;
-  padding: 28px;
-  border: 1px solid var(--th-divider);
-  border-radius: 20px;
-  transition: background 150ms ease;
-}
-.compare-card:hover {
-  background: var(--th-bg-subtle);
-}
-.compare-card-top {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  margin-bottom: 28px;
-  color: var(--th-text-muted);
+  gap: 16px;
+  padding-block: 20px;
+  color: var(--th-text-heading);
+}
+.compare-list li + li {
+  border-top: 1px solid var(--th-divider);
 }
 .compare-mark {
   display: inline-flex;
@@ -29,44 +17,55 @@
   align-items: center;
   justify-content: center;
   border-radius: 13px;
-  background: var(--th-bg-subtle);
+  background: var(--th-sf-04);
   color: var(--th-text-heading);
   font-size: 15px;
   font-weight: 600;
 }
-.compare-card h3 {
-  font-size: 20px;
+.compare-card strong {
+  font-size: 18px;
   font-weight: 500;
-  letter-spacing: -0.025em;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
 }
 .compare-card p {
-  color: var(--th-text-body);
-  margin: 10px 0 24px;
+  color: var(--th-on-60);
+  margin-top: 4px;
   font-size: 14px;
-  line-height: 1.7;
+  line-height: 1.55;
 }
-.compare-card-link {
-  margin-top: auto;
-  font-size: 12px;
+.compare-card > svg {
   color: var(--th-text-muted);
+}
+.compare-card:hover > svg,
+.compare-card:focus-visible > svg {
+  color: var(--th-text-heading);
+}
+.compare-card:hover strong {
+  text-underline-offset: 4px;
+  text-decoration: underline;
 }
 .compare-provider-mark {
   background: #fff;
+}
+.compare-card .compare-mark {
+  background: #f6f6f7;
 }
 .compare-card:focus-visible {
   outline: 2px solid var(--th-text-heading);
   outline-offset: 5px;
 }
 @media (max-width: 560px) {
-  .compare-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .compare-card {
-    padding: 24px;
+    gap: 12px;
+    padding-block: 16px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .compare-card {
-    transition: none;
-  }
+.compare-figure {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 1.3em;
+  font-weight: 500;
+  letter-spacing: -.025em;
+  line-height: 1.15;
 }

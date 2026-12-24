@@ -117,7 +117,7 @@
       "mcp": "MCP",
       "team": "チーム",
       "notifications": "通知",
-      "credentials": "接続",
+      "credentials": "インテグレーション",
       "cloud": "クラウド",
       "infrastructure": "インフラ",
       "instance": "インスタンス",
@@ -136,7 +136,6 @@
     "connectPrompt": "GitHub アカウントを接続してリポジトリをデプロイしましょう",
     "checkingConnection": "接続を確認中…",
     "addAccount": "アカウントを追加",
-    "installApp": "GitHub App をインストール",
     "manageOnGithub": "GitHub で管理",
     "disconnect": "切断",
     "disconnectTitle": "{label} を切断",
@@ -519,6 +518,7 @@
         "stopped": "停止中",
         "pauseTitle": "すべて一時停止",
         "pauseBody": "すべてのプロジェクトを停止しますが、ワークスペースは保持します — いつでも再開できます。",
+        "pauseManagedUnavailable": "このワークスペースには、現在の状態では一時停止できないプロジェクトがあります。",
         "pauseButton": "すべてのプロジェクトを停止",
         "deleteTitle": "ワークスペースを削除",
         "deleteBody": "すべての {count} 個のプロジェクト（コンテナとルート）を破棄し、ワークスペースを削除します。ボリュームデータは復旧可能な状態で残ります。元に戻すことはできません。",
@@ -816,13 +816,20 @@
       "enabled": "有効",
       "disabled": "無効",
       "edit": "編集",
-      "updated": "チャネルを更新しました"
+      "updated": "チャネルを更新しました",
+      "connectX": "X を接続",
+      "reconnectX": "X を再接続",
+      "xConnected": "X アカウントを接続しました。テストを送信して配信を確認してください。",
+      "xCancelled": "X の接続をキャンセルしました",
+      "xExpired": "X の接続の有効期限が切れました。もう一度お試しください。",
+      "xFailed": "X の接続に失敗しました。もう一度お試しください。"
     },
     "describe": {
       "slackWebhook": "Slack Webhook",
       "discordWebhook": "Discord Webhook",
       "msteamsWebhook": "Microsoft Teams Webhook",
-      "inApp": "ダッシュボードのベルアイコン"
+      "inApp": "ダッシュボードのベルアイコン",
+      "xNotConnected": "X アカウント未接続"
     },
     "kinds": {
       "email": "メール",
@@ -831,7 +838,8 @@
       "discord": "Discord",
       "msteams": "Microsoft Teams",
       "telegram": "Telegram",
-      "in_app": "アプリ内"
+      "in_app": "アプリ内",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "ラベル（例: オンコール用メール）",
@@ -842,6 +850,7 @@
       "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
       "telegramTokenPlaceholder": "@BotFather で取得したボットトークン",
       "telegramChatPlaceholder": "チャットID（例: -1001234567890）",
+      "telegramTopicPlaceholder": "任意: フォーラムのトピックID（例: 42）",
       "telegramHint": "@BotFather でボットを作成し、返信を許可するためにボットにメッセージを送る（またはグループに追加する）必要があります。",
       "adding": "追加中…",
       "addChannel": "チャンネルを追加",
@@ -852,7 +861,8 @@
         "address": "メールアドレス",
         "url": "Webhook の URL",
         "botToken": "ボットトークン",
-        "chatId": "チャットID"
+        "chatId": "チャットID",
+        "topicId": "トピックID"
       },
       "saving": "保存中…",
       "editHint": "認証情報を空欄にすると保存済みのシークレットを保持します。送信先の変更後は再テストが必要です。",
@@ -860,7 +870,8 @@
       "secretHint": "Webhookの署名を検証するため、このシークレットを今コピーしてください。表示されるのは一度だけです。",
       "noEmailTransport": "このインスタンスにはメールサーバーが設定されていないため、メール通知は送信されません。",
       "setUpSmtp": "SMTP を設定 →",
-      "otherAddress": "その他のアドレス…"
+      "otherAddress": "その他のアドレス…",
+      "xHint": "X への投稿は公開されます。チャネルを保存してから X アカウントを接続してください。投稿されるのは見出し、プロジェクト名、リンクのみで、エラーの詳細やログは投稿されません。"
     },
     "subscriptions": {
       "title": "通知を受け取る対象",
@@ -1581,14 +1592,25 @@
     "connect": "認証情報を追加",
     "delete": "削除",
     "verify": "プロバイダーで再確認",
-    "badgeActive": "有効",
+    "badgeActive": "前回の確認に成功",
+    "badgeSaved": "保存済み",
+    "lastVerified": "最終確認: {date}",
     "badgeInvalid": "確認が必要",
     "fieldName": "ラベル",
     "namePlaceholder": "例: GHCR 読み取り専用",
     "secretKeptPlaceholder": "••••••••（保存済み — 空のままで維持）",
     "selectPlaceholder": "選択…",
+    "gitlab": {
+      "continue": "GitLab で続行",
+      "useToken": "アクセストークンを使う",
+      "useCli": "GitLab CLI を使う",
+      "createToken": "GitLab でトークンを作成",
+      "oauthHelp": "GitLab アカウントでリポジトリを読み取り、デプロイ用の Webhook を管理することを OpenShip に許可します。",
+      "cliHelp": "OpenShip が動作するマシンでサインインしてください。接続すると、このワークスペースは CLI アカウントを使ってリポジトリにアクセスし、そのマシンでビルドできます。",
+      "connectionName": "接続名（任意）"
+    },
     "verifyNote": "保存する前に、OpenShip がプロバイダーへ認証情報を確認します。",
-    "confirmDelete": "「{name}」を削除しますか？これに依存しているものは動作しなくなります。",
+    "confirmDelete": "OpenShip はこのワークスペースに保存されている認証情報を削除します。プロバイダー上のリソースはそのまま残ります。",
     "toast": {
       "loadFailed": "認証情報を読み込めませんでした",
       "created": "認証情報を追加しました",
@@ -1600,6 +1622,32 @@
       "verifyFailed": "プロバイダーが認証情報を拒否しました"
     },
     "providers": {
+      "gitea": {
+        "summary": "Gitea インスタンスのリポジトリをデプロイします。",
+        "createToken": "Gitea でトークンを作成",
+        "selector": {
+          "label": "Gitea の URL",
+          "help": "ポートやリポジトリのパスを含まない公開 HTTPS アドレスを入力してください。"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "アクセストークン",
+            "help": "read:user と read:repository を選択してください。プッシュ時のデプロイには write:repository とリポジトリの管理者権限も必要です。"
+          }
+        }
+      },
+      "gitlab": {
+        "selector": {
+          "label": "GitLab の URL",
+          "help": "GitLab.com を使う場合は空欄にします。"
+        },
+        "fields": {
+          "apiToken": {
+            "label": "アクセストークン",
+            "help": "リポジトリの閲覧とクローンには read_api と read_repository を使用します。プッシュ時にデプロイするには、api も選択し、プロジェクトの Webhook を管理できるアカウントを使ってください。"
+          }
+        }
+      },
       "docker-registry": {
         "label": "コンテナレジストリ",
         "summary": "デプロイ時にレジストリからプライベートイメージを取得します。",
@@ -1619,11 +1667,21 @@
       },
       "cloudflare": {
         "label": "Cloudflare",
-        "summary": "カスタムドメインに必要なDNSレコードを手動で貼り付ける代わりに、OpenShipが自動登録します。",
+        "summary": "1 つの Cloudflare 接続で DNS の管理と Workers の公開ができます。",
         "fields": {
           "apiToken": {
             "label": "APIトークン",
-            "help": "OpenShipに管理させたいゾーンのZone:ReadおよびDNS:Edit権限を持つトークン。My Profile → API Tokens で作成してください。"
+            "help": "ドメインには Zone Read と DNS Edit、Workers アカウントには Workers Scripts Write の権限を持つトークンを使用してください。"
+          },
+          "manageDns": {
+            "label": "DNS レコードを管理"
+          },
+          "manageWorkers": {
+            "label": "Workers をデプロイ"
+          },
+          "accountId": {
+            "label": "Workers アカウント ID",
+            "help": "OpenShip が Workers を公開する Cloudflare アカウントです。"
           }
         }
       },
@@ -1636,8 +1694,33 @@
             "help": "domainの読み取り・作成・更新・削除のカスタムスコープを持つトークン。API → Tokens で作成してください。"
           }
         }
+      },
+      "azure-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Azure サブスクリプションの Owner",
+            "help": "選択したサブスクリプションで、アクセス管理を含む Owner ロールをアプリに付与します。オフにすると、選択したリソース グループの Contributor ロールを付与します。"
+          }
+        }
+      },
+      "gcp-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Google Cloud プロジェクトの Owner",
+            "help": "選択したプロジェクトで、アクセス管理を含む Owner ロールをサービス アカウントに付与します。オフにすると Compute Admin ロールを付与します。"
+          }
+        }
       }
-    }
+    },
+    "cloudSection": "クラウド",
+    "otherConnections": "その他の接続",
+    "notConnected": "未接続",
+    "addAccount": "アカウントを追加",
+    "connectionName": "接続名",
+    "connectionType": "接続の種類",
+    "integrationUnavailable": "このワークスペースではこの連携を利用できません。",
+    "cloudAccounts": "クラウドアカウント",
+    "disconnectTitle": "「{name}」の接続を解除しますか？"
   },
   "accountSecurity": {
     "title": "二要素認証",

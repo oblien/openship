@@ -1,4 +1,9 @@
 {
+  "checkoutReturn": {
+    "title": "Volver a OpenShip",
+    "browser": "Si esta pestaña sigue abierta, vuelve a la pestaña original para consultar tu plan y continuar.",
+    "desktop": "Vuelve a OpenShip Desktop para consultar tu plan y continuar."
+  },
   "home": {
     "label": "OpenShip Cloud",
     "title": "¿Listo para lanzar?",
@@ -137,6 +142,9 @@
     "monthly": "Mensual",
     "annual": "Anual",
     "billedAnnually": "Facturación anual",
+    "saveAnnual": "Ahorra un {percent} %",
+    "saveAnnualUpTo": "Ahorra hasta un {percent} %",
+    "perMonthBilledYearly": "{price}/mes, facturado anualmente",
     "annualTotal": "{price} facturados al año; cancela la renovación cuando quieras"
   },
   "topups": {
@@ -400,7 +408,8 @@
     "usageNote": "Nota de uso.",
     "planUsageNote": "Las compilaciones y las apps en ejecución comparten una asignación. Su duración depende del consumo. Las apps se pausan al agotarse; añade saldo de uso para continuar.",
     "poolNote": "La CPU, la RAM y el almacenamiento se comparten entre espacios, incluidos los detenidos y los cambios pendientes.",
-    "creditAllowances": "Créditos incluidos por ciclo de facturación"
+    "creditAllowances": "Créditos incluidos por ciclo de facturación",
+    "freeSubdomains": "Subdominios {suffix} gratuitos"
   },
   "onboarding": {
     "workspaceDescription": "Elige un plan para empezar a compilar y ejecutar tus aplicaciones.",
@@ -430,7 +439,7 @@
     "paymentDescription": "Los datos de pago y las facturas estarán disponibles después de tu primera compra.",
     "topupsTitle": "Empieza con un plan de Cloud",
     "topupsDescription": "Tu plan incluye uso para compilaciones y apps. Puedes añadir más cuando la suscripción esté activa.",
-    "compareTitle": "Encuentra el plan adecuado",
+    "compareTitle": "Planes de cómputo",
     "compareDescription": "Compara proyectos, servicios, tiempo de compilación, CPU y memoria disponibles para cada app.",
     "savedProjects": "Proyectos guardados en este espacio de trabajo: {count}. Suscríbete para añadir más."
   },
@@ -471,7 +480,7 @@
     "exhaustedTitle": "Créditos de Cloud agotados",
     "exhaustedDescription": "Las nuevas cargas de trabajo están bloqueadas hasta que añadas créditos o se renueve tu cuota pagada. Abre la facturación para ver tus opciones.",
     "buyCredits": "Comprar más créditos",
-    "wrongOrganization": "Este enlace de facturación no está disponible para tu cuenta. Inicia sesión con una cuenta de la organización de la alerta.",
+    "wrongOrganization": "Inicia sesión con una cuenta de la organización propietaria de este plan.",
     "title": "Créditos de Cloud",
     "backToBilling": "Volver a facturación"
   },
@@ -725,7 +734,7 @@
     "manage": "Gestiona tu servidor",
     "manageDescription": "Conecta tus servidores para gestionar despliegues, dominios, supervisión y copias de seguridad.",
     "mode": "Modelo de facturación",
-    "monthly": "Planes Cloud"
+    "monthly": "Cómputo"
   },
   "compute": {
     "title": "Cobertura mensual",
@@ -740,6 +749,8 @@
     },
     "extras": "Los servidores mensuales incluyen tráfico de Internet gestionado; consulta tu cuota en Facturación. Las copias de seguridad usan su destino configurado. Al terminar la cobertura, el almacenamiento retenido se factura hasta eliminarlo.",
     "paidThrough": "Pagado hasta {date}",
+    "renewalPending": "Renovación pendiente",
+    "renewalGrace": "Puedes desplegar en este servidor durante el período de gracia, que termina el {date}.",
     "recovery": "Revisa la renovación o el pago para recuperar el acceso al cómputo.",
     "storageDue": "Saldo de almacenamiento retenido: {amount}",
     "details": "Uso, tráfico y condiciones de almacenamiento",
@@ -808,33 +819,65 @@
     }
   },
   "managementPlans": {
+    "checkingAccess": "Comprobando el acceso a la gestión…",
+    "accessUnavailable": "No se pudo comprobar el acceso a la gestión",
+    "trialOffer": "Un mes gratis · Sin tarjeta",
+    "startTrial": "Probar Basic gratis",
+    "trialDescription": "Gestiona hasta {count} servidores propios con Basic. La prueba finaliza automáticamente.",
+    "trialEnds": "La prueba de Basic termina el {date}",
+    "trialEnded": "La prueba de Basic terminó el {date}",
+    "trialHint": "Tus aplicaciones siguen funcionando al finalizar la prueba. El plan de pago solo comienza cuando completas la compra.",
+    "trialReminder": "Elige un plan para seguir desplegando aplicaciones y supervisando tus servidores con OpenShip. Si dejas que termine la prueba, tus aplicaciones seguirán funcionando y no se te cobrará nada.",
+    "trialLater": "Ahora no",
+    "trialPayment": "En cuanto se confirme el pago, terminará la prueba y empezará tu suscripción.",
+    "externalSlotsFull": "Las {count} plazas para servidores SSH están en uso. Aumenta tu límite para añadir otro servidor SSH.",
     "label": "Plan de soporte",
     "basic": "Básico",
     "priority": "Prioritario",
     "email": "Soporte por correo",
     "prioritySupport": "Soporte prioritario",
-    "description": "Despliega y actualiza aplicaciones, supervisa su estado y haz copias de seguridad. Tus servidores, gestionados desde OpenShip.",
-    "basicDescription": "Para aplicaciones cotidianas y proyectos personales.",
-    "priorityDescription": "Para aplicaciones en producción que necesitan soporte prioritario.",
+    "description": "Despliega y supervisa tus apps en tu VPS o en una máquina virtual de AWS, Azure o Google Cloud.",
+    "basicDescription": "Despliega tus proyectos personales desde Git y recibe ayuda por correo para configurarlos.",
+    "priorityDescription": "Recibe atención prioritaria si falla un despliegue o se interrumpe un servicio en producción.",
     "serversIncluded": "{count} servidores conectados",
     "serverCount": "Servidores",
     "extraServers": "{included} incluidos · {price}/mes por servidor adicional",
+    "annualExtraServers": "{included} incluidos · {price}/año por servidor adicional",
     "billingNote": "Facturación mensual, cancela cuando quieras",
     "selected": "Seleccionado",
     "select": "Elegir {name}",
     "monthlyTotal": "Total mensual",
     "includedTitle": "Incluido en ambos planes",
     "cloudIncluded": "Basic está incluido en tu Cloud Space de pago. Priority añade {price}/mes.",
+    "annualCloudIncluded": "Tu Cloud Space de pago incluye Basic. Priority cuesta {price} más al año.",
     "cloudBasic": "Incluido con Cloud",
     "perMonth": "/mes",
     "features": {
-      "updates": "Despliegues y actualizaciones de imágenes",
-      "health": "Comprobaciones de estado y alertas",
-      "monitoring": "Supervisión de CPU, memoria y almacenamiento",
-      "domains": "Dominios y HTTPS automático",
-      "backups": "Copias de seguridad programadas y restauración",
-      "automation": "Acceso por API, SDK y CLI"
-    }
+      "deployments": {
+        "title": "Despliegues y HTTPS",
+        "description": "Despliega desde Git o una imagen de Docker. OpenShip activa HTTPS para tus dominios."
+      },
+      "monitoring": {
+        "title": "Monitoreo y alertas",
+        "description": "Supervisa la CPU, la memoria y el disco. Recibe alertas si una app deja de funcionar."
+      },
+      "backups": {
+        "title": "Copias y automatización",
+        "description": "Programa copias y restaura datos. Automatiza tareas con la API, el SDK o la CLI."
+      }
+    },
+    "included": "Incluidos",
+    "additionalServer": "Servidor adicional",
+    "computeTitle": "¿Necesitas un servidor?",
+    "computeDescription": "Obtén un servidor administrado con OpenShip Compute y despliega directamente desde Git.",
+    "computeAction": "Ver planes de Compute",
+    "dedicatedQuote": "Cotizar un servidor dedicado"
+  },
+  "serviceRenewal": {
+    "processing": "Renovación en curso",
+    "retrying": "Reintento de pago pendiente",
+    "processingHint": "Tu plan sigue activo hasta el {date} mientras procesamos la renovación. No tienes que hacer nada.",
+    "retryingHint": "Tu plan sigue activo hasta el {date}. Revisa tu método de pago antes del próximo intento."
   },
   "hub": {
     "addPlan": "Añadir plan",
@@ -859,7 +902,9 @@
     "unitPrice": "{price} por servidor adicional / mes",
     "slotHint": "Tu plan de soporte se mantiene. Revisa el importe pendiente antes de continuar.",
     "currentTotal": "Total mensual actual",
+    "currentAnnualTotal": "Total anual actual",
     "newTotal": "Nuevo total mensual",
+    "newAnnualTotal": "Nuevo total anual",
     "dueNow": "A pagar ahora",
     "checkingPrice": "Comprobando precio…",
     "refreshPrice": "Actualizar precio",
@@ -867,8 +912,83 @@
     "confirmAddition": "Confirmar cambio",
     "selectedPlan": "Plan seleccionado",
     "monthlyChange": "Cambio mensual estimado",
+    "annualChange": "Cambio anual estimado",
     "processing": "Actualizando…",
     "effective": "Efectivo el {date}",
     "totalSlots": "{count} plazas de servidor en total"
+  },
+  "providerReports": {
+    "title": "Facturación de proveedores de nube",
+    "month": "Mes del informe",
+    "account": "Cuenta de nube",
+    "select": "Selecciona una cuenta de nube",
+    "import": "Comprobar acceso e importar",
+    "access": "Gestionar el acceso a la facturación",
+    "open": "Ver facturación del proveedor",
+    "connect": "Conectar una cuenta de nube",
+    "reports": "Informes importados",
+    "empty": "No se han importado informes este mes.",
+    "imported": "Importado el {date}",
+    "activity": "Movimientos de facturación",
+    "noActivity": "Sin movimientos este mes.",
+    "spendToDate": "Gasto hasta la fecha",
+    "spend": "Gasto según el proveedor",
+    "noCharges": "Sin cargos registrados",
+    "invoices": "Facturas",
+    "denied": "No se concedió acceso a las facturas.",
+    "portal": "Consulta las facturas de este ámbito en el portal del proveedor.",
+    "noInvoices": "Este mes no hay facturas exclusivas de esta cuenta.",
+    "accounts": "Proveedores conectados",
+    "plans": "Planes de OpenShip",
+    "overview": "Resumen",
+    "usage": "Uso",
+    "services": "Coste por servicio",
+    "daily": "Gasto diario",
+    "all": "Todas las cuentas",
+    "refresh": "Actualizar informe",
+    "refreshing": "Comprobando el acceso al proveedor…",
+    "costs": "Costes",
+    "available": "Disponible",
+    "permission": "Se requiere permiso",
+    "unavailable": "No disponible",
+    "portalOnly": "Portal del proveedor",
+    "saved": "Informe guardado",
+    "lastGood": "Se muestran los datos del {date}.",
+    "snapshot": "El informe incluye toda la actividad del ámbito de facturación, incluida la de los recursos creados fuera de OpenShip.",
+    "pending": "Importa un informe para comprobar a qué costes, datos de uso y facturas tiene acceso esta conexión.",
+    "off": "La importación de informes de facturación está desactivada para esta conexión. Para importar informes, activa el acceso de lectura en los ajustes de la conexión.",
+    "portalHelp": "Abre el portal de facturación de esta cuenta para consultar el uso y descargar las facturas.",
+    "noUsage": "No se ha registrado consumo medido este mes.",
+    "noBreakdown": "El desglose por servicio no está disponible para este mes.",
+    "noDaily": "Los cargos diarios no están disponibles para este mes.",
+    "cfMetered": "Solo se incluye el consumo medido. La factura final puede incluir cuotas fijas.",
+    "autoCost": "AWS puede cobrar por las solicitudes a Cost Explorer.",
+    "scope": "Ámbito de facturación",
+    "more": "Mostrar todo ({count})",
+    "less": "Mostrar menos",
+    "viewInvoices": "Ver facturas",
+    "details": "Detalles del informe",
+    "checkSettings": "Comprueba los permisos de facturación de esta conexión y actualiza el informe.",
+    "missing": "No se ha podido actualizar esta sección. Inténtalo de nuevo más tarde.",
+    "summary": "Uso, cargos y facturas de tus cuentas conectadas.",
+    "estimated": "Provisional",
+    "metered": "Costes por consumo",
+    "archive": "Informes guardados",
+    "charge": "Importe",
+    "invoiceId": "Factura",
+    "issued": "Fecha de emisión",
+    "noAccess": "Sin acceso",
+    "selectProvider": "Elige una cuenta",
+    "monthly": "Mes",
+    "resource": "Servicio",
+    "value": "Cantidad"
+  },
+  "mailPricing": {
+    "webmail": "Acceso por webmail e IMAP",
+    "assistant": "Resúmenes y borradores de respuesta con IA",
+    "usage": "Seguimiento del consumo de envíos",
+    "sendingDomains": "Dominios de envío",
+    "mailDomains": "Dominios de correo",
+    "vmCapacity": "Capacidad de la VM"
   }
 }

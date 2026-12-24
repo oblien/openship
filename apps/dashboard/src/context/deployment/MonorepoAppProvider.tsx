@@ -41,6 +41,7 @@ function sliceToConfigView(parent: DeploymentConfig, app: MonorepoAppConfig): De
     options: {
       buildCommand: app.buildCommand,
       installCommand: app.installCommand,
+      runtimeInstallCommand: app.runtimeInstallCommand,
       startCommand: app.startCommand,
       outputDirectory: app.outputDirectory,
       productionPaths: app.productionPaths.join(", "),
@@ -68,6 +69,7 @@ const SLICE_FIELDS = [
 const SLICE_OPTION_FIELDS = [
   "buildCommand",
   "installCommand",
+  "runtimeInstallCommand",
   "startCommand",
   "outputDirectory",
   "productionPort",
@@ -100,6 +102,7 @@ function patchSubAppOptions(
   const next: MonorepoAppConfig = { ...app };
   if (options.buildCommand !== undefined) next.buildCommand = options.buildCommand;
   if (options.installCommand !== undefined) next.installCommand = options.installCommand;
+  if (options.runtimeInstallCommand !== undefined) next.runtimeInstallCommand = options.runtimeInstallCommand;
   if (options.startCommand !== undefined) next.startCommand = options.startCommand;
   if (options.outputDirectory !== undefined) next.outputDirectory = options.outputDirectory;
   if (options.productionPort !== undefined) next.port = options.productionPort;
@@ -155,7 +158,7 @@ export const MonorepoAppProvider: React.FC<{
 
     const slicedConfig = sliceToConfigView(parent.config, app);
 
-    const updateConfig: DeploymentContextType["updateConfig"] = (updates) => {
+    function projectPatch(updates: Partial<DeploymentConfig>, currentApps: typeof apps, currentApp: typeof app) {
       // Updates that touch the sub-app slice get patched into monorepoApps[index].
       // Updates that touch project-level fields pass through to the parent.
       const sliceUpdates: Partial<DeploymentConfig> = {};
@@ -172,11 +175,21 @@ export const MonorepoAppProvider: React.FC<{
       // Apply project-level updates first, then sub-app slice patch - both go
       // through the parent's updateConfig so React batches them in one render.
       if (Object.keys(sliceUpdates).length > 0 && updateTouchesSlice(sliceUpdates)) {
-        const nextApp = patchSubApp(app, sliceUpdates);
-        passthrough.monorepoApps = withReplacedApp(apps, index, nextApp);
+        const nextApp = patchSubApp(currentApp, sliceUpdates);
+        passthrough.monorepoApps = withReplacedApp(currentApps, index, nextApp);
       }
-      if (Object.keys(passthrough).length > 0) {
-        parent.updateConfig(passthrough);
+      return passthrough;
+    }
+    const updateConfig: DeploymentContextType["updateConfig"] = (updates) => {
+      if (typeof updates === "function") {
+        parent.updateConfig(current => {
+          const currentApps = current.monorepoApps ?? [];
+          const currentApp = currentApps[index];
+          return currentApp ? projectPatch(updates(sliceToConfigView(current, currentApp)), currentApps, currentApp) : {};
+        });
+      } else {
+        const patch = projectPatch(updates, apps, app);
+        if (Object.keys(patch).length) parent.updateConfig(patch);
       }
     };
 

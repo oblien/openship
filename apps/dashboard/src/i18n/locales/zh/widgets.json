@@ -1,6 +1,8 @@
 {
   "shared": {
     "dnsRecords": {
+      "copyAll": "复制全部",
+      "priorityLabel": "优先级",
       "priority": "优先级 {n}",
       "recommended": "推荐",
       "name": "名称",
@@ -71,6 +73,7 @@
     "serverSelector": {
       "serverLabel": "服务器",
       "loadingServers": "正在加载服务器……",
+      "loadFailed": "无法加载服务器列表",
       "noServerConnected": "未连接服务器",
       "connectServerFirst": "无需离开此页面，立即添加一台服务器。",
       "addServer": "添加服务器",
@@ -607,6 +610,7 @@
       "recommended": "推荐",
       "info": "提示"
     },
+    "useExternalTerminal": "请通过 SSH 或 VPS 控制台运行。控制面板会短暂断开连接。",
     "viewChangelog": "查看更新日志",
     "available": "已可用",
     "youreOn": "· 你当前使用的是 {version}",

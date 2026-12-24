@@ -1,0 +1,178 @@
+{
+  "introduction": {
+    "title": "Ajanlarınızı işe koyun.",
+    "description": "Bir ajan bağlayın; uygulamalarınız, depolarınız veya sunucularınız hakkında konuşmaya başlayın.",
+    "setupTitle": "Ajanınızla geliştirin",
+    "setupDescription": "OpenShip'te Codex veya Claude Code'u, özel bir API üzerinden de Grok'u kullanın.",
+    "mcpBefore": "Antigravity ve diğer araçları bağlamak için",
+    "mcpLink": "MCP ayarlarına gidin",
+    "mcpAfter": "."
+  },
+  "preview": {
+    "explore": "Bir örneğe göz atın",
+    "tabsLabel": "Ajanların yapabilecekleri",
+    "actionsLabel": "Örnek adımlar",
+    "deploy": {
+      "label": "Dağıt",
+      "title": "Depodan çalışan uygulamaya",
+      "prompt": "API'mi GitHub'dan dağıt ve alan adını bağla.",
+      "stepInspect": "Depoyu incele",
+      "stepBuild": "Uygulamayı derle ve dağıt",
+      "stepConnect": "Alan adını bağla ve çalıştığını doğrula",
+      "result": "API'niz yayında.",
+      "detail": "Derleme başarılı, alan adı bağlı, sağlık kontrolleri sorunsuz."
+    },
+    "investigate": {
+      "label": "İncele",
+      "title": "Nedeni bulun, düzeltmeyi gözden geçirin.",
+      "prompt": "Son dağıtım başarısız oldu. Nedenini bul ve düzelt.",
+      "stepLogs": "Derleme günlüklerini oku",
+      "stepTrace": "Sorunun hangi kod değişikliğinden kaynaklandığını bul",
+      "stepFix": "Bir pull request ile düzeltme hazırla",
+      "result": "Düzeltme incelenmeye hazır.",
+      "detail": "Eksik bir import derlemeyi bozdu. Düzeltme yeni bir dalda."
+    },
+    "automate": {
+      "label": "Otomatikleştir",
+      "title": "Rutin işleri tetikleyiciye bağlayın",
+      "prompt": "Uygulamam durursa sorunu incele ve bana rapor gönder.",
+      "stepTrigger": "Servis sağlıksız olduğunda inceleme başlar",
+      "stepCheck": "Ajan günlükleri ve son değişiklikleri kontrol eder",
+      "stepReport": "Bulgular sohbetinize gelir",
+      "result": "Olay raporunuz hazır.",
+      "detail": "Kapsamı belirleyin, tetikleyici seçin ve otomasyonu etkinleştirin.",
+      "caption": "Otomasyonlar, OpenShip ve ajanınızın çalıştığı sistem çevrimiçiyken çalışır."
+    }
+  },
+  "copyButton": {
+    "copied": "Kopyalandı",
+    "failed": "Kopyalanamadı"
+  },
+  "fields": {
+    "optional": "(isteğe bağlı)",
+    "advancedOptions": "Gelişmiş seçenekler"
+  },
+  "accessRequest": {
+    "previousRequest": "Önceki erişim isteği",
+    "requested": "Erişim istendi",
+    "changed": "Erişim değişti",
+    "previousPermissions": "Bu istek önceki izinlere ait. Geçerli erişiminizle aşağıdan devam edin.",
+    "reviewPermissions": "İzinleri incele",
+    "saveNotice": "Kaydedene kadar hiçbir şey değişmez."
+  },
+  "composer": {
+    "composerLabel": "Mesaj oluşturucu",
+    "dropImages": "Görselleri buraya bırakın",
+    "attachedImages": "Ekli görseller",
+    "removeImage": "{name} görselini kaldır",
+    "messageLabel": "Asistanınıza mesaj gönderin",
+    "placeholder": "Uygulamalarınız hakkında sorun veya ne yapmak istediğinizi anlatın…",
+    "uploadImages": "Görsel yükle",
+    "attachImages": "Görsel ekle",
+    "attachImageTypes": "Görsel ekle · PNG, JPEG, WebP",
+    "imagesUnavailable": "Bu ajan için görseller kullanılamıyor",
+    "stopResponse": "Yanıtı durdur",
+    "sendMessage": "Mesaj gönder"
+  },
+  "questions": {
+    "agentQuestions": "Ajan soruları",
+    "hideQuestions": "Ajan sorularını gizle",
+    "showQuestions": "Ajan sorularını göster",
+    "waiting": "Yanıtınız bekleniyor",
+    "requestsNeedAnswer": "{count} istek yanıtınızı bekliyor",
+    "hide": "Gizle",
+    "answer": "Yanıtla",
+    "answerQuestions": "Ajan sorularını yanıtla",
+    "questionNumber": "Soru {number}",
+    "questionForYou": "Size bir soru",
+    "optional": " (isteğe bağlı)",
+    "answerTitle": "Yanıt: {title}",
+    "answerPlaceholder": "Yanıtınız veya ek bilgi",
+    "sending": "Gönderiliyor…",
+    "sendAnswer": "Yanıtı gönder"
+  },
+  "agentAvatar": {
+    "chooseAvatar": "Bot avatarını seç",
+    "chooseCharacter": "Bir karakter seç",
+    "avatars": "Bot avatarları"
+  },
+  "conversationHistory": {
+    "today": "Bugün",
+    "yesterday": "Dün",
+    "earlier": "Daha önce",
+    "tryAgain": "Yeniden dene",
+    "loading": "Konuşmalar yükleniyor",
+    "emptyTitle": "Yeni fikrinize yer var",
+    "emptyDescription": "Konuşmalarınız burada görünür; kaldığınız yerden devam edebilirsiniz.",
+    "search": "Konuşmaları ara",
+    "searchPlaceholder": "Konuşmaları ara…",
+    "clearSearch": "Aramayı temizle",
+    "noMatches": "Eşleşen konuşma yok.",
+    "running": "Çalışıyor",
+    "deleteChat": "{title} konuşmasını sil"
+  },
+  "skeletons": {
+    "loadingAgents": "Ajanlar yükleniyor",
+    "loadingConversation": "Konuşma yükleniyor",
+    "loadingAiAgents": "AI ajanları yükleniyor",
+    "loadingNavigation": "Gezinme yükleniyor",
+    "loadingAgentSettings": "Ajan ayarları yükleniyor",
+    "loadingAgentAccess": "Ajan erişimi yükleniyor"
+  },
+  "markdown": {
+    "image": "Görsel",
+    "copyCode": "Kodu kopyala"
+  },
+  "toolResult": {
+    "failed": "İşlem tamamlanamadı",
+    "waiting": "OpenShip bekleniyor…",
+    "noResult": "Bu işlem sona ermeden önce sonuç alınamadı.",
+    "resultFrom": "OpenShip sonucu",
+    "request": "İstek",
+    "copyRequest": "İsteği kopyala",
+    "resultData": "Sonuç verileri",
+    "copyResultData": "Sonuç verilerini kopyala",
+    "yes": "Evet",
+    "no": "Hayır",
+    "noItems": "Öğe döndürülmedi.",
+    "truncated": "{count} öğenin 20 tanesi gösteriliyor. Tüm yanıt için ham sonucu açın."
+  },
+  "toolResources": {
+    "fromTool": "Araçtan gelen {title}",
+    "details": "Ayrıntılar",
+    "viewAll": "Döndürülen {count} öğenin tümünü görüntüle",
+    "returnedCount": "Bu çağrı {total} öğenin {shown} tanesini döndürdü."
+  },
+  "drawer": {
+    "closeAutomation": "Otomasyonu kapat",
+    "closeAgents": "Ajanları kapat",
+    "editAutomation": "Otomasyonu düzenle",
+    "createAutomation": "Otomasyon oluştur",
+    "editAgent": "Ajanı düzenle",
+    "createAgent": "Ajan oluştur",
+    "agents": "Ajanlar"
+  },
+  "transcript": {
+    "instructions": "İnceleme talimatları",
+    "sending": "Gönderiliyor",
+    "working": "Çalışıyor"
+  },
+  "agentSetup": {
+    "setupOnHost": "Bağlanmak için asistan ana makinenizde {name} kurulumunu yapın.",
+    "installOnHost": "Asistan ana makinenize {name} yükleyin, ardından bu bağlantıyı yenileyin.",
+    "settingUp": "Kuruluyor…",
+    "retrySetup": "Kurulumu yeniden dene",
+    "setup": "{name} kurulumu yap"
+  },
+  "chatIdentity": {
+    "opening": "Konuşma açılıyor",
+    "agent": "Ajan",
+    "openshipAssistant": "OpenShip asistanı",
+    "automation": "Otomasyon",
+    "general": "Genel",
+    "newChat": "Yeni sohbet"
+  },
+  "dialog": {
+    "close": "{label} penceresini kapat"
+  }
+}

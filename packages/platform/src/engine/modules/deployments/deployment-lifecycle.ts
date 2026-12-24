@@ -22,9 +22,9 @@ import {
   type ServiceDeployment,
   type Service,
 } from "@repo/db";
-import { DockerRuntime, isEdgeDownMessage, type BuildLogger, type LogEntry } from "@repo/adapters";
+import { DockerRuntime, type BuildLogger, type LogEntry } from "@repo/adapters";
 import type { RuntimeAdapter } from "@repo/adapters";
-import { SYSTEM, redactUrlCredentials, safeErrorMessage } from "@repo/core";
+import { SYSTEM, managedReleaseTarget, redactUrlCredentials, safeErrorMessage } from "@repo/core";
 import { env } from "../../config/index";
 import { isArtifactRef } from "../../lib/container-ref";
 import type { DeploymentMeta } from "../../lib/deployment-runtime";
@@ -42,34 +42,9 @@ import { onWebmailDeployed } from "../mail/webmail/webmail-install.service";
 import { computeCleanupKeepSet } from "../projects/cleanup-keep-set";
 import { deploymentResourceFailure, type DeploymentFailureMeta } from "./resource-failure";
 import { deploymentArtifacts } from "./deployment-artifacts";
+import { recheckRejectedRegistryCredential } from "../credentials/credential.service";
 
-/**
- * Shared routing/TLS advisory for a deploy whose workloads succeeded. Connection
- * errors don't prove an existing route or certificate stopped serving. Preserve
- * the specific failure and only prescribe an edge restart when it is known down.
- */
-export function routeIssuesWarning(issues: string[], tlsPending: string[] = []): string {
-  const parts: string[] = [];
-  if (issues.length > 0) {
-    const detail = issues.join("; ");
-    parts.push(
-      isEdgeDownMessage(detail)
-        ? `The app is deployed and running, but its domains aren't being served: the edge on this ` +
-            `server is down. Bring the edge back up, then Retry from the Domains tab: ${detail}`
-        : `Some domain updates could not be confirmed — the app is deployed and running. ` +
-            `Existing routes may still be serving; review the errors and Retry from the Domains tab: ${detail}`,
-    );
-  }
-  // A certificate may be missing/invalid, or its check may have been interrupted.
-  // Keep the per-host evidence without inferring a DNS failure or HTTPS outage.
-  if (tlsPending.length > 0) {
-    parts.push(
-      `HTTPS could not be confirmed for ${tlsPending.length} domain${tlsPending.length === 1 ? "" : "s"} — ` +
-        `review the certificate status and Verify from the Domains tab: ${tlsPending.join("; ")}`,
-    );
-  }
-  return parts.join(" · ");
-}
+export { routeIssuesWarning } from "../../lib/route-warnings";
 
 export interface LifecycleContext {
   /**
@@ -105,6 +80,19 @@ export interface LifecycleContext {
 /** Begin the existing build phase, excluding admission, deploy and cleanup work. */
 export function beginBuildTiming(ctx: LifecycleContext): void {
   ctx.buildTiming ??= { startedAtMs: performance.now(), durationMs: null };
+}
+
+/** Store the provider or runtime boundary independently of the worker lease. */
+export async function recordBuildPhase(ctx: LifecycleContext, start: string, durationMs: number | null, job?: string) {
+  if (durationMs !== null) completeBuildTiming(ctx, durationMs);
+  try {
+    if (await repos.deployment.recordBuildPhase(ctx.dep.id, ctx.dep.organizationId, start, durationMs, job)) {
+      if (ctx.dep.meta) Object.assign(ctx.dep.meta, { buildPhaseStartedAt: start });
+      sessionManager.broadcastBuildTiming(ctx.dep.id, start, durationMs);
+    }
+  } catch (error) {
+    observeCaughtError(error, "platform/engine/modules/deployments/build-timing");
+  }
 }
 
 function validBuildDuration(durationMs: number | null | undefined): number | null {
@@ -365,7 +353,9 @@ function ensureTerminalFailureLog(ctx: LifecycleContext, error?: string): void {
 /**
  * Write a terminal outcome onto the deployment row.
  *
- * The status IS the record. The jsonb blobs riding along with it (`meta`,
+ * For runtime deployments the status IS the record. Managed publications use
+ * recordManagedPublication because their metadata is required for recovery.
+ * The jsonb blobs riding along with runtime outcomes (`meta`,
  * `errorDetails`) are observability, assembled partly from user data — a compose
  * env value long enough to hit the per-entry cap, raw process output from a
  * failed prepare step — and Postgres rejects the WHOLE statement over one bad
@@ -777,6 +767,19 @@ export async function onFailure(
       },
     },
   );
+
+  // The deploy is already terminal. A diagnostic check must not turn a package
+  // permission failure into a disabled registry login, or replace its error.
+  if (
+    errorMeta?.errorCode === "REGISTRY_ACCESS_DENIED" &&
+    typeof errorMeta.errorDetails?.registry === "string"
+  ) {
+    try {
+      await recheckRejectedRegistryCredential(dep.organizationId, errorMeta.errorDetails.registry);
+    } catch (checkError) {
+      observeCaughtError(checkError, "platform/engine/modules/deployments/registry-credential-recheck");
+    }
+  }
 }
 
 export async function onCancelled(
@@ -868,7 +871,8 @@ export async function readReleaseVersion(
 export async function onSuccess(
   ctx: LifecycleContext,
   result: {
-    containerId: string;
+    routedHostnames?: string[];
+    containerId?: string;
     url?: string;
     durationMs?: number | null;
     warningMessage?: string;
@@ -887,7 +891,10 @@ export async function onSuccess(
   // build artifact and every service container that had just started. So each
   // step down to the settlement line is either the outcome write itself
   // (shed-and-retry, never throws) or explicitly best-effort.
-  await repos.deployment
+  const hostedPublication = managedReleaseTarget((dep.meta as DeploymentMeta | null) ?? {}) ??
+    managedReleaseTarget(project) ??
+    (result.metaPatch?.awsPublication ? "aws" : result.metaPatch?.cloudflarePublication ? "cloudflare" : undefined);
+  if (!hostedPublication) await repos.deployment
     .setContainerId(dep.id, result.containerId, result.url)
     .catch((err) =>
       errorDiagnostics.error("platform/engine/modules/deployments/deployment-lifecycle",
@@ -919,7 +926,36 @@ export async function onSuccess(
   // deploy that worked.
   const version = await readReleaseVersion(project.id, dep.commitSha);
 
-  const outcome = await recordOutcome(
+  if (hostedPublication) {
+    // A provider may be live even if the database is unavailable. Never retry
+    // as status-only, announce success, or release the execution lease without
+    // the receipt. The provider executor can reconcile the same publication.
+    const patch = sanitizeDeploymentMeta(result.metaPatch);
+    try {
+      await repos.deployment.recordManagedPublication({
+        id: dep.id,
+        projectId: project.id,
+        organizationId: dep.organizationId,
+        provider: hostedPublication,
+        url: result.url,
+        version,
+        buildDurationMs: result.durationMs,
+        ...(hostedPublication === "cloudflare" && {
+          workerChange: (dep.meta as { workerChange?: import("@repo/core").WorkerChange })
+            ?.workerChange,
+        }),
+        receipt: hostedPublication === "aws" ? patch?.awsPublication : patch?.cloudflarePublication,
+        deployWarning: typeof patch?.deployWarning === "string" ? patch.deployWarning : undefined,
+      });
+    } catch (error) {
+      ctx.settled = "reconciling";
+      errorDiagnostics.error("platform/engine/modules/deployments/deployment-lifecycle",
+        `[deployment-lifecycle] Publication receipt pending for ${dep.id}`, error);
+      ctx.logger?.log("Saving the publication receipt failed. OpenShip will verify this release again.", "warn");
+      return;
+    }
+  }
+  const outcome = hostedPublication ? { state: "applied", error: null } : await recordOutcome(
     dep.id,
     "ready",
     {
@@ -959,7 +995,7 @@ export async function onSuccess(
   // in this tail may throw: it would skip the terminal SSE event below, and a
   // deploy whose `complete` never arrives sits on "Deploying" forever with
   // nothing ever coming to correct it.
-  await repos.project
+  if (!hostedPublication) await repos.project
     .setActiveDeployment(project.id, dep.id)
     .catch((err) =>
       errorDiagnostics.error("platform/engine/modules/deployments/deployment-lifecycle",
@@ -997,6 +1033,25 @@ export async function onSuccess(
       );
   }
 
+  // Never move traffic for a rejected, cancelled or partially published release.
+  // TLS can still be pending until the new records propagate.
+  if (mergedMeta?.routingDnsPlan) {
+    let warning: string | undefined;
+    try {
+      if (outcome.state !== "applied" || result.decisionPending || !result.routedHostnames?.length)
+        throw new Error("The destination routes could not be confirmed.");
+      const { applyDeploymentDns } = await import("./deployment-dns");
+      await applyDeploymentDns(dep.organizationId, project.id, dep.id, mergedMeta.routingDnsPlan, result.routedHostnames);
+    } catch (error) {
+      observeCaughtError(error, "platform/engine/modules/deployments/deployment-lifecycle");
+      warning = "DNS setup needs attention. Review the records in Domains & Routes.";
+      result.warningMessage = [result.warningMessage, warning].filter(Boolean).join(" ");
+      ctx.logger?.log(`${warning} ${safeErrorMessage(error)}\n`, "warn");
+    }
+    await repos.deployment.finishRoutingDns(dep.id, project.id, dep.organizationId, warning)
+      .catch(error => observeCaughtError(error, "platform/engine/modules/deployments/deployment-lifecycle"));
+  }
+
   // Invalidate any cached update_status for this project so subsequent drift checks
   // poll fresh upstream state rather than comparing the newly deployed version
   // against a stale pre-deploy cache entry.
@@ -1009,6 +1064,7 @@ export async function onSuccess(
   await finishSession(buildSessionId, "ready", result.durationMs ?? null, collectLogs(ctx));
   sessionManager.updateStatus(dep.id, "ready", {
     ...result.failureMeta,
+    ...(hostedPublication && result.url ? { publishedUrl: result.url } : {}),
     // The deploy WORKED whether or not the row took the write, and the terminal
     // event has to go out either way — but say so, because the row the dashboard
     // re-reads on refresh may still say "deploying".

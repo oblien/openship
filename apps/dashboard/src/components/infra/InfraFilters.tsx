@@ -2,8 +2,6 @@
 
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-import { useEffect, useRef, useState } from "react";
-
 import { useI18n } from "@/components/i18n-provider";
 import type { InfraSegment } from "@/hooks/useInfraFleet";
 
@@ -28,20 +26,6 @@ export function InfraFilters({
 }) {
   const { t } = useI18n();
   const c = t.servers.list.infra;
-  const [local, setLocal] = useState(search);
-  const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => setLocal(search), [search]);
-  useEffect(() => () => {
-    if (debounce.current) clearTimeout(debounce.current);
-  }, []);
-
-  const onType = (value: string) => {
-    setLocal(value);
-    if (debounce.current) clearTimeout(debounce.current);
-    debounce.current = setTimeout(() => onSearchChange(value), 300);
-  };
-
   const segments: { key: InfraSegment; label: string; count?: number }[] = [
     { key: "all", label: c.filterAll },
     { key: "attention", label: c.filterAttention, count: counts.attention },
@@ -55,8 +39,9 @@ export function InfraFilters({
         <UiIcon name="search" className="pointer-events-none absolute start-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <input
           type="text"
-          value={local}
-          onChange={(e) => onType(e.target.value)}
+          value={search}
+          onChange={(e) => onSearchChange(e.target.value)}
+          aria-label={c.searchPlaceholder}
           placeholder={c.searchPlaceholder}
           className="h-10 w-full rounded-xl border border-border/50 bg-card ps-10 pe-4 text-sm text-foreground transition-all placeholder:text-muted-foreground focus:border-primary/20 focus:outline-none focus:ring-2 focus:ring-primary/20"
         />

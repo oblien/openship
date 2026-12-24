@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { useSession } from "@/lib/auth-client";
 import { useCloudResourceKey, useCloudResourceReady } from "@/context/CloudResourceContext";
 import {
+  getApiErrorCode,
   getApiErrorMessage,
   getActiveOrganizationId,
   subscribeActiveOrganization,
@@ -38,10 +39,12 @@ export function useScopedResource<T>(
   const [state, setState] = useState<{
     owner: string;
     source: typeof fetcher;
+    revision: number;
     data: T | null;
     error: string | null;
+    errorCode?: string | null;
     loading: boolean;
-  }>({ owner: scope, source: fetcher, data: null, error: null, loading: true });
+  }>({ owner: scope, source: fetcher, revision: 0, data: null, error: null, loading: true });
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => {
@@ -52,16 +55,22 @@ export function useScopedResource<T>(
       try {
         const data = await fetcher();
         delay = typeof interval === "number" ? interval : interval(data);
-        if (active) setState({ owner: scope, source: fetcher, data, error: null, loading: false });
+        if (active) setState({ owner: scope, source: fetcher, revision, data, error: null, loading: false });
       } catch (error) {
-        if (active)
-          setState((previous) => ({
-            owner: scope,
-            source: fetcher,
-            data: previous.owner === scope && previous.source === fetcher ? previous.data : null,
-            error: getApiErrorMessage(error),
-            loading: false,
-          }));
+        if (!active) return;
+        const errorCode = getApiErrorCode(error);
+        // Do not keep showing a previous response or poll after access is denied.
+        const denied = errorCode === "BILLING_ACCESS_REQUIRED";
+        if (denied) delay = 0;
+        setState((previous) => ({
+          owner: scope,
+          source: fetcher,
+          revision,
+          data: !denied && previous.owner === scope && previous.source === fetcher ? previous.data : null,
+          error: getApiErrorMessage(error),
+          errorCode,
+          loading: false,
+        }));
       } finally {
         const next = () => {
           if (!active) return;
@@ -78,15 +87,19 @@ export function useScopedResource<T>(
     };
   }, [fetcher, interval, scope, revision]);
   const current = state.owner === scope && state.source === fetcher;
+  const refreshing = current && state.revision !== revision;
+  const retryingWithoutData = refreshing && state.error !== null && state.data === null;
   return {
     data: current ? state.data : null,
-    error: current ? state.error : null,
-    loading: !current || state.loading,
+    error: current && !refreshing ? state.error : null,
+    ...(current && !refreshing && state.errorCode ? { errorCode: state.errorCode } : {}),
+    loading: !current || state.loading || retryingWithoutData,
+    refreshing,
     refresh,
   };
 }
 
-export function useScopedMutation() {
+export function useScopedMutation(onError?: (error: unknown) => boolean) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const active = useRef(true);
@@ -106,7 +119,7 @@ export function useScopedMutation() {
       const result = await operation();
       return active.current ? result : null;
     } catch (error) {
-      if (active.current) setError(getApiErrorMessage(error));
+      if (active.current && !onError?.(error)) setError(getApiErrorMessage(error));
       return null;
     } finally {
       pending.current = false;

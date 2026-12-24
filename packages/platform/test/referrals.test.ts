@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { createReferralOperations } from "../src/referrals";
 import type { Authorization } from "../src/authorization";
 import { freezeContext } from "../src/context";
+import { OblienBillingApi } from "../src/engine/lib/oblien-billing-api";
 import {
   callReferralProvider,
   referralParticipantKey,
@@ -108,41 +109,175 @@ describe("provider boundary", () => {
       ).rejects.toMatchObject({ code: "AFFILIATE_PROVIDER_SCOPE_MISMATCH" });
     }
   });
-  it("projects commercial links without exposing provider wallet or beneficiary data", async () => {
-    const billing = {
-      referralRequest: vi.fn(async () =>
-        envelope({
-          id,
-          code: "AF-0123456789",
-          url: "https://evil.test",
-          name: "Share",
-          productId: "workspace_vm",
-          planId: null,
-          commissionBps: 2000,
-          discountBps: 500,
-          durationMonths: 12,
-          status: "active",
-          createdAt: new Date().toISOString(),
-          expiresAt: null,
-          revokedAt: null,
-          user_id: "provider-secret",
-          participant_key: "private",
-          wallet: 1000000,
-        }),
-      ),
-    };
-    const result = await callReferralProvider(
-      billing,
-      scope,
-      "https://app.openship.test",
-      "createOffer",
-      { policyId: id, name: "Share", discountBps: 500, idempotencyKey: "1234567890123456" },
+  const providerOffer = {
+    id,
+    code: "AF-0123456789",
+    url: "https://evil.test",
+    name: "Share",
+    productId: "vm_compute",
+    planId: null,
+    commissionBps: 2000,
+    discountBps: 500,
+    durationMonths: 12,
+    status: "active",
+    createdAt: "2026-11-19T00:00:00.000Z",
+    expiresAt: null,
+    revokedAt: null,
+    user_id: "provider-secret",
+    participant_key: "private",
+    wallet: 1000000,
+  };
+  const dashboardUrl = "https://app.openship.test";
+
+  it.each(["createOffer", "revokeOffer"] as const)(
+    "accepts the v2 product and keeps private fields out of %s",
+    async (operation) => {
+      const billing = { referralRequest: vi.fn(async () => envelope(providerOffer)) };
+      const result = await callReferralProvider(billing, scope, dashboardUrl, operation, { id });
+      expect(result).toMatchObject({
+        productId: "vm_compute",
+        url: "https://app.openship.test/r/AF-0123456789",
+      });
+      expect(result).not.toHaveProperty("user_id");
+      expect(result).not.toHaveProperty("wallet");
+      expect(result).not.toHaveProperty("participant_key");
+    },
+  );
+
+  it("keeps the deletion capability and validates the scoped deletion receipt", async () => {
+    const revoked = { ...providerOffer, status: "revoked", canDelete: true };
+    const request = vi.fn().mockResolvedValueOnce(envelope({ items: [revoked], total: 1 }));
+    const billing = { referralRequest: request };
+    const links = await callReferralProvider(billing, scope, dashboardUrl, "offers");
+    expect(links.items[0]).toMatchObject({ id, status: "revoked", canDelete: true });
+    const remove = () => callReferralProvider(billing, scope, dashboardUrl, "deleteOffer", { id });
+    request.mockResolvedValueOnce(envelope({ id, deleted: true, wallet: "private" }));
+    await expect(remove()).resolves.toEqual({ id, deleted: true });
+    expect(request).toHaveBeenLastCalledWith(
+      "POST",
+      `/billing/affiliates/reseller/offers/${id}/delete`,
+      { ...scope, input: {} },
     );
-    expect(result.url).toBe("https://app.openship.test/r/AF-0123456789");
-    expect(result).not.toHaveProperty("user_id");
-    expect(result).not.toHaveProperty("wallet");
-    expect(result).not.toHaveProperty("participant_key");
+    for (const invalid of [
+      { ...envelope({ id, deleted: true }), scope: { ...scope, participantKey: "other" } },
+      envelope({ id: "df6cc8e5-78f5-42ea-be4d-32a4dffb7667", deleted: true }),
+      envelope({ id, deleted: false }),
+    ]) {
+      request.mockResolvedValueOnce(invalid);
+      await expect(remove()).rejects.toMatchObject({ statusCode: 502 });
+    }
   });
+
+  function deleteWithTransport(fetcher: () => Promise<Response>) {
+    const billing = new OblienBillingApi({
+      baseUrl: "https://api.example.test/v2",
+      clientId: "test-client",
+      clientSecret: "test-secret",
+      fetch: fetcher as typeof fetch,
+    });
+    return callReferralProvider(billing, scope, dashboardUrl, "deleteOffer", { id });
+  }
+
+  it("sends the same scoped request to Oblien on a deletion retry", async () => {
+    const receipt = { id, deleted: true };
+    const fetcher = vi.fn(async () => Response.json(envelope(receipt)));
+    for (const attempt of [1, 2]) {
+      await expect(deleteWithTransport(fetcher)).resolves.toEqual(receipt);
+      expect(fetcher).toHaveBeenNthCalledWith(
+        attempt,
+        `https://api.example.test/v2/billing/affiliates/reseller/offers/${id}/delete`,
+        expect.objectContaining({
+          method: "POST",
+          redirect: "error",
+          headers: expect.objectContaining({
+            "X-Client-ID": "test-client",
+            "X-Client-Secret": "test-secret",
+          }),
+          body: JSON.stringify({ ...scope, input: {} }),
+        }),
+      );
+    }
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [409, "affiliate_offer_active", "Revoke this referral link before deleting it."],
+    [404, "affiliate_not_found", "This referral record was not found for your account."],
+  ] as const)(
+    "reports a safe message for an Oblien %i on delete",
+    async (status, code, message) => {
+      const fetcher = async () =>
+        Response.json({ success: false, code, message: "private details" }, { status });
+      await expect(deleteWithTransport(fetcher)).rejects.toMatchObject({
+        statusCode: status,
+        message,
+      });
+    },
+  );
+
+  it("rejects another participant's offers before projecting links", async () => {
+    const billing = {
+      referralRequest: async () => ({
+        success: true,
+        scope: { ...scope, participantKey: referralParticipantKey("bob") },
+        data: { total: 1, items: [providerOffer] },
+      }),
+    };
+    await expect(callReferralProvider(billing, scope, dashboardUrl, "offers")).rejects.toMatchObject({
+      code: "AFFILIATE_PROVIDER_SCOPE_MISMATCH",
+    });
+  });
+
+  it("lists v2 offers and rejects other product IDs", async () => {
+    const billing = {
+      referralRequest: vi.fn(async () => envelope({ total: 1, items: [providerOffer] })),
+    };
+    const result = await callReferralProvider(billing, scope, dashboardUrl, "offers");
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({
+      productId: "vm_compute",
+      url: "https://app.openship.test/r/AF-0123456789",
+    });
+    expect(result.items[0]).not.toHaveProperty("wallet");
+
+    for (const productId of ["workspace_vm", "unrelated_product"]) {
+      billing.referralRequest.mockResolvedValueOnce(
+        envelope({ total: 1, items: [{ ...providerOffer, productId }] }),
+      );
+      await expect(callReferralProvider(billing, scope, dashboardUrl, "offers")).rejects.toMatchObject({
+        code: "AFFILIATE_PROVIDER_RESPONSE_INVALID",
+      });
+    }
+  });
+
+  it("keeps referred customers visible after the provider product rename", async () => {
+    const billing = {
+      referralRequest: async () =>
+        envelope({
+          total: 1,
+          items: [{
+            id,
+            offerId: id,
+            customer: "Customer",
+            productId: "vm_compute",
+            planId: null,
+            status: "active",
+            paidThrough: null,
+            autoRenew: true,
+            nextRenewalAt: null,
+            joinedAt: "2026-11-19T00:00:00.000Z",
+            rewardsUntil: null,
+            lastPaymentAt: null,
+            paidCycles: 1,
+            earned: 200,
+            currency: "usd",
+          }],
+        }),
+    };
+    const result = await callReferralProvider(billing, scope, dashboardUrl, "referrals");
+    expect(result.items).toMatchObject([{ productId: "vm_compute", earned: 200 }]);
+  });
+
   it("fails closed on incomplete monetary totals", async () => {
     await expect(
       callReferralProvider(

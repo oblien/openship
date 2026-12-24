@@ -13,7 +13,7 @@ export interface AppDestination {
    * card for it (see below). Excluded rather than merely unused, so an install body
    * can't carry a value the API now rejects.
    */
-  deployTarget: Exclude<DeployTarget, "local" | "cluster">;
+  deployTarget: Extract<DeployTarget, "server" | "cloud">;
   serverId?: string;
   workspaceId?: string;
   /** Host of the selected server (sshHost) — lets the app wizard build a

@@ -19,7 +19,7 @@
  */
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { createPublicDnsResolver } from "@repo/platform/engine/lib/public-dns";
+import { createNetworkDnsResolver, createPublicDnsResolver, primaryMxHosts } from "@repo/platform/engine/lib/public-dns";
 
 /**
  * PUBLIC resolvers, not the system stub.
@@ -42,7 +42,7 @@ const resolveTxt = publicResolver.resolveTxt.bind(publicResolver);
 const reverse = publicResolver.reverse.bind(publicResolver);
 import { sshManager } from "@repo/platform/engine/lib/ssh-manager";
 import { isSyntheticDnsAddress } from "@repo/platform/engine/lib/dns-address";
-import { readState } from "@repo/platform/engine/modules/mail/mail-state";
+import { mailDnsRecords, readState, type PersistedDnsRecord } from "@repo/platform/engine/modules/mail/mail-state";
 import { relayedDomainsFor, safeErrorMessage, mailHostname } from "@repo/core";
 
 export type DnsCheckStatus = "pass" | "warn" | "fail" | "unknown";
@@ -66,28 +66,7 @@ export interface DnsCheck {
   message: string;
 }
 
-interface ExpectedRecord {
-  type?: string;
-  name?: string;
-  value?: string;
-  priority?: number;
-  /** False = optional/recommended → a missing record warns instead of fails. */
-  required?: boolean;
-}
-
-interface ExpectedRecords {
-  a?: ExpectedRecord;
-  aaaa?: ExpectedRecord;
-  mx?: ExpectedRecord;
-  spf?: ExpectedRecord;
-  dkim?: ExpectedRecord;
-  dmarc?: ExpectedRecord;
-  /**
-   * Extra records beyond the fixed set — the outbound-relay send-hop records
-   * (relay DKIM CNAMEs + MAIL FROM MX/TXT). Verified with type-aware lookups.
-   */
-  extraRecords?: ExpectedRecord[];
-}
+type ExpectedRecord = Partial<PersistedDnsRecord>;
 
 export interface DnsScanResult {
   domain: string;
@@ -129,42 +108,18 @@ export async function scanDns(serverId: string, domain?: string): Promise<DnsSca
     (relay !== undefined &&
       relayedDomainsFor({ domains: relay.domains, addresses: relay.addresses }).includes(target));
 
-  if (isPrimary) {
-    if (!state.dnsRecords) {
-      return { domain: "", scannedAt: Date.now(), checks: [] };
-    }
-    const expected = state.dnsRecords as unknown as ExpectedRecords;
-    const checks = await Promise.all([
-      checkA(target, expected.a),
-      checkAaaa(target, expected.aaaa),
-      checkMx(target, expected.mx),
-      checkSpf(target, expected.spf, relayed),
-      checkDkim(target, expected.dkim),
-      checkDmarc(target, expected.dmarc),
-      checkPtr(expected.a, target, relayedAll),
-      // Outbound-relay send-hop records (relay DKIM CNAMEs + MAIL FROM), if any.
-      ...(expected.extraRecords ?? []).map((r, i) => checkExtra(r, i)),
-    ]);
-    return {
-      domain: target,
-      scannedAt: Date.now(),
-      checks: checks.filter((c): c is DnsCheck => c !== null),
-    };
+  const expected = mailDnsRecords(state, target);
+  if (!expected) {
+    return { domain: isPrimary ? "" : target, scannedAt: Date.now(), checks: [] };
   }
 
-  // Additional domain: MX/SPF/DKIM?/DMARC only.
-  const additional = state.additionalDomains?.[target]?.records;
-  if (!additional) {
-    return { domain: target, scannedAt: Date.now(), checks: [] };
-  }
-  const expected = additional as unknown as ExpectedRecords;
   const checks = await Promise.all([
+    ...(isPrimary ? [checkA(target, expected.a), checkAaaa(target, expected.aaaa)] : []),
     checkMx(target, expected.mx),
     checkSpf(target, expected.spf, relayed),
     checkDkim(target, expected.dkim),
     checkDmarc(target, expected.dmarc),
-    // Outbound-relay send-hop records (relay DKIM CNAMEs + MAIL FROM) when this
-    // domain routes through the relay — mirrors the primary-domain branch.
+    ...(isPrimary ? [checkPtr(expected.a, target, relayedAll)] : []),
     ...(expected.extraRecords ?? []).map((r, i) => checkExtra(r, i)),
   ]);
   return {
@@ -245,12 +200,20 @@ async function checkA(domain: string, exp?: ExpectedRecord): Promise<DnsCheck | 
   }
 }
 
-async function checkAaaa(domain: string, exp?: ExpectedRecord): Promise<DnsCheck | null> {
+/** A dedicated mailbox must resolve exclusively to the assigned server. */
+export function matchesDedicatedMailHost(addresses: string[], ipv6: string) {
+  const expected = new URL("http://[" + ipv6 + "]").hostname;
+  return addresses.length > 0 && addresses.every(ip => new URL("http://[" + ip + "]").hostname === expected);
+}
+
+export async function checkAaaa(domain: string, exp?: ExpectedRecord, scope: "worker" | "hosted" = "worker"): Promise<DnsCheck | null> {
   if (!exp?.value) return null;
   const name = exp.name || mailHostname(domain);
   try {
     const ips = await resolve6(name);
-    const match = ips.some((ip) => normaliseIpv6(ip) === normaliseIpv6(exp.value!));
+    const match = scope === "hosted"
+      ? matchesDedicatedMailHost(ips, exp.value)
+      : ips.some((ip) => normaliseIpv6(ip) === normaliseIpv6(exp.value!));
     if (!match && ips.length > 0 && ips.every(looksSyntheticAddress)) {
       return {
         key: "aaaa",
@@ -283,7 +246,6 @@ async function checkAaaa(domain: string, exp?: ExpectedRecord): Promise<DnsCheck
     };
   } catch (err) {
     observeCaughtError(err, "api/modules/mail/admin/dns-scan.service");
-    // AAAA is recommended, not required → warn on NXDOMAIN.
     if (isNotFound(err)) {
       return {
         key: "aaaa",
@@ -294,18 +256,20 @@ async function checkAaaa(domain: string, exp?: ExpectedRecord): Promise<DnsCheck
         status: "warn",
         expected: exp.value,
         actual: "",
-        message:
-          "AAAA record not published. IPv6 delivery to Gmail is more reliable when this exists, but it's not required.",
+        message: scope === "hosted"
+          ? `Publish the AAAA record for ${name} to route mail to this server.`
+          : "AAAA record not published. IPv6 delivery to Gmail is more reliable when this exists, but it's not required.",
       };
     }
     return missing("aaaa", "AAAA record", name, "AAAA", exp.value, err);
   }
 }
 
-async function checkMx(domain: string, exp?: ExpectedRecord): Promise<DnsCheck | null> {
+export async function checkMx(domain: string, exp?: ExpectedRecord, scope: "worker" | "hosted" = "worker"): Promise<DnsCheck | null> {
   if (!exp?.value) return null;
   try {
-    const mxs = await resolveMx(domain);
+    const resolver = scope === "hosted" ? createNetworkDnsResolver() : publicResolver;
+    const mxs = await resolver.resolveMx(domain);
     if (mxs.length === 0) {
       return {
         key: "mx",
@@ -319,8 +283,10 @@ async function checkMx(domain: string, exp?: ExpectedRecord): Promise<DnsCheck |
         message: "No MX record found. Mail can't be delivered to this domain.",
       };
     }
-    const wanted = trimDot(exp.value);
-    const match = mxs.some((m) => trimDot(m.exchange) === wanted);
+    const wanted = trimDot(exp.value).toLowerCase();
+    const preferred = primaryMxHosts(mxs);
+    const match = scope === "hosted" ? preferred.size === 1 && preferred.has(wanted)
+      : mxs.some(record => trimDot(record.exchange).toLowerCase() === wanted);
     return {
       key: "mx",
       label: "MX record",
@@ -332,7 +298,7 @@ async function checkMx(domain: string, exp?: ExpectedRecord): Promise<DnsCheck |
       actual: mxs.map((m) => `${trimDot(m.exchange)} (priority ${m.priority})`).join(", "),
       message: match
         ? "MX record points at the mail server."
-        : `MX records exist but none point at ${wanted}. Mail will be delivered elsewhere.`,
+        : `Set ${wanted} as the preferred MX to route incoming mail here.`,
     };
   } catch (err) {
     observeCaughtError(err, "api/modules/mail/admin/dns-scan.service");

@@ -141,6 +141,7 @@ export const domainDependencies: DomainDependencies = {
       const result = await service.addDomain(ctx, { ...input, projectId: id });
       record(ctx, result.domain.id, "domain.added", {
         projectId: result.domain.projectId, hostname: result.domain.hostname, isPrimary: result.domain.isPrimary,
+        operatorManagedOrigin: result.domain.operatorManagedOrigin,
       });
       return result;
     },
@@ -162,10 +163,11 @@ export const domainDependencies: DomainDependencies = {
       await targetServer(ctx, input.serverId);
       return service.planDomainDns(ctx, id, input.serverId);
     },
-    async dnsApply(ctx, id, input = {}) {
+    async dnsApply(ctx, id, input) {
       await targetServer(ctx, input.serverId);
-      const result = await service.applyDomainDns(ctx, id, input.serverId);
+      const result = await service.applyDomainDns(ctx, id, input.planId, input.serverId);
       record(ctx, id, "domain.dns_provisioned", {
+        planId: input.planId,
         provisioned: result.provisioned,
         applied: result.records.filter(r => r.outcome === "applied").length,
         failed: result.records.filter(r => r.outcome === "failed").length,
@@ -223,7 +225,14 @@ export const domainDependencies: DomainDependencies = {
       const hostname = input.hostname.trim().toLowerCase();
       if (!hostname) throw new ValidationError("hostname is required");
       await targetServer(ctx, input.serverId);
-      return service.previewRecords(hostname, ctx.organizationId, input.includeWww === true, input.serverId);
+      if (input.projectId && !input.serverId) {
+        await authorization.authorize({ ...ctx, scopeMode: "fixed" }, {
+          resourceType: "project", resourceId: input.projectId, action: "read",
+        });
+        await projectAuthority(ctx, input.projectId);
+      }
+      return service.previewRecords(hostname, ctx.organizationId, input.includeWww === true, input.serverId,
+        input.serverId ? undefined : input.projectId);
     },
     async renewAllSsl(ctx) {
       const result = await service.renewOrgCerts(ctx, batchContext(ctx));

@@ -17,7 +17,7 @@ const h = vi.hoisted(() => ({
   selfHosted: true,
   scope: "user:org:instance",
 }));
-vi.mock("@/hooks/use-scoped-resource", () => ({ useResourceScope: () => h.scope }));
+vi.mock("@/hooks/use-scoped-resource", () => ({ useResourceScope: () => h.scope, useScopedResource: () => ({ data: null }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: h.push }) }));
 vi.mock("@/context/PlatformContext", () => ({ usePlatform: () => ({ selfHosted: h.selfHosted }) }));
 vi.mock("@/context/ProjectSettingsContext", () => ({

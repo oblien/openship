@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { AppError } from "@repo/core";
+import { AppError, cloudProjectActivityScope } from "@repo/core";
 import { repos, type CloudBuildActivity, type CloudBuildActivityIdentity } from "@repo/db";
 import { withManagedCommandTracking } from "@repo/adapters";
 import { env } from "../config/env";
@@ -123,7 +123,7 @@ export async function withCloudBuildActivity<T>(
   assertFreshContext();
   if (!(await localWorkspace(input)))
     return withCloudWorkspaceActivity(input.workspaceId, work, signal, {
-      scope: `project:${input.projectId}`,
+      scope: cloudProjectActivityScope(input.projectId),
     });
   if (isCloudWorkspaceActivityHeld(input.workspaceId))
     throw new AppError(

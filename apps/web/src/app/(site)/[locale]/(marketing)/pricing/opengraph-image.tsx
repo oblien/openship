@@ -1,13 +1,15 @@
 import { renderOgImage, OG_SIZE } from "@/lib/og-image";
 
-export const alt = "OpenShip pricing — Cloud plans, server management and free self-hosting";
+export const alt = "OpenShip pricing — Server management, compute and email";
 export const size = OG_SIZE;
 export const contentType = "image/png";
 
 export default function OgImage() {
   return renderOgImage({
     eyebrow: "Pricing",
-    title: "Room to build. Room to grow.",
-    subtitle: "Cloud plans, server management and free self-hosting. Choose where your apps run.",
+    art: { object: "pricing" },
+    layout: "reverse",
+    title: "What do you want to do?",
+    subtitle: "Bring your own VPS, deploy on OpenShip Cloud or set up email for your domain.",
   });
 }

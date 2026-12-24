@@ -1,9 +1,9 @@
-import { AppError } from "@repo/core";
+import { AppError, type ConnectionOAuthProvider } from "@repo/core";
 import { safeFetch } from "../../lib/safe-fetch";
 
 export type MigrationProvider = "railway" | "vercel";
-export interface ProviderAccess {
-  provider: MigrationProvider;
+export interface ProviderAccess<P extends ConnectionOAuthProvider = MigrationProvider> {
+  provider: P;
   publicFields: Record<string, string>;
   secrets: Record<string, string>;
 }
@@ -18,7 +18,17 @@ export async function providerJson<T>(
     body?: string;
   } = {},
 ): Promise<T> {
-  if (!["https://api.vercel.com", "https://backboard.railway.com"].includes(url.origin))
+  if (
+    !["https://api.vercel.com", "https://backboard.railway.com"].includes(url.origin) &&
+    url.href !== "https://dash.cloudflare.com/oauth2/token" &&
+    url.href !== "https://dash.cloudflare.com/oauth2/revoke" &&
+    url.href !== "https://cloud.digitalocean.com/v1/oauth/token" &&
+    url.href !== "https://cloud.digitalocean.com/v1/oauth/revoke" &&
+    url.href !== "https://gitlab.com/oauth/token" &&
+    url.href !== "https://api.oblien.com/v2/oauth/token" &&
+    url.href !== "https://api.oblien.com/v2/oauth/register" &&
+    url.href !== "https://api.oblien.com/v2/oauth/revoke"
+  )
     throw new AppError("Unsupported connection endpoint", 400, "CONNECTION_ENDPOINT_INVALID");
   let response;
   try {
@@ -35,17 +45,37 @@ export async function providerJson<T>(
     );
   }
   if (!response.ok) {
+    // OAuth token endpoints use HTTP 400 for expired/revoked refresh grants.
+    // Only inspect the standard error identifier; upstream descriptions can contain secrets.
+    if (response.status === 400 && url.pathname.endsWith("/token")) {
+      const body = await response.json().catch(() => {
+        // diagnostics-ignore: a non-JSON error body receives the redacted HTTP failure below.
+        return null;
+      });
+      if (typeof body === "object" && body && "error" in body && body.error === "invalid_grant")
+        throw new AppError(
+          "The authorization expired. Reconnect this account.",
+          409,
+          "CONNECTION_RECONNECT_REQUIRED",
+        );
+    }
     const auth = response.status === 401 || response.status === 403;
     throw new AppError(
       auth
-        ? "The provider refused access. Reconnect with access to the selected workspace and projects."
+        ? "The provider refused access. Check the permissions granted to this connection."
         : response.status === 429
           ? "The provider rate limit was reached. Wait and retry."
-          : "The provider request failed. Retry discovery before importing.",
+          : "The provider request failed. Try again.",
       auth ? 403 : 502,
       auth ? "CONNECTION_ACCESS_DENIED" : "CONNECTION_REQUEST_FAILED",
     );
   }
+  if (
+    url.href === "https://api.oblien.com/v2/oauth/revoke" ||
+    url.href === "https://cloud.digitalocean.com/v1/oauth/revoke" ||
+    url.href === "https://dash.cloudflare.com/oauth2/revoke"
+  )
+    return undefined as T;
   try {
     return (await response.json()) as T;
   } catch {
@@ -96,6 +126,7 @@ export function vercelRequest<T>(
   if (!access.secrets.apiToken)
     throw new AppError("Reconnect Vercel before importing", 409, "CONNECTION_RECONNECT_REQUIRED");
   const url = new URL(path, "https://api.vercel.com");
+  if (url.origin !== "https://api.vercel.com") throw new Error("Expected a Vercel API path");
   for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
   if (access.publicFields.teamId) url.searchParams.set("teamId", access.publicFields.teamId);
   return providerJson<T>(url, { headers: { Authorization: `Bearer ${access.secrets.apiToken}` } });

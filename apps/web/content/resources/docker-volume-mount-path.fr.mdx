@@ -1,0 +1,35 @@
+---
+title: "Pourquoi les fichiers disparaissent après un redéploiement Docker"
+description: "Vérifiez le chemin persistant avec deux conteneurs."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Le fichier de /data subsiste et celui de /tmp disparaît"
+author: "OpenShip Team"
+---
+
+Un volume dans `/data` ne protège pas les fichiers écrits ailleurs.
+
+## Faire le test
+
+Lancez le bloc dans un seul terminal de développement. Il crée puis supprime son volume de test.
+
+```sh
+vol=$(docker volume create) &&
+docker run --rm -v "$vol:/data" alpine:3.21 sh -c '
+  echo saved > /data/photo
+  echo transient > /tmp/photo
+' &&
+docker run --rm -v "$vol:/data:ro" alpine:3.21 sh -c '
+  cat /data/photo
+  test -f /tmp/photo || echo missing
+' &&
+docker volume rm "$vol"
+```
+
+## Points à vérifier
+
+Vous devez lire `saved` puis `missing`. Vérifiez le chemin des fichiers et sauvegardez-les avant de modifier le montage.
+
+[Guide OpenShip](/docs/guides/persistent-storage)
+
+Référence · [Docker · Volumes](https://docs.docker.com/engine/storage/volumes/)

@@ -5,13 +5,27 @@
  * No database writes, no deployment logic.
  */
 
-import { assertRuntimeVersionTarget, normalizeRuntimeImageOverride, runtimeProjectUpdate, resolveRuntimeImages, ValidationError } from "@repo/core";
-import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
-import * as githubService from "../github/github.service";
+import {
+  mapConcurrent,
+  assertRuntimeVersionTarget,
+  normalizeRuntimeImageOverride,
+  runtimeProjectUpdate,
+  resolveRuntimeImages,
+  ValidationError,
+} from "@repo/core";
+import {
+  reportCaughtError as observeCaughtError,
+  diagnostics as errorDiagnostics,
+} from "@repo/core/diagnostics";
+import { WORKER_CONFIG_FILES } from "@repo/core";
+import { workerPlan } from "../compute/cloudflare/plan";
+import { gitRepository } from "../git/provider";
+import type { GitReadOptions, GitRepositoryRef } from "../git/types";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 import { MANIFEST_FILES, type RepoFile, type StackResult } from "../../lib/stack-detector";
 import {
   blockingComposeFields,
+  composeEnvFilePaths,
   describeBlockingComposeFields,
   parseComposeEnvFile,
   parseComposeFile,
@@ -53,17 +67,24 @@ import {
   type ComposeAdvanced,
   type WorkloadType,
   resolveTierResources,
+  COMPOSE_FILES,
   STACKS,
   resolveStackRoles,
   runtimeRoleDefinition,
   collectDependencies,
 } from "@repo/core";
 import { env } from "../../config/index";
-import { createGitHubReader, type ProjectReader } from "./project-reader";
+import { createGitReader, type ProjectReader } from "./project-reader";
+import {
+  ComposePathNotFoundError,
+  parseDeclaredComposePath,
+  type DeclaredComposeTarget,
+} from "./compose/path";
 import { ComposeConfigurationError } from "./compose-configuration-error";
 
 const PREPARE_FILE_CONTENTS = [
   ...MANIFEST_FILES,
+  ...WORKER_CONFIG_FILES,
   // Platform-config files (vercel.json / render.yaml / railway.{toml,json}) come
   // from the metadata parser registry, so adding a parser reads its file here too.
   ...METADATA_FILES,
@@ -72,24 +93,16 @@ const PREPARE_FILE_CONTENTS = [
   "nx.json",
   "rush.json",
 ] as const;
-const COMPOSE_FILES = [
-  "docker-compose.yml",
-  "docker-compose.yaml",
-  "compose.yml",
-  "compose.yaml",
-] as const;
-
 export type Source =
-  | {
-      source: "github";
+  | (({ source: "github" } | { source: "git"; provider: string }) & {
       serverId?: string;
       owner: string;
       repo: string;
       branch?: string;
-      /** Request-scoped context — required when source === "github" so
+      /** Request-scoped context — required for remote sources so
        *  getRepository can resolve org-scoped install + cache keys.
        *  Optional in the type for back-compat with old callers; the
-       *  github resolver throws when it's missing. */
+       *  provider resolver throws when it's missing. */
       ctx?: RequestContext;
       /** See {@link ResolveOptions.composePath}. */
       composePath?: string;
@@ -99,7 +112,7 @@ export type Source =
       env?: Record<string, string>;
       /** See {@link ResolveOptions.expectCompose}. */
       expectCompose?: boolean;
-    }
+    })
   | {
       source: "local";
       path: string;
@@ -111,7 +124,7 @@ export type Source =
       expectCompose?: boolean;
     };
 
-export interface ResolveOptions extends githubService.GitHubReadOptions {
+export interface ResolveOptions extends GitReadOptions {
   /**
    * Where the compose file lives when it is NOT at the auto-detected project
    * root — either the file itself (`"deploy/stack.yml"`, which also covers
@@ -149,50 +162,6 @@ export interface ResolveOptions extends githubService.GitHubReadOptions {
   expectCompose?: boolean;
 }
 
-/** Thrown when a declared `composePath` has no compose file behind it. */
-class ComposePathNotFoundError extends ComposeConfigurationError {
-  constructor(message: string) {
-    super(message);
-    this.name = "ComposePathNotFoundError";
-  }
-}
-
-/** Where a declared compose path points, before we've looked at the tree. */
-interface DeclaredComposeTarget {
-  /** Directory to snapshot, repo-relative ("" = the repo root). */
-  directory: string;
-  /** Filenames to accept in it, in priority order — exactly one for a file path. */
-  candidates: string[];
-}
-
-/**
- * Split a declared compose path into "which directory" and "which filenames".
- * Pure — the caller does the single directory listing.
- *
- * File-vs-directory is decided by the YAML extension, NOT by the standard
- * compose filenames: matching only `docker-compose.yml`/`compose.yml` would treat
- * `deploy/stack.yml` as a directory of that name, losing the non-standard
- * filename support that is half the point of accepting a file path.
- */
-function parseDeclaredComposePath(composePath: string): DeclaredComposeTarget {
-  const normalized = normalizeProjectRootDirectory(composePath);
-  const segments = normalized ? normalized.split("/") : [];
-
-  // `..` can't be resolved against a repo we only have a listing for, and would
-  // escape the checkout.
-  if (segments.some((segment) => segment === "..")) {
-    throw new ComposePathNotFoundError(
-      `Compose path "${composePath}" must be inside the repository (no "..").`,
-    );
-  }
-
-  const basename = segments.at(-1) ?? "";
-  if (/\.ya?ml$/i.test(basename)) {
-    return { directory: segments.slice(0, -1).join("/"), candidates: [basename] };
-  }
-  return { directory: normalized, candidates: [...COMPOSE_FILES] };
-}
-
 /** Pick the declared compose file out of its directory's listing, or explain why not. */
 function pickDeclaredComposeFile(
   files: RepoFile[],
@@ -217,6 +186,7 @@ function pickDeclaredComposeFile(
 }
 
 export interface ProjectInfo {
+  workerPlan?: import("@repo/contracts").WorkerPlan;
   repository: {
     name: string;
     full_name: string;
@@ -564,25 +534,26 @@ function openshipServicesToCompose(services: OpenshipService[]): ComposeService[
 function mergeMonorepoApps(
   detected: MonorepoApp[],
   declared: OpenshipMonorepoApp[],
+  excluded: Set<string>,
 ): MonorepoApp[] {
   const byRoot = new Map(declared.map((d) => [normalizeProjectRootDirectory(d.rootDirectory), d]));
-  return detected
-    .filter((app) => byRoot.get(normalizeProjectRootDirectory(app.rootDirectory))?.enabled !== false)
-    .map((app) => {
-      const d = byRoot.get(normalizeProjectRootDirectory(app.rootDirectory));
-      if (!d) return app;
-      return {
-        ...app,
-        ...(d.framework && { stack: d.framework }),
-        ...(d.packageManager && { packageManager: d.packageManager }),
-        ...(d.installCommand && { installCommand: d.installCommand }),
-        ...(d.buildCommand && { buildCommand: d.buildCommand }),
-        ...(d.startCommand && { startCommand: d.startCommand }),
-        ...(d.outputDirectory && { outputDirectory: d.outputDirectory }),
-        ...(d.buildImage && { buildImage: d.buildImage }),
-        ...(d.port !== undefined && { port: d.port }),
-      };
-    });
+  return detected.flatMap((app) => {
+    const root = normalizeProjectRootDirectory(app.rootDirectory);
+    const d = byRoot.get(root);
+    if (excluded.has(root) || d?.enabled === false) return [];
+    if (!d) return [app];
+    return [{
+      ...app,
+      ...(d.framework && { stack: d.framework }),
+      ...(d.packageManager && { packageManager: d.packageManager }),
+      ...(d.installCommand && { installCommand: d.installCommand }),
+      ...(d.buildCommand && { buildCommand: d.buildCommand }),
+      ...(d.startCommand && { startCommand: d.startCommand }),
+      ...(d.outputDirectory && { outputDirectory: d.outputDirectory }),
+      ...(d.buildImage && { buildImage: d.buildImage }),
+      ...(d.port !== undefined && { port: d.port }),
+    }];
+  });
 }
 
 /**
@@ -659,8 +630,11 @@ function applyOpenshipOverlay(info: ProjectInfo, config: OpenshipConfig | undefi
         );
       }
     });
+    const excluded = new Set<string>();
     config.monorepo.exclude?.forEach((path, index) => {
-      if (!roots.has(normalizeProjectRootDirectory(path))) {
+      const root = normalizeProjectRootDirectory(path);
+      excluded.add(root);
+      if (!roots.has(root)) {
         warn(
           `monorepo.exclude[${index}]: path did not match a detected workspace app; ignored.`,
         );
@@ -676,14 +650,8 @@ function applyOpenshipOverlay(info: ProjectInfo, config: OpenshipConfig | undefi
           config.monorepo.workspace.prepareCommand ?? info.monorepoWorkspace.prepareCommand,
       };
     }
-    if (config.monorepo.apps?.length && info.monorepoApps?.length) {
-      info.monorepoApps = mergeMonorepoApps(info.monorepoApps, config.monorepo.apps);
-    }
-    if (config.monorepo.exclude?.length && info.monorepoApps?.length) {
-      const excluded = new Set(config.monorepo.exclude.map(normalizeProjectRootDirectory));
-      info.monorepoApps = info.monorepoApps.filter(
-        (app) => !excluded.has(normalizeProjectRootDirectory(app.rootDirectory)),
-      );
+    if (info.monorepoApps?.length && (config.monorepo.apps?.length || excluded.size)) {
+      info.monorepoApps = mergeMonorepoApps(info.monorepoApps, config.monorepo.apps ?? [], excluded);
     }
   }
   return info;
@@ -716,6 +684,7 @@ export function projectInfoToScanResponse(result: ProjectInfo, options: SourceSc
   return {
     name: publicInfo.repository.name,
     stack: publicInfo.stack,
+    ...(publicInfo.workerPlan && { workerPlan: publicInfo.workerPlan }),
     projectType: publicInfo.projectType,
     category: publicInfo.category,
     packageManager: publicInfo.packageManager,
@@ -980,15 +949,45 @@ async function readComposeText(
 }
 
 /**
+ * Read every repo file a compose `env_file:` names, keyed by its resolved
+ * repo-relative path — the map {@link parseComposeFile} consumes as
+ * `envFileContents`. A path the reader can't return stays absent so the
+ * parser reports it on `unsupported` rather than dropping it silently (#1854).
+ * An unparsable compose file yields nothing here; toProjectInfo surfaces the
+ * real parse error.
+ */
+async function readComposeEnvFileContents(
+  reader: ProjectReader,
+  composeContent: string,
+  options: {
+    envFileContent?: string;
+    env?: Record<string, string>;
+    composeDirectory?: string;
+  },
+): Promise<Record<string, string | undefined>> {
+  let paths: string[];
+  try {
+    paths = composeEnvFilePaths(composeContent, options);
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/prepare.service");
+    return {};
+  }
+  const entries = await mapConcurrent(paths, 4, async (path) =>
+    [path, await reader.readText(path)] as const,
+  );
+  return Object.fromEntries(entries);
+}
+
+/**
  * Resolve project info from either a GitHub repo or a local filesystem path.
  * Both paths converge on detectStack and return the same ProjectInfo shape.
  */
 export async function resolveProjectInfo(input: Source): Promise<ProjectInfo> {
-  if (input.source === "github") {
+  if (input.source !== "local") {
     if (!input.ctx) {
       throw new Error("resolveProjectInfo(github): ctx is required");
     }
-    return resolveFromGitHub(input.ctx, input.owner, input.repo, input.branch, {
+    return resolveFromGit(input.ctx, sourceRepositoryRef(input), input.branch, {
       serverId: input.serverId,
       composePath: input.composePath,
       rootDirectory: input.rootDirectory,
@@ -1020,17 +1019,13 @@ export async function resolveProjectSourceEnv(
   input: Source,
   rootDirectory = "",
 ): Promise<ProjectSourceEnv> {
-  if (input.source === "github") {
+  if (input.source !== "local") {
     if (!input.ctx) {
       throw new Error("resolveProjectSourceEnv(github): ctx is required");
     }
-    const branch =
-      input.branch?.trim() ||
-      (await githubService.getRepository(input.ctx, input.owner, input.repo, { serverId: input.serverId })).default_branch;
-    return resolveSourceEnvFromReader(
-      createGitHubReader(input.ctx, input.owner, input.repo, branch, { serverId: input.serverId }),
-      rootDirectory,
-    );
+    const repository = gitRepository(input.ctx, sourceRepositoryRef(input), { serverId: input.serverId });
+    const branch = input.branch?.trim() || (await repository.info()).default_branch;
+    return resolveSourceEnvFromReader(createGitReader(repository, branch), rootDirectory);
   }
 
   if (env.CLOUD_MODE) {
@@ -1152,6 +1147,20 @@ export async function resolveFromReader(
     );
   }
 
+  // The repository's explicit shared environment sits above the adjacent .env.
+  const interpolationOverrides = {
+    ...(openship.config?.env ? envMapToRecord(openship.config.env) : {}),
+    ...(opts.env ?? {}),
+  };
+  const envFileContents =
+    composeContent && !useNativeServices
+      ? await readComposeEnvFileContents(reader, composeContent, {
+          envFileContent: composeEnvContent,
+          env: interpolationOverrides,
+          composeDirectory: root.selected.rootDirectory,
+        })
+      : undefined;
+
   const info = toProjectInfo(
     repoMeta,
     root.selected,
@@ -1164,14 +1173,8 @@ export async function resolveFromReader(
       declaredCompose:
         !!root.declaredComposePath ||
         (opts.expectCompose === true && !useNativeServices && root.composeFiles.length > 0),
-      // `openship.json.env` is the repository's explicit shared environment
-      // layer. Let it resolve Compose fields during the same source read; an
-      // environment supplied by the deploy request remains the higher-priority
-      // operator override. The adjacent `.env` stays the parser's lowest layer.
-      env: {
-        ...(openship.config?.env ? envMapToRecord(openship.config.env) : {}),
-        ...(opts.env ?? {}),
-      },
+      env: interpolationOverrides,
+      envFileContents,
     },
   );
   if (openship.diagnostics) info.configDiagnostics = openship.diagnostics;
@@ -1223,33 +1226,26 @@ export async function resolveFromReader(
   return overlaid;
 }
 
-async function resolveFromGitHub(
+function sourceRepositoryRef(input: Exclude<Source, { source: "local" }>): GitRepositoryRef {
+  return { provider: input.source === "github" ? "github" : input.provider, namespace: input.owner, name: input.repo };
+}
+
+async function resolveFromGit(
   ctx: RequestContext,
-  owner: string,
-  repo: string,
+  ref: GitRepositoryRef,
   branch?: string,
   opts: ResolveOptions = {},
 ): Promise<ProjectInfo> {
-  const repository = await githubService.getRepository(ctx, owner, repo, {
-    serverId: opts.serverId,
-    withBranches: true,
-  });
+  const repository = gitRepository(ctx, ref, { serverId: opts.serverId });
+  const info = await repository.info({ withBranches: true });
   const requestedBranch = branch?.trim();
-  const selectedBranch = requestedBranch || repository.default_branch;
+  const selectedBranch = requestedBranch || info.default_branch;
 
-  if (requestedBranch) {
-    const head = await githubService.getLatestCommit(ctx, owner, repo, selectedBranch, opts);
-    if (!head) {
-      throw new Error(`Branch "${selectedBranch}" was not found for ${owner}/${repo}`);
-    }
+  if (requestedBranch && !await repository.latestCommit(selectedBranch)) {
+    throw new Error(`Branch "${selectedBranch}" was not found for ${ref.namespace}/${ref.name}`);
   }
 
-  return resolveFromReader(
-    createGitHubReader(ctx, owner, repo, selectedBranch, opts),
-    repository,
-    selectedBranch,
-    opts,
-  );
+  return resolveFromReader(createGitReader(repository, selectedBranch), info, selectedBranch, opts);
 }
 
 function toProjectInfo(
@@ -1278,6 +1274,10 @@ function toProjectInfo(
     declaredCompose?: boolean;
     /** See {@link ResolveOptions.env}. */
     env?: Record<string, string>;
+    /** Contents of service `env_file` targets, keyed by resolved repo path
+     *  (see {@link composeEnvFilePaths}). Undefined = nothing was read, so the
+     *  parser reports each declared file it cannot see (#1854). */
+    envFileContents?: Record<string, string | undefined>;
   },
 ): ProjectInfo {
   const stack = projectRoot.stack;
@@ -1291,6 +1291,8 @@ function toProjectInfo(
       const parsed = parseComposeFile(composeContent, {
         envFileContent: composeEnvContent,
         env: opts?.env,
+        composeDirectory: projectRoot.rootDirectory,
+        envFileContents: opts?.envFileContents,
       });
       services = parsed.services;
       // Values the file demands (`${VAR:?…}`) that nothing here supplied. NOT an
@@ -1359,6 +1361,10 @@ function toProjectInfo(
     stack: stack.stack,
     projectType,
     category: stack.category,
+    workerPlan: workerPlan(projectRoot.files, projectRoot.fileContents),
+    // Workers handle HTTP without a process start command. They are not static
+    // sites or OpenShip's separate background-process workload.
+    ...(stack.stack === "cloudflare-worker" && { workloadType: "web" as const }),
     // detectPackageManager()'s "unknown" fallback (no manifest anywhere in this
     // root) is an internal sentinel, not a real package manager — PackageManagerEnum
     // (project.schema.ts) never included it, so echoing it back verbatim here let

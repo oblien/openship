@@ -7,12 +7,13 @@ import { findActiveDeployment, findProjectDeployment } from "../../lib/active-de
 import { throwIfDeploymentCancelled } from "./deployment-cancellation";
 import { deployComposeServices } from "./compose/deploy.service";
 import { primaryAppWithInfrastructure } from "./compose/project-services";
-import { replaysFrozenDeployment } from "./deployment-artifacts";
+import { carriesAttachedInfrastructure } from "./deployment-artifacts";
 import type { DeploymentConfigSnapshot } from "./build.service";
 import type { DeployPhaseInputs } from "./build-pipeline";
 
 type InfrastructurePhase = Pick<
   DeployPhaseInputs,
+  | "runtimeSecrets"
   | "primaryApp"
   | "project"
   | "dep"
@@ -62,12 +63,6 @@ async function waitForInfrastructure(phase: InfrastructurePhase, rows: ServiceDe
     );
 }
 
-async function copyRows(rows: ServiceDeployment[], deploymentId: string) {
-  for (const { id: _id, createdAt: _created, updatedAt: _updated, ...row } of rows) {
-    await repos.service.upsertServiceDeployment({ ...row, deploymentId, checkRunId: null });
-  }
-}
-
 /** Roles-only edits and app rollbacks carry infrastructure; they do not replay
  * old database configuration, credentials, commands or data. */
 export async function carryAttachedInfrastructure(phase: InfrastructurePhase) {
@@ -97,7 +92,7 @@ export async function carryAttachedInfrastructure(phase: InfrastructurePhase) {
       throw new Error("An attached service is not running. Start it before restoring this app.");
   }
   await waitForInfrastructure(phase, rows);
-  await copyRows(rows, phase.dep.id);
+  await repos.service.carryServiceDeployments(rows, phase.dep.id);
 }
 
 /** Infrastructure uses the existing scoped service reconciler; the candidate
@@ -108,10 +103,7 @@ export async function prepareAttachedInfrastructure(phase: InfrastructurePhase) 
   const { project, dep, runtime, logger, snapshot } = phase;
   if (!phase.primaryApp || !isMultiServiceRuntime(runtime))
     throw new Error("Attached services require Docker.");
-  if (
-    replaysFrozenDeployment(dep) ||
-    (snapshot.roleConfiguration && !snapshot.targetServiceIds?.length)
-  ) {
+  if (carriesAttachedInfrastructure(dep, snapshot)) {
     await carryAttachedInfrastructure(phase);
     return;
   }
@@ -178,6 +170,7 @@ export async function prepareAttachedInfrastructure(phase: InfrastructurePhase) 
       runtime,
       logger,
       {
+        runtimeSecrets: phase.runtimeSecrets,
         targetServiceIds: ids,
         strictScope: true,
         keepUnchanged: !snapshot.targetServiceIds?.length,
@@ -197,7 +190,7 @@ export async function prepareAttachedInfrastructure(phase: InfrastructurePhase) 
     // Preserve confirmed infrastructure even if cancellation lands between
     // Docker activation and the enclosing application's activation phase.
     if (active)
-      await copyRows(
+      await repos.service.carryServiceDeployments(
         rows.filter((row) => row.status === "success"),
         active.id,
       );
@@ -214,7 +207,7 @@ export async function prepareAttachedInfrastructure(phase: InfrastructurePhase) 
   }
   await waitForInfrastructure(phase, rows);
   if (active && snapshot.targetServiceIds?.length) {
-    await copyRows(
+    await repos.service.carryServiceDeployments(
       (await repos.service.listByDeployment(active.id)).filter(
         (row) => allIds.has(row.serviceId) && !ids.has(row.serviceId),
       ),
@@ -222,7 +215,8 @@ export async function prepareAttachedInfrastructure(phase: InfrastructurePhase) 
     );
     // The primary app was deliberately retained; preserve its frozen env for
     // later restores, after the infrastructure has consumed the requested env.
-    await repos.deployment.updateStatus(dep.id, "deploying", { envVars: active.envVars });
+    snapshot.envPhases = (active.meta as DeploymentConfigSnapshot | null)?.envPhases;
+    await repos.deployment.updateStatus(dep.id, "deploying", { envVars: active.envVars, meta: snapshot });
   }
 }
 
@@ -250,6 +244,7 @@ export async function prepareInfrastructureScopeSnapshot(
     ...(active.meta as DeploymentConfigSnapshot),
     targetServiceIds,
     composeServices,
+    envPhases: snapshot.envPhases,
     handoverAppImage: identity.imageId,
     refreshAppDeploymentId: active.id,
     webOwnerDeploymentId: identity.ownerDeploymentId,

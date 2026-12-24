@@ -1,4 +1,36 @@
 {
+  "mailProducts": {
+    "mailboxes": {
+      "name": "Boîtes mail mutualisées",
+      "description": "Les boîtes de votre équipe hébergées par OpenShip."
+    },
+    "dedicated": {
+      "name": "Serveur mail dédié",
+      "description": "Une nouvelle VM privée pour vos boîtes mail, avec envoi géré inclus."
+    },
+    "sending": {
+      "name": "API d’envoi",
+      "description": "Envoyez des e-mails transactionnels depuis votre application avec un domaine vérifié."
+    }
+  },
+  "mailPlans": {
+    "solo": {
+      "name": "Solo",
+      "tagline": "Pour les projets personnels."
+    },
+    "team": {
+      "name": "Team",
+      "tagline": "Pour les petites équipes."
+    },
+    "business": {
+      "name": "Business",
+      "tagline": "Pour les équipes qui gèrent plusieurs marques."
+    },
+    "scale": {
+      "name": "Scale",
+      "tagline": "Pour les plateformes au service de leurs clients."
+    }
+  },
   "plans": {
     "free": {
       "name": "Free",
@@ -27,7 +59,7 @@
   },
   "features": {
     "everythingIn": "Tout ce que contient {inherited}, plus :",
-    "staticOnly": "Sites statiques uniquement — SSG, SPA et HTML brut",
+    "staticOnly": "{maxProjects} projet statique à partir d’un dossier prêt à publier",
     "anyWorkload": "Exécutez tout — conteneurs, Compose, workers, Postgres, Redis",
     "runningServices": "{runningServices} applications, bases de données ou workers actifs",
     "buildMinutes": "{buildMinutes} minutes de build par mois",

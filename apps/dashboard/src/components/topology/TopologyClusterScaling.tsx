@@ -19,7 +19,7 @@ import {
   type ProjectResources,
 } from "@repo/core";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
-import { usePlatform } from "@/context/PlatformContext";
+import { useClusterAccess } from "@/hooks/use-cluster-access";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/Modal";
@@ -45,9 +45,9 @@ type Props = {
 };
 
 export function TopologyClusterScaling(props: Props) {
-  const { selfHosted } = usePlatform();
+  const { eligible } = useClusterAccess();
   const scope = useResourceScope();
-  if (!selfHosted || props.project.deployTarget === "cloud") return null;
+  if (!eligible || props.project.deployTarget === "cloud") return null;
   if (
     clusterWorkloadNeedsOperator(props.project.framework) ||
     clusterWorkloadNeedsOperator(props.project.appTemplateId)

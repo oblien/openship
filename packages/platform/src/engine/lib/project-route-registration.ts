@@ -36,8 +36,14 @@ export async function registerProjectRoute(
 export function createProjectRouteRegistrar(
   project: Pick<Project, "id">,
   routing?: Pick<RoutingProvider, "registerRoute">,
+  onRegistered?: (hostname: string) => void,
 ): Pick<RoutingProvider, "registerRoute"> | undefined {
-  return routing
-    ? { registerRoute: (route) => registerProjectRoute(project, routing, route) }
-    : undefined;
+  if (!routing) return undefined;
+  return {
+    async registerRoute(route) {
+      await registerProjectRoute(project, routing, route);
+      // The pipeline can skip routing without a warning when no target resolved.
+      onRegistered?.(route.domain);
+    },
+  };
 }

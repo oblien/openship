@@ -23,6 +23,7 @@ export interface ServiceDeploymentSummary {
 
 export interface Deployment {
   id: string;
+  publishingManagedRelease?: boolean;
   /** Monotonic per-project version (v1, v2, …). Null for legacy rows. */
   version: number | null;
   /** `action_required` = failed on a named, clearable cause (see the API's
@@ -51,6 +52,7 @@ export interface Deployment {
   createdAt: string;
   type: string;
   environment: string;
+  gitProvider?: string;
   owner?: string;
   repo?: string;
   branch?: string;

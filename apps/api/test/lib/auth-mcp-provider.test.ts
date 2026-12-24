@@ -215,6 +215,46 @@ describe("Better Auth 1.7 MCP compatibility and grant boundaries", () => {
     },
   );
 
+  it.each([
+    { path: "oauth2/authorize", signedIn: false },
+    { path: "mcp/authorize", signedIn: true },
+  ])("redirects browser navigations from $path even when they also accept JSON", async ({ path, signedIn }) => {
+    const flow = await prepare();
+    const response = await app.request(`${ORIGIN}/api/auth/${path}?${flow.query}`, {
+      headers: {
+        accept: "text/html,application/xhtml+xml,application/json;q=0.8",
+        "sec-fetch-mode": "navigate",
+        ...(signedIn ? { cookie: flow.cookie } : {}),
+      },
+    });
+    expect(response.status).toBe(302);
+    const destination = new URL(response.headers.get("location")!);
+    expect(destination.origin).toBe(ORIGIN);
+    expect(destination.pathname).toBe("/mcp/authorize");
+    expect(destination.searchParams.get("sig")).toBeTruthy();
+    for (const key of ["client_id", "state", "code_challenge", "redirect_uri"]) {
+      expect(destination.searchParams.get(key), key).toBe(flow.query.get(key));
+    }
+    if (signedIn) {
+      const authorizationCode = await code({ ...flow, oauthQuery: destination.searchParams.toString() });
+      expect((await exchange(flow, authorizationCode)).status).toBe(200);
+    }
+  });
+
+  it.each([
+    { accept: "application/json" },
+    { accept: "text/html", "sec-fetch-mode": "cors" },
+  ])("keeps the provider JSON redirect for a programmatic authorization (%j)", async (headers) => {
+    const flow = await prepare();
+    const response = await app.request(`${ORIGIN}/api/auth/oauth2/authorize?${flow.query}`, {
+      headers: { ...headers, cookie: flow.cookie },
+    });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toMatchObject({ redirect: true, url: expect.any(String) });
+    expect(new URL(body.url).pathname).toBe("/mcp/authorize");
+  });
+
   it.each(["GET", "POST"])(
     "lets the provider return %s prompt=none errors without opening an interaction page",
     async (method) => {

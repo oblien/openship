@@ -1,10 +1,14 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { BillingSections } from "./BillingSections";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { Icon } from "@repo/ui/icons";
-import { FeatureIllustration, type FeatureIllustrationName } from "@repo/ui/illustrations";
+import { PlanCard } from "./PlanCard";
+import { FeatureIllustration } from "@repo/ui/illustrations";
+import { emailPlansHref } from "@repo/core/managed-mail";
+import type { ManagedMailSummary } from "@repo/contracts/managed-mail";
+import { managedMailApi } from "@/lib/api/managed-mail";
+import { useScopedResource } from "@/hooks/use-scoped-resource";
+import { mailAccountProduct, mailPlanLabel, mailServiceLabel, managementTrialTitle } from "./plan-presentation";
 import type { BillingPendingCheckout, ManagementState, ServerDetail } from "@repo/contracts";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { PageContainer } from "@/components/ui/PageContainer";
@@ -12,11 +16,13 @@ import { Button } from "@/components/ui/button";
 import { CapacitySummary } from "@/components/shared/CapacitySummary";
 import { ManagedServerStatus } from "@/components/servers/managed/ManagedServerStatus";
 import { useServerDestinations } from "@/hooks/useServerDestinations";
-import { cloudSpaceHref, cloudSpacePlanLabel } from "@/lib/cloud-spaces";
-import { newServerBillingHref, scopedBillingHref } from "@/lib/billing-links";
-import { subscriptionNeedsPayment } from "@/lib/billing-presentation";
+import { cloudSpacePlanLabel } from "@/lib/cloud-spaces";
+import { mailDashboardHref, planResourceHref, newServerBillingHref, scopedBillingHref } from "@/lib/billing-links";
+import { hasCheckoutStatus, managementNeedsPayment, subscriptionNeedsPayment } from "@/lib/billing-presentation";
 import { BillingHeader } from "@/app/(dashboard)/billing/_components/BillingHeader";
+import { UnavailablePanel } from "@/app/(dashboard)/billing/_components/BillingUnavailable";
 import { useManagementPlan } from "./useManagementPlan";
+import { ManagementTrialReminder } from "./ManagementTrialReminder";
 import { PendingCheckoutsProvider, usePendingCheckouts } from "./PendingCheckoutsContext";
 
 /** One account-scoped overview, using the same inventory and saved Manage contract as details. */
@@ -28,50 +34,74 @@ export function BillingHome() {
   );
 }
 
+type ManageSummary = Pick<
+  ManagementState,
+  "active" | "subscription" | "pendingCheckout" | "change" | "trial" | "purchasesAvailable"
+>;
+
+function hasManagePlan(plan?: ManageSummary | null) {
+  return Boolean(plan?.subscription || plan?.pendingCheckout ||
+    (plan?.trial && plan.trial.status !== "eligible"));
+}
+
 function BillingHomeContent() {
   const { t } = useI18n();
-  const router = useRouter();
   const inventory = useServerDestinations();
   const management = useManagementPlan({ refreshIdle: false });
   const pending = usePendingCheckouts()!;
+  const mail = useScopedResource(managedMailApi.summary);
+  if (management.errorCode === "BILLING_ACCESS_REQUIRED") {
+    return (
+      <PageContainer className="space-y-6">
+        <BillingHeader />
+        <UnavailablePanel {...t.billing.unavailable.forbidden} />
+      </PageContainer>
+    );
+  }
+  const savedMail =
+    mail.data?.services?.length || mail.data?.reservedGrant || mail.data?.plan || mail.data?.pendingPlan || mail.data?.hasBillingAccount || mail.data?.service
+      ? mail.data
+      : null;
   const spaces =
     inventory.data?.servers.filter(
       ({ managed }) => managed && (managed.planTierId !== "free" || managed.resources),
     ) ?? [];
-  const subscription = management.data?.subscription;
   const hasPlans =
-    spaces.length > 0 ||
-    Boolean(subscription) ||
-    pending.count > 0 ||
-    Boolean(management.data?.pendingCheckout);
-  const loading = inventory.loading || management.loading || pending.loading;
+    spaces.length > 0 || hasManagePlan(management.data) || Boolean(savedMail) || pending.count > 0;
+  const loading = inventory.loading || management.loading || pending.loading || mail.loading;
   const error = inventory.error || management.error || pending.error;
-  const openingPlans = !loading && !error && !hasPlans;
-  const plansHref = newServerBillingHref(inventory.organizationId);
-  useEffect(() => {
-    if (openingPlans) router.replace(plansHref);
-  }, [openingPlans, plansHref, router]);
+  const paymentPending = pending.count > 0 || pending.attentionCount > 0 ||
+    mail.data?.pendingPlan || mail.data?.services?.some(service => service.pendingCheckout);
   const refresh = () => {
     inventory.refresh();
     management.refresh();
     void pending.refresh();
+    mail.refresh();
   };
 
   return (
     <PageContainer className="@container/billing-home space-y-6">
       <BillingHeader />
-      {error && (
+      <BillingSections view="plans" />
+      {!loading && !error && !mail.error && !paymentPending && inventory.organizationId && management.data && (
+        <ManagementTrialReminder
+          management={management.data}
+          organizationId={inventory.organizationId}
+          contextKey={inventory.contextKey}
+        />
+      )}
+      {(error || mail.error) && (
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-card p-5 text-sm"
         >
-          <p className="text-danger">{error}</p>
+          <p className="text-danger">{error || mail.error}</p>
           <Button variant="secondary" size="sm" onClick={refresh}>
             {t.billing.plansRoute.tryAgain}
           </Button>
         </div>
       )}
-      {(loading || openingPlans) && !hasPlans ? (
+      {loading && !hasPlans ? (
         <div
           role="status"
           aria-label={t.billing.workspaces.loading}
@@ -85,6 +115,7 @@ function BillingHomeContent() {
         <BillingPlanCards
           spaces={spaces}
           management={management.data}
+          mail={savedMail}
           pending={pending.items}
           organizationId={inventory.organizationId}
           showAddPlan={!error}
@@ -98,31 +129,33 @@ function BillingHomeContent() {
 export function BillingPlanCards({
   spaces,
   management,
+  mail,
   pending = [],
   organizationId,
   showAddPlan = true,
 }: {
   spaces: Array<Pick<ServerDetail, "id" | "name" | "managed" | "cloudReference">>;
-  management: Pick<
-    ManagementState,
-    "active" | "subscription" | "pendingCheckout" | "change"
-  > | null;
+  management: ManageSummary | null;
   pending?: BillingPendingCheckout[];
+  mail?: ManagedMailSummary | null;
   organizationId?: string;
   showAddPlan?: boolean;
 }) {
   const { t, locale } = useI18n();
   const subscription = management?.subscription;
-  const managementPending = Boolean(
-    management?.pendingCheckout ||
-    management?.change?.paymentUrl ||
-    subscriptionNeedsPayment(subscription?.status),
-  );
+  const trial = management?.trial;
+  const managementPending = managementNeedsPayment(management);
+  const chooseManage = trial && !managementPending && management?.purchasesAvailable;
   const plansHref = newServerBillingHref(organizationId);
+  const pendingMailPurchase = mail?.pendingPlan && !mail.plan && !mail.service;
   const cards = new Map(
     spaces.map((server) => [server.cloudReference?.workspaceId ?? server.managed!.id, server]),
   );
+  const receipts = new Map<string, BillingPendingCheckout>();
   for (const item of pending) {
+    const previous = receipts.get(item.server.id);
+    if (!previous || (!hasCheckoutStatus(previous) && hasCheckoutStatus(item)))
+      receipts.set(item.server.id, item);
     if (!cards.has(item.server.id))
       cards.set(item.server.id, {
         id: item.server.serverId,
@@ -132,23 +165,21 @@ export function BillingPlanCards({
   }
   return (
     <div className="grid items-stretch gap-5 @min-[36rem]/billing-home:grid-cols-2 @min-[66rem]/billing-home:grid-cols-3">
-      {[...cards.values()].map((server) => {
+      {[...cards].map(([workspaceId, server]) => {
         const space = server.managed!;
-        const payment = pending.find(
-          (item) => item.server.id === (server.cloudReference?.workspaceId ?? space.id),
-        );
-        const paymentRequired = Boolean(
-          payment || subscriptionNeedsPayment(space.subscriptionStatus),
-        );
+        const receipt = receipts.get(workspaceId);
+        const payment = receipt && hasCheckoutStatus(receipt) ? receipt : undefined;
+        const paymentRequired = Boolean(payment || subscriptionNeedsPayment(space.subscriptionStatus));
+        const showPayments = paymentRequired || Boolean(receipt);
         return (
           <PlanCard
             key={server.id}
-            href={cloudSpaceHref(server.id, paymentRequired ? "payment" : undefined)}
+            href={planResourceHref({ pool: server.id }, showPayments ? "payment" : undefined)}
             illustration="deploy-anywhere"
             kind={t.servers.resources.space}
             title={
               space.planTierId === "free"
-                ? (payment?.name ?? t.servers.resources.space)
+                ? (receipt?.name ?? t.servers.resources.space)
                 : cloudSpacePlanLabel(space.planTierId, locale, t.servers.resources.customPlan)
             }
             status={
@@ -156,12 +187,16 @@ export function BillingPlanCards({
                 <span className="rounded-full bg-danger/10 px-2 py-1 text-xs text-danger">
                   {t.billing.hub.paymentPending}
                 </span>
+              ) : receipt ? (
+                <span className="text-xs text-muted-foreground">
+                  {t.billing.pendingPayments.states.unavailable}
+                </span>
               ) : (
                 <ManagedServerStatus workspace={space} />
               )
             }
             footer={
-              paymentRequired
+              showPayments
                 ? t.billing.hub.reviewPayment
                 : interpolate(t.billing.workspaces.projectCount, {
                     count: String(space.projectCount),
@@ -192,7 +227,7 @@ export function BillingPlanCards({
           </PlanCard>
         );
       })}
-      {(subscription || management?.pendingCheckout) && (
+      {hasManagePlan(management) && (
         <PlanCard
           href={scopedBillingHref(
             managementPending ? "/billing/manage?tab=payment" : "/billing/manage",
@@ -200,34 +235,44 @@ export function BillingPlanCards({
               organizationId,
             },
           )}
+          ariaLabel={chooseManage ? `OpenShip Manage · ${t.billing.onboarding.choosePlan}` : undefined}
           illustration="server-management"
           kind={t.billing.hub.management}
           title={
-            subscription
-              ? `OpenShip Manage · ${t.billing.managementPlans[subscription.plan ?? "basic"]}`
+            subscription || trial
+              ? `OpenShip Manage · ${t.billing.managementPlans[subscription?.plan ?? "basic"]}`
               : "OpenShip Manage"
           }
           status={
             <span className="text-xs text-muted-foreground">
-              {managementPending
-                ? t.billing.hub.paymentPending
-                : management?.active
-                  ? t.billing.hub.active
-                  : t.billing.hub.inactive}
+              {subscription?.renewalGrace
+                ? t.billing.serviceRenewal[subscription.renewalGrace.phase]
+                : managementPending
+                  ? t.billing.hub.paymentPending
+                  : management?.active
+                    ? t.billing.hub.active
+                    : t.billing.hub.inactive}
             </span>
           }
           footer={
-            subscription
-              ? interpolate(t.billing.managementPlans.serversIncluded, {
-                  count: String(subscription.servers),
-                })
-              : t.billing.hub.reviewPayment
+            managementPending
+              ? t.billing.hub.reviewPayment
+              : chooseManage
+                ? t.billing.onboarding.choosePlan
+                : subscription
+                  ? interpolate(t.billing.managementPlans.serversIncluded, {
+                      count: String(subscription.servers),
+                    })
+                  : t.billing.hub.viewPlan
           }
         >
-          {managementPending && (
+          {managementPending && !subscription?.renewalGrace && (
             <p className="rounded-xl bg-danger/10 p-3 text-sm text-danger">
               {t.billing.hub.paymentRequired}
             </p>
+          )}
+          {trial && !managementPending && (
+            <p className="text-sm font-medium">{managementTrialTitle(trial, t.billing.managementPlans, locale)}</p>
           )}
           <p className="text-sm leading-6 text-muted-foreground">
             {t.billing.purchase.manageDescription}
@@ -239,6 +284,64 @@ export function BillingPlanCards({
           </div>
         </PlanCard>
       )}
+      {mail && (mail.plan || mail.pendingPlan || mail.hasBillingAccount || mail.service) && (
+        <PlanCard
+          href={pendingMailPurchase
+            ? emailPlansHref(mail.pendingPlan, organizationId, mail.pendingProduct ?? mail.product)
+            : planResourceHref({ product: "email", organizationId })}
+          illustration="mail"
+          kind="OpenShip Mail"
+          title={mailPlanLabel(mail.plan ?? mail.pendingPlan, t.emails.cloudClient.included)}
+          status={
+            <span className="text-xs text-muted-foreground">
+              {mail.subscriptionPlan?.renewalGrace
+                ? t.billing.serviceRenewal[mail.subscriptionPlan.renewalGrace.phase]
+                : pendingMailPurchase
+                  ? t.billing.hub.paymentPending
+                  : mail.plan
+                    ? t.billing.hub.active
+                    : t.billing.hub.inactive}
+            </span>
+          }
+          footer={pendingMailPurchase ? t.emails.cloudClient.resumeCheckout : t.billing.hub.viewPlan}
+        >
+          <p className="text-sm leading-6 text-muted-foreground">
+            {mailServiceLabel(
+              pendingMailPurchase ? mail.pendingProduct : mailAccountProduct(mail),
+              pendingMailPurchase ? undefined : mail.service?.placement,
+              t.emails.cloudClient,
+            )}
+          </p>
+          {mail.limits && (
+            <p className="text-sm">
+              {t.emails.cloudClient.recipientsLabel} ·{" "}
+              {mail.limits.recipients.toLocaleString(locale)}
+            </p>
+          )}
+        </PlanCard>
+      )}
+      {mail?.reservedGrant && (
+        <PlanCard
+          href={mailDashboardHref(mail.reservedGrant.serviceId, organizationId, "dedicated")}
+          illustration="mail" kind={t.emails.cloudClient.dedicatedTitle}
+          title={mailPlanLabel(mail.reservedGrant.plan, t.emails.cloudClient.included)}
+          footer={mail.reservedGrant.serviceId ? t.emails.cloudClient.openDashboard
+            : t.dashboard.nav.mailSetup}
+          status={t.billing.hub.active}
+        >
+          <p className="text-sm">{mail.reservedGrant.serviceId
+            ? t.emails.cloudClient.reservedDescription : t.emails.cloudClient.inboxSetupDescription}</p>
+        </PlanCard>
+      )}
+      {mail?.services?.filter(item => item.plan && item.id !== mail.reservedGrant?.serviceId).map(item => (
+        <PlanCard key={item.id} href={item.pendingCheckout ? emailPlansHref(item.plan, organizationId, "dedicated", item.storageGB) :
+          planResourceHref({ product: "email", serviceId: item.id, organizationId })}
+          illustration="mail" kind={t.emails.cloudClient.dedicatedTitle} title={mailPlanLabel(item.plan, t.emails.cloudClient.included)}
+          footer={item.pendingCheckout ? t.emails.cloudClient.resumeCheckout : t.billing.hub.viewPlan}
+          status={item.pendingCheckout ? t.billing.hub.paymentPending : undefined}>
+          <p className="text-sm">{item.storageGB} GB · {t.emails.cloudClient.relayIncluded}</p>
+        </PlanCard>
+      ))}
       {showAddPlan && (
         <Link
           href={plansHref}
@@ -254,52 +357,5 @@ export function BillingPlanCards({
         </Link>
       )}
     </div>
-  );
-}
-
-function PlanCard({
-  href,
-  illustration,
-  kind,
-  title,
-  status,
-  footer,
-  children,
-}: {
-  href: string;
-  illustration: FeatureIllustrationName;
-  kind: string;
-  title: string;
-  status: ReactNode;
-  footer: string;
-  children: ReactNode;
-}) {
-  const { t } = useI18n();
-  const className = "flex min-w-0 flex-col gap-5 rounded-2xl bg-card p-5";
-  const content = (
-    <>
-      <div className="flex items-start gap-3">
-        <FeatureIllustration name={illustration} className="illustration-color h-auto w-14" />
-        <div className="min-w-0 flex-1 space-y-1">
-          <p className="text-xs text-muted-foreground">{kind}</p>
-          <h2 className="break-words text-lg font-medium">{title}</h2>
-        </div>
-        {status}
-      </div>
-      <div className="flex-1 space-y-4">{children}</div>
-      <div className="flex items-center justify-between gap-3 border-t border-border/50 pt-4 text-sm text-muted-foreground">
-        <span>{footer}</span>
-        <Icon name="arrow-right" className="size-4 shrink-0 rtl:rotate-180" />
-      </div>
-    </>
-  );
-  return (
-    <Link
-      href={href}
-      aria-label={`${title} · ${t.billing.hub.viewPlan}`}
-      className={`${className} transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring`}
-    >
-      {content}
-    </Link>
   );
 }

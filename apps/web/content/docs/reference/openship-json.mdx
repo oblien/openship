@@ -843,6 +843,20 @@ saved service override during Compose sync.
 sub-apps by `rootDirectory` and override their build settings — they don't declare apps from
 scratch (the detector finds the apps).
 
+To omit a detected app, list its root in `monorepo.exclude` or set `enabled` to
+`false` on its entry in `monorepo.apps`. Disabled entries can omit `name`. Paths
+match normalized roots exactly. An exclusion takes precedence over an enabled
+override. These settings filter discovery and leave existing deployments intact.
+
+```json
+{
+  "monorepo": {
+    "exclude": ["apps/demo"],
+    "apps": [{ "rootDirectory": "apps/mobile", "enabled": false }]
+  }
+}
+```
+
 Each override must have a different normalized `rootDirectory`. Declaring a web
 process and a worker at the same root is not a supported multi-app declaration.
 `openship config validate` rejects duplicate roots; source scans report unmatched

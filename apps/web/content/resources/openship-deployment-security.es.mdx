@@ -1,0 +1,23 @@
+---
+title: "Cómo protege OpenShip un despliegue en producción"
+description: "Sigue el recorrido de una tienda desde la primera conexión SSH hasta el siguiente parche de seguridad."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "El escudo de OpenShip rodeado de un portátil, una clave, un servidor y una base de datos"
+featured: true
+author: "OpenShip Team"
+---
+
+Los clientes deben poder comprar. Quien investiga un fallo en el pago necesita leer los registros de un proyecto. Puedes dar ese acceso sin publicar la base de datos.
+
+## Elige dónde administrar la tienda
+
+[OpenShip Desktop se conecta por SSH](/blog/openship-desktop-ssh-security) y ejecuta el panel en tu equipo. La tienda sigue funcionando al cerrar la aplicación. Sus comprobaciones en segundo plano requieren que Desktop esté abierto. Si necesitas revisiones continuas, usa una instalación siempre activa. Antes de crear servidores, revisa los [permisos del proveedor](/blog/cloud-deployment-permissions).
+
+## Limita cada acceso
+
+Invita al técnico con un rol restringido y lectura del proyecto. Revisa los [permisos del equipo](/docs/security/permissions) y concede al asistente una [conexión MCP de solo lectura](/blog/mcp-agent-permissions) independiente. Dirige el dominio a la web y deja PostgreSQL en la [red Docker del proyecto](/blog/docker-project-isolation).
+
+## Comprueba el resultado
+
+Si el aviso menciona un servicio, revisa [la imagen y la versión en ejecución](/blog/security-advisories). Si menciona un paquete de Ubuntu, examina el [parche del servidor](/blog/ubuntu-security-patches). Repite la comprobación y haz un pedido de prueba.

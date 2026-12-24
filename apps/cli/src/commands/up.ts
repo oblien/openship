@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { ensureDashboard } from "../lib/dashboard";
@@ -359,6 +359,10 @@ export const upCommand = new Command("up")
           onLog: message => console.log(chalk.dim(`  ${message}`)),
         });
         for (const warning of result.warnings) reportCliMessage("warn", warning);
+        if (result.httpsError) {
+          reportCliMessage("error", chalk.red(`${result.httpsError}. Fix the cause and retry this command.`));
+          process.exit(1);
+        }
         if (!result.domainRegistered) {
           reportCliMessage("error", "Managed domain registration did not complete. If this is a new install, run `openship` and choose Create first admin, then retry this command.");
           process.exit(1);
@@ -419,6 +423,9 @@ export async function runHeadlessProvision(
     for (const w of result.warnings) reportCliMessage("warn", chalk.yellow(`  ⚠ ${w}`));
     if (opts.managedEdge && !result.domainRegistered)
       throw new Error("Managed domain registration did not complete. Retry after resolving the domain warning above.");
+    // A custom domain without its certificate is served with the edge's
+    // self-signed default — reporting it as provisioned would be false (#1019).
+    if (result.httpsError) throw new Error(`${result.httpsError}. Fix the cause and retry.`);
     console.log(chalk.green(`\n  ✓ Openship provisioned${result.liveUrl ? `: ${result.liveUrl}` : "."}`));
   } catch (err) {
     observeCaughtError(err, "cli/commands/up");
@@ -691,7 +698,7 @@ async function runCompose(opts: UpOpts & { yes?: boolean }): Promise<{ apiPort: 
  * `openship up --from-source`: build a branch (or a local checkout) from source
  * and run it attached — the remote sibling of `bun dev`. Reuses runForeground
  * for ALL env / port / public-url / managed-edge wiring; only the API entry
- * (bun-run raw TS) and the dashboard dir (local build) differ.
+ * (release start script) and the dashboard dir (local build) differ.
  */
 async function runFromSource(opts: UpOpts): Promise<void> {
   console.log(chalk.cyan("\n  Building Openship from source (preview mode)…"));
@@ -788,17 +795,16 @@ export async function startService(
 }
 
 /** Run the API + dashboard attached to this terminal (also what the service runs).
- *  `source` (set by --from-source) swaps the API entry to a bun-run of the built
+ *  `source` (set by --from-source) uses the API start script from the built
  *  dist and points the dashboard at the local build; everything else is shared. */
 async function runForeground(opts: UpOpts, source?: FromSourceRun): Promise<void> {
-    // API launch: from-source runs the built dist's raw TS via bun; the normal
-    // path runs the CLI-bundled server with the current runtime (node/bun).
     let apiCmd = process.execPath;
     let apiArgs: string[];
     let apiCwd: string | undefined;
     if (source) {
+      // The selected ref owns its runtime (Node + tsx, or Bun on older releases).
       apiCmd = "bun";
-      apiArgs = ["run", "src/index.ts"];
+      apiArgs = ["run", "start"];
       apiCwd = source.apiDir;
     } else {
       const serverEntry = join(SERVER_DIR, "index.js");
@@ -860,7 +866,10 @@ async function runForeground(opts: UpOpts, source?: FromSourceRun): Promise<void
     };
     // Bundled server relocates its migrations + pglite assets next to the entry;
     // from-source resolves them from the dist's workspace layout, so leave unset.
-    if (!source) {
+    if (source) {
+      // The managed CLI's private Node may not be on the system PATH.
+      env.PATH = [dirname(process.execPath), env.PATH].filter(Boolean).join(delimiter);
+    } else {
       env.OPENSHIP_MIGRATIONS_DIR = join(SERVER_DIR, "migrations");
       env.OPENSHIP_PGLITE_ASSETS_DIR = join(SERVER_DIR, "pglite");
       // Pin the mail-server install source to the staged engine tree. The

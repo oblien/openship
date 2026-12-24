@@ -807,6 +807,36 @@ describe("security operations", () => {
       )[0].status,
     ).toBe("failed");
   });
+  it("does not leave the scan partial for the control plane the overview never lists", async () => {
+    const controlPlane = await fixture(),
+      app = await fixture();
+    await repos.project.update(controlPlane.project.id, { appTemplateId: "openship" });
+    // A runtime rule the stored evidence has not answered yet forces an inspection.
+    const feed = await h.feed();
+    feed.security.advisories = [
+      {
+        ...notice,
+        id: "runtime-rule",
+        action: "manual",
+        targets: [{ kind: "runtime", runtime: "node", affected: "<22.23.4", fixed: ">=22.23.4" }],
+      },
+    ];
+    await scanSecurityAdvisories();
+    // Neither runtime can be inspected here, so both projects hold unknown services.
+    for (const f of [controlPlane, app]) {
+      const stored = (await repos.securityAdvisory.project(f.project.id))!
+        .inventory as securityInventory.SecurityInventory;
+      expect(stored.unknownServices).toEqual([f.service.id]);
+    }
+    const hidden = await securityOverview(controlPlane.ctx, feed);
+    expect(hidden.projects).toEqual([]);
+    expect(hidden.unknownProjects).toBe(0);
+    expect((await repos.securityAdvisory.scanState(controlPlane.owner.orgId))?.status).toBe(
+      "completed",
+    );
+    expect((await securityOverview(app.ctx, feed)).unknownProjects).toBe(1);
+    expect((await repos.securityAdvisory.scanState(app.owner.orgId))?.status).toBe("partial");
+  });
   it("notifies security advisories even when a workspace has no deployed projects", async () => {
     const owner = await seedOwner();
     const channel = await repos.notificationChannel.create({

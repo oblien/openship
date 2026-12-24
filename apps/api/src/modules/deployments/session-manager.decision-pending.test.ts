@@ -86,3 +86,15 @@ describe("session-manager carries decisionPending", () => {
     expect(complete?.data).not.toHaveProperty("decisionPending");
   });
 });
+
+it("sends the same published URL on live completion and on reconnect", () => {
+  const id = "aws-published-url";
+  createSession(id, "project");
+  const live = recordingWriter(), replay = recordingWriter();
+  subscribe(id, live.writer);
+  updateStatus(id, "ready", { publishedUrl: "https://assigned.cloudfront.net" });
+  subscribe(id, replay.writer);
+  for (const view of [live, replay]) {
+    expect(view.events.find(row => row.event === "complete")?.data).toMatchObject({ publishedUrl: "https://assigned.cloudfront.net" });
+  }
+});

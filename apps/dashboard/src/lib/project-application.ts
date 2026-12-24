@@ -1,6 +1,10 @@
 import { isServicesFramework, resolveWorkload } from "@repo/core";
 import type { Service } from "./api/services";
 
+export function hasComposeSource(project: { framework?: string; composePath?: string | null }): boolean {
+  return Boolean(project.composePath?.trim()) || isServicesFramework(project.framework);
+}
+
 /** One stable navigation identity, independent of whether a service row exists. */
 export function projectApplication(
   project: Parameters<typeof hasSeparateApplication>[0],
@@ -26,7 +30,7 @@ export function hasSeparateApplication(
   },
   services: readonly { kind?: string | null }[],
 ): boolean {
-  if (project.composePath?.trim() || isServicesFramework(project.framework)) return false;
+  if (hasComposeSource(project)) return false;
   if (services.some((service) => service.kind === "monorepo")) return false;
   if (project.framework === "unknown" && project.projectType === "services") return false;
   if (project.isApp && services.length > 0) return false;

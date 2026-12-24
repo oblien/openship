@@ -116,23 +116,90 @@ const auth = (port = 993) => ({
   pass: "test-only-password",
 });
 
+function requestCookies(response: Response) {
+  return response.headers.getSetCookie().filter(value => !value.includes("Max-Age=0"))
+    .map(value => value.split(";")[0]).join("; ");
+}
+
 describe("webmail over real local IMAP sockets", () => {
+  it("checks only the inbox after browser sign-out, then emits one filtered alert", async () => {
+    const fixture = await localImap("tls");
+    routeTo(fixture.port);
+    const { default: application } = await import("../src/main");
+    const { runNotificationPass } = await import("../src/mail/notifications/worker");
+    const { db, schema } = await import("../src/db");
+    const http = Bun.serve({ ...application, hostname: "127.0.0.1", port: 0 });
+    const transport = await import("../src/lib/notification-channels");
+    const post = spyOn(transport, "safeFetch").mockResolvedValue({
+      ok: true, status: 200, headers: {}, json: async () => ({}), text: async () => "ok", bytes: async () => Buffer.alloc(0),
+    });
+    let cookie = "";
+    const request = (path: string, body: unknown, origin?: string) =>
+      fetch(`http://127.0.0.1:${http.port}${path}`, {
+        method: "POST", headers: { cookie, "content-type": "application/json", ...(origin && { origin }) },
+        body: JSON.stringify(body),
+      });
+    try {
+      const login = await request("/auth/sign-in", { email: "notices@example.test", password: "fixture-only" });
+      expect(login.status).toBe(200);
+      cookie = requestCookies(login);
+      const list = await request("/api/trpc/notifications.list", { json: null });
+      expect(list.status).toBe(200);
+      expect(list.headers.get("cache-control")).toContain("no-store");
+      const output = await list.json() as { result: { data: { json: { mailboxId: string } } } };
+      const { mailboxId } = output.result.data.json;
+      const input = { json: {
+        mailboxId,
+        destination: { kind: "slack", webhookUrl: "https://hooks.slack.com/services/T1/B2/fixture" },
+        preferences: { label: "Work", sender: "accounts@example.test", subject: "Invoice" },
+      } };
+      const route = "/api/trpc/notifications.connect";
+      expect((await request(route, input, "https://untrusted.example.test")).status).toBe(403);
+      expect(post).not.toHaveBeenCalled();
+      const connected = await request(route, input);
+      expect(connected.status).toBe(200);
+      expect(await connected.text()).not.toContain("fixture");
+      expect(post).toHaveBeenCalledTimes(1);
+      expect((await request("/auth/sign-out", {})).status).toBe(200);
+      expect((await request(route, input)).status).toBe(401);
+      const now = Date.now() + 65_000;
+      await runNotificationPass(now);
+      await runNotificationPass(now + 65_000);
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(post.mock.calls[1]?.[1]?.body).toContain("You have a new message");
+      expect(post.mock.calls[1]?.[1]?.body).not.toMatch(/invoice|accounts|billing/i);
+      expect(fixture.commands).toContain("EXAMINE");
+      expect(fixture.commands).not.toContain("SELECT");
+    } finally {
+      db.delete(schema.notificationChannel).run();
+      await http.stop(true);
+      await fixture.close();
+    }
+  });
+
   it("keeps the authenticated SSE response alive beyond Bun's ordinary idle timeout", async () => {
     const fixture = await localImap("tls");
     routeTo(fixture.port);
     const { default: application } = await import("../src/main");
-    const { saveSession, deleteSession } = await import("../src/lib/session");
-    const { env } = await import("../src/env");
-    const session = await saveSession({
-      email: "idle-runtime@example.test", password: "test-only-password",
-      imapHost: "mail.example.test", imapPort: 993,
-      smtpHost: "mail.example.test", smtpPort: 587,
-    });
     const http = Bun.serve({ ...application, port: 0, idleTimeout: 1 });
-    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let reader: Pick<ReadableStreamDefaultReader<Uint8Array>, "read" | "cancel"> | undefined;
+    let cookie = "";
     try {
+      const login = await fetch(`http://127.0.0.1:${http.port}/auth/sign-in`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "idle-runtime@example.test", password: "test-only-password" }),
+      });
+      expect(login.status).toBe(200);
+      cookie = requestCookies(login);
+      const { sessionId } = await login.json() as { sessionId: string };
+      const switched = await fetch(`http://127.0.0.1:${http.port}/api/trpc/connections.setDefault`, {
+        method: "POST", headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify({ json: { connectionId: sessionId } }),
+      });
+      expect(switched.status).toBe(200);
+      cookie = requestCookies(switched);
       const response = await fetch(`http://127.0.0.1:${http.port}/mail/idle?view=inbox`, {
-        headers: { Cookie: `${env.SESSION_COOKIE_NAME}=${session.id}` },
+        headers: { cookie },
       });
       expect(response.status).toBe(200);
       expect(response.headers.get('X-Accel-Buffering')).toBe('no');
@@ -152,7 +219,7 @@ describe("webmail over real local IMAP sockets", () => {
         { query: 'folder=Personal', mailbox: 'Personal' },
       ]) {
         const mapped = await fetch(`http://127.0.0.1:${http.port}/mail/idle?${query}`, {
-          headers: { Cookie: `${env.SESSION_COOKIE_NAME}=${session.id}` },
+          headers: { cookie },
         });
         const mappedReader = mapped.body!.getReader();
         try {
@@ -162,8 +229,8 @@ describe("webmail over real local IMAP sockets", () => {
       }
     } finally {
       await reader?.cancel();
+      if (cookie) await fetch(`http://127.0.0.1:${http.port}/auth/sign-out`, { method: "POST", headers: { cookie } });
       http.stop(true);
-      await deleteSession(session.id);
       await fixture.close();
     }
   }, 15_000);

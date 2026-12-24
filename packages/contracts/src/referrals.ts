@@ -3,6 +3,7 @@ import type { ResourceOperationSchema, ScopedOperations } from "./resource-opera
 
 const cents = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 const nullableString = Type.Union([Type.String(), Type.Null()]);
+const referralProduct = Type.Literal("vm_compute");
 const id = Type.String({
   pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
 });
@@ -130,7 +131,7 @@ export const ReferralOfferSchema = Type.Object({
   code: ReferralCodeSchema,
   url: Type.String(),
   name: Type.String(),
-  productId: Type.Literal("workspace_vm"),
+  productId: referralProduct,
   planId: nullableString,
   commissionBps: Type.Integer({ minimum: 1, maximum: 10000 }),
   discountBps: Type.Integer({ minimum: 0, maximum: 10000 }),
@@ -145,12 +146,13 @@ export const ReferralOfferSchema = Type.Object({
   createdAt: Type.String(),
   expiresAt: nullableString,
   revokedAt: nullableString,
+  canDelete: Type.Optional(Type.Boolean()),
 });
 export const ReferralCustomerSchema = Type.Object({
   id,
   offerId: id,
   customer: nullableString,
-  productId: Type.Literal("workspace_vm"),
+  productId: referralProduct,
   planId: nullableString,
   status: Type.Union([
     Type.Literal("pending"),
@@ -250,6 +252,11 @@ export const ReferralOperationSchemas = {
   },
   createOffer: { action: "write", input: CreateReferralOfferSchema, output: ReferralOfferSchema },
   revokeOffer: { action: "write", input: target, output: ReferralOfferSchema },
+  deleteOffer: {
+    action: "write",
+    input: target,
+    output: Type.Object({ id, deleted: Type.Literal(true) }, { additionalProperties: false }),
+  },
   referrals: {
     action: "read",
     input: ReferralListInput,
@@ -303,6 +310,7 @@ export const ReferralRoutes = {
   offers: { method: "GET", path: "/referral-program/offers" },
   createOffer: { method: "POST", path: "/referral-program/offers" },
   revokeOffer: { method: "POST", path: "/referral-program/offers/revoke" },
+  deleteOffer: { method: "POST", path: "/referral-program/offers/delete" },
   referrals: { method: "GET", path: "/referral-program/referrals" },
   payments: { method: "GET", path: "/referral-program/referrals/payments" },
   payouts: { method: "GET", path: "/referral-program/payouts" },
@@ -315,7 +323,7 @@ export const ReferralPublicOfferSchema = Type.Object(
   {
     code: ReferralCodeSchema,
     name: Type.String(),
-    productId: Type.Literal("workspace_vm"),
+    productId: referralProduct,
     planId: nullableString,
     discountBps: Type.Integer({ minimum: 0, maximum: 10000 }),
     eligiblePlans: Type.Optional(eligiblePlans),

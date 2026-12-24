@@ -1,11 +1,11 @@
 ## Mail on a domain you control
 
-Openship Mail combines SMTP, IMAP, mailbox administration, and webmail. Run your own mailboxes, or keep an existing provider and deploy the webmail client separately.
+OpenShip Mail is available on OpenShip Cloud. Open **Emails** in your Cloud dashboard to set up shared mailboxes, provision a dedicated mail server on its own VM, or use the Sending API to send from your app without hosting an inbox.
 
-This entry opens the dedicated mail setup flow. Mail-server provisioning is available through desktop or self-hosted Openship; the Cloud mail console is not available yet.
+The catalog setup opens **Emails** when you choose to run a mail server. If another provider already hosts your mailboxes, choose the webmail option to connect that provider instead.
 
-## More than a web application
+## Running mail on your own server
 
-Mail needs a suitable host, mail DNS records, and reverse DNS alongside a working web address. Setup guides the server and domain configuration. The console manages accounts, certificates, and health afterwards.
+With OpenShip Desktop or a self-hosted instance, you can provision mail on a server you control. Setup guides you through the host and DNS configuration, including reverse DNS. Use the mail console to manage accounts, certificates, and server health.
 
-Start with the [mail overview](/mail) and [mail API documentation](/docs/api/mail).
+See the [email plans](/email) or [Sending API documentation](/docs/api/mail).

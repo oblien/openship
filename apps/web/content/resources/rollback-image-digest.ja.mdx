@@ -1,0 +1,26 @@
+---
+title: "タグ変更後に Docker イメージを戻す方法"
+description: "デプロイ時のイメージを特定して互換性を確認します。"
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "Node イメージのアーキテクチャとダイジェスト"
+author: "OpenShip Team"
+---
+
+以前のイメージが残り、現在のデータを扱えれば復元できます。同じタグでも中身は変わります。
+
+## 試してみる
+
+取得済みの Node イメージでコマンドを試します。本番ではデプロイ時に記録したアプリのイメージ ID を使います。
+
+```sh
+docker image inspect --format '{{.Os}}/{{.Architecture}} {{json .RepoDigests}}' node:22-alpine
+```
+
+## 確認のポイント
+
+完全な参照とアーキテクチャ、設定の版を保存します。ローカルビルドでダイジェストが空の場合はスナップショットを保管し、旧版で最新のデータを読めるか試します。
+
+[OpenShip ガイド](/docs/guides/rollback-redeploy)
+
+参考 · [Docker image digests](https://docs.docker.com/dhi/core-concepts/digests/)

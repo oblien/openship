@@ -55,6 +55,33 @@ import * as sources from "@repo/platform/engine/modules/migration/migration-sour
 import * as platformImports from "@repo/platform/engine/modules/migration/platform-import-plan";
 import type { PlatformMigrationReview, PlatformMigrationSource } from "@repo/contracts";
 
+import * as providerImports from "@repo/platform/engine/modules/migration/provider-import";
+
+export async function discoverProvider(c: Context) {
+  return c.json(await providerImports.discoverProvider(getRequestContext(c), await c.req.json()));
+}
+export async function providerInventory(c: Context) {
+  return c.json(await providerImports.providerInventory(getRequestContext(c), await c.req.json()));
+}
+export async function reviewProvider(c: Context) {
+  return c.json(await providerImports.reviewProvider(getRequestContext(c), await c.req.json()));
+}
+export async function importProvider(c: Context) {
+  return c.json(await providerImports.importProvider(getRequestContext(c), await c.req.json()));
+}
+export async function providerControls(c: Context) {
+  return c.json(await providerImports.providerControls(getRequestContext(c), await c.req.json()));
+}
+export async function changeProvider(c: Context) {
+  return c.json(await providerImports.changeProvider(getRequestContext(c), await c.req.json()));
+}
+export async function refreshProvider(c: Context) {
+  return c.json(await providerImports.refreshProvider(getRequestContext(c), await c.req.json()));
+}
+export async function unlinkProvider(c: Context) {
+  return c.json(await providerImports.unlinkProvider(getRequestContext(c), await c.req.json()));
+}
+
 export async function platformProjects(c: Context) {
   return c.json({
     projects: await platformImports.listPlatformProjects(
@@ -183,7 +210,8 @@ async function assertServersWritable(
  */
 export async function repoCompose(c: Context) {
   const ctx = getRequestContext(c);
-  const { owner, repo, branch } = await c.req.json<{
+  const { owner, repo, branch, provider } = await c.req.json<{
+    provider?: string;
     owner?: string;
     repo?: string;
     branch?: string;
@@ -197,6 +225,7 @@ export async function repoCompose(c: Context) {
       owner.trim(),
       repo.trim(),
       branch?.trim() || undefined,
+      provider,
     );
     // Template expressions stay server-side; they may contain secret defaults.
     const display = services.map(({ environmentTemplates: _templates, ...service }) => service);
@@ -299,7 +328,7 @@ export async function scanServerStream(c: Context) {
  */
 export async function revealServiceEnv(c: Context) {
   type RevealBody = { serverId?: string; containerId?: string; keys?: unknown };
-  const body = await c.req.json<RevealBody>().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/migration/migration.controller"); return {} as RevealBody; });
+  const body = await c.req.json<RevealBody>();
   const { serverId, containerId } = body;
   if (!serverId) return c.json({ error: "serverId is required" }, 400);
   if (!containerId) return c.json({ error: "containerId is required" }, 400);

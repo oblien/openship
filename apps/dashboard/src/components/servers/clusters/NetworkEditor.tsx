@@ -9,7 +9,7 @@ import type { ClusterCapabilities, ServerCluster } from "@repo/contracts";
 import { managedNetworkUnsettled, type ManagedNetworkPreparation } from "@repo/core";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { useI18n } from "@/components/i18n-provider";
-import { usePlatform } from "@/context/PlatformContext";
+import { useClusterAccess } from "@/hooks/use-cluster-access";
 import { getApiErrorMessage } from "@/lib/api";
 import { computeClustersApi } from "@/lib/api/compute-clusters";
 import { privateNetworksApi } from "@/lib/api/private-networks";
@@ -29,8 +29,7 @@ export function NetworkEditor({
   const router = useRouter();
   const fromNetworks = useSearchParams().get("from") === "networking";
   const detailQuery = fromNetworks ? "?tab=network&from=networking" : "";
-  const { selfHosted, deployMode } = usePlatform();
-  const eligible = selfHosted && deployMode !== "cloud";
+  const { eligible, loadCapabilities } = useClusterAccess();
   const backHref = clusterId
     ? `/servers/networks/${clusterId}${detailQuery}`
     : "/servers?tab=networking";
@@ -50,7 +49,7 @@ export function NetworkEditor({
     if (eligible) {
       void (async () => {
         try {
-          const capabilities = await privateNetworksApi.capabilities();
+          const capabilities = await loadCapabilities();
           if (!current) return;
           const cluster =
             capabilities.available && capabilities.canManage && clusterId
@@ -75,7 +74,7 @@ export function NetworkEditor({
     return () => {
       current = false;
     };
-  }, [clusterId, preparationId, eligible, attempt, c.invalidConfig]);
+  }, [clusterId, preparationId, eligible, loadCapabilities, attempt, c.invalidConfig]);
 
   const unavailable = !eligible
     ? c.selfHostedOnly

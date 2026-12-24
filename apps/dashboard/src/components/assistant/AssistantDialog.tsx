@@ -4,6 +4,7 @@ import type { ComponentProps } from "react";
 import { Icon } from "@repo/ui/icons";
 import { Modal } from "@/components/ui/Modal";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 
 type Props = ComponentProps<typeof Modal> & { label: string };
 
@@ -21,6 +22,7 @@ function OpenDialog({
   isOpen,
   ...props
 }: Props) {
+  const { t } = useI18n();
   const close = () => {
     if (closable) onClose();
   };
@@ -38,7 +40,7 @@ function OpenDialog({
       >
         <button
           type="button"
-          aria-label={`Close ${label}`}
+          aria-label={interpolate(t.assistant.dialog.close, { label })}
           disabled={!closable}
           onClick={close}
           className="absolute end-4 top-4 z-10 rounded-lg bg-card p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"

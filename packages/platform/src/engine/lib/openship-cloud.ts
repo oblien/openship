@@ -13,7 +13,7 @@ import { env, runtimeTarget } from "../config/env";
 import { cacheStore } from "./cache-store/index";
 import { getOblienClient } from "./oblien-client";
 import { createProvisionLock } from "./provision-lock";
-import { initialCloudNamespaceLimits } from "./cloud-resource-limits";
+import { initialCloudNamespacePolicy } from "./cloud-resource-limits";
 import { assertNamespaceHasQuota } from "../modules/billing/billing-oblien-quota";
 import { ensureCloudNamespace } from "./oblien-namespace";
 import { OBLIEN_WEBHOOK_EVENTS, oblienWebhookUrl } from "./oblien-webhook-config";
@@ -58,7 +58,7 @@ export async function ensureNamespace(organizationId: string, workspaceId?: Clou
     const slug = `os-w-${createHash("sha256").update(selected).digest("hex").slice(0, 40)}`;
     await ensureCloudNamespace({
       name: `Openship ${existing.workspace.name}`, slug,
-      resource_limits: await initialCloudNamespaceLimits(),
+      ...initialCloudNamespacePolicy(),
     });
     await repos.cloudWorkspace.setNamespace(selected, organizationId, slug);
     return slug;

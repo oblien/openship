@@ -20,14 +20,11 @@
  */
 
 import { STACKS, type StackDefinition, type StackId } from "./stacks";
+import { formatVolumeMount, parseVolumeMount } from "./volume-spec";
 
 /** Where a generated app image puts the application. Mirrors the WORKDIR the
  *  Docker recipes write (`docker-build-plan.ts`). */
 export const APP_DIR = "/app";
-
-/** Trailing bind-mode suffix (`:ro` / `:rw` / SELinux / nocopy) — same set the
- *  volume namespacer and the backup classifier recognise. */
-const MODE_SUFFIX = /:(ro|rw|z|Z|nocopy)$/;
 
 /**
  * Volume name for a bare app path: `storage/app` → `storage-app`. Only the
@@ -59,14 +56,10 @@ export function normalizeAppVolume(spec: string, appDir: string = APP_DIR): stri
   const raw = spec.trim();
   if (!raw) return null;
 
-  const modeMatch = raw.match(MODE_SUFFIX);
-  const mode = modeMatch ? modeMatch[0] : "";
-  const body = mode ? raw.slice(0, -mode.length) : raw;
+  const mount = parseVolumeMount(raw);
+  if (mount.source) return raw;
 
-  // Already `source:target` (2 segments, or 3 on Windows-style `C:\x:/y`).
-  if (body.split(":").length >= 2) return raw;
-
-  const path = body.replace(/^\.\//, "").replace(/\/+$/g, "");
+  const path = mount.target.replace(/^\.\//, "").replace(/\/+$/g, "");
   if (!path) return null;
   // A `..` segment resolves the mount outside the app dir (`../secret`,
   // `/app/../secret` → `/secret`) — which the app-relative auto-name and the
@@ -80,7 +73,7 @@ export function normalizeAppVolume(spec: string, appDir: string = APP_DIR): stri
   // `storage` and `/app/storage` produce the same volume — declaring it either
   // way must not create a second, empty volume.
   const relative = target.startsWith(`${appDir}/`) ? target.slice(appDir.length + 1) : target;
-  return `${volumeAutoName(relative)}:${target}${mode}`;
+  return formatVolumeMount({ source: volumeAutoName(relative), target, options: mount.options });
 }
 
 /** Expand a declared list, dropping unusable entries and duplicate targets. */
@@ -90,8 +83,7 @@ export function normalizeAppVolumes(specs: readonly string[], appDir: string = A
   for (const spec of specs) {
     const normalized = normalizeAppVolume(spec, appDir);
     if (!normalized) continue;
-    const withoutMode = normalized.replace(MODE_SUFFIX, "");
-    const target = withoutMode.slice(withoutMode.indexOf(":") + 1);
+    const { target } = parseVolumeMount(normalized);
     if (seenTargets.has(target)) continue;
     seenTargets.add(target);
     out.push(normalized);
@@ -130,11 +122,8 @@ export function resolveProjectVolumes(
 export function appVolumeTargets(volumes: readonly string[], appDir: string = APP_DIR): string[] {
   const out: string[] = [];
   for (const spec of volumes) {
-    const body = spec.replace(MODE_SUFFIX, "");
-    const idx = body.indexOf(":");
-    if (idx < 0) continue;
-    const target = body.slice(idx + 1);
-    if (!target.startsWith(`${appDir}/`)) continue;
+    const { source, target } = parseVolumeMount(spec);
+    if (!source || source.includes(":") || !target.startsWith(`${appDir}/`)) continue;
     out.push(target.slice(appDir.length + 1));
   }
   return out;

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Icon } from "@repo/ui/icons";
-import { normalizeRepoPath, resolveWorkload } from "@repo/core";
+import { resolveWorkload } from "@repo/core";
 import { RuntimeSourceUpdate } from "@/components/updates/RuntimeSourceUpdate";
 import BuildSettingsFields from "@/components/import-project/BuildSettings";
 import { CommandEnvironmentNotice } from "@/components/import-project/CommandEnvironmentNotice";
@@ -23,8 +23,10 @@ function optionsOf(config: Config): ProjectOptionsBody {
   const options = config.options ?? {};
   return {
     installCommand: options.installCommand ?? "",
+    runtimeInstallCommand: options.runtimeInstallCommand ?? "",
     buildCommand: options.buildCommand ?? "",
     startCommand: options.startCommand ?? "",
+    releaseCommands: config.releaseCommands ?? null,
     outputDirectory: options.outputDirectory ?? "",
     productionPaths: options.productionPaths ?? "",
     rootDirectory: options.rootDirectory ?? "",
@@ -152,14 +154,7 @@ export function ApplicationSettingsForm({
       {projectData.gitOwner &&
         projectData.gitRepo &&
         (projectData.buildKind === "dockerfile" || projectData.framework === "docker") && (
-          <RuntimeSourceUpdate
-            projectId={id}
-            initialPath={
-              normalizeRepoPath(
-                [buildData.rootDirectory, "Dockerfile"].filter(Boolean).join("/"),
-              ) || "Dockerfile"
-            }
-          />
+          <RuntimeSourceUpdate projectId={id} />
         )}
       {!dirty && (
         <CommandEnvironmentNotice

@@ -37,6 +37,17 @@ export function createProjectConnectionRepo(db: Database | DatabaseTransaction) 
       });
     },
 
+    async assertServicesNotShared(ids: readonly string[]): Promise<void> {
+      if (!ids.length) return;
+      const link = await db.query.projectConnection.findFirst({
+        columns: { id: true },
+        where: inArray(projectConnection.sourceServiceId, [...ids]),
+      });
+      if (link) throw new ValidationError(
+        "This service is shared with other projects. Disconnect it from those projects before removing or disabling it.",
+      );
+    },
+
     async listBySourceDatabase(sourceDatabaseId: string): Promise<ProjectConnection[]> {
       return db.query.projectConnection.findMany({
         where: eq(projectConnection.sourceDatabaseId, sourceDatabaseId),

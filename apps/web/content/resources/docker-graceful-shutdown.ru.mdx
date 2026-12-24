@@ -1,0 +1,42 @@
+---
+title: "Не слишком ли рано Docker останавливает обработчик?"
+description: "Проверьте время остановки на временном контейнере Node.js."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Штатная остановка с кодом 0 и прерывание с кодом 137"
+author: "OpenShip Team"
+---
+
+После сигнала процесс ещё может записывать результат. Если время истечёт, Docker принудительно завершит его.
+
+## Проверка
+
+Завершение занимает 1,2 секунды. Перед остановкой дождитесь `ready`.
+
+```sh
+(
+cid=$(docker run -d node:22-alpine node -e '
+  const tick = setInterval(() => {}, 1000)
+  process.once("SIGTERM", () => {
+    console.log("draining")
+    clearInterval(tick)
+    setTimeout(() => console.log("finished"), 1200)
+  })
+  console.log("ready")
+') || exit 1
+sleep 1
+docker logs "$cid" | grep ready || exit 1
+docker stop -t 5 "$cid"
+docker logs "$cid"
+docker inspect -f '{{.State.ExitCode}}' "$cid"
+docker rm "$cid"
+)
+```
+
+## Что проверить
+
+За пять секунд мы получили `finished` и код 0. С `-t 1` сообщения не было, код стал 137. У него есть и другие причины, поэтому сверяйтесь с журналом.
+
+[Руководство OpenShip](/docs/guides/compose-multi-service)
+
+Источник · [Docker stop](https://docs.docker.com/reference/cli/docker/container/stop/) · [Compose stop_grace_period](https://docs.docker.com/reference/compose-file/services/#stop_grace_period)

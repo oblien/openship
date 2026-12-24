@@ -1,0 +1,39 @@
+---
+title: "Docker Compose içinde localhost neden çalışmıyor?"
+description: "Redis bağlantısını ana makineden ve kapsayıcıdan sınayın."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "İstemci cache üzerinden 6379 bağlantı noktasında PONG alıyor"
+author: "OpenShip Team"
+---
+
+API kapsayıcısında localhost aynı kapsayıcıyı gösterir. Redis servisinin adını kullanın.
+
+## Deneyin
+
+Boş bir dizine `compose.yaml` dosyasını kaydedin ve Redis’in başlamasını bekleyin.
+
+```yaml
+services:
+  cache:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:16379:6379"
+  client:
+    image: redis:7-alpine
+    command: ["redis-cli", "-h", "cache", "-p", "6379", "ping"]
+```
+
+```sh
+docker compose up -d cache
+docker compose run --rm client
+docker compose down
+```
+
+## Neyi kontrol etmeli?
+
+Yanıt `PONG` olmalı. İç ağda `redis://cache:6379`, ana makinede 16379 numaralı portu kullanın.
+
+[OpenShip rehberi](/docs/guides/compose-multi-service)
+
+Kaynak · [Docker · Compose networking](https://docs.docker.com/compose/how-tos/networking/)

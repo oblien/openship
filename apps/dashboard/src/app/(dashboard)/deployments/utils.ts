@@ -1,12 +1,21 @@
 import type { Deployment } from "./types";
 import type { Dictionary } from "@/i18n";
-import { DEPLOYMENT_HISTORY_STATUSES, type DeploymentHistoryFilter } from "@repo/core";
+import { DEPLOYMENT_HISTORY_STATUSES, isManagedReleasePublishing, type DeploymentHistoryFilter } from "@repo/core";
 
 /** UI aliases and raw API statuses use the same groups as server-side history. */
 function historyGroup(status: string): DeploymentHistoryFilter | undefined {
   if (Object.hasOwn(DEPLOYMENT_HISTORY_STATUSES, status)) return status as DeploymentHistoryFilter;
   return (Object.keys(DEPLOYMENT_HISTORY_STATUSES) as DeploymentHistoryFilter[])
     .find((group) => (DEPLOYMENT_HISTORY_STATUSES[group] as readonly string[]).includes(status));
+}
+
+/**
+ * Openable URL for a deployment's `domain`. The API's `url` column already
+ * carries the scheme (`https://app.example.com`); older rows or callers may
+ * still hold a bare hostname, so only prefix `https://` when none is present.
+ */
+export function deploymentUrl(domain: string): string {
+  return /^[a-z][a-z\d+.-]*:\/\//i.test(domain) ? domain : `https://${domain}`;
 }
 
 export const mapRowToDeployment = (row: any): Deployment => {
@@ -20,6 +29,7 @@ export const mapRowToDeployment = (row: any): Deployment => {
     id: row.id,
     version: typeof row.version === "number" ? row.version : null,
     status: statusMap[row.status] ?? row.status,
+    publishingManagedRelease: isManagedReleasePublishing(row.meta?.deployTarget, row.status),
     domain: row.url ?? "",
     framework: row.framework ?? "",
     serviceDeploymentMode: row.meta?.serviceDeploymentMode === "services" || row.meta?.serviceDeploymentMode === "single"
@@ -36,6 +46,7 @@ export const mapRowToDeployment = (row: any): Deployment => {
     createdAt: row.createdAt,
     type: "git",
     environment: row.environment ?? "production",
+    gitProvider: row.meta?.gitProvider,
     owner: row.meta?.gitOwner,
     repo: row.meta?.gitRepo,
     branch: row.branch ?? undefined,

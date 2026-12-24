@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { repos, type Project } from "@repo/db";
-import { AppError } from "@repo/core";
+import { AppError, cloudProjectActivityScope } from "@repo/core";
 import { createProvisionLock } from "./provision-lock";
 import { withCloudWorkspaceActivity } from "./cloud-workspace-lock";
 
@@ -51,7 +51,7 @@ export async function withProjectRuntimeLock<T>(
     project?.workspaceId,
     () => runProjectLock(projectId, fn, true, signal),
     signal,
-    { scope: `project:${projectId}` },
+    { scope: cloudProjectActivityScope(projectId) },
   );
 }
 
@@ -121,6 +121,15 @@ function runProjectLock<T>(
   }, signal);
 }
 
+/** A folder deployment has no tenant runtime. Its Pages address is also
+ * its cleanup identity and must survive project configuration edits. */
+export function staticUploadProjectError() {
+  return new AppError(
+    "This project serves uploaded files. Upload a new folder to replace them or delete the project to release its address.",
+    409, "STATIC_UPLOAD_PROJECT",
+  );
+}
+
 /**
  * The sole admission gate for code that can mutate a project's live remote
  * state (routes, certificates, or equivalent) after its DB mutation commits.
@@ -138,6 +147,7 @@ export function withLiveProjectRuntimeMutation<T>(
     const project = await repos.project.findById(projectId);
     if (!project || project.deletionInProgress) return undefined;
     await assertRuntimeTransitionSettled(projectId);
+    if (project.staticPublisherKey) throw staticUploadProjectError();
     return mutate(project);
   });
 }

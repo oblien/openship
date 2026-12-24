@@ -35,6 +35,11 @@ describe("collapseTerminalLogs", () => {
     expect(out.map(e => [e.serviceId, e.message])).toEqual([["web", "web done"], ["api", "downloaded"]]);
   });
 
+  it("preserves the worker's measured command time for deployment history", () => {
+    const timing = entry("Project build command", { phaseTiming: { phase: "buildCommand", durationMs: 710 } });
+    expect(collapseTerminalLogs([timing])).toEqual([expect.objectContaining(timing)]);
+  });
+
   it("collapses progress redraws split across raw chunks", () => {
     expect(collapseTerminalLogs([raw("Installing 10%\r"), raw("Installing 100%\n")])
       .map(e => e.message)).toEqual(["Installing 100%"]);

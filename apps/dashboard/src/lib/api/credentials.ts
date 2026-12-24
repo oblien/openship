@@ -1,6 +1,17 @@
+import type {
+  WorkerReviewRequest,
+  ExistingWorkerReview,
+  CloudflareInventoryRequest,
+  CloudflareInventory,
+  WorkerPreviewRequest,
+  WorkerPlan,
+  WorkerStorageOption,
+  WorkerStorageRequest,
+} from "@repo/contracts";
 import { api } from "./client";
 import { endpoints } from "./endpoints";
 import type { CredentialProvider } from "@repo/core";
+import { CLOUDFLARE_REVOCATION_CONFIRMED, type ConnectionAuthorizationInput, type CompleteConnectionAuthorizationInput } from "@repo/contracts";
 
 /**
  * Third-party credentials — registry logins, DNS tokens, and whatever comes next.
@@ -32,9 +43,31 @@ export interface Credential {
 }
 
 export const credentialsApi = {
-  authorize: (input: { provider: "railway" | "vercel"; name: string }) =>
+  workerPreview: (id: string, input: WorkerPreviewRequest) =>
+    api.post<{ data: WorkerPlan }>(endpoints.credentials.byId(id) + "/worker-preview", input, {
+      timeout: 620_000,
+    }),
+  cloudflareInventory: (id: string, input: CloudflareInventoryRequest) =>
+    api.post<{ data: CloudflareInventory }>(
+      endpoints.credentials.byId(id) + "/cloudflare-inventory",
+      input,
+    ),
+  workerReview: (id: string, input: WorkerReviewRequest) =>
+    api.post<{ data: ExistingWorkerReview }>(
+      endpoints.credentials.byId(id) + "/worker-review",
+      input,
+      { timeout: 120_000 },
+    ),
+  workerStorage: (id: string, input: WorkerStorageRequest) =>
+    api.post<{ data: WorkerStorageOption[] }>(
+      endpoints.credentials.byId(id) + "/worker-storage",
+      input,
+    ),
+  connectCli: (input: { provider: "gitlab"; name: string }) =>
+    api.post<{ data: Credential }>("credentials/cli", input),
+  authorize: (input: ConnectionAuthorizationInput) =>
     api.post<{ state: string; url: string }>("credentials/authorization", input),
-  completeAuthorization: (input: { state: string; code: string }) =>
+  completeAuthorization: (input: CompleteConnectionAuthorizationInput) =>
     api.post<{ data: Credential }>("credentials/authorization/complete", input),
   /** The providers this instance can store and verify, with their field schema. */
   providers: () =>
@@ -43,6 +76,7 @@ export const credentialsApi = {
   list: () => api.get<{ data: Credential[] }>(endpoints.credentials.list),
 
   create: (input: {
+    dnsAccess?: "discovery";
     provider: string;
     name: string;
     selector?: string | null;
@@ -58,10 +92,14 @@ export const credentialsApi = {
    */
   update: (
     id: string,
-    input: { name?: string; selector?: string | null; values?: Record<string, string> },
+    input: { name?: string; selector?: string | null; values?: Record<string, string>; useControllerIdentity?: boolean },
   ) => api.patch<{ data: Credential }>(endpoints.credentials.byId(id), input),
 
-  remove: (id: string) => api.delete<{ success: boolean }>(endpoints.credentials.byId(id)),
+  remove: (id: string, confirmed = false) =>
+    api.delete<{ success: boolean }>(
+      endpoints.credentials.byId(id),
+      confirmed ? { params: { revokedInCloudflare: CLOUDFLARE_REVOCATION_CONFIRMED } } : undefined,
+    ),
 
   /** Re-check with the provider and record the verdict (so "invalid" becomes visible). */
   verify: (id: string) => api.post<{ data: Credential }>(endpoints.credentials.verify(id), {}),

@@ -222,6 +222,12 @@ describe("helpers", () => {
       },
     ]);
   });
+  test("keeps a build stage's raw expression out of service and drift responses", () => {
+    const advanced = { buildTarget: "api", buildTargetTemplate: { expression: "${STAGE:-private-default}" } };
+    expect(maskServiceEnv({ advanced })?.advanced).toEqual({ buildTarget: "api" });
+    expect(JSON.stringify(maskDriftChanges([{ field: "advanced", from: null, to: advanced }]))).not.toContain("private-default");
+  });
+
   test("maskDriftChanges hides raw Compose command expressions in advanced changes (#1613)", () => {
     const changes = [
       {

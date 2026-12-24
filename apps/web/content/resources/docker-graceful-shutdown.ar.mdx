@@ -1,0 +1,42 @@
+---
+title: "هل يوقف Docker العامل قبل انتهاء العمل؟"
+description: "اختبر مهلة الإيقاف بحاوية Node.js مؤقتة."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "سجل إيقاف مكتمل برمز 0 وآخر منقطع برمز 137"
+author: "OpenShip Team"
+---
+
+قد تصل إشارة الإيقاف بينما لا يزال العامل يسجّل نتيجة مهمة. إذا انتهت المهلة يوقف Docker العملية قسرًا.
+
+## جرّب المثال
+
+يتطلب الإنهاء في المثال 1.2 ثانية. انتظر ظهور `ready` قبل الإيقاف.
+
+```sh
+(
+cid=$(docker run -d node:22-alpine node -e '
+  const tick = setInterval(() => {}, 1000)
+  process.once("SIGTERM", () => {
+    console.log("draining")
+    clearInterval(tick)
+    setTimeout(() => console.log("finished"), 1200)
+  })
+  console.log("ready")
+') || exit 1
+sleep 1
+docker logs "$cid" | grep ready || exit 1
+docker stop -t 5 "$cid"
+docker logs "$cid"
+docker inspect -f '{{.State.ExitCode}}' "$cid"
+docker rm "$cid"
+)
+```
+
+## ما الذي يجب فحصه؟
+
+مع خمس ثوان ظهر `finished` ورمز الخروج 0. أعد التجربة بثانية واحدة لتلاحظ اختفاء الرسالة. ظهر 137 في تجربتنا، فراجع السجلات قبل تحديد السبب.
+
+[دليل OpenShip](/docs/guides/compose-multi-service)
+
+للمراجعة · [Docker stop](https://docs.docker.com/reference/cli/docker/container/stop/) · [Compose stop_grace_period](https://docs.docker.com/reference/compose-file/services/#stop_grace_period)

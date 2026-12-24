@@ -1,4 +1,3 @@
-import { posix } from "node:path";
 import {
   ensureCloudProjectVolume, resolveExecutor, scopedVolumeName, transferVolume,
   type BackupExecutor, type BackupSource, type DockerRuntime, type ServiceHandle,
@@ -7,7 +6,7 @@ import {
 import { repos } from "@repo/db";
 import { AppError } from "@repo/core";
 import type { DirectLink } from "./direct-transfer";
-import { isMovableBind } from "./migration-preflight";
+import { canonicalMigrationPath, isMovableBind } from "./migration-preflight";
 import { migrationTargetPath, migrationTargetVolume } from "./migration-storage";
 import { probeOneVolume } from "./volume-conflict";
 
@@ -136,16 +135,18 @@ export async function planMigrationData(input: {
   const unique = new Map<string, typeof candidates[number]>();
   for (const candidate of candidates) {
     const { item } = candidate;
-    const key = `${item.kind === "volume" ? "volume" : "path"}:${posix.normalize(item.dest)}`;
+    const identity = item.kind === "volume" ? item.dest : canonicalMigrationPath(item.dest);
+    const key = `${item.kind === "volume" ? "volume" : "path"}:${identity}`;
     const previous = unique.get(key);
     if (previous && (previous.item.source !== item.source || previous.action !== candidate.action))
       throw new Error(`Two different transfers write to ${item.dest}; choose separate destinations`);
     if (!previous) unique.set(key, candidate);
   }
-  // Overlapping directory destinations are concurrent writers too.
+  // Overlapping directory destinations are concurrent writers too. Compare
+  // canonical directories before any later probe, stop, or copy.
   const paths = [...unique.values()].filter(({ item }) => item.kind !== "volume");
   for (const [index, { item }] of paths.entries()) for (const { item: other } of paths.slice(index + 1)) {
-    const a = posix.normalize(item.dest), b = posix.normalize(other.dest);
+    const a = canonicalMigrationPath(item.dest), b = canonicalMigrationPath(other.dest);
     if (a.startsWith(`${b}/`) || b.startsWith(`${a}/`))
       throw new Error(`Overlapping destinations ${a} and ${b}; import each directory only once`);
   }

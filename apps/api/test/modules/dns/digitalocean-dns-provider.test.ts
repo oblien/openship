@@ -285,14 +285,14 @@ describe("digitaloceanDnsProvider", () => {
 
     it("reports CNAME targets fully qualified so a plan compares like with like", async () => {
       const { fetchMock } = fakeZone("example.com", [
-        rec({ type: "CNAME", data: "edge.openship.io" }),
+        rec({ type: "CNAME", data: "edge.oblien.com" }),
       ]);
       h.fetch = fetchMock;
       const [record] = await digitaloceanDnsProvider.listRecords(creds, "example.com", {
         name: "app.example.com",
       });
       expect(record!.content).toBe(
-        digitaloceanDnsProvider.formatContent!("CNAME", "edge.openship.io"),
+        digitaloceanDnsProvider.formatContent!("CNAME", "edge.oblien.com"),
       );
     });
   });
@@ -305,17 +305,30 @@ describe("digitaloceanDnsProvider", () => {
       const created = await digitaloceanDnsProvider.upsertRecord(creds, "example.com", {
         type: "CNAME",
         name: "www.example.com",
-        content: "edge.openship.io",
+        content: "edge.oblien.com",
       });
 
       expect(isOpenshipManaged(created)).toBe(true);
       expect(zone.records).toEqual([
-        expect.objectContaining({ type: "CNAME", name: "www", data: "edge.openship.io." }),
+        expect.objectContaining({ type: "CNAME", name: "www", data: "edge.oblien.com." }),
         expect.objectContaining({
           type: "TXT",
           name: "_openship-owner.www",
           data: `openship-owner;type=CNAME;id=${created.id}`,
         }),
+      ]);
+    });
+
+    it("appends a namespace proof and keeps the other proof on retry", async () => {
+      const zone = fakeZone("example.com", [rec({ id: 101, type: "TXT", name: "_opsh", data: "verify=first" })]);
+      h.fetch = zone.fetchMock;
+      const input = { type: "TXT", name: "_opsh.example.com", content: "verify=second", append: true } as const;
+
+      await digitaloceanDnsProvider.upsertRecord(creds, "example.com", input);
+      await digitaloceanDnsProvider.upsertRecord(creds, "example.com", input);
+
+      expect(zone.records.filter(({ name }) => name === "_opsh").map(({ data }) => data)).toEqual([
+        "verify=first", "verify=second",
       ]);
     });
 
@@ -493,4 +506,15 @@ describe("digitaloceanDnsProvider", () => {
       expect(zone.records.map((r) => r.id)).toEqual([101, 900, 902]);
     });
   });
+});
+
+it("preserves the project marker on a CloudFront CNAME and a separate certificate-validation marker", async () => {
+  const zone = "example.com";
+  h.fetch = fakeZone(zone, []).fetchMock;
+  const credentials = { apiToken: "test" };
+  for (const [name, comment] of [["app.example.com", "Managed by OpenShip project proj-1"], ["_abc.app.example.com", "AWS certificate validation"]]) {
+    await digitaloceanDnsProvider.createRecord!(credentials, zone, { type: "CNAME", name, content: "target.example.net", comment });
+    const records = await digitaloceanDnsProvider.listRecords(credentials, zone, { name });
+    expect(records).toEqual([expect.objectContaining({ type: "CNAME", comment })]);
+  }
 });

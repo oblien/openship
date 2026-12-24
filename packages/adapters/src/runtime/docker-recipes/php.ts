@@ -1,4 +1,4 @@
-import { getRuntimeVersionPolicy } from "@repo/core";
+import { EDGE_CLIENT_MAX_BODY_SIZE, getRuntimeVersionPolicy } from "@repo/core";
 import type { BuildConfig } from "../../types";
 import { normalizeDockerRootDirectory } from "../docker-paths";
 import {
@@ -8,6 +8,7 @@ import {
   buildOnlyRunLine,
   nodeBinPathEnvLine,
   assetStagePackageManager,
+  runtimeInstallLines,
 } from "./shared";
 
 /**
@@ -47,6 +48,11 @@ const PHP_EXT_INSTALLER_IMAGE = "mlocati/php-extension-installer:2";
 const PHP_ASSET_BUILD_IMAGE = "node:22-bookworm-slim";
 
 const PHP_EXT_INSTALL_LINE = `RUN install-php-extensions ${PHP_EXTENSIONS.join(" ")} > /dev/null`;
+
+// PHP's built-in limits reject uploads that the edge already accepted.
+const phpUploadLimit = EDGE_CLIENT_MAX_BODY_SIZE.toUpperCase();
+const PHP_INI_SETUP_LINE =
+  `RUN printf '%s\\n' 'upload_max_filesize = ${phpUploadLimit}' 'post_max_size = ${phpUploadLimit}' > "$PHP_INI_DIR/conf.d/zz-openship.ini"`;
 
 function phpBinaryVersionCheck(config: BuildConfig): string[] {
   const version =
@@ -90,6 +96,7 @@ export function generatePhpDockerfile(config: BuildConfig): string {
 
   const lines: string[] = [
     `FROM ${config.buildImage} AS builder`,
+    "USER root",
     ...phpBinaryVersionCheck(config),
     // php:*-cli ships no Composer — pull the binary from the official image.
     `COPY --from=composer:2 /usr/bin/composer /usr/bin/composer`,
@@ -126,6 +133,7 @@ export function generatePhpDockerfile(config: BuildConfig): string {
 
   lines.push(
     `FROM ${config.runtimeImage} AS runtime`,
+    "USER root",
     ...(config.runtimeImageOverride
       ? [
           "RUN command -v frankenphp >/dev/null && command -v install-php-extensions >/dev/null && id www-data >/dev/null || { printf 'Openship runtime image must provide FrankenPHP, install-php-extensions and www-data\\n' >&2; exit 1; }",
@@ -133,6 +141,8 @@ export function generatePhpDockerfile(config: BuildConfig): string {
       : []),
     ...phpBinaryVersionCheck(config),
     PHP_EXT_INSTALL_LINE,
+    ...(config.runtimeImageOverride ? [] : [PHP_INI_SETUP_LINE]),
+    ...runtimeInstallLines(config),
     // --chown on the COPY instead of a trailing `chown -R`: the recursive form
     // rewrites every file into a second layer, doubling the app's size on disk.
     // Ownership has to be settled HERE, before anything mounts: Docker seeds a

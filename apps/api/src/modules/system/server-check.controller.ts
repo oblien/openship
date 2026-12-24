@@ -1,7 +1,6 @@
 /** HTTP adapters over shared server diagnostics, installers, prompts and streams. */
-import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { Context } from "hono";
-import { CreateServerInputSchema, OperationError, parseInput } from "@repo/contracts";
+import { SshServerInputSchema, OperationError, parseInput } from "@repo/contracts";
 import { env } from "@repo/platform/engine/config/index";
 import { repos } from "@repo/db";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
@@ -79,12 +78,12 @@ export async function onboardingTestConnection(c: Context) {
   // targets — never a legitimate remote SSH server, and the highest-value SSRF
   // targets (e.g. 169.254.169.254). Private LAN ranges stay allowed for the
   // authorized local operator; anonymous remote callers are rejected above.
-  const body = await c.req.json().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/system/server-check.controller"); return ({}); });
+  const body = await c.req.json();
   if (isBlockedSshTarget(typeof body?.sshHost === "string" ? body.sshHost.trim() : "")) {
     return c.json({ ok: false, message: "This host is not allowed.", code: "blocked_host" }, 400);
   }
 
-  return connectionResponse(c, await runEphemeralConnectionTest(parseInput(CreateServerInputSchema, body), { localBootstrap: true }));
+  return connectionResponse(c, await runEphemeralConnectionTest(parseInput(SshServerInputSchema, body), { localBootstrap: true }));
 }
 
 /** Literal loopback / link-local / cloud-metadata / wildcard SSH targets. */

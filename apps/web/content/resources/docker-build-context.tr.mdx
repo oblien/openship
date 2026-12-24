@@ -1,0 +1,36 @@
+---
+title: "Tek depoda Docker COPY neden başarısız olur?"
+description: "Alt dizindeki Dockerfile ile ortak dosyaları kullanın."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "COPY apps/api altında başarısız, depo kökünde başarılı"
+author: "OpenShip Team"
+---
+
+Son yol derleme bağlamını, `-f` ise Dockerfile dosyasını seçer. COPY yolları bağlam kökünden başlar.
+
+## Deneyin
+
+Yeni bir kabukta deneyin. Sondaki nokta iki dizini de içerir ve konteyner `shared-ok` yazdırır.
+
+```sh
+work=$(mktemp -d)
+cd "$work" || exit 1
+mkdir -p apps/api packages
+echo shared-ok > packages/message.txt
+cat > apps/api/Dockerfile <<'EOF'
+FROM alpine:3.21
+COPY packages/message.txt /message.txt
+CMD ["cat", "/message.txt"]
+EOF
+image=$(docker build -q -f apps/api/Dockerfile .) &&
+  docker run --rm "$image"
+```
+
+## Neyi kontrol etmeli?
+
+Derleme komutundaki noktayı `apps/api` ile değiştirince kopyalama başarısız olur. Kökteki `.dockerignore` dosyasını inceleyip gizli bilgileri dışarıda bırakın.
+
+[OpenShip rehberi](/docs/guides/compose-multi-service)
+
+Kaynak · [Docker build context](https://docs.docker.com/build/concepts/context/)

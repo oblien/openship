@@ -1,4 +1,6 @@
 import { ManagementBillingOperationSchemas, ManagementPricingSchema } from "./management-billing";
+import { ProviderBillingOperations } from "./provider-billing";
+import { MailPricingSchema } from "./managed-mail";
 import { Type, type Static } from "@sinclair/typebox";
 import { PLAN_IDS, RESOURCE_TIER_ORDER, WORKLOAD_TYPES } from "@repo/core";
 import { BillingScopeSchema, CreateSubscriptionBody, CreateTopupBody, CustomServerResourcesSchema, PreviewSubscriptionChangeBody, ConfirmSubscriptionChangeBody, SubscriptionChangeScopeSchema } from "./billing-inputs";
@@ -55,7 +57,15 @@ export const BillingCustomQuoteSchema = Type.Object({
 });
 export const BillingPlansSchema = Type.Object({
   provider: Type.Optional(Type.Literal("oblien")),
+  freeStaticHosting: Type.Optional(Type.Object({
+    maxFiles: Type.Integer({ minimum: 1 }),
+    maxBytes: Type.Integer({ minimum: 1 }),
+    monthlyDeployments: Type.Integer({ minimum: 1 }),
+    monthlyUploadBytes: Type.Integer({ minimum: 1 }),
+    maxPendingUploads: Type.Integer({ minimum: 1 }),
+  })),
   management: Type.Optional(ManagementPricingSchema),
+  mail: Type.Optional(MailPricingSchema),
   locale: Type.String(), annual: Type.Object({ enabled: Type.Boolean(), monthsFree: Type.Number() }),
   ui: Type.Record(Type.String(), Type.String()),
   custom: Type.Optional(Type.Object({
@@ -64,6 +74,10 @@ export const BillingPlansSchema = Type.Object({
     extraAnnualCents: Type.Optional(Type.Object({ cpuCore: Type.Integer(), memoryGb: Type.Integer(), diskGb: Type.Integer() })),
   })),
   plans: Type.Array(Type.Object({
+    includedMail: Type.Optional(Type.Object({
+      recipients: Type.Integer(), dailyRecipients: Type.Integer(), recipientsPerMinute: Type.Optional(Type.Integer()), domains: Type.Integer(),
+      mailboxes: Type.Integer(), storageMB: Type.Integer(),
+    })),
     id: tier, availableForPurchase: Type.Optional(Type.Boolean()), name: Type.String(), description: Type.String(), popular: Type.Boolean(),
     billingMode: Type.Optional(Type.Union([Type.Literal("monthly"), Type.Literal("metered")])),
     configuration: planConfiguration,
@@ -153,6 +167,7 @@ export const BillingCreditAlertSchema = Type.Object({
 export const BillingComputeSchema = Type.Object({
   billingMode: Type.Union([Type.Literal("monthly"), Type.Literal("payg")]),
   covered: Type.Boolean(), status: Type.String(), currentPeriod, autoRenew: Type.Boolean(),
+  renewalGraceUntil: Type.Optional(Type.String()),
   monthlyAmount: Type.Integer(), paygCapAmount: Type.Integer(),
   retention: Type.Object({ minimumDays: Type.Number(), automaticDeletion: Type.Literal(false), reviewAt: Type.String(),
     storagePerGiBMonth: Type.Number(), amountDue: Type.Number(), currency: Type.Literal("usd") }),
@@ -181,7 +196,7 @@ export const BillingStateSchema = Type.Object({
   plan: Type.Optional(Type.Union([BillingPlansSchema.properties.plans.items, Type.Null()])),
   subscription: Type.Optional(Type.Union([BillingSubscriptionSchema, Type.Null()])),
   complimentary: Type.Optional(Type.Union([Type.Object({ id: Type.String(), expiresAt: stringOrNull }), Type.Null()])),
-  capabilities: Type.Optional(Type.Object({ portal: Type.Boolean(), cancellation: Type.Boolean(), resumption: Type.Optional(Type.Boolean()), subscriptionChange: Type.Boolean() })),
+  capabilities: Type.Optional(Type.Object({ namespaceDashboard: Type.Optional(Type.Boolean()), portal: Type.Boolean(), cancellation: Type.Boolean(), resumption: Type.Optional(Type.Boolean()), subscriptionChange: Type.Boolean() })),
   monthlyCreditLimit: numberOrNull, overQuota: Type.Boolean(), buildTimeMinutes: numberOrNull,
   capacity: Type.Optional(Type.Partial(Type.Object({ routes: meter, workspaces: meter, vcpus: meter, ramMb: meter, diskGb: meter, bandwidthGb: meter, buildMinutes: meter, services: meter, projects: meter }))),
   maxServiceMachine: Type.Union([Type.Object({ tier: Type.String(), cpuCores: Type.Number(), memoryMb: Type.Number() }), Type.Null()]),
@@ -210,6 +225,7 @@ export const BillingPublicSchemas = {
 } as const satisfies Record<string, ResourceOperationSchema>;
 export const BillingOperationSchemas = {
   ...ManagementBillingOperationSchemas,
+  ...ProviderBillingOperations,
   ...ActionBillingOperationSchemas,
   quoteCustomPlan: { action: "read", input: Type.Object({ ...CustomServerResourcesSchema.properties,
     interval: Type.Optional(Type.Union([Type.Literal("monthly"), Type.Literal("annual")])),

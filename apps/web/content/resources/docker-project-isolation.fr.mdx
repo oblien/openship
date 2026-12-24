@@ -1,0 +1,22 @@
+---
+title: "Ce qu’OpenShip isole dans un déploiement Docker"
+description: "Publiez la boutique tout en gardant la base de données et le cache sur le réseau du projet."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Service web public relié à PostgreSQL et Redis par un réseau privé"
+author: "OpenShip Team"
+---
+
+Un client doit atteindre la page de paiement. Seule l’application a besoin de joindre la base de données.
+
+## Relier les services
+
+Dirigez le domaine vers `web`. Depuis ce service, utilisez `db:5432` et `cache:6379`. Dans le conteneur web, `localhost` désigne ce conteneur. Chaque projet Docker dispose de son propre réseau.
+
+## Vérifier les autres accès
+
+Un fichier Compose importé peut conserver `5432:5432`. [Docker peut publier ce port sur toutes les interfaces du serveur](https://docs.docker.com/engine/network/port-publishing/). Supprimez les publications inutiles, vérifiez le pare-feu et gardez l’authentification de la base active.
+
+OpenShip rattache les volumes gérés au projet. Monter un même répertoire hôte dans deux projets peut partager leurs fichiers. Les conteneurs partagent aussi le noyau. Séparez les charges qui exigent des machines distinctes.
+
+[Guide de l’isolation](/docs/security/isolation) · [Droits de l’espace de travail](/docs/security/permissions)

@@ -20,6 +20,7 @@ import { DismissiblePopover } from "@/components/ui/Popover";
 import { MailServerSwitcher } from "@/components/mail-server-switcher";
 import { useMailScope } from "@/context/MailScopeContext";
 import { setActiveOrganizationId } from "@/lib/api/client";
+import { WORKSPACE_NAME_CHANGED, type WorkspaceNameChange } from "@/lib/workspace-name";
 import { projectsApi } from "@/lib/api";
 import { useSidebarCollapse } from "@/hooks/useSidebarCollapse";
 import { useSidebarLayout } from "@/context/SidebarLayoutContext";
@@ -69,7 +70,15 @@ const sidebarOrgClient = (
   }
 ).organization;
 
-export function Sidebar({ mobileOpen = false, onCloseMobile }: { mobileOpen?: boolean; onCloseMobile?: () => void } = {}) {
+export function Sidebar({
+  mobileOpen = false,
+  onCloseMobile,
+  securityCount = 0,
+}: {
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
+  securityCount?: number;
+} = {}) {
   const { user } = useAuth();
   const { selfHosted, deployMode, authMode, machineName, productView } = usePlatform();
   const { connected: cloudConnected, cloudUser } = useCloud();
@@ -143,10 +152,7 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: { mobileOpen?: bo
     [],
   );
 
-  // Org switcher state. Lazy-loaded — `list()` and the active org fetch
-  // only fire after the first popover open so the sidebar doesn't pay
-  // for the round-trip on every page load. The role chip for the active
-  // org is fetched alongside.
+  // Workspace switcher state, hydrated on mount.
   const [orgsOpen, setOrgsOpen] = useState(false);
   const [orgs, setOrgs] = useState<SidebarOrg[]>([]);
   const [activeOrgId, setActiveOrgId] = useState<string | null>(null);
@@ -158,9 +164,9 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: { mobileOpen?: bo
   const issueCounts = useIssueCounts(orgsLoaded && hasMonitoring ? activeOrgId : undefined);
   const payments = usePendingCheckouts();
   const countFor = (key: string): number | null => {
-    // Match Home's Needs attention card; available updates are advisories.
+    // Monitoring shows actionable issues and resources with security findings.
     if (key === "issues")
-      return issueCounts ? issueCounts.outage + issueCounts.actionRequired : null;
+      return (issueCounts?.outage ?? 0) + (issueCounts?.actionRequired ?? 0) + securityCount;
     if (key === "projects" || key === "apps") return navCounts?.[key] ?? null;
     if (key === "billing") return payments?.attentionCount ?? null;
     return null;
@@ -171,6 +177,16 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: { mobileOpen?: bo
   // the AccountSwitcher pattern.
   useEffect(() => {
     let cancelled = false;
+    // A rename may finish while the initial workspace list is in flight.
+    let namesDuringLoad: Map<string, string> | null = new Map();
+    function updateWorkspaceName(event: Event) {
+      const { organizationId, name } = (event as CustomEvent<WorkspaceNameChange>).detail;
+      namesDuringLoad?.set(organizationId, name);
+      setOrgs((current) =>
+        current.map((org) => (org.id === organizationId ? { ...org, name } : org)),
+      );
+    }
+    window.addEventListener(WORKSPACE_NAME_CHANGED, updateWorkspaceName);
     (async () => {
       try {
         const [listRes, activeRes] = await Promise.all([
@@ -179,7 +195,8 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: { mobileOpen?: bo
         ]);
         if (cancelled) return;
         const list = listRes.data ?? [];
-        setOrgs(list);
+        setOrgs(list.map((org) => ({ ...org, name: namesDuringLoad?.get(org.id) ?? org.name })));
+        namesDuringLoad = null;
         const aid = (activeRes.data as { id: string } | null)?.id ?? null;
         setActiveOrgId(aid);
         setActiveOrganizationId(aid);
@@ -215,6 +232,7 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: { mobileOpen?: bo
     })();
     return () => {
       cancelled = true;
+      window.removeEventListener(WORKSPACE_NAME_CHANGED, updateWorkspaceName);
     };
   }, [user?.id]);
 
@@ -378,6 +396,7 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: { mobileOpen?: bo
                   const { key, href, icon: Icon, labelSource } = item;
                   const active = isNavItemActive(item, navPathname, currentTab);
                   const count = countFor(key);
+                  const attentionBadge = key === "issues" || key === "billing";
                   const attentionLabel =
                     key === "issues" && count != null && count > 0
                       ? `${label(key, labelSource)}: ${count === 1 ? t.dashboard.home.oneIssue : interpolate(t.dashboard.home.manyIssues, { n: String(count) })}`
@@ -400,16 +419,14 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: { mobileOpen?: bo
                         <span className="flex-1 truncate">{label(key, labelSource)}</span>
                       )}
                       {/* Keep attention counts accessible when the rail is collapsed. */}
-                      {(!collapsed || key === "billing") && count != null && count > 0 && (
+                      {(!collapsed || attentionBadge) && count != null && count > 0 && (
                         <span
                           className={[
                             "shrink-0 tabular-nums",
                             collapsed ? "absolute -end-0.5 -top-0.5 min-w-4 text-center text-[10px]" : "text-[13px]",
-                            key === "billing"
+                            attentionBadge
                               ? `rounded-full bg-danger/10 py-0.5 text-danger ${collapsed ? "px-1" : "px-2"}`
-                              : key === "issues"
-                                ? (issueCounts?.outage ? "text-danger" : "text-warning")
-                                : "text-muted-foreground/45",
+                              : "text-muted-foreground/45",
                           ].join(" ")}
                         >
                           {count}

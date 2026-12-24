@@ -16,11 +16,20 @@
  *   STACK_IDS                    // ["nextjs", "nuxt", ... ] - auto-generated
  */
 
+import { WORKER_CONFIG_FILES } from "./providers/cloudflare/worker-config";
 import { shellQuote } from "./shell-split";
 import { managedPackageManagerEnsureCommand } from "./package-manager-bootstrap";
 import { PACKAGE_MANAGER_DEFAULTS } from "./package-manager-version";
 import { normalizeImageRef } from "./backup-image-detect";
 import { validateImageReference } from "./project-source";
+
+/** Standard Compose filenames in repository scan order. */
+export const COMPOSE_FILES = [
+  "docker-compose.yml",
+  "docker-compose.yaml",
+  "compose.yml",
+  "compose.yaml",
+] as const;
 
 // ─── Language definitions ────────────────────────────────────────────────────
 
@@ -264,8 +273,15 @@ export interface StackDefinition {
   defaultBuildCommand: string;
   /** Default start command */
   defaultStartCommand: string;
-  /** Verified self-contained server artifact; preparers share this across build runtimes. */
-  serverOutput?: { kind: "nextjs" | "node"; directory: string; entry: string };
+  /** Use browser history routing for a build with a single HTML entry. */
+  staticRouting?: "spa";
+  /** Self-contained server output and public immutable assets shared by build runtimes. */
+  serverOutput?: {
+    kind: "nextjs" | "node";
+    directory: string;
+    entry: string;
+    immutableAssets?: { directory: string; urlPath: string };
+  };
   /**
    * Optional web startup optimization, enabled by openship.json `optimize`.
    * Runs with the runtime environment before the resolved start command.
@@ -334,7 +350,10 @@ export const STACKS = {
     defaultPort: 3000,
     defaultBuildCommand: "next build",
     defaultStartCommand: "next start",
-    serverOutput: { kind: "nextjs", directory: ".next", entry: "server.js" },
+    serverOutput: {
+      kind: "nextjs", directory: ".next", entry: "server.js",
+      immutableAssets: { directory: "static", urlPath: "/_next/static" },
+    },
     requiredToolVersions: { node: "20.9.0" },
     cacheDirs: [".next/cache"],
     buildCacheDirs: [".next/cache"],
@@ -453,6 +472,7 @@ export const STACKS = {
     },
   },
   vite: {
+    staticRouting: "spa",
     name: "Vite",
     language: "typescript",
     category: "frontend",
@@ -491,6 +511,7 @@ export const STACKS = {
     },
   },
   cra: {
+    staticRouting: "spa",
     name: "Create React App",
     language: "javascript",
     category: "frontend",
@@ -517,6 +538,7 @@ export const STACKS = {
     },
   },
   react: {
+    staticRouting: "spa",
     name: "React",
     language: "javascript",
     category: "frontend",
@@ -548,6 +570,16 @@ export const STACKS = {
     defaultStartCommand: "node dist/index.js",    detection: {
       deps: ["fastify"],
     },
+  },
+  "cloudflare-worker": {
+    name: "Cloudflare Worker",
+    language: "typescript",
+    category: "backend",
+    outputDirectory: "",
+    defaultPort: 3000,
+    defaultBuildCommand: "",
+    defaultStartCommand: "",
+    detection: { rootMarkers: WORKER_CONFIG_FILES },
   },
   hono: {
     name: "Hono",
@@ -1119,7 +1151,7 @@ export const STACKS = {
     defaultBuildCommand: "",
     defaultStartCommand: "",
     detection: {
-      rootMarkers: ["docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"],
+      rootMarkers: COMPOSE_FILES,
     },
   },
   unknown: {
@@ -1546,7 +1578,7 @@ export function categoryServesFiles(category?: string | null): boolean {
  * must not be merged:
  *   - `deployment-class.ts` (private) asks `category === "static"` ONLY, deriving
  *     a build KIND — a frontend SPA still builds like a buildpack.
- *   - `deployable-service.ts` `isStaticService` asks whether a specific ROW is
+ *   - `sub-app-recipe.ts` `isStaticService` asks whether a specific ROW is
  *     served as files, which additionally depends on that row's resolved start
  *     command — an Astro sub-app with no start command IS static.
  */

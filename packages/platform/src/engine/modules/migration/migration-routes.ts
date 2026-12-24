@@ -1,5 +1,5 @@
 import { repos, type Service, type ServicePublicEndpoint } from "@repo/db";
-import { ValidationError, type ProjectCompositeRoute } from "@repo/core";
+import { normalizeServedHostname, ValidationError, type ProjectCompositeRoute } from "@repo/core";
 import type { ExecutionContext } from "../../../context";
 import { resolveServicePort } from "../../lib/deployable-service";
 import { publicEndpointHostname } from "../../lib/public-endpoints";
@@ -13,6 +13,35 @@ import type { DiscoveredService } from "./docker-reconcile";
 import type { MigrationRouteSpec, MigrationServiceRoutes } from "./migration-input";
 import type { ExistingRoute } from "./proxy-route-scan";
 import { perService, serviceUid } from "./select-services";
+
+/** A project move can also rediscover a host through the source proxy.
+ * Apply ownership last so the scan cannot opt an operator's certificate in.
+ * Fail the optional certificate step if ownership cannot be read. */
+export async function migrationCertificateHostnames(
+  chosen: Pick<DiscoveredService, "existingRoute">[],
+  projectId?: string,
+): Promise<Set<string>> {
+  const domains = new Set<string>();
+  for (const service of chosen) {
+    for (const route of service.existingRoute ?? []) {
+      if (route.ssl?.enabled === false) continue;
+      for (const raw of route.domains) {
+        // A hostname becomes a path segment in the target's certificate store.
+        const host = normalizeServedHostname(raw);
+        if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/.test(host)) domains.add(host);
+      }
+    }
+  }
+  if (projectId) {
+    // certCandidateFor checks coverage and expiry. Stored SSL status can be stale.
+    for (const row of await repos.domain.listByProject(projectId)) {
+      const host = normalizeServedHostname(row.hostname);
+      if (row.operatorManagedOrigin) domains.delete(host);
+      else domains.add(host);
+    }
+  }
+  return domains;
+}
 
 /** Container identity wins; legacy names and repo-only services remain supported. */
 export function remapMigrationRoutes(

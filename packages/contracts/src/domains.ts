@@ -37,7 +37,7 @@ export const DomainSchema = Type.Object({
   webhookSourceId: nullableString, serviceId: nullableString,
   hostname: Type.String(), targetPort: nullableNumber, targetPath: nullableString,
   domainType: nullableString, isPrimary: Type.Boolean(), redirectTo: nullableString,
-  redirectStatus: nullableNumber, externalIngress: Type.Boolean(), manualSsl: Type.Boolean(),
+  redirectStatus: nullableNumber, externalIngress: Type.Boolean(), operatorManagedOrigin: Type.Optional(Type.Boolean()), manualSsl: Type.Boolean(),
   status: Type.String(), verificationToken: nullableString, verified: Type.Boolean(),
   verifiedAt: nullableString, verifyAttempts: Type.Integer(), lastVerifyError: nullableString,
   lastCheckedAt: nullableString, sslStatus: Type.String(), sslChallenge: Type.String(),
@@ -51,7 +51,7 @@ export type Domain = Static<typeof DomainSchema>;
 export const DomainRecordsSchema = Type.Object({
   mode: Type.Union([Type.Literal("cloud"), Type.Literal("selfhosted"), Type.Literal("external")]),
   records: Type.Array(Type.Object({
-    type: Type.Union([Type.Literal("A"), Type.Literal("CNAME"), Type.Literal("TXT")]),
+    type: Type.Union([Type.Literal("A"), Type.Literal("AAAA"), Type.Literal("CNAME"), Type.Literal("TXT")]),
     host: Type.String(), name: Type.String(), value: Type.String(),
   })),
 });
@@ -122,15 +122,25 @@ export type StartDomainDnsChallenge = Static<typeof StartDomainDnsChallengeSchem
 export const DomainDnsChallengeAttemptSchema = Type.Object({
   attemptId: ResourceIdSchema,
 }, { additionalProperties: false });
+export const DnsPlanSelectionSchema = Type.Object({
+  credentialId: Type.Optional(ResourceIdSchema),
+}, { additionalProperties: false });
+export const DnsReviewInputSchema = Type.Object({
+  planId: ResourceIdSchema,
+}, { additionalProperties: false });
 export const DomainDnsPlanSchema = Type.Object({
+  planId: Type.Optional(Type.String()),
+  zoneId: Type.Optional(Type.String()),
+  credentialName: Type.Optional(Type.String()),
   status: Type.Union([Type.Literal("matched"), Type.Literal("none"), Type.Literal("unavailable"), Type.Literal("unauthorized")]),
-  provider: Type.Optional(Type.String()), zoneName: Type.Optional(Type.String()),
+  provider: Type.Optional(Type.String()),
+  zoneName: Type.Optional(Type.String()),
   /** For `unauthorized`: the rejected credential, so a reconnect targets it. */
   credentialId: Type.Optional(Type.String()),
   reason: Type.Optional(Type.String()),
   records: Type.Array(Type.Object({
     name: Type.String(), type: Type.String(), action: recordAction,
-    desired: Type.String(), current: Type.Optional(Type.String()),
+    desired: Type.String(), current: Type.Optional(Type.String()), priority: Type.Optional(Type.Integer()),
   })),
 });
 export const DomainDnsApplySchema = Type.Object({
@@ -165,7 +175,14 @@ export const DomainResourceSchemas = {
   verify: { action: "write", input: VerifyDomainInputSchema, optionalInput: true, output: DomainVerificationSchema },
   records: { action: "read", input: DomainDnsTargetSchema, optionalInput: true, output: DomainRecordsSchema },
   dnsPlan: { action: "read", input: DomainDnsTargetSchema, optionalInput: true, output: DomainDnsPlanSchema },
-  dnsApply: { action: "write", input: DomainDnsTargetSchema, optionalInput: true, output: DomainDnsApplySchema },
+  dnsApply: {
+    action: "write",
+    input: Type.Object(
+      { ...DnsReviewInputSchema.properties, serverId: Type.Optional(ResourceIdSchema) },
+      { additionalProperties: false },
+    ),
+    output: DomainDnsApplySchema,
+  },
   dnsChallenge: { action: "read", output: Type.Union([DomainDnsChallengeSchema, Type.Null()]) },
   startDnsChallenge: { action: "write", input: StartDomainDnsChallengeSchema, output: DomainDnsChallengeSchema },
   checkDnsChallenge: { action: "write", input: DomainDnsChallengeAttemptSchema, output: DomainDnsChallengeSchema },

@@ -4,13 +4,14 @@ import type { ResourceServices } from "../../../resource-operations";
 import type { ProjectDependencies } from "../../../projects";
 
 import { repos } from "@repo/db";
-import { resolveProjectVolumes } from "@repo/core";
+import { providerProject, resolveProjectVolumes } from "@repo/core";
 import { presentProject } from "../../../projects";
 import { authorization } from "../../lib/authorization";
+import { isOrganizationAdmin } from "../../lib/organization-authorization";
 import * as projectService from "./project.service";
 import { deploymentWorkload } from "../deployments/deployment-class";
 import { serviceKind } from "../../lib/deployable-service";
-import { maskDeploymentEnv } from "../../lib/secret-env";
+import { presentDeployments } from "../deployments/deployment.service";
 import { listProjectRouteRows, resolveProjectRouteState } from "../domains/project-route.service";
 import { resolveProjectAccess } from "../../lib/public-endpoints";
 import { readProjectRoutingClaims } from "../../lib/domain-claims";
@@ -42,15 +43,22 @@ export function createProjectInspectionOperations(
       // ACTIVE one, which by construction is never a blocked deploy — so without this
       // the detail page's status pill couldn't show a blocker that the project list
       // (which already fetches `latest`) does show. One query on a detail read.
-      const latestDeployment = await repos.deployment.findLatestByProject(id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-inspection.operations"); return null; });
-      const hasServer = project.hasServer ?? project.productionMode === "host";
+      const latestDeployment = await repos.deployment.findLatestByProject(id).catch((diagnosticFailure) => {
+        // The AWS Compose editor only unlocks placement for an empty history.
+        // A failed read must never present a partially provisioned stack as new.
+        if (project.awsRelease?.kind === "compose") throw diagnosticFailure;
+        observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-inspection.operations");
+        return null;
+      });
+      const imported = project.providerImport && providerProject(project.providerImport);
+      const hasServer = imported?.hasServer ?? project.hasServer ?? project.productionMode === "host";
       // The resolved runtime workload (web | worker | static). A worker and a web app
       // both run a long-lived process (start command + volumes), but only a web app
       // listens on a port; a static site does neither (#538-B).
-      const workloadType = deploymentWorkload(project);
-      const runsProcess = workloadType !== "static";
+      const workloadType = imported?.workloadType ?? deploymentWorkload(project);
+      const runsProcess = !project.providerImport && workloadType !== "static";
       const serviceRows = await repos.service.listByProject(id);
-      const serviceCount = serviceRows.length;
+      const serviceCount = imported?.serviceCount ?? serviceRows.length;
       // Deployment shape, derived from the service rows (kind-discriminated) — not a
       // project column. The dashboard's config-edit path uses this to hydrate from
       // saved data without re-detecting the repo. Single-app → "app" (Dockerfile
@@ -71,11 +79,12 @@ export function createProjectInspectionOperations(
         outputDirectory: project.outputDirectory ?? "",
         productionPaths: project.productionPaths ?? "",
         installCommand: project.installCommand ?? "",
+        runtimeInstallCommand: project.runtimeInstallCommand ?? "",
         startCommand: runsProcess ? (project.startCommand ?? "") : "",
-        productionPort: workloadType === "web" ? String(project.port ?? 3000) : "",
+        productionPort: !project.providerImport && workloadType === "web" ? String(project.port ?? 3000) : "",
         hasServer,
         workloadType,
-        hasBuild: project.hasBuild ?? true,
+        hasBuild: imported?.hasBuild ?? project.hasBuild ?? true,
         rootDirectory: project.rootDirectory ?? "./",
         // Two fields, because "" and "inherits the framework default" are different
         // answers: `volumes` is what the project declared (null = not declared) and
@@ -113,8 +122,10 @@ export function createProjectInspectionOperations(
       // One rule for where this project runs, shared with the cards. `null` means nothing
       // is bound and nothing has deployed — no target yet; the access URL still resolves
       // against "local" as it always has, since that's the box answering this request.
-      const { deployTarget, serverId } = await projectService.resolveProjectDeployTarget(project);
+      const { deployTarget, serverId } = project;
       const access = resolveProjectAccess({
+        providerUrl: project.providerUrl,
+        primaryUrl: project.primaryUrl,
         rows: rawDomains,
         target: deployTarget ?? "local",
         port: project.port ?? null,
@@ -133,9 +144,22 @@ export function createProjectInspectionOperations(
               deployTarget,
             })
           : null;
+      const mailServiceId = project.isApp && project.appTemplateId === "webmail" && project.workspaceId
+        ? await import("../managed-mail/customer-webmail").then(m => m.dedicatedServiceForProject(organizationId, id))
+        : undefined;
+      const showManagedMail = mailServiceId && await authorization.checkPermissionOnResource(ctx, {
+        resourceType: "mail_server", resourceId: mailServiceId, action: "read",
+      });
       return {
         project: {
           ...presentProject(project),
+          ...(project.providerImport && {
+            canManageProviderImport: await isOrganizationAdmin(ctx) &&
+              await authorization.checkPermissionOnResource(ctx, {
+                resourceType: "project", resourceId: "*", action: "admin",
+              }),
+          }),
+          ...(showManagedMail && { managedMailServiceId: mailServiceId }),
           publicEndpoints,
           access,
           options,
@@ -144,7 +168,7 @@ export function createProjectInspectionOperations(
           routingRetry: getProjectRoutingRetry(organizationId, id),
           serviceCount,
           hasMultipleServices: serviceCount > 1,
-          projectType,
+          projectType: imported?.projectType ?? projectType,
           // The saved deploy target, same shape the LIST emits. The deploy wizard hydrates
           // from this payload: without it, opening a saved project kept
           // DEFAULT_CONFIG.deployTarget ("cloud") and submitted that as the destination for
@@ -178,7 +202,7 @@ export function createProjectInspectionOperations(
       });
       return {
         // #336: mask meta.composeServices[].environment (twin of deployment.controller list).
-        data: result.rows.map(maskDeploymentEnv),
+        data: presentDeployments(result.rows),
         total: result.total,
         page: result.page,
         perPage: result.perPage,

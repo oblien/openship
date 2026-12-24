@@ -1,0 +1,29 @@
+---
+title: "Warum ein schneller Mittelwert zwei Sekunden beim p95 versteckt"
+description: "Berechne das 95. Perzentil für 100 Anfragen."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Python zeigt 214 ms Mittelwert und 2.000 ms p95"
+author: "OpenShip Team"
+---
+
+94 Anfragen benötigen 100 ms und sechs jeweils 2.000 ms. Der Durchschnitt wirkt trotzdem schnell.
+
+## Ausprobieren
+
+Sortiere die Werte und wähle Rang 95. Python zählt ab null, daher wird eins abgezogen.
+
+```python
+from math import ceil
+from statistics import mean
+
+ms = [100] * 94 + [2000] * 6
+rank = ceil(0.95 * len(ms))
+print(mean(ms), sorted(ms)[rank - 1])
+```
+
+## Worauf es ankommt
+
+Der Mittelwert liegt bei 214 ms, p95 bei 2.000 ms. Vergleiche die sechs langsamen Anfragen auf Cache-Fehler und Wartezeiten. Berechne p95 aus den gemeinsamen Messwerten.
+
+[OpenShip-Anleitung](/docs/guides/logs-monitoring)

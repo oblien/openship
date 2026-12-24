@@ -8,9 +8,9 @@ let heartbeat: ReturnType<typeof setInterval> | undefined;
 /** Called after configuration and the existing Cloud diagnostics destination are installed. */
 export async function startCloudTelemetry(): Promise<BytesMapTelemetry | undefined> {
   if (runtime) return runtime;
-  const { env } = await import("@repo/platform/engine/config/env");
+  const { env, runtimeTargetId } = await import("@repo/platform/engine/config/env");
   try {
-    const config = resolveBytesMapTelemetry(env);
+    const config = resolveBytesMapTelemetry(env, runtimeTargetId);
     if (!config) return;
     const { createBytesMapTelemetry } = await import("./bytesmap-telemetry");
     const { APP_VERSION } = await import("@repo/platform/engine/lib/app-version");

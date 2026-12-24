@@ -13,8 +13,12 @@ import { authorization } from "../../lib/authorization";
 import { repos } from "@repo/db";
 import { assertCloudProxyScope } from "../../lib/cloud/scope";
 
+import { providerReports } from "./provider-reports";
+
+type LinkedBillingOperation = Exclude<keyof typeof BillingOperationSchemas, keyof typeof providerReports>;
 const routes = {
   getManagement: ["GET", "/manage"],
+  startManagementTrial: ["POST", "/manage/trial"],
   purchaseManagement: ["POST", "/manage/checkout"],
   confirmManagementChange: ["POST", "/manage/change"],
   resumeManagementCheckout: ["POST", "/manage/checkout/resume"],
@@ -43,9 +47,9 @@ const routes = {
   resumeSubscription: ["POST", "/resume"],
   createTopup: ["POST", "/topup"], listTopupPacks: ["GET", "/topup-packs"],
   createPortal: ["POST", "/portal"], getUsage: ["GET", "/usage"], listAllowanceDetail: ["GET", "/allowances"],
-} as const satisfies Record<keyof typeof BillingOperationSchemas, readonly [string, string]>;
+} as const satisfies Record<LinkedBillingOperation, readonly [string, string]>;
 
-async function invoke(name: keyof typeof BillingOperationSchemas, ctx: ExecutionContext, input: unknown) {
+async function invoke(name: LinkedBillingOperation, ctx: ExecutionContext, input: unknown) {
   let data: unknown;
   if (env.CLOUD_MODE) {
     const run = service[name] as (ctx: ExecutionContext, input: unknown) => Promise<unknown>;
@@ -111,8 +115,8 @@ async function invoke(name: keyof typeof BillingOperationSchemas, ctx: Execution
 
 export const billingDependencies: BillingDependencies = {
   public: { listPlans: service.listPlans },
-  collection: Object.fromEntries(Object.keys(BillingOperationSchemas).map(name => [name,
-    (ctx: ExecutionContext, input: unknown) => invoke(name as keyof typeof BillingOperationSchemas, ctx, input),
-  ])) as ScopedServices<typeof BillingOperationSchemas>,
+  collection: { ...Object.fromEntries(Object.keys(routes).map(name => [name,
+    (ctx: ExecutionContext, input: unknown) => invoke(name as LinkedBillingOperation, ctx, input),
+  ])), ...providerReports } as ScopedServices<typeof BillingOperationSchemas>,
 };
 export const publicBillingOperations = createPublicBillingOperations(billingDependencies.public);

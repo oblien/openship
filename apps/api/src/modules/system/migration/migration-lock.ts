@@ -1,7 +1,7 @@
 /**
  * Transactional quiesce for team-mode migrations.
  *
- * Every migration entry point (start, start-cloud, start-tunnel, switch-back)
+ * Every migration entry point (start, start-cloud, switch-back)
  * wraps its work in withMigrationLock so the local instance refuses
  * mutations and pauses background workers during the cutover window.
  *

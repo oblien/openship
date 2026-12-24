@@ -4,90 +4,80 @@ import { useId, useState } from "react";
 import { Icon, type IconName } from "@repo/ui/icons";
 import { FeatureIllustration, type FeatureIllustrationName } from "@repo/ui/illustrations";
 import { Tabs } from "@/components/ui/Tabs";
-
-const examples = {
-  deploy: {
-    label: "Deploy",
-    illustration: "push-to-deploy",
-    title: "From repository to running app",
-    prompt: "Deploy my API from GitHub and connect its domain.",
-    steps: [
-      "Inspect the repository",
-      "Build and deploy the app",
-      "Connect the domain and verify health",
-    ],
-    result: "Your API is live.",
-    detail: "Build passed, domain connected, health checks passing.",
-    resultIcon: "check",
-    caption: "",
-  },
-  investigate: {
-    label: "Investigate",
-    illustration: "logs-monitoring",
-    title: "Find the cause. Review the fix.",
-    prompt: "The latest deploy failed. Find the cause and fix it.",
-    steps: [
-      "Read the build logs",
-      "Trace the failure to a code change",
-      "Prepare a fix in a pull request",
-    ],
-    result: "Fix ready to review.",
-    detail: "A missing import broke the build. The patch is in a new branch.",
-    resultIcon: "git-branch",
-    caption: "",
-  },
-  automate: {
-    label: "Automate",
-    illustration: "jobs-triggers",
-    title: "Give routine work a trigger",
-    prompt: "When my app goes down, investigate and send me a report.",
-    steps: [
-      "Unhealthy service triggers an investigation",
-      "Agent checks logs and recent changes",
-      "Findings arrive in your chat",
-    ],
-    result: "An incident report, delivered to you.",
-    detail: "Give it a scope, choose a trigger, and enable the automation.",
-    resultIcon: "message",
-    caption: "Automations run while OpenShip and your agent host are online.",
-  },
-} satisfies Record<
-  string,
-  {
-    label: string;
-    illustration: FeatureIllustrationName;
-    title: string;
-    prompt: string;
-    steps: string[];
-    result: string;
-    detail: string;
-    resultIcon: IconName;
-    caption: string;
-  }
->;
-
-type ExampleKey = keyof typeof examples;
-const exampleKeys = Object.keys(examples) as ExampleKey[];
-const exampleTabs = exampleKeys.map((key) => ({
-  key,
-  label: examples[key].label,
-}));
+import { useI18n } from "@/components/i18n-provider";
 
 /** These labelled examples are local presentation; they never run an agent or a task. */
 export function AssistantIntroductionPreview() {
+  const { t } = useI18n();
+  const c = t.assistant.preview;
+  const examples = {
+    deploy: {
+      label: c.deploy.label,
+      illustration: "push-to-deploy",
+      title: c.deploy.title,
+      prompt: c.deploy.prompt,
+      steps: [c.deploy.stepInspect, c.deploy.stepBuild, c.deploy.stepConnect],
+      result: c.deploy.result,
+      detail: c.deploy.detail,
+      resultIcon: "check",
+      caption: "",
+    },
+    investigate: {
+      label: c.investigate.label,
+      illustration: "logs-monitoring",
+      title: c.investigate.title,
+      prompt: c.investigate.prompt,
+      steps: [c.investigate.stepLogs, c.investigate.stepTrace, c.investigate.stepFix],
+      result: c.investigate.result,
+      detail: c.investigate.detail,
+      resultIcon: "git-branch",
+      caption: "",
+    },
+    automate: {
+      label: c.automate.label,
+      illustration: "jobs-triggers",
+      title: c.automate.title,
+      prompt: c.automate.prompt,
+      steps: [c.automate.stepTrigger, c.automate.stepCheck, c.automate.stepReport],
+      result: c.automate.result,
+      detail: c.automate.detail,
+      resultIcon: "message",
+      caption: c.automate.caption,
+    },
+  } satisfies Record<
+    string,
+    {
+      label: string;
+      illustration: FeatureIllustrationName;
+      title: string;
+      prompt: string;
+      steps: string[];
+      result: string;
+      detail: string;
+      resultIcon: IconName;
+      caption: string;
+    }
+  >;
+
+  type ExampleKey = keyof typeof examples;
+  const exampleKeys = Object.keys(examples) as ExampleKey[];
+  const exampleTabs = exampleKeys.map((key) => ({
+    key,
+    label: examples[key].label,
+  }));
   const [selected, setSelected] = useState<ExampleKey>("deploy");
   const id = useId();
 
   return (
     <div className="@container min-w-0 rounded-2xl bg-card p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs font-medium text-muted-foreground">Explore an example</p>
+        <p className="text-xs font-medium text-muted-foreground">{c.explore}</p>
         <Tabs
           tabs={exampleTabs}
           value={selected}
           onChange={setSelected}
           idPrefix={id}
-          ariaLabel="What agents can do"
+          ariaLabel={c.tabsLabel}
           variant="pills"
           size="sm"
           className="max-w-full"
@@ -117,7 +107,7 @@ export function AssistantIntroductionPreview() {
                 </p>
               </div>
               <div>
-                <ol className="space-y-4" aria-label="Example actions">
+                <ol className="space-y-4" aria-label={c.actionsLabel}>
                   {example.steps.map((step, index) => (
                     <li
                       key={step}

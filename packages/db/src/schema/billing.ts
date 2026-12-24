@@ -188,17 +188,9 @@ export const billingAnniversaryGrant = pgTable(
 );
 
 // ─── billing_usage_snapshot ──────────────────────────────────────────────────
-// Latest metered-usage snapshot per org, fed by the Oblien `credits.usage`
-// webhook. Oblien remains the authoritative meter/ledger — this is a display
-// cache so the dashboard's balance/usage surface renders instantly without a
-// live Oblien round-trip, and survives when Oblien is briefly unreachable.
-//
-// Credit columns (balance/creditsUsed) are stored in openship MILLI-credits
-// (the Oblien-credit value ×1000) to match PLANS[].monthlyCredits + the
-// dashboard's formatCredits(÷1000). The per-resource columns are raw physical
-// units straight off `data.usage.*` (minutes / GB) and are NOT credits.
-// One row per org (upsert on organization_id).
-
+// Historical credits.usage snapshots, retained for existing databases.
+// Billing views read live namespace entitlements. Credit fields here are in
+// milli-credits and metered resource fields are in their original units.
 export const billingUsageSnapshot = pgTable(
   "billing_usage_snapshot",
   {

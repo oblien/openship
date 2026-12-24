@@ -1,10 +1,15 @@
+"use client";
+
 import Link from "next/link";
 import { Icon, IconArtwork } from "@repo/ui/icons";
 import { FeatureIllustration } from "@repo/ui/illustrations";
 import type { ReactNode } from "react";
+import { useI18n } from "@/components/i18n-provider";
 import { AssistantIntroductionPreview } from "./AssistantIntroductionPreview";
 
 export function AssistantIntroduction({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
+  const c = t.assistant.introduction;
   return (
     <div className="@container/assistant-introduction">
       <section
@@ -20,10 +25,10 @@ export function AssistantIntroduction({ children }: { children: ReactNode }) {
             id="assistant-introduction-title"
             className="text-xl font-medium tracking-tight text-foreground"
           >
-            Put your agents to work.
+            {c.title}
           </h2>
           <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">
-            Connect an agent and start a conversation about your apps, repositories, or servers.
+            {c.description}
           </p>
         </div>
         <aside
@@ -38,23 +43,21 @@ export function AssistantIntroduction({ children }: { children: ReactNode }) {
               <IconArtwork src="/provider-logos/grok.svg" mode="mask" className="size-7" />
             </div>
             <h3 id="assistant-setup-title" className="mt-5 text-base font-medium text-foreground">
-              Build with your agent
+              {c.setupTitle}
             </h3>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              Use Codex or Claude Code in OpenShip, or Grok through a custom API.
-            </p>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">{c.setupDescription}</p>
             <div className="mt-6">{children}</div>
           </div>
           <p className="text-xs leading-5 text-muted-foreground">
-            Connect Antigravity and other tools through{" "}
+            {c.mcpBefore}{" "}
             <Link
               href="/settings?tab=mcp"
               className="inline-flex items-center gap-1 text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground focus-visible:rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
-              MCP setup
+              {c.mcpLink}
               <Icon name="arrow-up-right" className="size-3" />
             </Link>
-            .
+            {c.mcpAfter}
           </p>
         </aside>
         <AssistantIntroductionPreview />

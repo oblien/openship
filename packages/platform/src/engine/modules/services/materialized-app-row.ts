@@ -30,7 +30,7 @@ export function isMaterializedAppRow(
     | "buildCommand"
     | "startCommand"
     | "outputDirectory"
-  >,
+  > & { runtimeInstallCommand?: string | null },
 ): boolean {
   return (
     row.kind === "monorepo" &&
@@ -41,6 +41,7 @@ export function isMaterializedAppRow(
     !row.dockerfile &&
     !row.framework &&
     !row.installCommand &&
+    !row.runtimeInstallCommand &&
     !row.buildCommand &&
     !row.startCommand &&
     !row.outputDirectory

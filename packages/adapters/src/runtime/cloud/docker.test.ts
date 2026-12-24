@@ -570,6 +570,30 @@ describe("containers on one Oblien Docker workspace", () => {
     expect(runtime.supports("unitRestore")).toBe(false);
     expect(resolveExecutor(runtime.name, runtime)).toBeInstanceOf(DockerBackupExecutor);
   });
+  it("stops only the exact container authorized by the project ownership check", async () => {
+    const id = "a".repeat(64);
+    const stop = vi.fn();
+    const inspect = vi.fn(async (ref: string) => {
+      if (ref === "missing") throw Object.assign(new Error("Not found"), { statusCode: 404 });
+      if (ref === "unavailable") throw new Error("Docker unavailable");
+      const project = ref === "sibling" ? "project-b" : "project-a";
+      const Id = ref === "unidentified" ? "" : ref === "short" ? id.slice(0, 12) : id;
+      return { Id, Config: { Labels: { "openship.project": project }, StopTimeout: 90 } };
+    });
+    vi.spyOn(runtime, "docker", "get").mockReturnValue({
+      getContainer: (ref: string) => ({ inspect: () => inspect(ref), stop: () => stop(ref) }),
+    } as never);
+
+    await runtime.stop("api-container");
+    expect(stop).toHaveBeenCalledWith(id);
+    expect(inspect).toHaveBeenCalledTimes(1);
+    await runtime.stop("missing");
+    await expect(runtime.stop("sibling")).rejects.toMatchObject({ code: "CONTAINER_NOT_FOUND" });
+    await expect(runtime.stop("unidentified")).rejects.toMatchObject({ code: "CONTAINER_NOT_FOUND" });
+    await expect(runtime.stop("short")).rejects.toMatchObject({ code: "CONTAINER_NOT_FOUND" });
+    await expect(runtime.stop("unavailable")).rejects.toThrow("Docker unavailable");
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
   it.each(["api-container", "a".repeat(12), "a".repeat(64)])("deletes only the owned container when referenced by %s", async (reference) => {
     runtime["options"].ownerWorkspaceId = "managed-a";
     const id = "a".repeat(64);
@@ -674,14 +698,15 @@ describe("containers on one Oblien Docker workspace", () => {
         { path: "web/Dockerfile", content: "FROM alpine\nCOPY web/config /config" },
         { path: "web/config", content: "configured" },
       ] } as never;
-    await runtime.buildImages([{ serviceName: "web", config: source, logger }], logger);
+    const options = { prepareImages: vi.fn(async () => {}) };
+    await runtime.buildImages([{ serviceName: "web", config: source, logger }], logger, options);
     expect(runtime.executor.writeFile).toHaveBeenCalledWith(expect.stringMatching(/^\/tmp\/openship-cloud-source-[a-f0-9]+\/web\/config$/), "configured");
     expect(transfer).not.toHaveBeenCalled();
     expect(sharedBuild).toHaveBeenCalledExactlyOnceWith([
       expect.objectContaining({ serviceName: "web", config: expect.objectContaining({
         cloneOnServer: true, localPath: undefined, staticExtractOnly: false,
       }) }),
-    ], logger);
+    ], logger, options);
     expect(runtime.connectionOptions?.executor).toBe(runtime.executor);
     expect(runtime.transport.kind).toBe("cloud");
   });

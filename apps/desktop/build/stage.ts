@@ -39,6 +39,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stageCloudflared } from "../scripts/fetch-cloudflared.mjs";
+import { jsoncParserPlugin } from "../../../packages/platform/node-bundle.mjs";
 import { stageActionRunnerAssets } from "../../../packages/actions-runner/assets.mjs";
 
 const DESKTOP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -113,6 +114,7 @@ async function main(): Promise<void> {
       target: "node",
       outdir: serverDir,
       naming: "index.js",
+      plugins: [jsoncParserPlugin],
       external: ["cpu-features", "ssh2", "dockerode"],
     });
     if (!result.success) {

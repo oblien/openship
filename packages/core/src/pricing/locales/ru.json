@@ -1,4 +1,36 @@
 {
+  "mailProducts": {
+    "mailboxes": {
+      "name": "Общие почтовые ящики",
+      "description": "Почтовые ящики команды на серверах OpenShip."
+    },
+    "dedicated": {
+      "name": "Выделенный почтовый сервер",
+      "description": "Новая частная ВМ для ваших ящиков с управляемой отправкой."
+    },
+    "sending": {
+      "name": "API отправки",
+      "description": "Отправляйте транзакционные письма из приложения с подтверждённого домена."
+    }
+  },
+  "mailPlans": {
+    "solo": {
+      "name": "Личный",
+      "tagline": "Для личных проектов."
+    },
+    "team": {
+      "name": "Команда",
+      "tagline": "Для небольших команд."
+    },
+    "business": {
+      "name": "Бизнес",
+      "tagline": "Для команд с несколькими брендами."
+    },
+    "scale": {
+      "name": "Масштаб",
+      "tagline": "Для платформ, которые обслуживают клиентов."
+    }
+  },
   "plans": {
     "free": {
       "name": "Free",
@@ -27,7 +59,7 @@
   },
   "features": {
     "everythingIn": "Всё из плана {inherited}, а также:",
-    "staticOnly": "Только статические сайты — SSG, SPA и чистый HTML",
+    "staticOnly": "{maxProjects} статический проект из готовой папки",
     "anyWorkload": "Любые нагрузки — контейнеры, Compose, воркеры, Postgres, Redis",
     "runningServices": "{runningServices} запущенных приложений, баз данных или воркеров",
     "buildMinutes": "{buildMinutes} минут сборки в месяц",

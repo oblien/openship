@@ -1,4 +1,9 @@
 {
+  "checkoutReturn": {
+    "title": "OpenShip に戻る",
+    "browser": "このタブが閉じない場合は、元のタブに戻ってプランを確認し、続行してください。",
+    "desktop": "OpenShip Desktop に戻ってプランを確認し、続行してください。"
+  },
   "home": {
     "label": "OpenShip Cloud",
     "title": "公開の準備はできましたか？",
@@ -137,6 +142,9 @@
     "monthly": "月払い",
     "annual": "年払い",
     "billedAnnually": "年払いで請求",
+    "saveAnnual": "{percent}%お得",
+    "saveAnnualUpTo": "最大{percent}%お得",
+    "perMonthBilledYearly": "月額{price}、年払い",
     "annualTotal": "年額 {price} を一括請求。更新はいつでも解約できます"
   },
   "topups": {
@@ -400,7 +408,8 @@
     "usageNote": "使用量について。",
     "planUsageNote": "ビルドと実行中のアプリは同じ利用枠を共有します。利用できる時間はリソースの消費量によって変わります。使い切るとアプリは一時停止します。利用枠を追加すると続行できます。",
     "poolNote": "CPU、RAM、ストレージは、停止中のワークスペースや保留中の変更も含め、すべてのワークスペースで共有されます。",
-    "creditAllowances": "請求サイクルごとの付属クレジット"
+    "creditAllowances": "請求サイクルごとの付属クレジット",
+    "freeSubdomains": "無料の {suffix} サブドメイン"
   },
   "onboarding": {
     "workspaceDescription": "プランを選択して、アプリのビルドと実行を始めましょう。",
@@ -430,7 +439,7 @@
     "paymentDescription": "初回購入後に支払い情報と請求書を確認できます。",
     "topupsTitle": "Cloud プランで始める",
     "topupsDescription": "プランにはビルドとアプリの利用枠が含まれます。契約が有効になった後で追加できます。",
-    "compareTitle": "最適なプランを探す",
+    "compareTitle": "コンピュートプラン",
     "compareDescription": "プロジェクト数、サービス数、ビルド時間、各アプリで使えるCPUとメモリを比較できます。",
     "savedProjects": "ワークスペースには保存済みのプロジェクトが{count}件あります。追加するにはプランを契約してください。"
   },
@@ -471,7 +480,7 @@
     "exhaustedTitle": "Cloud クレジットを使い切りました",
     "exhaustedDescription": "クレジットを追加するか、支払い済みの割り当てが更新されるまで、新しいワークロードは制限されます。請求画面で選択肢をご確認ください。",
     "buyCredits": "クレジットを追加購入",
-    "wrongOrganization": "このアカウントではこの請求リンクを利用できません。通知に記載された組織のアカウントでログインしてください。",
+    "wrongOrganization": "このプランを所有する組織のアカウントでログインしてください。",
     "title": "Cloud クレジット",
     "backToBilling": "請求に戻る"
   },
@@ -725,7 +734,7 @@
     "manage": "自分のサーバーを管理",
     "manageDescription": "自分のサーバーを接続して、デプロイ、ドメイン、監視、バックアップを管理します。",
     "mode": "課金方式",
-    "monthly": "クラウドプラン"
+    "monthly": "コンピュート"
   },
   "compute": {
     "title": "月額プランの適用範囲",
@@ -740,6 +749,8 @@
     },
     "extras": "月額サーバーにはマネージドインターネット転送量が含まれます。利用枠は請求ページで確認できます。バックアップは設定された保存先を使用します。保障終了後も、保持ストレージは削除されるまで課金されます。",
     "paidThrough": "{date} まで支払い済み",
+    "renewalPending": "更新待ち",
+    "renewalGrace": "{date} までの更新猶予期間中は、このサーバーにデプロイできます。",
     "recovery": "更新または支払いを確認し、コンピュートへのアクセスを復旧してください。",
     "storageDue": "保持ストレージの未払い額: {amount}",
     "details": "使用量・転送量・ストレージの条件",
@@ -808,33 +819,65 @@
     }
   },
   "managementPlans": {
+    "checkingAccess": "サーバー管理の利用権限を確認しています…",
+    "accessUnavailable": "サーバー管理の利用権限を確認できませんでした",
+    "trialOffer": "1か月無料 · カード不要",
+    "startTrial": "Basic を無料で試す",
+    "trialDescription": "Basic ではご自身のサーバーを最大 {count} 台管理できます。体験期間は自動的に終了します。",
+    "trialEnds": "Basic の無料体験は {date} に終了します",
+    "trialEnded": "Basic の無料体験は {date} に終了しました",
+    "trialHint": "無料体験後もアプリは稼働し続けます。有料プランは購入手続きが完了したときにのみ開始されます。",
+    "trialReminder": "OpenShip でのデプロイとサーバー監視を続けるには、プランを選択してください。無料体験が終了してもアプリは動作し続け、料金は発生しません。",
+    "trialLater": "今はしない",
+    "trialPayment": "お支払いが確認されると無料体験が終了し、すぐにサブスクリプションが始まります。",
+    "externalSlotsFull": "SSH サーバーの枠 {count} 件はすべて使用中です。別の SSH サーバーを追加するには上限を増やしてください。",
     "label": "サポートプラン",
     "basic": "ベーシック",
     "priority": "優先",
     "email": "メールサポート",
     "prioritySupport": "優先サポート",
-    "description": "アプリのデプロイと更新、稼働状況の監視、データのバックアップ。OpenShipからお使いのサーバーを管理できます。",
-    "basicDescription": "日常的なアプリや個人プロジェクト向け。",
-    "priorityDescription": "優先サポートが必要な本番アプリ向け。",
+    "description": "お使いの VPS や AWS、Azure、Google Cloud の仮想マシンにアプリをデプロイして監視できます。",
+    "basicDescription": "個人用アプリを Git からデプロイできます。設定についてはメールでサポートします。",
+    "priorityDescription": "本番環境でデプロイに失敗したりサービスが停止したりした場合は、優先的にサポートします。",
     "serversIncluded": "接続サーバー {count} 台",
     "serverCount": "サーバー数",
     "extraServers": "{included} 台込み · 追加1台につき月額 {price}",
+    "annualExtraServers": "{included} 台込み · 追加サーバー 1 台につき年額 {price}",
     "billingNote": "月払い、いつでも解約可能",
     "selected": "選択中",
     "select": "{name}を選択",
     "monthlyTotal": "月額合計",
     "includedTitle": "両プランに含まれる機能",
     "cloudIncluded": "有料Cloud SpaceにはBasicが含まれます。Priorityは月額 {price} の追加です。",
+    "annualCloudIncluded": "有料の Cloud Space には Basic が含まれます。Priority の追加料金は年額 {price} です。",
     "cloudBasic": "Cloudに含まれます",
     "perMonth": "/月",
     "features": {
-      "updates": "アプリのデプロイとイメージ更新",
-      "health": "アプリのヘルスチェックとアラート",
-      "monitoring": "CPU・メモリ・ストレージの監視",
-      "domains": "ドメインと自動HTTPS",
-      "backups": "定期バックアップと復元",
-      "automation": "API・SDK・CLIアクセス"
-    }
+      "deployments": {
+        "title": "デプロイと HTTPS",
+        "description": "Git または Docker イメージからデプロイできます。ドメインの HTTPS は自動で設定されます。"
+      },
+      "monitoring": {
+        "title": "監視とアラート",
+        "description": "CPU、メモリ、ディスクの使用状況を確認し、アプリが停止したら通知を受け取れます。"
+      },
+      "backups": {
+        "title": "バックアップと自動化",
+        "description": "定期バックアップとデータの復元に対応。API、SDK、CLI でタスクを自動化できます。"
+      }
+    },
+    "included": "プランに含まれる台数",
+    "additionalServer": "サーバー 1 台の追加料金",
+    "computeTitle": "サーバーも必要ですか？",
+    "computeDescription": "OpenShip Compute なら、マネージドサーバーに Git から直接デプロイできます。",
+    "computeAction": "Compute プランを見る",
+    "dedicatedQuote": "専用サーバーの見積もりを依頼"
+  },
+  "serviceRenewal": {
+    "processing": "更新処理中",
+    "retrying": "お支払いの再試行待ち",
+    "processingHint": "更新処理中も {date} までプランをご利用いただけます。お手続きは不要です。",
+    "retryingHint": "プランは {date} まで有効です。再試行の前にお支払い方法をご確認ください。"
   },
   "hub": {
     "addPlan": "プランを追加",
@@ -859,7 +902,9 @@
     "unitPrice": "追加サーバー1台あたり月額 {price}",
     "slotHint": "サポートプランは変わりません。続行する前に請求額をご確認ください。",
     "currentTotal": "現在の月額合計",
+    "currentAnnualTotal": "現在の年間合計",
     "newTotal": "新しい月額合計",
+    "newAnnualTotal": "変更後の年間合計",
     "dueNow": "今回のお支払い",
     "checkingPrice": "価格を確認中…",
     "refreshPrice": "価格を再確認",
@@ -867,8 +912,83 @@
     "confirmAddition": "変更を確定",
     "selectedPlan": "選択したプラン",
     "monthlyChange": "月額変更の見積もり",
+    "annualChange": "年間の差額見込み",
     "processing": "更新中…",
     "effective": "適用日：{date}",
     "totalSlots": "合計 {count} 台のサーバー枠"
+  },
+  "providerReports": {
+    "title": "プロバイダーの請求情報",
+    "month": "対象月",
+    "account": "クラウドアカウント",
+    "select": "クラウドアカウントを選択",
+    "import": "アクセス権を確認して取り込む",
+    "access": "請求情報へのアクセスを管理",
+    "open": "プロバイダーの請求を開く",
+    "connect": "クラウドアカウントを接続",
+    "reports": "取り込んだレポート",
+    "empty": "この月のレポートはまだありません。",
+    "imported": "取込日 {date}",
+    "activity": "請求履歴",
+    "noActivity": "この月の請求履歴はありません。",
+    "spendToDate": "現在までの費用",
+    "spend": "プロバイダー報告の費用",
+    "noCharges": "料金の報告はありません",
+    "invoices": "請求書",
+    "denied": "請求書へのアクセス権がありません。",
+    "portal": "この範囲の請求書はプロバイダーのポータルで確認できます。",
+    "noInvoices": "この月にこのアカウント単独の請求書はありません。",
+    "accounts": "接続済みのプロバイダー",
+    "plans": "OpenShip のプラン",
+    "overview": "概要",
+    "usage": "使用量",
+    "services": "サービス別の費用",
+    "daily": "日別の費用",
+    "all": "すべてのアカウント",
+    "refresh": "レポートを更新",
+    "refreshing": "プロバイダーへのアクセス権を確認中…",
+    "costs": "費用",
+    "available": "利用可能",
+    "permission": "権限が必要",
+    "unavailable": "利用不可",
+    "portalOnly": "プロバイダーのポータル",
+    "saved": "保存済みのレポート",
+    "lastGood": "{date} 時点のデータを表示しています。",
+    "snapshot": "請求対象範囲内のすべての利用状況が含まれます。OpenShip 以外で作成したリソースも対象です。",
+    "pending": "レポートを取り込むと、この接続で確認できる費用、使用量、請求書がわかります。",
+    "off": "この接続では請求情報の取り込みが無効です。レポートを取り込むには、接続設定で読み取りを許可してください。",
+    "portalHelp": "使用量の確認や請求書のダウンロードは、このアカウントの請求ポータルで行えます。",
+    "noUsage": "この月の従量課金対象の使用量は報告されていません。",
+    "noBreakdown": "この月のサービス別の内訳は確認できません。",
+    "noDaily": "この月の日別料金は確認できません。",
+    "cfMetered": "従量課金分のみを表示しています。最終的な請求書には固定料金が含まれる場合があります。",
+    "autoCost": "AWS では Cost Explorer へのリクエストに料金が発生する場合があります。",
+    "scope": "請求対象範囲",
+    "more": "全 {count} 件を表示",
+    "less": "折りたたむ",
+    "viewInvoices": "請求書を表示",
+    "details": "レポートの詳細",
+    "checkSettings": "この接続の請求情報へのアクセス権を確認してから、レポートを更新してください。",
+    "missing": "このセクションを更新できませんでした。しばらくしてからもう一度お試しください。",
+    "summary": "接続済みのアカウントの使用量、料金、請求書を確認できます。",
+    "estimated": "暫定",
+    "metered": "従量料金",
+    "archive": "保存済みレポート",
+    "charge": "金額",
+    "invoiceId": "請求書",
+    "issued": "発行日",
+    "noAccess": "アクセス権なし",
+    "selectProvider": "アカウントを選択",
+    "monthly": "月",
+    "resource": "サービス",
+    "value": "数量"
+  },
+  "mailPricing": {
+    "webmail": "ウェブメールと IMAP 対応",
+    "assistant": "AI による要約と返信の下書き",
+    "usage": "送信量の確認",
+    "sendingDomains": "送信ドメイン",
+    "mailDomains": "メールドメイン",
+    "vmCapacity": "VM 容量に応じて"
   }
 }

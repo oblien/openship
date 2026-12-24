@@ -142,26 +142,12 @@ POST /api/cloud/analytics
 
 <TypeTable
   type={{
-    operation: { type: '"timeseries" | "requests" | "streamToken"', description: 'Which analytics read to perform.', required: true },
+    operation: { type: '"timeseries"', description: 'Read aggregate traffic counters for the requested time range.', required: true },
     domain: { type: 'string', description: 'The hostname to read analytics for (must be in the caller\'s namespace).', required: true },
-    params: { type: 'Record<string, unknown>', description: 'Operation-specific query parameters passed through to Oblien.' },
+    serverId: { type: 'string', description: 'Managed server linked to the project. Older clients can omit this when the hostname or a single server identifies the namespace.' },
+    params: { type: 'Record<string, unknown>', description: 'Optional from and to timestamps in milliseconds and a minute, hour, or day interval.' },
   }}
 />
-
-### Dashboard product telemetry
-
-```
-POST /api/cloud/telemetry
-```
-
-This optional, first-party endpoint accepts only allowlisted dashboard page and checkout-navigation
-events. It is separate from the customer traffic analytics relay above and is not an SDK or MCP
-operation. It returns `404` unless production Cloud telemetry is explicitly configured.
-
-Requests must come from the configured dashboard Origin, use the browser's cookie session when
-signed in, and omit bearer authorization. The server verifies the current session before associating
-events with a user or organization. Browser events cannot report payments or other business outcomes;
-unrecognized properties and bodies larger than 4 KiB are rejected.
 
 ### Pages
 
@@ -362,6 +348,7 @@ from the dashboard.
 | Disable a Cloud Page by slug. | `POST /api/cloud/pages/disable`<br />`cloud:write` |
 | Enable a Cloud Page by slug. | `POST /api/cloud/pages/enable`<br />`cloud:write` |
 | Cloud deployment preflight — slug / custom-domain availability. | `POST /api/cloud/preflight`<br />`cloud:write` |
+| Confirm access to one resource in the linked Cloud organization without returning its contents. | `POST /api/cloud/resource-access`<br />`cloud:read` |
 | Run an allowed Pages or routing action after verifying customer namespace ownership. | `POST /api/cloud/resource-proxy`<br />`cloud:write` |
 | Read routes or certificates belonging to the caller's Cloud namespace. | `GET /api/cloud/route-registry`<br />`cloud:read` |
 | Relay an invitation email via the SaaS mail infrastructure. | `POST /api/cloud/send-invitation`<br />`cloud:write` |

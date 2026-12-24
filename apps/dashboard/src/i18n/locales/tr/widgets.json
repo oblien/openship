@@ -1,6 +1,8 @@
 {
   "shared": {
     "dnsRecords": {
+      "copyAll": "Tümünü kopyala",
+      "priorityLabel": "Öncelik",
       "priority": "öncelik {n}",
       "recommended": "önerilen",
       "name": "Ad",
@@ -71,6 +73,7 @@
     "serverSelector": {
       "serverLabel": "Sunucu",
       "loadingServers": "Sunucular yükleniyor…",
+      "loadFailed": "Sunucular yüklenemedi",
       "noServerConnected": "Bağlı sunucu yok",
       "connectServerFirst": "Bu sayfadan ayrılmadan hemen bir sunucu ekleyin.",
       "addServer": "Sunucu Ekle",
@@ -607,6 +610,7 @@
       "recommended": "Önerilen",
       "info": "Duyuru"
     },
+    "useExternalTerminal": "SSH üzerinden veya VPS konsolunda çalıştırın. Panel bağlantısı kısa süreliğine kesilecek.",
     "viewChangelog": "Değişiklik günlüğünü görüntüle",
     "available": "sürümü mevcut",
     "youreOn": "· mevcut sürümünüz: {version}",

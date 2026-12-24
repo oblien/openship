@@ -1,0 +1,42 @@
+---
+title: "O Docker encerra seu processo cedo demais?"
+description: "Teste o prazo com um contêiner temporário de Node.js."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Encerramento completo com código 0 e interrupção com 137"
+author: "OpenShip Team"
+---
+
+O processo pode receber o sinal e perder a última gravação quando o Docker força o encerramento.
+
+## Faça o teste
+
+A limpeza leva 1,2 segundo. Aguarde `ready` antes de parar o contêiner.
+
+```sh
+(
+cid=$(docker run -d node:22-alpine node -e '
+  const tick = setInterval(() => {}, 1000)
+  process.once("SIGTERM", () => {
+    console.log("draining")
+    clearInterval(tick)
+    setTimeout(() => console.log("finished"), 1200)
+  })
+  console.log("ready")
+') || exit 1
+sleep 1
+docker logs "$cid" | grep ready || exit 1
+docker stop -t 5 "$cid"
+docker logs "$cid"
+docker inspect -f '{{.State.ExitCode}}' "$cid"
+docker rm "$cid"
+)
+```
+
+## O que verificar
+
+Com cinco segundos vimos `finished` e código 0. Com `-t 1` a mensagem sumiu e vimos 137. Confira os registros, pois esse código tem outras causas possíveis.
+
+[Guia da OpenShip](/docs/guides/compose-multi-service)
+
+Referência · [Docker stop](https://docs.docker.com/reference/cli/docker/container/stop/) · [Compose stop_grace_period](https://docs.docker.com/reference/compose-file/services/#stop_grace_period)

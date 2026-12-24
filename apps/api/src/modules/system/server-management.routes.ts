@@ -1,20 +1,6 @@
-import { connectedServerRoutes } from "./connected-server.routes";
-/** Server HTTP adapters, shared by the system router and operation parity tests. */
+/** Customer server management shared by Cloud and self-hosted installations. */
 import { Hono } from "hono";
 import {
-  RemoveServerInputSchema,
-  ServerInstallSessionInputSchema,
-  ApplyAllServerContainersInputSchema,
-  ResourceIdSchema,
-  CheckServerInputSchema,
-  ServerComponentInputSchema,
-  InstallServerComponentsInputSchema,
-  ServerInstallResponseInputSchema,
-  AgentExecBody,
-  CreateServerInputSchema,
-  UpdateServerInputSchema,
-  UpdateServerRateLimitSchema,
-  SaveServerTunnelInputSchema,
   CreateClusterInputSchema,
   UpdateClusterInputSchema,
   ServerClusterCollectionSchemas,
@@ -30,13 +16,9 @@ import {
   ConnectSwarmInputSchema,
 } from "@repo/contracts";
 import { Type } from "@sinclair/typebox";
-import * as serverCheck from "./server-check.controller";
 import { secureRouter } from "../../lib/secure-router";
+import { connectedServerRoutes } from "./connected-server.routes";
 import * as serversCtrl from "./servers.controller";
-import * as rateLimit from "./rate-limit.controller";
-import * as serverContainers from "./server-containers.controller";
-import * as serverModules from "./server-modules.controller";
-import * as tunnels from "./tunnels.controller";
 import * as clusters from "./server-clusters.controller";
 import {
   networks,
@@ -45,7 +27,7 @@ import {
   clusterStorage,
 } from "./infrastructure-resources.controller";
 
-const r = secureRouter(new Hono(), { module: "system", basePath: "/api/system", localOnly: true });
+const r = secureRouter(new Hono(), { module: "system", basePath: "/api/system" });
 
 // Organization-owned infrastructure. Shared operations enforce fleet-wide access
 // and authorize every selected server, including calls made through the native SDK.
@@ -629,90 +611,20 @@ r.post(
 );
 
 r.get(
-  "/servers/:id/tunnels",
-  {
-    tag: "server:read",
-    authorizationHandledByOperation: true,
-    mcp: {
-      description:
-        "List saved SSH port-forwarding tunnels for this server and their current state. Tunnels run from this Openship controller, not from the MCP client.",
-    },
-  },
-  tunnels.listTunnels,
-);
-r.post(
-  "/servers/:id/tunnels",
-  {
-    tag: "server:write",
-    body: SaveServerTunnelInputSchema,
-    authorizationHandledByOperation: true,
-    auditHandledByOperation: true,
-    mcp: {
-      description:
-        "Save an SSH port-forwarding tunnel configuration. Start it separately; its local bind address belongs to the Openship controller.",
-    },
-  },
-  tunnels.saveTunnel,
-);
-r.post(
-  "/servers/:id/tunnels/:tunnelId/start",
-  {
-    tag: "server:write",
-    authorizationHandledByOperation: true,
-    auditHandledByOperation: true,
-    mcp: {
-      description:
-        "Start this saved tunnel on the Openship controller and return its local address. Read the tunnel list to inspect state.",
-    },
-  },
-  tunnels.startTunnelHandler,
-);
-r.post(
-  "/servers/:id/tunnels/:tunnelId/stop",
-  {
-    tag: "server:write",
-    authorizationHandledByOperation: true,
-    auditHandledByOperation: true,
-    mcp: {
-      description: "Stop this controller-side SSH tunnel while retaining its saved configuration.",
-    },
-  },
-  tunnels.stopTunnelHandler,
-);
-r.delete(
-  "/servers/:id/tunnels/:tunnelId",
-  {
-    tag: "server:write",
-    authorizationHandledByOperation: true,
-    auditHandledByOperation: true,
-    mcp: {
-      description:
-        "Stop and delete this saved SSH tunnel. Connections using its local port will close.",
-    },
-  },
-  tunnels.deleteTunnel,
-);
-
-
-
-
-r.get(
   "/servers/:id/swarm",
   {
     query: SwarmInspectionInputSchema,
     tag: "server:admin",
     authorizationHandledByOperation: true,
     mcp: {
-      description: "Inspect Docker Swarm membership on a self-hosted server. Set details=true to read stacks, service replica counts, ports, mounts and nodes from a manager. Requires server administration because inventory spans the cluster. Read-only: does not join nodes, adopt stacks or change services. Workers require a manager connection for inventory. No environment values, join tokens or credentials are returned.",
+      description: "Inspect Docker Swarm membership on an eligible connected server. Set details=true to read stacks, service replica counts, ports, mounts and nodes from a manager. Requires server administration because inventory spans the cluster. Read-only: does not join nodes, adopt stacks or change services. Workers require a manager connection for inventory. No environment values, join tokens or credentials are returned.",
     },
   },
   serversCtrl.inspectSwarm,
 );
 r.post("/servers/:id/swarm/connect", {
+  ...fleetAdmin,
   body: ConnectSwarmInputSchema,
-  tag: "server:admin",
-  authorizationHandledByOperation: true,
-  auditHandledByOperation: true,
   mcp: {description: "Connect an existing Swarm manager as a project deployment target. Verifies cluster identity without creating, joining, upgrading or adopting nodes or stacks. Requires fleet administration."},
 }, serversCtrl.connectSwarm);
 r.hono.route("/", connectedServerRoutes);

@@ -5,6 +5,7 @@ import { posix } from "node:path";
 import type { Oblien } from "oblien";
 import { AppError, SYSTEM, safeErrorMessage, isHostPathSource } from "@repo/core";
 import { DockerRuntime } from "../docker";
+import { isExactContainerId } from "../docker-container-removal";
 import { imageVolumeName } from "../docker-image-volumes";
 import { BareRuntime } from "../bare";
 import { CloudServerConnection } from "./server-connection";
@@ -259,6 +260,10 @@ export class CloudDockerRuntime extends DockerRuntime {
   protected override async inspectDeploymentImage(ref: string) {
     return this.accessibleImage(ref);
   }
+  // Registry pulls on a shared Cloud daemon are host-owned. Project retention
+  // still removes its own labelled build tags through removeImage below.
+  override async collectUnusedRegistryDigest(_ref: string) { return true; }
+
   override async removeImage(ref: string) {
     try {
       if ((await this.accessibleImage(ref)).Config?.Labels?.["openship.project"] !== this.projectId)
@@ -426,6 +431,7 @@ export class CloudDockerRuntime extends DockerRuntime {
   override async buildImages(
     specs: Parameters<DockerRuntime["buildImages"]>[0],
     logger: BuildLogger,
+    options?: Parameters<DockerRuntime["buildImages"]>[2],
   ) {
     for (const spec of specs) this.assertProject(spec.config.projectId);
     await this.canSpend();
@@ -433,6 +439,7 @@ export class CloudDockerRuntime extends DockerRuntime {
     return super.buildImages(
       specs.map((spec) => ({ ...spec, config: this.remoteBuild(spec.config) })),
       logger,
+      options,
     );
   }
   /** Static output stays on the project-owned workspace tree until Pages exports it. */
@@ -845,6 +852,13 @@ export class CloudDockerRuntime extends DockerRuntime {
     assertDockerWorkspaceOwner(workspace, this.options.namespace, this.workspaceId);
     if (!isDockerWorkspaceRunning(workspace)) return;
     return super.stop(containerId);
+  }
+  protected override async inspectStopTarget(containerId: string) {
+    const owned = await this.inspectOwnedContainer(containerId);
+    // A stop must never fall back to a name or a shortened ID in a shared workspace.
+    if (owned && !isExactContainerId(owned.Id))
+      throw new AppError("Cannot verify the exact container identity", 404, "CONTAINER_NOT_FOUND");
+    return owned;
   }
   override async restart(containerId: string) {
     if (containerId === this.workspaceId)

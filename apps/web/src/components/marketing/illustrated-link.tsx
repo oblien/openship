@@ -2,7 +2,7 @@ import { useCopy } from "@/i18n/use-copy";
 
 import type { ReactNode } from "react";
 import { Link } from "@/i18n/Link";
-import { ArrowUpRight } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { FeatureIllustration, type FeatureIllustrationName } from "@repo/ui/illustrations";
 
 export type IllustratedLinkProps = {
@@ -13,6 +13,7 @@ export type IllustratedLinkProps = {
   note?: ReactNode;
   heading?: "h2" | "h3";
   id?: string;
+  tabIndex?: number;
 };
 
 /** One open illustrated row, shared by features, guides and help links. */
@@ -24,18 +25,19 @@ export function IllustratedLink({
   note,
   heading: Heading = "h3",
   id,
+  tabIndex,
 }: IllustratedLinkProps) {
   const copy = useCopy();
 
   return (
-    <Link id={id} href={href} className="marketing-link">
+    <Link id={id} href={href} className="marketing-link" tabIndex={tabIndex}>
       <FeatureIllustration name={illustration} className="marketing-illustration" />
       <div className="marketing-link-copy">
         <Heading>{copy(title)}</Heading>
         <p>{copy(description)}</p>
         {note && <span>{copy(note)}</span>}
       </div>
-      <ArrowUpRight className="marketing-link-arrow" aria-hidden="true" />
+      <Icon name="arrow-up-right" className="marketing-link-arrow" aria-hidden="true" />
     </Link>
   );
 }

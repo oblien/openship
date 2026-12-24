@@ -1,6 +1,8 @@
 /** Shared inputs for mail administration and the resumable setup wizard. */
 import { Type } from "@sinclair/typebox";
 import { RELAY_PROVIDER_IDS } from "@repo/core";
+import { DnsReviewInputSchema } from "./domains";
+import { InboxDnsInput, ManagedSetupRelayInput, mailSenderId } from "./managed-mail";
 import { ResourceIdSchema } from "./deployment-resources";
 import { CreateBackupPolicySchema } from "./backups";
 import { Fail2banIpSchema, Fail2banJailSchema } from "./mail-security";
@@ -35,10 +37,17 @@ const inboundFields = {
 };
 
 export const MailRequestSchemas = {
+  applyInboxDns: Type.Object({
+    ...InboxDnsInput.properties,
+    ...DnsReviewInputSchema.properties,
+  }, { additionalProperties: false }),
   setup: Type.Object({
     serverId: ResourceIdSchema, domain: Type.String({ minLength: 1 }),
     startStep: Type.Optional(Type.Integer({ minimum: 1 })),
+    managedRelay: Type.Optional(ManagedSetupRelayInput),
+    outboundDelivery: Type.Optional(Type.Union([Type.Literal("direct"), Type.Literal("relay")])),
     config: Type.Optional(Type.Object({
+      compose: Type.Optional(Type.Boolean()),
       adminPassword: Type.Optional(password),
       storageBackend: Type.Optional(Type.Union([Type.Literal("mariadb"), Type.Literal("postgresql")])),
     }, { additionalProperties: false })),
@@ -57,7 +66,7 @@ export const MailRequestSchemas = {
     provider, scope: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("selected")])),
     domains: Type.Optional(Type.Array(Type.String())), addresses: Type.Optional(Type.Array(Type.String())),
     spfInclude: optionalText, region: optionalText, host: optionalText, port,
-    username: Type.String(), password: optionalText, ...identity,
+    username: Type.String(), password: optionalText, credentialId: Type.Optional(Type.String({ maxLength: 64 })), ...identity,
     identities: Type.Optional(Type.Record(Type.String(), Type.Object(identity))),
   }, { additionalProperties: false }),
   deployExternalWebmail: Type.Object({
@@ -74,7 +83,7 @@ export const MailRequestSchemas = {
   certificate: Type.Object({ autoRenew: Type.Boolean() }, { additionalProperties: false }),
   domainFilter: Type.Object({ domain: optionalText }),
   logs: Type.Object({ lines: Type.Optional(Type.Integer({ minimum: 1 })) }),
-  createDomain: Type.Object({ domain: Type.String({ minLength: 1 }), ...domainFields }),
+  createDomain: Type.Object({ senderId: Type.Optional(mailSenderId), createPostmaster: Type.Optional(Type.Boolean()), domain: Type.String({ minLength: 1 }), ...domainFields }),
   updateDomain: Type.Object({ ...domainFields, active: Type.Optional(Type.Boolean()) }),
   deleteDomain: Type.Object({ cascade: Type.Optional(Type.Boolean({ default: false })) }),
   createMailbox: Type.Object({
@@ -115,6 +124,7 @@ export const MailRequestSchemas = {
       Type.Object({ kind: Type.Literal("cloud"), serverId: Type.Optional(ResourceIdSchema) }),
     ]),
     replaceLegacy: Type.Optional(Type.Boolean({ default: false })),
+    dedicatedAssistant: Type.Optional(Type.Boolean()),
     reconnectProjectId: Type.Optional(ResourceIdSchema),
   }),
 } as const;

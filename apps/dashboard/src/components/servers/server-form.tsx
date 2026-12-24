@@ -2,18 +2,20 @@
 
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getApiErrorMessage, systemApi } from "@/lib/api";
+import { getActiveOrganizationId, getApiRequestScopeVersion } from "@/lib/api/client";
 import type { ServerInfo, SshProbeInput } from "@/lib/api/system";
 import { useToast } from "@/context/ToastContext";
 import { useI18n } from "@/components/i18n-provider";
 import { usePlatform } from "@/context/PlatformContext";
-import { ManagementAccess } from "@/components/billing/ManagementAccess";
+import { useManagementPlanPrompt } from "@/components/billing/useManagementPlanPrompt";
+import { useResourceScope } from "@/hooks/use-scoped-resource";
 import { SshTransportField } from "./ssh-transport-field";
 import { Input, inputVariants } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { dockerMigrationApi } from "@/lib/api/server-migration";
-import type { MigrationSourceInput } from "@repo/contracts";
+import type { DiscoveredMachine, MigrationSourceInput } from "@repo/contracts";
 
 const INPUT = inputVariants({ variant: "filled" });
 
@@ -22,6 +24,9 @@ const LABEL = "block text-sm font-medium text-muted-foreground mb-1.5";
 interface ServerFormProps {
   /** Same credentials form, with only the capabilities accepted by Cloud import. */
   migrationSource?: boolean;
+  /** Non-secret suggestions from inventory for a new SSH connection. */
+  sourceMachine?: NonNullable<import("@repo/contracts").SshServerInput["sourceMachine"]>;
+  defaults?: Pick<DiscoveredMachine, "name" | "sshHost" | "sshUser">;
   /** Truthy => edit mode (prefill + PATCH); otherwise create mode (POST). */
   server?: ServerInfo | null;
   /** Called after a successful save with the saved server and the mode used. */
@@ -44,13 +49,11 @@ interface ServerFormProps {
 // differs (see `variant`). The surrounding page header and sidebars stay in the
 // pages.
 export function ServerForm(props: ServerFormProps) {
-  const { selfHosted } = usePlatform();
+  const scope = useResourceScope();
   if (props.server && (props.server.managed || props.server.isLocal)) {
-    return <ServerNameForm {...props} server={props.server} />;
+    return <ServerNameForm key={scope} {...props} server={props.server} />;
   }
-  return !selfHosted && !props.migrationSource
-    ? <ManagementAccess serverId={props.server?.id}><ConnectedServerForm {...props} /></ManagementAccess>
-    : <ConnectedServerForm {...props} />;
+  return <ConnectedServerForm key={scope} {...props} />;
 }
 
 /** Managed connections and the current host only allow a display-name edit. */
@@ -78,6 +81,7 @@ function ServerNameForm({ server, onSaved, onCancel, submitLabel }: ServerFormPr
 
 function ConnectedServerForm({
   server,
+  defaults, sourceMachine,
   onSaved,
   submitLabel,
   variant = "page",
@@ -87,20 +91,30 @@ function ConnectedServerForm({
   const { showToast } = useToast();
   const { t } = useI18n();
   const { deployMode, selfHosted } = usePlatform();
+  const plan = useManagementPlanPrompt();
   const restrictedConnection = migrationSource || !selfHosted;
   const isEditing = !!server;
+  // A workspace switch can update request headers before React replaces the form.
+  const organizationId = getActiveOrganizationId();
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const isCurrentRequest = (scope: number) =>
+    mounted.current && scope === getApiRequestScopeVersion();
 
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
-  const [serverName, setServerName] = useState(server?.name ?? "");
-  const [sshHost, setSshHost] = useState(server?.sshHost ?? "");
+  const [serverName, setServerName] = useState(server?.name ?? defaults?.name ?? "");
+  const [sshHost, setSshHost] = useState(server?.sshHost ?? defaults?.sshHost ?? "");
   const [sshTransport, setSshTransport] = useState<"direct" | "cloudflare">(server?.sshTransport ?? "direct");
   const [sshPort, setSshPort] = useState(String(server?.sshPort ?? 22));
-  const [sshUser, setSshUser] = useState(server?.sshUser ?? "root");
+  const [sshUser, setSshUser] = useState(server?.sshUser ?? defaults?.sshUser ?? (defaults ? "" : "root"));
   const [sshAuthMethod, setSshAuthMethod] = useState<"password" | "key" | "agent">(
-    server?.sshAuthMethod === "key"
+    (server?.sshAuthMethod === "key" || (!server && defaults))
       ? "key"
       : server?.sshAuthMethod === "agent"
         ? "agent"
@@ -200,6 +214,8 @@ function ConnectedServerForm({
   }
 
   async function handleSave() {
+    if (organizationId !== getActiveOrganizationId()) return;
+    const scope = getApiRequestScopeVersion();
     if (!sshHost.trim()) {
       showToast(t.servers.form.toastIpRequired, "error", t.servers.toastTitles.server);
       return;
@@ -266,22 +282,27 @@ function ConnectedServerForm({
 
       const saved = migrationSource ? await dockerMigrationApi.createSource(sourceCredentials()) : isEditing
         ? await systemApi.updateServerEntry(server!.id, data)
-        : await systemApi.createServerEntry(data);
+        : await systemApi.createServerEntry({ ...data, ...(sourceMachine && defaults?.sshHost === data.sshHost && { sourceMachine }) });
 
+      if (!isCurrentRequest(scope)) return;
       showToast(isEditing ? t.servers.form.toastUpdated : t.servers.form.toastSaved, "success", t.servers.toastTitles.server);
       onSaved({ server: saved, isEditing });
     } catch (err) {
+      if (!isCurrentRequest(scope)) return;
+      if (!isEditing && !migrationSource && plan.onRefusal(err)) return;
       showToast(
         getApiErrorMessage(err, t.servers.form.toastSaveFailed),
         "error",
         t.servers.toastTitles.server,
       );
     } finally {
-      setSaving(false);
+      if (mounted.current) setSaving(false);
     }
   }
 
   async function handleTestConnection() {
+    if (organizationId !== getActiveOrganizationId()) return;
+    const scope = getApiRequestScopeVersion();
     if (!sshHost.trim()) {
       showToast(t.servers.form.toastIpRequired, "error", t.servers.toastTitles.server);
       return;
@@ -334,6 +355,7 @@ function ConnectedServerForm({
       if (extraArgs.trim()) payload.sshArgs = extraArgs.trim();
 
       const result = migrationSource ? await dockerMigrationApi.testSource(sourceCredentials()) : await systemApi.testConnection(payload);
+      if (!isCurrentRequest(scope)) return;
       setTestResult(result);
       if (result.ok) {
         showToast(t.servers.form.toastConnectionSuccess, "success", t.servers.toastTitles.server);
@@ -341,11 +363,12 @@ function ConnectedServerForm({
         showToast(result.message || t.servers.form.toastConnectionFailed, "error", t.servers.toastTitles.server);
       }
     } catch (err) {
+      if (!isCurrentRequest(scope)) return;
       const message = getApiErrorMessage(err, t.servers.form.toastConnectionTestFailed);
       setTestResult({ ok: false, message });
       showToast(message, "error", t.servers.toastTitles.server);
     } finally {
-      setTesting(false);
+      if (mounted.current) setTesting(false);
     }
   }
 
@@ -359,12 +382,13 @@ function ConnectedServerForm({
       ? t.servers.form.saveServer
       : t.servers.form.saveAndContinue;
 
+  const missingAddress = !sshHost.trim() || (!!defaults && !sshUser.trim());
   const actions = (
     <>
       <button
         type="button"
         onClick={handleTestConnection}
-        disabled={testing || saving || !sshHost.trim()}
+        disabled={testing || saving || missingAddress}
         className={`w-full inline-flex items-center justify-center gap-2 px-4 border border-border/50 text-foreground text-sm font-medium rounded-xl hover:bg-muted/60 transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
           isModal ? "py-2.5 bg-card" : "py-3 bg-muted/30"
         }`}
@@ -384,7 +408,7 @@ function ConnectedServerForm({
       <button
         type="button"
         onClick={handleSave}
-        disabled={saving || !sshHost.trim()}
+        disabled={saving || missingAddress}
         className={`w-full inline-flex items-center justify-center gap-2 px-4 bg-primary text-primary-foreground text-sm font-medium rounded-xl hover:bg-primary/90 transition-all hover:shadow-lg hover:shadow-primary/25 disabled:opacity-50 disabled:cursor-not-allowed ${
           isModal ? "py-2.5" : "py-3"
         }`}
@@ -410,6 +434,7 @@ function ConnectedServerForm({
       // token - themes whose --card is translucent would bleed the page through.
       style={isModal ? { backgroundColor: "var(--th-card-bg-solid, var(--card))" } : undefined}
     >
+      {plan.dialog}
       <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-border/50">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-9 h-9 bg-info-bg rounded-xl flex items-center justify-center shrink-0">

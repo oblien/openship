@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@zero/server/trpc";
@@ -6,7 +6,7 @@ import { format } from "date-fns";
 import { toast } from "sonner";
 import { useTRPC } from "@/providers/query-provider";
 import { renderSanitizedMailHtml } from "@/lib/mail-html";
-import { cn } from "@/lib/utils";
+import { MailListRow } from "./mail-list-row";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -15,8 +15,9 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ThreeDots, Trash, X } from "@/components/icons/icons";
-import { MailIcon } from "@/components/icons/mail-icons";
+import { ArrowLeft, ThreeDots, Trash, X } from "@/components/icons/icons";
+import { SendStatus } from "./send-status";
+import { AssistantIcon, MailIcon } from "@/components/icons/mail-icons";
 
 type ScheduledItem = inferRouterOutputs<AppRouter>["outbox"]["list"]["items"][number];
 
@@ -27,182 +28,229 @@ const stateLabels = {
   done: "Completed",
   cancelled: "Cancelled",
   failed: "Failed",
-  uncertain: "Check delivery",
+  uncertain: "Delivery unconfirmed",
 };
 
-export function ScheduledMessage({
-  item,
-  open,
-  onOpenChange,
-  onChange,
-}: {
-  item: ScheduledItem;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onChange: () => void;
-}) {
+export function useScheduledActions(onChange: () => void) {
   const trpc = useTRPC();
-  const detailsId = useId();
-  const [editing, setEditing] = useState(false);
-  const [at, setAt] = useState("");
   const callbacks = {
     onSuccess: onChange,
     onError: (e: { message: string }) => toast.error(e.message),
   };
   const cancel = useMutation(trpc.outbox.cancel.mutationOptions(callbacks));
   const remove = useMutation(trpc.outbox.remove.mutationOptions(callbacks));
-  const reschedule = useMutation(
-    trpc.outbox.reschedule.mutationOptions({
-      ...callbacks,
-      onSuccess: () => {
-        setEditing(false);
-        onChange();
-      },
-    }),
-  );
-  const busy = cancel.isPending || remove.isPending || reschedule.isPending;
+  const reschedule = useMutation(trpc.outbox.reschedule.mutationOptions(callbacks));
+  return {
+    busy: cancel.isPending || remove.isPending || reschedule.isPending,
+    cancel: (id: string) => cancel.mutate({ id }),
+    remove: (id: string) => remove.mutate({ id }),
+    reschedule: ({ id, revision }: ScheduledItem, at?: string) =>
+      reschedule.mutate({ id, revision, at }),
+  };
+}
+
+interface ScheduledProps {
+  item: ScheduledItem;
+  actions: ReturnType<typeof useScheduledActions>;
+  onEdit: () => void;
+}
+
+function canReschedule(item: ScheduledItem) {
+  return item.kind === "send" && item.state === "pending" && !item.grantId;
+}
+
+function ScheduledMenu({ item, actions, onEdit }: ScheduledProps) {
   const canCancel = item.kind === "send" && ["pending", "approval"].includes(item.state);
-  const canReschedule = item.kind === "send" && item.state === "pending" && !item.grantId;
   const canRemove = ["done", "cancelled", "failed", "uncertain"].includes(item.state);
+  if (!canCancel && !canRemove) return null;
+  const subject = item.subject || "(No subject)";
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="text-iconLight dark:text-iconDark relative size-8 shrink-0"
+          aria-label={`Actions for ${subject}`}
+          disabled={actions.busy}
+        >
+          <ThreeDots className="fill-current" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-44 rounded-xl p-1.5">
+        {canReschedule(item) && (
+          <>
+            <DropdownMenuItem onSelect={() => actions.reschedule(item)}>
+              <MailIcon name="send" />
+              Send now
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onEdit}>
+              <MailIcon name="scheduled" />
+              Change time
+            </DropdownMenuItem>
+          </>
+        )}
+        {canCancel && (
+          <DropdownMenuItem onSelect={() => actions.cancel(item.id)}>
+            <X className="fill-current" />
+            {item.state === "approval" ? "Decline proposal" : "Cancel send"}
+          </DropdownMenuItem>
+        )}
+        {canRemove && (
+          <DropdownMenuItem onSelect={() => actions.remove(item.id)}>
+            <Trash className="fill-current" />
+            Remove
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function ScheduleTime({ item }: { item: ScheduledItem }) {
   const archived = item.state === "done" || item.state === "cancelled";
   const date = new Date(archived ? item.updatedAt : item.dueAt);
-  const subject = item.subject || "(No subject)";
   const status = item.state === "done" && item.kind === "send" ? "Sent" : stateLabels[item.state];
+  if (item.state === "approval") return <span className="text-foreground">{status}</span>;
   return (
-    <article className="py-1">
-      <div
-        className={cn("rounded-xl transition-colors", open ? "bg-primary/5" : "hover:bg-primary/5")}
-      >
-        <div className="flex items-center gap-1 pr-2">
-          <button
-            type="button"
-            aria-label={`${open ? "Close" : "Review"} ${subject}`}
-            aria-expanded={open}
-            aria-controls={detailsId}
-            className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-4 sm:p-4"
-            onClick={() => onOpenChange(!open)}
-          >
-            <span className="text-iconLight dark:text-iconDark flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/5">
-              <MailIcon
-                name={item.grantId ? "assistant" : archived ? "mail" : "scheduled"}
-                className="size-5"
-              />
-            </span>
-            <span className="min-w-0 flex-1 sm:flex sm:items-center sm:justify-between sm:gap-6">
-              <span className="block min-w-0 space-y-1">
-                <span className="block truncate text-sm font-medium">{subject}</span>
-                <span className="text-muted-foreground block truncate text-[13px]">
-                  {item.to.join(", ") || "Returns to your inbox"}
-                </span>
-              </span>
-              <span className="text-muted-foreground mt-1 flex flex-wrap gap-x-2 text-xs sm:mt-0 sm:block sm:shrink-0 sm:space-y-1 sm:text-right">
-                <span className={cn("block", item.state === "approval" && "text-foreground")}>
-                  {status}
-                </span>
-                <time className="block" dateTime={date.toISOString()} title={date.toLocaleString()}>
-                  {item.state === "approval" ? "Waiting for you" : format(date, "MMM d, h:mm a")}
-                </time>
-              </span>
-            </span>
-          </button>
-          {(canCancel || canReschedule || canRemove) && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="text-iconLight dark:text-iconDark size-8 shrink-0"
-                  aria-label={`Actions for ${subject}`}
-                  disabled={busy}
-                >
-                  <ThreeDots className="fill-current" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-44 rounded-xl p-1.5">
-                {canReschedule && (
-                  <>
-                    <DropdownMenuItem
-                      onSelect={() => reschedule.mutate({ id: item.id, revision: item.revision })}
-                    >
-                      <MailIcon name="send" />
-                      Send now
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        setEditing(true);
-                        setAt(
-                          format(
-                            new Date(Math.max(item.dueAt, Date.now() + 60_000)),
-                            "yyyy-MM-dd'T'HH:mm",
-                          ),
-                        );
-                        onOpenChange(true);
-                      }}
-                    >
-                      <MailIcon name="scheduled" />
-                      Change time
-                    </DropdownMenuItem>
-                  </>
-                )}
-                {canCancel && (
-                  <DropdownMenuItem onSelect={() => cancel.mutate({ id: item.id })}>
-                    <X className="fill-current" />
-                    {item.state === "approval" ? "Decline proposal" : "Cancel send"}
-                  </DropdownMenuItem>
-                )}
-                {canRemove && (
-                  <DropdownMenuItem onSelect={() => remove.mutate({ id: item.id })}>
-                    <Trash className="fill-current" />
-                    Remove
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      {item.kind === "send" && (item.state === "failed" || item.state === "uncertain") ? (
+        <SendStatus state={item.state} />
+      ) : item.state === "pending" ? (
+        <MailIcon name="clock" className="size-3.5" />
+      ) : (
+        <span>{status}</span>
+      )}
+      <time dateTime={date.toISOString()} title={date.toLocaleString()}>
+        {format(date, "MMM d, h:mm a")}
+      </time>
+    </span>
+  );
+}
+
+export function ScheduledMessage({
+  selected,
+  onSelect,
+  ...props
+}: ScheduledProps & { selected: boolean; onSelect: () => void }) {
+  const { item } = props;
+  const subject = item.subject || "(No subject)";
+  return (
+    <MailListRow
+      selected={selected}
+      title={subject}
+      summary={item.to.join(", ") || "Returns to your inbox"}
+      avatar={
+        <span className="text-iconLight dark:text-iconDark flex size-9 items-center justify-center rounded-full bg-primary/5">
+          {item.grantId ? (
+            <AssistantIcon className="size-5" />
+          ) : (
+            <MailIcon name={item.state === "done" ? "mail" : "scheduled"} className="size-4" />
           )}
+        </span>
+      }
+      actions={
+        <button
+          type="button"
+          aria-label={`Review ${subject}`}
+          aria-pressed={selected}
+          className="absolute inset-0 cursor-pointer rounded-lg focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          onClick={onSelect}
+        />
+      }
+      labels={<ScheduledMenu {...props} />}
+      status={
+        <div className="text-muted-foreground text-xs">
+          <ScheduleTime item={item} />
         </div>
+      }
+      detail={item.error && <span role="alert">{item.error}</span>}
+    />
+  );
+}
+
+interface ReaderProps extends ScheduledProps {
+  editing: boolean;
+  onCancelEdit: () => void;
+  onClose: () => void;
+  onChange: () => void;
+}
+
+export function ScheduledReader({
+  editing,
+  onCancelEdit,
+  onClose,
+  onChange,
+  ...props
+}: ReaderProps) {
+  const { item, actions } = props;
+  const back = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    back.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <article
+      className="flex h-full min-w-0 flex-col"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        if (editing) onCancelEdit();
+        else onClose();
+      }}
+    >
+      <header className="flex shrink-0 items-center gap-3 border-b border-border/40 p-3">
+        <Button
+          ref={back}
+          variant="ghost"
+          size="icon"
+          onClick={onClose}
+          aria-label="Back to scheduled mail"
+        >
+          <ArrowLeft className="fill-current" />
+        </Button>
+        <div className="text-muted-foreground flex-1 text-sm">
+          <ScheduleTime item={item} />
+        </div>
+        <ScheduledMenu {...props} />
+      </header>
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 sm:p-6">
+        <h2 className="break-words text-xl font-medium">{item.subject || "(No subject)"}</h2>
         {item.error && (
-          <p role="alert" className="text-muted-foreground px-4 pb-3 text-[13px] sm:pl-[4.25rem]">
+          <p role="alert" className="text-sm">
             {item.error}
           </p>
         )}
-        {open && (
-          <div id={detailsId} className="space-y-4 px-4 pb-4 sm:pl-[4.25rem] sm:pr-5">
-            {editing && canReschedule && (
-              <form
-                className="flex flex-wrap items-end gap-2 border-t border-border/40 pt-4"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const date = new Date(at);
-                  if (!Number.isFinite(date.getTime())) return;
-                  reschedule.mutate({
-                    id: item.id,
-                    revision: item.revision,
-                    at: date.toISOString(),
-                  });
-                }}
-              >
-                <label className="space-y-1.5 text-xs">
-                  <span className="text-muted-foreground block">
-                    Send time · {Intl.DateTimeFormat().resolvedOptions().timeZone}
-                  </span>
-                  <Input
-                    type="datetime-local"
-                    required
-                    value={at}
-                    onChange={(e) => setAt(e.target.value)}
-                  />
-                </label>
-                <Button size="sm" disabled={busy}>
-                  Save time
-                </Button>
-                <Button size="sm" type="button" variant="ghost" onClick={() => setEditing(false)}>
-                  Cancel
-                </Button>
-              </form>
-            )}
-            <ReviewMessage id={item.id} revision={item.revision} onChange={onChange} />
-          </div>
+        {editing && canReschedule(item) && (
+          <form
+            className="flex flex-wrap items-end gap-2 rounded-xl bg-primary/5 p-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const date = new Date(String(new FormData(event.currentTarget).get("at")));
+              if (Number.isFinite(date.getTime())) actions.reschedule(item, date.toISOString());
+            }}
+          >
+            <label className="space-y-1.5 text-xs">
+              <span className="text-muted-foreground block">
+                Send time · {Intl.DateTimeFormat().resolvedOptions().timeZone}
+              </span>
+              <Input
+                type="datetime-local"
+                required
+                name="at"
+                defaultValue={format(
+                  new Date(Math.max(item.dueAt, Date.now() + 60_000)),
+                  "yyyy-MM-dd'T'HH:mm",
+                )}
+              />
+            </label>
+            <Button size="sm" disabled={actions.busy}>
+              Save time
+            </Button>
+            <Button size="sm" type="button" variant="ghost" onClick={onCancelEdit}>
+              Cancel
+            </Button>
+          </form>
         )}
+        <ReviewMessage id={item.id} revision={item.revision} onChange={onChange} />
       </div>
     </article>
   );
@@ -217,7 +265,7 @@ function MessagePreview({ html }: { html: string }) {
       html,
     );
   }, [html]);
-  return <div ref={host} className="max-h-80 overflow-auto rounded-lg bg-white p-4" />;
+  return <div ref={host} className="overflow-auto rounded-lg bg-white p-4" />;
 }
 
 function ReviewMessage({
@@ -269,8 +317,8 @@ function ReviewMessage({
     );
   const { from, message } = item.payload;
   return (
-    <div className="space-y-4 border-t border-border/40 pt-4">
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 break-words text-[13px]">
+    <div className="space-y-5">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 break-words border-b border-border/40 pb-5 text-sm">
         <dt className="text-muted-foreground">From</dt>
         <dd>{from}</dd>
         {(
@@ -291,7 +339,7 @@ function ReviewMessage({
       {item.previewHtml ? (
         <MessagePreview html={item.previewHtml} />
       ) : (
-        <div className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-sm leading-relaxed">
+        <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
           {message.text || "(Empty message)"}
         </div>
       )}

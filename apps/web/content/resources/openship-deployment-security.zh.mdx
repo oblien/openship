@@ -1,0 +1,23 @@
+---
+title: "OpenShip 如何保护生产环境中的应用"
+description: "以网店为例，从首次 SSH 连接到下一次安全更新，了解如何在公开网站的同时让管理工具保持私密。"
+date: "2026-12-17"
+category: "Security"
+imageAlt: "OpenShip 盾牌周围是电脑、密钥、服务器和数据库"
+featured: true
+author: "OpenShip Team"
+---
+
+顾客需要下单，排查支付故障的工程师需要读取一个项目的日志。数据库可以始终留在内部网络。
+
+## 选择管理位置
+
+[OpenShip Desktop 通过 SSH 连接服务器](/blog/openship-desktop-ssh-security)，管理面板在本机运行。关闭应用后网店仍可提供服务，但后台检查需要 Desktop 保持运行。需要持续检查时，可选择常驻运行的安装方式。创建服务器前先查看[云平台权限](/blog/cloud-deployment-permissions)。
+
+## 按任务授权
+
+以受限成员身份邀请工程师，只授予网店项目的读取权限。核对[团队权限](/docs/security/permissions)，再为助手单独设置[只读 MCP 连接](/blog/mcp-agent-permissions)。将域名指向网页服务，PostgreSQL 留在[项目的 Docker 网络](/blog/docker-project-isolation)中。
+
+## 验证修复效果
+
+如果告警涉及应用服务，请核对[镜像和运行时版本](/blog/security-advisories)。如果涉及 Ubuntu 软件包，请审核[服务器补丁](/blog/ubuntu-security-patches)。重新检查后再下一笔测试订单，确认顾客可以正常结账。

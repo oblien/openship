@@ -32,6 +32,7 @@
   "managedConnector": "Connecteur de serveur géré",
   "autoDomains": "Connecter les nouveaux domaines personnalisés",
   "autoDomainsHint": "Les nouveaux domaines personnalisés de ce serveur utilisent ce tunnel. Les domaines existants restent inchangés.",
+  "tunnelDnsCredential": "Le DNS du tunnel utilise l’identifiant Cloudflare associé à {name}, même si vous choisissez une autre connexion DNS pour ce domaine.",
   "autoEnabled": "Les nouveaux domaines personnalisés utilisent ce tunnel.",
   "autoDisabled": "Connectez les domaines existants dans les paramètres de domaines du projet.",
   "defaultProtected": "Les nouveaux domaines exigent la politique Access sélectionnée.",

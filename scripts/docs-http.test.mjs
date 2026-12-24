@@ -145,8 +145,9 @@ test("the real network inventory includes both generations with their permission
     const matches = find("GET", path);
     assert.equal(matches.length, 1, path);
     assert.equal(matches[0].access, "server:read");
-    assert.equal(matches[0].localOnly, true);
+    assert.equal(matches[0].localOnly, false);
   }
+  assert.equal(find("GET", "/api/system/servers/:id/tunnels")[0].localOnly, true);
   for (const path of ["/api/system/networks/plans", "/api/system/clusters/network-plans"]) {
     const matches = find("POST", path);
     assert.equal(matches.length, 1, path);
@@ -162,4 +163,29 @@ test("Cloud traffic analytics keeps its authenticated relay after retiring produ
   assert.equal(relay[0].access, "cloud:write");
   const telemetry = routes.filter((route) => route.method === "POST" && route.path === "/api/cloud/telemetry");
   assert.equal(telemetry.length, 0);
+});
+
+test("mail factories expose scoped worker routes and preserve Cloud-only DNS operations", () => {
+  const routes = httpSurface();
+  const find = (method, path) => routes.find((route) =>
+    route.method === method && route.path === "/api/mail" + path);
+  const admin = "/admin/:serverId/domains/:domain";
+  const worker = "/tenants/:mailTenant" + admin;
+  assert.ok(find("GET", admin).mcp);
+  assert.equal(find("GET", worker).access, "mail_server:read");
+  assert.equal(find("GET", worker).localOnly, true);
+  assert.equal(find("GET", worker).mcp, undefined);
+  assert.ok(find("GET", admin + "/dns/plan"));
+  assert.equal(find("GET", worker + "/dns/plan"), undefined);
+  assert.equal(find("POST", worker + "/dns/apply"), undefined);
+  for (const kind of ["senders", "domains"]) {
+    assert.equal(find("PUT", "/sending/caps/" + kind).access, "billing:admin");
+  }
+});
+
+test("resolves only shared public route constants, including renamed imports", () => {
+  const route = 'r.post("/:id" + paths.routes, { tag: "project:write" }, handler);';
+  const routes = parse('import { ProjectHostingPaths as paths } from "@repo/contracts";' + route);
+  assert.equal(routes[0].path, "/api/system/:id/hosting/routes");
+  assert.throws(() => parse('import { ProjectHostingPaths as paths } from "other";' + route));
 });

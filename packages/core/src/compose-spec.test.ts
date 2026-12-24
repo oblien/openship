@@ -2,11 +2,12 @@ import { describe, it, expect } from "vitest";
 import { composeBuildIssues, composeMountToSpec, composePortToSpec } from "./compose-spec";
 
 describe("composeBuildIssues", () => {
-  it("accepts the modeled context/dockerfile/args forms", () => {
+  it("accepts the modeled context, Dockerfile, target, and args", () => {
     expect(
       composeBuildIssues({
         context: "../..",
         dockerfile: "services/shared/Dockerfile",
+        target: "API-v1.2_final",
         args: { APP_PACKAGE: "@myorg/api", FROM_ENV: null, FLAG: true },
         "x-note": { owner: "platform" },
       }),
@@ -17,7 +18,6 @@ describe("composeBuildIssues", () => {
   });
 
   it.each([
-    "target",
     "dockerfile_inline",
     "additional_contexts",
     "ssh",
@@ -65,18 +65,28 @@ describe("composeMountToSpec", () => {
     ).toBe("/host/config:/etc/nginx/conf.d:ro");
   });
 
-  it("read_only wins over the other flags", () => {
-    // Downstream MODE_SUFFIX matches one flag, and of the wrong answers available,
-    // granting write access is the worst one.
+  it("combines read_only with bind.selinux instead of dropping the relabel", () => {
     expect(
       composeMountToSpec({
-        source: "data",
+        type: "bind",
+        source: "/d",
         target: "/data",
         read_only: true,
-        bind: { selinux: "Z" },
+        bind: { selinux: "z" },
+      }),
+    ).toBe("/d:/data:ro,z");
+  });
+
+  it("combines read_only with volume.nocopy instead of dropping nocopy", () => {
+    expect(
+      composeMountToSpec({
+        type: "volume",
+        source: "c",
+        target: "/c",
+        read_only: true,
         volume: { nocopy: true },
       }),
-    ).toBe("data:/data:ro");
+    ).toBe("c:/c:ro,nocopy");
   });
 
   it("folds selinux and nocopy", () => {
@@ -89,6 +99,40 @@ describe("composeMountToSpec", () => {
     expect(composeMountToSpec({ source: "c", target: "/c", volume: { nocopy: true } })).toBe(
       "c:/c:nocopy",
     );
+  });
+
+  it("does not emit a type-specific flag on the wrong mount kind", () => {
+    expect(
+      composeMountToSpec({
+        type: "bind",
+        source: "/d",
+        target: "/data",
+        volume: { nocopy: true },
+      }),
+    ).toBe("/d:/data");
+    expect(
+      composeMountToSpec({
+        type: "volume",
+        source: "c",
+        target: "/c",
+        bind: { selinux: "z" },
+      }),
+    ).toBe("c:/c");
+  });
+
+  it("keeps nocopy-first precedence for an untyped entry carrying contradictory nested keys", () => {
+    // Compose itself types every long-form mount; this parser historically accepted
+    // an untyped object too. If such an entry carries both nested option blocks,
+    // emitting `:z,nocopy` would create a mixed mode Docker binds reject, so the
+    // old nocopy-before-selinux precedence is preserved for that fallback path.
+    expect(
+      composeMountToSpec({
+        source: "c",
+        target: "/c",
+        bind: { selinux: "z" },
+        volume: { nocopy: true },
+      }),
+    ).toBe("c:/c:nocopy");
   });
 
   it("accepts `name` as the source alias, and a target-only anonymous volume", () => {

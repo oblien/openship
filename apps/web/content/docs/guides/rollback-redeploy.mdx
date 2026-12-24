@@ -216,6 +216,9 @@ action includes all enabled services. Both use your saved configuration and envi
   Reusable build layers remain available; deleting the build cache is unnecessary.
 - Digest pins stay fixed. Change the configured reference first if the fix requires a different digest
   or version tag. A tag naming an old PHP patch release does not automatically advance to a newer patch.
+- For an image that exists only on the deployment host, configure its full Docker image ID
+  (`sha256:…`) to keep it fixed while refreshing the other services, or refresh the registry services
+  individually. A host-only tag has no registry copy for the project-wide refresh to pull.
 
 **Check image updates** compares deployed image digests and captured source-build base digests with
 the current registry manifests. It shows changed references and a direct refresh action. Source
@@ -340,6 +343,26 @@ Remember rollback changes **code only** — it never touches your database or sa
 bad data change or a migration, rolling back the code won't undo it. You'll need to restore your data from a
 backup or fix it directly.
 </Callout>
+
+## Reclaiming disk on Docker servers
+
+OpenShip keeps the active release, pinned releases and the configured rollback window.
+After a registry release expires, the daily image sweep can remove its recorded digest from
+its deployment server. A local tag, an attached container (including a stopped one), or a
+retained release that still needs the digest protects it. Older releases with a recorded
+digest are checked in batches. Docker can share layers, so reclaimed bytes can be smaller
+than the image size.
+
+For OpenShip's own published API, dashboard, edge and BuildKit images, successful managed
+updates record which versions actually ran on each daemon. Daily maintenance keeps the
+current and previous activations. Older versions observed by this mechanism can be collected
+once free of workload references. Images downloaded before activation tracking, custom mirrors
+and development builds require operator review. On the affected server,
+`docker system df -v` shows image sizes, attached containers and build cache.
+
+Set the managed build cache budget on the **Servers** page. On a trusted connected server,
+**Project settings → Advanced → Clear build cache** also clears unused native Docker build
+cache for that host. Other projects on that Docker daemon may need to rebuild their caches.
 
 ## Related guides
 

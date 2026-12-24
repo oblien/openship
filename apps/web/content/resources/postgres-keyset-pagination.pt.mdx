@@ -1,0 +1,41 @@
+---
+title: "Paginação no PostgreSQL com horários iguais"
+description: "Teste um cursor com horário e identificador."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Pedidos 14 a 11 em duas páginas sem lacunas"
+author: "OpenShip Team"
+---
+
+Usar apenas a hora pode pular pedidos do mesmo segundo. Inclua um ID único na ordenação.
+
+## Faça o teste
+
+Os três primeiros têm o mesmo horário. A primeira página traz 14 e 13. Passe a hora e o ID da última linha.
+
+```sql
+CREATE TEMP TABLE orders_demo (
+  id integer PRIMARY KEY,
+  placed_at timestamptz NOT NULL
+);
+INSERT INTO orders_demo VALUES
+  (14, '2026-01-05 09:00:00+00'),
+  (13, '2026-01-05 09:00:00+00'),
+  (12, '2026-01-05 09:00:00+00'),
+  (11, '2026-01-05 08:59:59+00');
+
+SELECT id, placed_at FROM orders_demo
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+
+SELECT id, placed_at FROM orders_demo
+WHERE (placed_at, id) < ('2026-01-05 09:00:00+00', 13)
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+```
+
+## O que verificar
+
+A segunda traz 12 e 11. Sem comparar o ID, perde-se o 12. Preserve a precisão temporal e valide as permissões em cada consulta.
+
+[Guia da OpenShip](/docs/guides/database-migrations)
+
+Referência · [PostgreSQL LIMIT](https://www.postgresql.org/docs/current/queries-limit.html) · [Row comparisons](https://www.postgresql.org/docs/current/functions-comparisons.html)

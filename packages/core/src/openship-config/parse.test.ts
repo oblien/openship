@@ -149,6 +149,124 @@ describe("parseOpenshipConfig", () => {
     expect(bad.errors.some((e) => e.includes("env.A.value"))).toBe(true);
   });
 
+  describe("integer and numeric field validation", () => {
+    it.each([
+      [1, 1],
+      [3000, 3000],
+      [65535, 65535],
+      ["1", 1],
+      ["8080", 8080],
+      [" 8080 ", 8080],
+      ["3000.0", 3000],
+      ["+3000.0", 3000],
+      ["3000.", 3000],
+      ["65535", 65535],
+    ])("accepts valid integer port %j as %d", (port, expected) => {
+      const { config, errors } = parseOpenshipConfig({ port });
+      expect(errors).toEqual([]);
+      expect(config?.port).toBe(expected);
+    });
+
+    it.each([
+      3000.5,
+      -3000.5,
+      "3000.5",
+      "3000.000000000000000001",
+      ".5",
+      ".",
+      "",
+      "   ",
+      "0x10",
+      "1e3",
+      "abc",
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.MAX_SAFE_INTEGER + 1,
+      null,
+      true,
+    ])("rejects non-integer port %j", (port) => {
+      const { config, errors } = parseOpenshipConfig({ port });
+      expect(errors).toEqual(["port: must be an integer"]);
+      expect(config?.port).toBeUndefined();
+    });
+
+    it.each([0, 65536, -1, "0", "0.0", "65536", "-1"])(
+      "rejects out-of-range integer port %j",
+      (port) => {
+        const { config, errors } = parseOpenshipConfig({ port });
+        expect(errors).toEqual(["port: must be between 1 and 65535"]);
+        expect(config?.port).toBeUndefined();
+      },
+    );
+
+    it("rejects fractional values on all integer config fields", () => {
+      const { config, errors } = parseOpenshipConfig({
+        domains: [{ domain: "api.example.com", port: 8080.5 }],
+        routes: {
+          redirects: [{ source: "/old", destination: "/new", statusCode: 301.5 }],
+        },
+        resources: { memoryMb: 512.5, diskMb: 1024.5 },
+        readiness: { port: 8080.5, timeoutSeconds: 10.5, stabilizationSeconds: 5.5 },
+        services: [
+          {
+            name: "api",
+            image: "nginx:alpine",
+            healthcheck: { retries: 2.5 },
+            resources: { memoryMb: "", diskMb: "   " },
+          },
+        ],
+        monorepo: {
+          apps: [{ name: "web", rootDirectory: "apps/web", port: "3000.5" }],
+        },
+      });
+      expect(errors).toEqual([
+        "resources.memoryMb: must be an integer",
+        "resources.diskMb: must be an integer",
+        "domains[0].port: must be an integer",
+        "routes.redirects[0].statusCode: must be an integer",
+        "readiness.port: must be an integer",
+        "readiness.timeoutSeconds: must be an integer",
+        "readiness.stabilizationSeconds: must be an integer",
+        "services[0].resources.memoryMb: must be an integer",
+        "services[0].resources.diskMb: must be an integer",
+        "services[0].healthcheck.retries: must be an integer",
+        "monorepo.apps[0].port: must be an integer",
+      ]);
+      expect(config?.domains?.[0]?.port).toBeUndefined();
+      expect(config?.resources?.memoryMb).toBeUndefined();
+      expect(config?.resources?.diskMb).toBeUndefined();
+      expect(config?.monorepo?.apps?.[0]?.port).toBeUndefined();
+    });
+
+    it("preserves fractional cpuCores and whole decimal strings while rejecting blank, hex, or exponent strings", () => {
+      const ok = parseOpenshipConfig({
+        resources: { cpuCores: 0.25, memoryMb: "512.0", diskMb: "-0.0" },
+        services: [
+          {
+            name: "api",
+            image: "nginx:alpine",
+            healthcheck: { retries: "0.0" },
+            resources: { cpuCores: "0.5", memoryMb: "512." },
+          },
+        ],
+      });
+      expect(ok.errors).toEqual([]);
+      expect(ok.config?.resources).toMatchObject({ cpuCores: 0.25, memoryMb: 512, diskMb: 0 });
+      expect(Object.is(ok.config?.resources?.diskMb, 0)).toBe(true);
+      expect(ok.config?.services?.[0]?.resources).toMatchObject({ cpuCores: 0.5, memoryMb: 512 });
+      expect(ok.config?.services?.[0]?.healthcheck?.retries).toBe(0);
+
+      for (const bad of ["", "   ", "abc", "0x10", "1e3", Number.NaN, Number.POSITIVE_INFINITY]) {
+        const { config, errors } = parseOpenshipConfig({ resources: { cpuCores: bad } });
+        expect(errors).toEqual(["resources.cpuCores: must be a number"]);
+        expect(config?.resources?.cpuCores).toBeUndefined();
+      }
+
+      const outOfRange = parseOpenshipConfig({ resources: { cpuCores: 1024.5 } });
+      expect(outOfRange.errors).toEqual(["resources.cpuCores: must be between 0 and 1024"]);
+    });
+  });
+
   it("validates a service and requires its name", () => {
     const ok = parseOpenshipConfig({
       services: [{ name: "db", image: "postgres:17", ports: ["5432"], restart: "unless-stopped" }],
@@ -318,7 +436,10 @@ describe("parseOpenshipConfig", () => {
 
     it("rejects non-array or non-string monorepo.exclude", () => {
       expect(parseOpenshipConfig({ monorepo: { exclude: "apps/mobile" } }).errors).toEqual([
-        "monorepo.exclude: must be an array of paths",
+        "monorepo.exclude: must be an array of strings",
+      ]);
+      expect(parseOpenshipConfig({ monorepo: { exclude: [" "] } }).errors).toEqual([
+        "monorepo.exclude[0]: must be a nonempty path",
       ]);
       expect(parseOpenshipConfig({ monorepo: { exclude: [123] } }).errors).toEqual([
         "monorepo.exclude[0]: must be a string",
@@ -516,6 +637,36 @@ describe("parseOpenshipConfig", () => {
       expect(errors).toEqual([]);
       expect(config?.readiness?.enabled).toBe(true);
       expect(config?.services?.[0]?.healthcheck?.test).toBe("pg_isready");
+    });
+
+    it("normalizes whitespace around compose durations and bare seconds for healthcheck timings", () => {
+      const { config, errors } = parseOpenshipConfig({
+        services: [
+          {
+            name: "db",
+            image: "postgres:16",
+            healthcheck: { test: "pg_isready", interval: " 10s ", timeout: "\t1m30s", startPeriod: "30 " },
+          },
+        ],
+      });
+      expect(errors).toEqual([]);
+      expect(config?.services?.[0]?.healthcheck).toMatchObject({
+        interval: "10s",
+        timeout: "1m30s",
+        startPeriod: "30",
+      });
+    });
+
+    // The runtime treats an unreadable duration as unset, so these used to fall
+    // back to Docker's defaults while `openship config validate` passed.
+    it.each(["interval", "timeout", "startPeriod"])("rejects a healthcheck %s the runtime can't read", (field) => {
+      for (const value of ["30 seconds", "5sec", "1m30", "soon", " "]) {
+        const { config, errors } = parseOpenshipConfig({
+          services: [{ name: "db", image: "postgres:16", healthcheck: { test: "pg_isready", [field]: value } }],
+        });
+        expect(errors.some((e) => e.startsWith(`services[0].healthcheck.${field}:`)), value).toBe(true);
+        expect((config?.services?.[0]?.healthcheck as Record<string, unknown> | undefined)?.[field]).toBeUndefined();
+      }
     });
   });
 

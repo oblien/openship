@@ -1,0 +1,27 @@
+---
+title: "¿Por qué Redis eliminó una clave antes de vencer su TTL?"
+description: "Distingue la caducidad de la expulsión por falta de memoria."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Redis registra 1.476 expulsiones y ninguna caducidad"
+author: "OpenShip Team"
+---
+
+Redis puede retirar claves antes de tiempo. Compara los contadores del mismo nodo con un minuto de diferencia y sin reinicios.
+
+## Haz la prueba
+
+En una prueba con 2 MB y `allkeys-lru` registramos 1.476 expulsiones y ninguna caducidad.
+
+```sh
+redis-cli INFO stats | grep -E '^(evicted_keys|expired_keys|keyspace_hits|keyspace_misses):'
+redis-cli INFO memory | grep -E '^(used_memory|maxmemory|maxmemory_policy):'
+```
+
+## Qué comprobar
+
+900 aciertos y 100 fallos equivalen al 90 %. Al 98 % solo habría 20 fallos. Separa los datos prescindibles de las sesiones y tareas que no puedes perder.
+
+[Guía de OpenShip](/docs/guides/logs-monitoring)
+
+Referencia · [Redis eviction policies](https://redis.io/docs/latest/develop/reference/eviction/)

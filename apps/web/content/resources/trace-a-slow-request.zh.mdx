@@ -1,0 +1,34 @@
+---
+title: "浏览器耗时 900 毫秒，为什么应用日志只有 120 毫秒？"
+description: "用同一请求标识串联各层日志。"
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "示例测量数据中存在缺口的资源历史图"
+author: "OpenShip Team"
+---
+
+浏览器还记录应用处理前后的时间。
+
+## 动手验证
+
+在代理和应用日志中查找相同的请求 ID，以下单位均为毫秒。
+
+```http
+X-Request-ID: r41
+Server-Timing: app;dur=120, db;dur=36
+```
+
+```text
+r41  browser   900 ms
+r41    edge    810 ms
+r41      app   120 ms
+r41        db   36 ms
+```
+
+## 检查要点
+
+代理记录的 810 毫秒中，应用占 120。其余 690 毫秒要排查连接、排队和传输。数据库耗时已计入应用时间。
+
+[OpenShip 指南](/docs/guides/logs-monitoring)
+
+参考资料 · [MDN · Server-Timing](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Server-Timing)

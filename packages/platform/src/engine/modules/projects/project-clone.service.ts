@@ -68,6 +68,7 @@ const PROJECT_FIELDS_NOT_CLONED = [
   "slug",
   // Where it runs. The whole point of the copy.
   "serverId",
+  "staticPublisherKey",
   // Deployment state belongs to deploys that happened, and none have.
   "activeDeploymentId",
   "buildCacheReceipts",
@@ -266,6 +267,8 @@ export async function cloneProjectToServer(input: {
         .filter((v) => !v.serviceId || cloningIds.has(v.serviceId))
         .map((v) => ({
           sourceServiceId: v.serviceId ?? null,
+          externalSecret: v.externalSecret,
+          phase: v.phase,
           key: v.key,
           value: v.value,
           environment: v.environment,

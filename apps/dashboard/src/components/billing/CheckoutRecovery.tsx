@@ -1,5 +1,6 @@
 "use client";
 
+import { SkeletonBlock } from "@/components/ui/Skeleton";
 import { cloudSpaceHref } from "@/lib/cloud-spaces";
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
@@ -17,6 +18,7 @@ import { useCloudResourceKey } from "@/context/CloudResourceContext";
 import { newServerBillingHref, scopedBillingHref } from "@/lib/billing-links";
 import { navigateToCheckout } from "@/lib/checkout-navigation";
 import { invalidatePayments } from "@/lib/billing-events";
+import { hasCheckoutStatus } from "@/lib/billing-presentation";
 import { ManagedServerActionFeedback } from "@/components/servers/managed/ManagedServerActionFeedback";
 import { useManagedServerActions } from "@/components/servers/managed/useManagedServerActions";
 import { useBillingScope } from "./BillingWorkspaceContext";
@@ -122,9 +124,9 @@ function CheckoutList({ titleId, ...props }: RecoveryProps & { titleId?: string 
         </p>
       </div>
       <div className="flex items-center justify-between gap-3">
-        <span className="text-sm text-muted-foreground" role="status">
+        <span className="text-sm text-muted-foreground" role="status" aria-busy={loading} aria-label={loading ? copy.loading : undefined}>
           {loading
-            ? copy.loading
+            ? <SkeletonBlock className="h-4 w-24" />
             : interpolate(copy.count, {
                 count: String(count),
               })}
@@ -297,18 +299,20 @@ function CheckoutRow({
             {item.server.name}
           </Link>
         </div>
-        <div className="shrink-0 text-end">
-          <p className="text-lg font-semibold tabular-nums">
-            <bdi>
-              {new Intl.NumberFormat(locale, { style: "currency", currency: item.currency }).format(
-                item.amountCents / 100,
-              )}
-            </bdi>
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {item.interval ? copy[item.interval] : copy.oneTime}
-          </p>
-        </div>
+        {hasCheckoutStatus(item) && (
+          <div className="shrink-0 text-end">
+            <p className="text-lg font-semibold tabular-nums">
+              <bdi>
+                {new Intl.NumberFormat(locale, { style: "currency", currency: item.currency }).format(
+                  item.amountCents / 100,
+                )}
+              </bdi>
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {item.interval ? copy[item.interval] : copy.oneTime}
+            </p>
+          </div>
+        )}
       </div>
       <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
         <Icon name={expired ? "check" : "clock"} className="size-4 shrink-0" aria-hidden="true" />

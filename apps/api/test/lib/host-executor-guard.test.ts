@@ -110,8 +110,9 @@ describe("target resolution never registers this box", () => {
  */
 const PIPELINES = [
   {
-    file: "../../../../packages/platform/src/engine/modules/deployments/build-pipeline.ts",
-    executionScope: "async function executeBuildAndDeploy",
+    file: "../../../../packages/platform/src/engine/modules/deployments/runtime-release/execute.ts",
+    executionScope: "async function executeRuntimeRelease",
+    publication: "../../../../packages/platform/src/engine/modules/deployments/runtime-release/deploy.ts",
   },
   {
     file: "../../../../packages/platform/src/engine/modules/deployments/compose/deploy.service.ts",
@@ -125,7 +126,7 @@ function code(src: string): string {
 }
 
 describe("both deploy pipelines announce a demoted host channel", () => {
-  for (const { file, executionScope } of PIPELINES) {
+  for (const { file, executionScope, publication } of PIPELINES) {
     it(`${file} emits the notice before any host touchpoint, on every route strategy`, () => {
       const fileSource = code(read(file));
       const scope = fileSource.indexOf(executionScope);
@@ -134,7 +135,7 @@ describe("both deploy pipelines announce a demoted host channel", () => {
       // deployment. The Compose public wrapper may inspect routeStrategy to choose
       // the target-wide allocation lock, but it performs no host operation; the
       // core implementation remains the one place that fans out to them.
-      const src = fileSource.slice(scope);
+      const src = fileSource.slice(scope) + (publication ? code(read(publication)) : "");
       const notice = src.indexOf("hostChannelDeployNotice(");
       expect(notice, "hostChannelDeployNotice() is never called").toBeGreaterThan(-1);
       // Before the port allocation and the routing preflight, whose own hints are the

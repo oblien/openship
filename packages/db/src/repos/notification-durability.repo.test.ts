@@ -113,6 +113,23 @@ describe("durable credit notifications with real Postgres semantics", () => {
       .toHaveLength(enabled ? 2 : 0);
   });
 
+  it("reports interrupted ordinary deliveries without replaying them or disturbing live claims", async () => {
+    const ordinary = await delivery.create({ ...data, payload: {} });
+    const live = await delivery.create({ ...data, payload: { durable: false } });
+    const durable = await delivery.create(data);
+    expect(await delivery.claimQueued()).toHaveLength(3);
+    await client.query("UPDATE notification_delivery SET lease_until = NOW() - INTERVAL '1 second' WHERE id IN ($1, $2)", [ordinary.id, durable.id]);
+    const fresh = await delivery.create({ ...data, payload: {} });
+    expect((await delivery.claimQueued()).map(row => row.id).sort()).toEqual([durable.id, fresh.id].sort());
+    expect(await delivery.renewLease(live.id, 1)).toBe(true);
+    await delivery.markSent(ordinary.id, 1);
+    await delivery.markFailed(ordinary.id, "late failure", true, 1);
+    expect(await delivery.findById(ordinary.id)).toMatchObject({
+      status: "failed", attempts: 1, leaseUntil: null, lastError: expect.stringContaining("interrupted"),
+    });
+    expect(await delivery.claimQueued()).toHaveLength(0);
+  });
+
   it("recovers an expired claim without restarting and fences acknowledgments from the former worker", async () => {
     await delivery.createOnce("evt1", data);
     const [first] = await delivery.claimQueued();

@@ -3,21 +3,21 @@ import { pgTable, text, timestamp, integer, jsonb, index, check } from "drizzle-
 import { user } from "./auth";
 import { organization } from "./organization";
 
-export interface CustomerPaymentEmail {
-  scope: "hosting" | "management";
+interface CustomerBillingResource {
+  scope: "hosting" | "management" | "mail";
   workspaceId?: string;
+  serviceId?: string;
   namespace: string;
-  paymentId: string;
-  amountCents: number;
-  currency: "usd";
   productName: string;
 }
 
-export interface CustomerCancellationEmail {
-  scope: "hosting" | "management";
-  workspaceId?: string;
-  namespace: string;
-  productName: string;
+export interface CustomerPaymentEmail extends CustomerBillingResource {
+  paymentId: string;
+  amountCents: number;
+  currency: "usd";
+}
+
+export interface CustomerCancellationEmail extends CustomerBillingResource {
   /** Provider cancellation request time; stable across delivery retries and period end. */
   canceledAt: string;
   /** A scheduled end, or null when the subscription has already ended. */
@@ -30,7 +30,7 @@ export const cloudCustomerEmail = pgTable(
   "cloud_customer_email",
   {
     id: text("id").primaryKey(),
-    kind: text("kind").$type<"signup" | "purchase" | "invoice" | "cancellation">().notNull(),
+    kind: text("kind").$type<"signup" | "purchase" | "invoice" | "cancellation" | "manage_trial">().notNull(),
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
@@ -53,7 +53,7 @@ export const cloudCustomerEmail = pgTable(
   (t) => [
     check(
       "cloud_customer_email_kind",
-      sql`${t.kind} IN ('signup', 'purchase', 'invoice', 'cancellation')`,
+      sql`${t.kind} IN ('signup', 'purchase', 'invoice', 'cancellation', 'manage_trial')`,
     ),
     check(
       "cloud_customer_email_status",

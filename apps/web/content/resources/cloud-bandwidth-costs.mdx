@@ -1,0 +1,37 @@
+---
+title: "Where did 720 GB of cloud traffic come from?"
+description: "Turn a monthly transfer number into bytes per visit, then find which change would actually reduce the bill."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "OpenShip traffic map with sample visits by country"
+author: "OpenShip Team"
+---
+
+A dashboard shows 720 GB of outbound traffic. Your shop served 300,000 visits. Before comparing providers, divide one by the other. That gives a useful target of 2.4 MB per visit in decimal units.
+
+## Reconcile one page with the invoice
+
+In this example one product photo accounts for three quarters of the transfer. A smaller image cuts more traffic than removing the entire JavaScript bundle. The figures assume one page per visit and one download of each asset.
+
+```text
+               MB × 300,000      GB
+photo         1.8               540
+JS + CSS      0.4               120
+HTML + API    0.2                60
+                               ────
+                                720
+
+(0.4 + 0.4 + 0.2) × 300,000 = 300 GB
+```
+
+Use the transferred size in the browser network panel and capture both a first visit and a return visit. If only half the visits fetch the image, halve its contribution. If the provider uses GiB, divide bytes by 1,073,741,824 instead of one billion.
+
+## Check the meter before promising savings
+
+If the provider charges for delivery from the CDN, a cache hit can still count as outbound traffic. If it charges for origin transfer, a cache hit may avoid a trip to the origin. Read the line item and measure the matching layer.
+
+A 420 GB reduction only lowers the bill if it crosses a billable threshold. With 500 GB included, this example moves from 220 GB of excess traffic to zero. With 1 TB included, the same optimization may help page speed without changing this month’s invoice.
+
+If browser totals still fall short, compare daily traffic by route. Large exports, background syncs and bots are easy to miss in a single page recording.
+
+[Compare hosting costs and responsibilities](/docs/cloud/hosting-options)

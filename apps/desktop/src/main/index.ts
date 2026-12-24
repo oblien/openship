@@ -26,6 +26,7 @@ import {
   CLOUD_API_URL as DEFAULT_CLOUD_API_URL,
   CLOUD_DASHBOARD_URL as DEFAULT_CLOUD_DASHBOARD_URL,
   DESKTOP_INSTANCE_SCHEME,
+  parseDesktopConnectionCallback,
 } from "@repo/core";
 import {
   type SystemSettings,
@@ -47,6 +48,7 @@ import {
 } from "./updater";
 import { closeUpdateWindow, openUpdateWindow } from "./update-window";
 import { buildAppMenu } from "./menu";
+import { recoverRenderer } from "./renderer-recovery";
 import { buildLoadingScreen, type LoadingStage } from "./loading-screen";
 import {
   classifyFrameNavigation,
@@ -229,6 +231,7 @@ async function waitForApi(apiUrl: string, maxAttempts = 30, intervalMs = 1000): 
 
 let mainWindow: BrowserWindow | null = null;
 let servicesReady = false;
+let quitting = false;
 const instanceLinks = new InstanceLinkInbox();
 
 function focusMainWindow() {
@@ -249,7 +252,14 @@ function notifyInstanceLink() {
 }
 
 const ownsInstance = registerInstanceLinks(app, (value) => {
-  if (instanceLinks.receive(value)) {
+  const callback = parseDesktopConnectionCallback(value);
+  if (callback) {
+    const frame = mainWindow?.webContents.mainFrame;
+    if (frame && isAllowedFrameUrl(frame.url, [getLocalDashboardUrl()])) {
+      frame.send("connection:callback", callback);
+      focusMainWindow();
+    }
+  } else if (instanceLinks.receive(value)) {
     focusMainWindow();
     notifyInstanceLink();
   }
@@ -340,8 +350,12 @@ function createWindow() {
     });
   };
   mainWindow.webContents.on("did-navigate", emitNav);
-  mainWindow.webContents.on("render-process-gone", (_event, details) => {
-    if (details.reason !== "clean-exit") reportError("Desktop renderer stopped unexpectedly", {
+  const window = mainWindow;
+  recoverRenderer(window, () => !quitting && mainWindow === window, () => {
+    if (servicesReady) routeInitialView();
+    else showLoading();
+  }, details => {
+    reportError(`Desktop renderer stopped (${details.reason}, exit ${details.exitCode})`, {
       source: "desktop", kind: "process", component: "renderer", code: "RENDERER_PROCESS_GONE", handled: true,
     });
   });
@@ -585,6 +599,7 @@ const handleIpc: typeof ipcMain.handle = (channel, listener) => {
 };
 
 app.on("before-quit", () => {
+  quitting = true;
   stopLocalServices();
 });
 
@@ -1069,7 +1084,7 @@ handleIpc("onboarding:open-external", (_event, url: string) => {
     errorDiagnostics.warn("desktop/main/index", `[security] refused openExternal for ${url}`);
     return;
   }
-  shell.openExternal(url);
+  return shell.openExternal(url);
 });
 
 handleIpc("onboarding:browse-file", async () => {

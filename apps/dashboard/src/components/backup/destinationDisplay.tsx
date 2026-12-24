@@ -1,3 +1,5 @@
+import { CLOUD_ACCOUNTS } from "@repo/core";
+import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureProviderLogo";
 import { Icon, type IconName } from "@repo/ui/icons";
 import React from "react";
 import type { BackupDestinationSummary } from "@/lib/api";
@@ -98,7 +100,7 @@ export function BackupDestinationLoadError({
       role="alert"
       className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-danger-bg px-4 py-3 text-sm text-danger"
     >
-      <span>{getApiErrorMessage(error, t.projectSettings.backup.overview.loadFailed)}</span>
+      <span>{typeof error === "string" ? error : getApiErrorMessage(error, t.projectSettings.backup.overview.loadFailed)}</span>
       <button
         type="button"
         onClick={retry}
@@ -111,7 +113,17 @@ export function BackupDestinationLoadError({
   );
 }
 
-export function kindLabel(kind: BackupDestinationSummary["kind"], m: BackupsDict): string {
+export function DestinationIcon({ destination, className }: {
+  destination: BackupDestinationSummary;
+  className: string;
+}) {
+  return destination.managed
+    ? <InfrastructureProviderLogo providerId={destination.managed.provider} className={className} />
+    : <Icon name={KIND_ICONS[destination.kind]} className={className} />;
+}
+
+export function kindLabel(destination: Pick<BackupDestinationSummary, "kind" | "managed">, m: BackupsDict): string {
+  if (destination.managed) return CLOUD_ACCOUNTS[destination.managed.provider].backup;
   const map: Record<BackupDestinationSummary["kind"], string> = {
     s3_compatible: m.kindS3,
     sftp: m.kindSftp,
@@ -119,10 +131,11 @@ export function kindLabel(kind: BackupDestinationSummary["kind"], m: BackupsDict
     local: m.kindLocal,
     http_upload: m.kindHttp,
   };
-  return map[kind];
+  return map[destination.kind];
 }
 
 export function describeCredentials(row: BackupDestinationSummary, m: BackupsDict): string {
+  if (row.managed) return m.managedCredentials;
   switch (row.kind) {
     case "s3_compatible":
       return row.hasAccessKeyId && row.hasSecretAccessKey ? m.credAccessKeyStored : m.credNone;
@@ -142,6 +155,7 @@ export function describeCredentials(row: BackupDestinationSummary, m: BackupsDic
 }
 
 export function describeDestination(row: BackupDestinationSummary, m: BackupsDict): string {
+  if (row.managed) return [row.bucket, row.region !== "auto" && row.region].filter(Boolean).join(" · ");
   switch (row.kind) {
     case "s3_compatible":
       return `${row.bucket ?? "?"}${row.region ? ` · ${row.region}` : ""}${row.endpoint ? ` · ${row.endpoint}` : ""}`;

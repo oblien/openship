@@ -20,6 +20,10 @@
  * merge at the read sites; the ordering to implement is server < project < service.
  */
 
+/** Default request-body limit for the edge and generated PHP runtimes.
+ * The edge applies it at HTTP scope so individual vhosts can override it. */
+export const EDGE_CLIENT_MAX_BODY_SIZE = "50m";
+
 /**
  * Byte size: digits + a k/m/g suffix (nginx `size`). The suffix is REQUIRED for
  * anything non-zero: nginx reads a bare `25` as 25 bytes, and someone who typed 25

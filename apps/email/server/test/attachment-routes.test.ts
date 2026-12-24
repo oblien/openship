@@ -1,3 +1,5 @@
+import { managedAttachmentUsage } from '../src/lib/schemas';
+import { configureSending } from '../src/mail/sending-settings';
 import { runOutboxPass } from '../src/mail/outbox';
 import { db, schema } from '../src/db';
 import { afterAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
@@ -49,6 +51,25 @@ afterAll(() => {
 });
 
 describe('attachment byte routes', () => {
+  it('estimates attachment sends on managed mailboxes and rejects excess before queueing', async () => {
+    const email = 'hello@metered.test';
+    configureSending('metered.test', 'https://cloud.example', 'opsh_pat_mail_fixture', 'key-id');
+    const managed = mailRouter.createCaller({ ...ctx, session: { ...ctx.session, email } });
+    expect(await managed.getEmailAliases()).toEqual([{ email, name: 'Sender', primary: true, managedSending: true }]);
+    const MiB = 1024 * 1024;
+    expect(managedAttachmentUsage([1, MiB - 1])).toEqual({ extra: 10, error: undefined });
+    expect(managedAttachmentUsage([MiB, 1]).extra).toBe(11);
+    await expect(managed.send({
+      to: ['a@example.test'], subject: 'Too large', message: 'Test',
+      attachments: [{ name: 'large.pdf', type: 'application/pdf', base64: Buffer.alloc(2 * MiB + 1).toString('base64') }],
+    })).rejects.toThrow('2 MiB');
+    await expect(managed.send({
+      to: ['a@example.test'], subject: 'Inline quota', message: '<img src="data:image/png;base64,YQ==">',
+      attachments: Array.from({ length: 10 }, () => ({ name: 'file.txt', type: 'text/plain', base64: 'YQ==' })),
+    })).rejects.toThrow('10 files');
+    expect(db.select().from(schema.mailJob).all()).toHaveLength(0);
+  });
+
   it('quotes the original reply body and keeps the signature and thread headers', async () => {
     send.mockResolvedValueOnce({ messageId: 'reply-message' });
 
@@ -103,6 +124,7 @@ describe('attachment byte routes', () => {
 
     expect(getThread).toHaveBeenCalledWith(ctx.imap, 'message-1', 'archive', undefined, {
       includeAttachmentBytes: true,
+      preserveContentIds: true,
     });
     await runOutboxPass(Date.now() + 30_000);
     expect(send).toHaveBeenCalledWith(
@@ -117,6 +139,28 @@ describe('attachment byte routes', () => {
         ],
       }),
     );
+  });
+
+  it('sends a repeated design image once without replacing forwarded inline images', async () => {
+    const original = '<img src="cid:Image-1">';
+    getThread.mockResolvedValueOnce({
+      latest: { decodedBody: original, attachments: [{ ...attachment, contentType: 'image/gif', contentId: 'Image-1' }] },
+    } as never);
+    send.mockResolvedValueOnce({ messageId: 'design-message' });
+    const image = '<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">';
+    await caller.send({
+      to: ['recipient@example.com'], subject: 'Design', message: '<div>' + image.repeat(2) + '</div>',
+      isForward: true, originalMessageId: 'message-1',
+    });
+    await runOutboxPass(Date.now() + 30_000);
+    const { html, attachments } = send.mock.calls[0]![3];
+    expect(attachments).toHaveLength(2);
+    expect(attachments?.[0]?.contentId).toBe('Image-1');
+    const inserted = attachments?.[1];
+    expect(inserted?.contentId).toBeTruthy();
+    expect(inserted?.contentId).not.toBe('image-1');
+    expect(inserted?.base64).toBe('R0lGODlhAQABAAAAACw=');
+    expect(html).toBe('<div>' + ('<img src="cid:' + inserted?.contentId + '">').repeat(2) + '</div>' + original);
   });
 
   it('does not silently send a forward when its original cannot be loaded', async () => {

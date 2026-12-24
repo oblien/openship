@@ -13,6 +13,7 @@
  * therefore never recorded volumes for.
  */
 
+import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { VolumeCopyProducer } from "../src/backup/producers/volume";
 import type { BackupExecutor, BackupSource, ServiceHandle } from "../src/backup/types";
@@ -98,34 +99,101 @@ describe("a service with no backupable source fails the run", () => {
     expect(artifacts).toHaveLength(1);
     expect(artifacts[0]!.name).toMatch(/^volume-openship-pgdata-[a-f0-9]{16}\.tar\.zst$/);
   });
+});
 
-  it("forwards quiesce to the executor and records what the archive IS", async () => {
-    // The artifact has to say which consistency it got, because an operator cannot tell by
-    // looking and the two are not interchangeable: `crash` means the app kept writing while
-    // tar walked the tree. Recording it is the same principle as `meta.integrity` — the run
-    // states what it actually did rather than what was hoped for.
-    const seen: Array<{ quiesce?: boolean }> = [];
-    const exec = {
-      listSources: async () => [
-        { id: "pgdata", source: "openship-pgdata", target: "/var/lib", type: "volume" as const },
-      ],
-      streamPath: async (_s: unknown, _id: string, o: { quiesce?: boolean }) => {
-        seen.push({ quiesce: o.quiesce });
-        return {
-          stdout: (await import("node:stream")).Readable.from([Buffer.from("tar")]),
-          awaitExit: Promise.resolve({ code: 0, stderr: "" }),
+describe("service-wide volume capture", () => {
+  const svc = service({ containerId: "c1" });
+
+  function harness(failure?: "pause" | "start" | "tar" | "resume") {
+    const events: string[] = [];
+    const executor = {
+      listSources: async () => ["data", "logs", "skip"].map(id => ({
+        id, source: id, target: "/" + id, type: "volume" as const,
+      })),
+      pauseForBackup: async () => {
+        events.push("pause");
+        if (failure === "pause") throw new Error("already paused");
+        return async () => {
+          events.push("resume");
+          if (failure === "resume") throw new Error("resume failed");
         };
       },
-    } as unknown as BackupExecutor;
+      streamPath: async (_service, id, opts) => {
+        expect(opts?.quiesce).toBeUndefined();
+        events.push(id);
+        if (id === "logs" && failure === "start") throw new Error("helper failed");
+        return {
+          stdout: Readable.from(["tar"]),
+          awaitExit: Promise.resolve({
+            code: id === "logs" && failure === "tar" ? 1 : 0, stderr: "file disappeared",
+          }),
+        };
+      },
+    } satisfies Pick<BackupExecutor, "listSources" | "pauseForBackup" | "streamPath">;
+    return { executor: executor as BackupExecutor, events };
+  }
 
-    const quiesced = await produce(service({ containerId: "c1" }), exec, { quiesce: true });
-    expect(seen[0]?.quiesce).toBe(true);
-    expect(quiesced[0]!.metadata.consistency).toBe("quiesced");
+  it.each([
+    ["data-16", "data"],
+    ["data-0", "data-0"],
+  ])("does not substitute a shorter volume for missing %s (current id %s)", async (wanted, id) => {
+    const { executor, events } = harness();
+    executor.listSources = async () => [{ id, source: "data", target: "/data", type: "volume" }];
+    await expect(produce(svc, executor, { quiesce: true, sourceIds: [wanted] })).rejects.toThrow(/missing/);
+    expect(events).toEqual([]);
+  });
 
-    seen.length = 0;
-    const plain = await produce(service({ containerId: "c1" }), exec, {});
-    expect(seen[0]?.quiesce).toBeUndefined();
-    // Not silently labelled as something stronger than it is.
-    expect(plain[0]!.metadata.consistency).toBe("crash");
+  it("selects the named store when another mount has the same generated id", async () => {
+    const { executor, events } = harness();
+    executor.listSources = async () => [
+      { id: "data-0", source: "data", target: "/one", type: "volume" },
+      { id: "data-0-1", source: "data-0", target: "/two", type: "volume" },
+    ];
+    const artifacts = await produce(svc, executor, { sourceIds: ["data-0"] });
+    expect(artifacts.map(a => a.metadata.volumeSource)).toEqual(["data-0"]);
+    expect(events).toEqual(["data-0-1"]);
+  });
+
+  it("captures a selected physical store once when mounted at two paths", async () => {
+    const { executor, events } = harness();
+    executor.listSources = async () => ["/one", "/two"].map(target => ({
+      id: "data", source: "data", type: "volume" as const, target,
+    }));
+    await produce(svc, executor, { sourceIds: ["data"] });
+    expect(events).toEqual(["data"]);
+  });
+
+  const opts = { quiesce: true, sourceIds: ["data", "logs", "data"] };
+
+  it("pauses once across the selected stores, with live capture still the default", async () => {
+    const { executor, events } = harness();
+    const frozen = await produce(svc, executor, opts);
+    expect(events).toEqual(["pause", "data", "logs", "resume"]);
+    expect(frozen.map(a => a.metadata.consistency)).toEqual(["quiesced", "quiesced"]);
+    events.length = 0;
+    const live = await produce(svc, executor, { sourceIds: opts.sourceIds });
+    expect(events).toEqual(["data", "logs"]);
+    expect(live.map(a => a.metadata.consistency)).toEqual(["crash", "crash"]);
+  });
+
+  it.each([
+    ["start", "helper failed"],
+    ["tar", "tar exited 1 while backing up logs: file disappeared"],
+    ["resume", "resume failed"],
+  ] as const)("fails the run and attempts resume once on %s failure", async (failure, message) => {
+    const { executor, events } = harness(failure);
+    await expect(produce(svc, executor, opts)).rejects.toThrow(message);
+    expect(events).toEqual(["pause", "data", "logs", "resume"]);
+  });
+
+  it("validates the full selection before pausing and never releases someone else's pause", async () => {
+    const { executor, events } = harness("pause");
+    await expect(produce(svc, executor, { ...opts, sourceIds: ["data", "missing"] })).rejects.toThrow(/missing/);
+    expect(events).toEqual([]);
+    await expect(produce(svc, executor, opts)).rejects.toThrow("already paused");
+    expect(events).toEqual(["pause"]);
+    delete executor.pauseForBackup;
+    await expect(produce(svc, executor, opts)).rejects.toThrow(/require a Docker runtime/);
+    expect(events).toEqual(["pause"]);
   });
 });

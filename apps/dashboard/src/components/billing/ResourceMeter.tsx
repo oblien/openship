@@ -1,31 +1,20 @@
 "use client";
 
-import { Icon as UiIcon } from "@repo/ui/icons";
+import { SkeletonBlock, SkeletonRegion } from "@/components/ui/Skeleton";
 import type { ReactNode } from "react";
 import { interpolate, useI18n } from "@/components/i18n-provider";
 import { formatBillingNumber } from "@/lib/billing-usage";
+import { HintPopover } from "@/components/ui/HintPopover";
 
-export function ResourceLabel({ label, hint }: { label: string; hint?: string }) {
+export function ResourceLabel({
+  label,
+  hint,
+}: {
+  label: string;
+  hint?: ReactNode;
+}) {
   if (!hint) return <p className="text-xs font-medium text-muted-foreground">{label}</p>;
-  return (
-    <details
-      className="group relative"
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") event.currentTarget.open = false;
-      }}
-    >
-      <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded text-xs font-medium text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary [&::-webkit-details-marker]:hidden">
-        {label}
-        <UiIcon name="help-circle" className="size-3.5 shrink-0" aria-hidden="true" />
-      </summary>
-      <p className="absolute start-0 top-full z-10 mt-2 w-56 max-w-[calc(100vw-5rem)] rounded-xl bg-popover p-3 text-xs leading-relaxed text-popover-foreground shadow-lg">
-        {hint}
-      </p>
-    </details>
-  );
+  return <HintPopover label={label}>{hint}</HintPopover>;
 }
 
 /** Unknown limits stay empty; only a finite, positive allowance has progress. */
@@ -144,7 +133,10 @@ export function ResourceMeter({
       <div className="min-w-0 flex-1">
         <ResourceLabel label={label} hint={hint} />
         {loading ? (
-          <div className="mt-2 h-6 w-24 max-w-full animate-pulse rounded bg-muted" />
+          <SkeletonRegion label={t.billing.usage.breakdown.loading} className="mt-2 space-y-1.5">
+            <SkeletonBlock className="h-6 w-24 max-w-full" />
+            {note && <SkeletonBlock className="h-3 w-28 max-w-full" />}
+          </SkeletonRegion>
         ) : (
           <p
             className="mt-1 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 tabular-nums"
@@ -162,9 +154,9 @@ export function ResourceMeter({
             )}
           </p>
         )}
-        {note && (
+        {!loading && note && (
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {loading ? t.billing.usage.breakdown.loading : note}
+            {note}
           </p>
         )}
       </div>

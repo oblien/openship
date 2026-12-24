@@ -1,3 +1,4 @@
+import type { RuntimeSecrets } from "../../external-secrets/runtime";
 /**
  * Project service pipeline - orchestrates the full build/deploy lifecycle for
  * projects with child services. Compose is one importer for those services.
@@ -21,6 +22,7 @@ import { repos } from "@repo/db";
 import type { Deployment, Project } from "@repo/db";
 import type {
   AmbientGitVia,
+  BuildConfig,
   CommandExecutor,
   ResourceConfig,
   MultiServiceRuntimeAdapter,
@@ -35,6 +37,7 @@ import { recordRuntimeImageReceipts } from "../../../lib/runtime-image-receipts"
 import type { BuildConfigSnapshotLike } from "../build-config";
 import {
   cleanupBuildArtifact,
+  recordBuildPhase,
   beginBuildTiming,
   completeBuildTiming,
   finishServiceDeploymentTimings,
@@ -49,7 +52,7 @@ import {
   type LifecycleContext,
 } from "../deployment-lifecycle";
 import type { DeployableService } from "../../../lib/deployable-service";
-import { webhookProxyTarget } from "../../../config/index";
+import { webhookRouteOptions } from "../../../lib/webhook-route";
 
 import { buildComposeImages } from "./build.service";
 import { ServiceCutoverRecoveryError } from "./cutover-recovery";
@@ -94,11 +97,13 @@ export interface ComposePipelineOpts {
   snapshot: BuildConfigSnapshotLike & { composeServices?: DeployableService[]; serverId?: string };
   buildSessionId: string;
   /** Decrypted project env, without internal build-only defaults. */
+  runtimeSecrets?: RuntimeSecrets;
   composeInterpolationEnv: Record<string, string>;
   buildEnvVars: Record<string, string>;
   buildResources: ResourceConfig;
   runtimeResources: ResourceConfig;
   gitToken?: string;
+  gitTokenIdentity?: BuildConfig["gitTokenIdentity"];
   gitTokenRepositories?: string[];
   /** Path to the git-credential relay helper on the build host (desktop relay).
    *  When set, service clones authenticate through it instead of a token. */
@@ -259,6 +264,7 @@ export async function executeComposePipeline(opts: ComposePipelineOpts): Promise
     buildResources,
     runtimeResources,
     gitToken,
+    gitTokenIdentity,
     gitTokenRepositories,
     gitCredentialHelperPath,
     gitSsh,
@@ -294,6 +300,7 @@ export async function executeComposePipeline(opts: ComposePipelineOpts): Promise
     assertExactServiceTargets(await getCurrentServices(), [...targetServiceIds]);
   }
   await assertRequiredServiceEnvironment({
+    runtimeSecrets: opts.runtimeSecrets,
     projectId: project.id,
     dep,
     targetServiceIds,
@@ -302,6 +309,8 @@ export async function executeComposePipeline(opts: ComposePipelineOpts): Promise
   throwIfDeploymentCancelled(opts.signal);
   const keepProvisionedOnCancel = () => deploymentCancellationKeepsProvisioned(opts.signal);
 
+  const start = new Date().toISOString();
+  await recordBuildPhase(ctx, start, null);
   beginBuildTiming(ctx);
   const composeBuild = await buildComposeImages({
     project,
@@ -314,6 +323,7 @@ export async function executeComposePipeline(opts: ComposePipelineOpts): Promise
     buildEnvVars,
     buildResources,
     gitToken,
+    gitTokenIdentity,
     gitTokenRepositories,
     gitCredentialHelperPath,
     gitSsh,
@@ -322,7 +332,7 @@ export async function executeComposePipeline(opts: ComposePipelineOpts): Promise
     targetServiceIds,
     refreshServiceIds,
     signal: opts.signal,
-    onBuildMeasured: (durationMs) => completeBuildTiming(ctx, durationMs),
+    onBuildMeasured: (durationMs) => recordBuildPhase(ctx, start, durationMs),
   });
   completeBuildTiming(ctx, composeBuild.durationMs);
 
@@ -396,13 +406,23 @@ export async function executeComposePipeline(opts: ComposePipelineOpts): Promise
   if (composeBuild.buildFailures.size === 0) {
     try {
       const services = await getCurrentServices();
-      const images = [...composeBuild.imageRefs]
-        .filter(([serviceId]) => !targetServiceIds || targetServiceIds.has(serviceId))
-        .map(([serviceId, imageRef]) => ({
-          serviceId,
-          serviceName: services.find(service => service.id === serviceId)?.name ?? "",
-          imageRef,
-        }));
+      const images = await Promise.all(
+        [...composeBuild.imageRefs]
+          .filter(([serviceId]) => !targetServiceIds || targetServiceIds.has(serviceId))
+          .map(async ([serviceId, imageRef]) => {
+            // A failed preparation has no retry artifact. Inspect the original
+            // ref only when no background preparation ran for this image.
+            const prepared = await composeBuild.imagePreparation?.receipt(imageRef, {
+              retained: composeBuild.preparedLocalImages?.get(serviceId) === imageRef,
+              refresh: true,
+            });
+            return {
+              serviceId,
+              serviceName: services.find(service => service.id === serviceId)?.name ?? "",
+              imageRef: prepared?.imageId ?? imageRef,
+            };
+          }),
+      );
       if (images.every(image => image.serviceName)) await recordDeploymentArtifacts(dep, runtime, images);
     } catch (error) {
       observeCaughtError(error, "platform/engine/modules/deployments/compose/pipeline");
@@ -415,7 +435,9 @@ export async function executeComposePipeline(opts: ComposePipelineOpts): Promise
   let artifactActivationStarted = false;
   try {
     composeResult = await deployComposeServices(project, dep, runtime, logger, {
+      runtimeSecrets: opts.runtimeSecrets,
       builtImages: composeBuild.imageRefs,
+      imagePreparation: composeBuild.imagePreparation,
       preparedLocalImages: composeBuild.preparedLocalImages,
       staticArtifactRefs: composeBuild.staticArtifactRefs,
       staticServiceIds: composeBuild.staticServiceIds,
@@ -439,12 +461,7 @@ export async function executeComposePipeline(opts: ComposePipelineOpts): Promise
       onArtifactActivationStart: () => {
         artifactActivationStarted = true;
       },
-      routeOptions: project.webhookDomain
-        ? {
-            webhookDomain: project.webhookDomain,
-            webhookProxy: webhookProxyTarget,
-          }
-        : undefined,
+      routeOptions: webhookRouteOptions(project.webhookDomain, hostPortTarget),
       signal: opts.signal,
     });
   } catch (err) {
@@ -616,6 +633,7 @@ export async function executeComposePipeline(opts: ComposePipelineOpts): Promise
   }
   throwIfDeploymentCancelled(opts.signal);
   await onSuccess(ctx, {
+    routedHostnames: composeResult.routedHostnames,
     containerId: composeResult.primaryContainerId ?? COMPOSE_SENTINEL,
     url: composeResult.publicUrl,
     durationMs: composeBuild.durationMs,

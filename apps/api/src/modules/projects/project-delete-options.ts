@@ -1,12 +1,7 @@
 import { AppError } from "@repo/core";
 import { normalizeProjectDeleteOptions } from "@repo/contracts";
 
-export interface ProjectDeleteOptions {
-  force: boolean;
-  forceOrphan: boolean;
-  wipeVolumes: boolean;
-  recordOnly: boolean;
-}
+export type ProjectDeleteOptions = ReturnType<typeof normalizeProjectDeleteOptions>;
 
 type DeleteOptionName = keyof ProjectDeleteOptions;
 
@@ -69,6 +64,11 @@ export function parseProjectDeleteOptions(
     forceOrphan,
     wipeVolumes: parseDeleteBoolean("wipeVolumes", query.wipeVolumes, record.wipeVolumes),
     recordOnly: parseDeleteBoolean("recordOnly", query.recordOnly, record.recordOnly),
+    deleteDnsRecords: parseDeleteBoolean(
+      "deleteDnsRecords",
+      query.deleteDnsRecords,
+      record.deleteDnsRecords,
+    ),
   };
   return normalizeProjectDeleteOptions(options);
 }

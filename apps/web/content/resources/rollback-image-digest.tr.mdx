@@ -1,0 +1,26 @@
+---
+title: "Etiketi değişen Docker imajına nasıl dönülür?"
+description: "Derlemeyi tanımlayın ve güncel verilerle uyumluluğunu sınayın."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "Node imajının mimarisi ve özeti"
+author: "OpenShip Team"
+---
+
+Eski imaj duruyorsa ve güncel verileri okuyabiliyorsa geri dönüş mümkündür. Aynı etiket yeni bir sürümü gösterebilir.
+
+## Deneyin
+
+Komutu önceden indirilmiş Node imajında deneyin. Uygulama için dağıtım anında kaydettiğiniz imaj kimliğini kullanın.
+
+```sh
+docker image inspect --format '{{.Os}}/{{.Architecture}} {{json .RepoDigests}}' node:22-alpine
+```
+
+## Neyi kontrol etmeli?
+
+Tam referansı mimari ve ayar sürümüyle saklayın. Yerel derlemede kayıt deposu özeti boşsa anlık görüntüyü koruyun. Eski sürümün yeni verileri okuyabildiğini sınayın.
+
+[OpenShip rehberi](/docs/guides/rollback-redeploy)
+
+Kaynak · [Docker image digests](https://docs.docker.com/dhi/core-concepts/digests/)

@@ -3,12 +3,14 @@
  * Openship mirrors that authority. Explicit complimentary plans use Mode A.
  */
 import { diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
-import { AppError, safeErrorMessage, type PlanTierId, type PlanLimits, type OblienLimits } from "@repo/core";
+import { AppError, quoteCustomResources, safeErrorMessage, type PlanTierId, type PlanLimits, type OblienLimits } from "@repo/core";
+import { dedicatedCoverageEnd, dedicatedOffer, dedicatedWorkspaceOrder, isDedicatedMailNamespace, verifiedDedicatedResources } from "../managed-mail/dedicated-contract";
 import { repos } from "@repo/db";
 import type { NamespaceUsageUnits } from "@repo/adapters";
 import { env } from "../../config/env";
 import { getOblienBillingApi, getOblienClient } from "../../lib/oblien-client";
 import { type OblienEntitlement, type OblienSubscription } from "../../lib/oblien-billing-api";
+import { redeployGraceDeadline } from "../../lib/oblien-capacity";
 import { createProvisionLock } from "../../lib/provision-lock";
 import { syncCloudResourceLimits } from "../../lib/cloud-resource-limits";
 import { cloudBillingLockKey, effectiveCloudPlan, readProviderBilling, reconcilePlanGrant, type ResolvedPlanGrant } from "./billing-plan-grants";
@@ -55,6 +57,7 @@ export interface EntitlementDrift {
  * Events trigger a fresh read; their payloads never authorize credit grants.
  */
 export interface SyncedCloudEntitlement {
+  workspaceId: string | null;
   entitlement: OblienEntitlement;
   subscription: OblienSubscription;
   tier: PlanTierId;
@@ -89,15 +92,34 @@ async function readAndMirrorEntitlement(organizationId: string, options: Entitle
       throw new AppError("Cloud namespace is not ready", 503, "CLOUD_NAMESPACE_REQUIRED");
     }
     const billing = getOblienBillingApi();
-    const state = await readProviderBilling(billing, owner.namespace);
     // A provider may echo the requested namespace while falling back to the
     // API-key owner's tier/period. Verify the namespace's subscription before
     // mirroring paid access or issuing a customer token.
-    const resolved = await reconcilePlanGrant({
+    const isMail = isDedicatedMailNamespace(owner.namespace);
+    const mail = isMail && owner.workspaceId ? await dedicatedWorkspaceOrder(organizationId, owner.workspaceId, owner.namespace) : null;
+    if (isMail && !mail) throw new AppError("The mail VM's workspace assignment is unavailable.", 409);
+    // A wallet buys capacity directly. Its grant and immutable VM binding authorize only this mail workspace.
+    const wallet = mail?.order.reservedGrant ? await (await import("../managed-mail/dedicated")).grantCapacity(mail) : null;
+    if (mail?.order.reservedGrant && !wallet) throw new AppError("The dedicated mail grant is inactive.", 402, "MAIL_PLAN_REQUIRED");
+    const state = wallet ? { entitlement: wallet.entitlement, subscription: null } : await readProviderBilling(billing, owner.namespace);
+    const resolved = isMail ? { ...state, grant: null } : await reconcilePlanGrant({
       organizationId, namespace: owner.namespace, grants: repos.billingPlanGrant, billing, state,
     });
     const { entitlement, subscription, grant } = resolved;
-    const { tier, limits, resourceLimits, currentPeriodStart, currentPeriodEnd } = effectiveCloudPlan(resolved, grant, organizationId);
+    let plan;
+    if (mail) {
+      const currentPeriodEnd = wallet?.until ?? (subscription && dedicatedCoverageEnd(entitlement, subscription));
+      const resourceLimits = wallet ? dedicatedOffer(mail).resourceLimits : subscription && verifiedDedicatedResources(mail, subscription);
+      if (!currentPeriodEnd || !resourceLimits)
+        throw new AppError("The dedicated mail subscription is inactive.", 402, "MAIL_PLAN_REQUIRED");
+      const compute = quoteCustomResources({ cpuCores: resourceLimits.max_vcpus, memoryMb: resourceLimits.max_ram_mb, diskGb: resourceLimits.max_disk_gb });
+      plan = { tier: compute.basePlanTierId, limits: compute.limits, resourceLimits,
+        currentPeriodStart: entitlement.periodStart ? new Date(entitlement.periodStart) : null,
+        currentPeriodEnd };
+    } else {
+      plan = effectiveCloudPlan(resolved, grant, organizationId);
+    }
+    const { tier, limits, resourceLimits, currentPeriodStart, currentPeriodEnd } = plan;
     // Positive entitlements must have provider-enforced resource ceilings before
     // issuing a token or allowing another deployment. Exhausted/suspended
     // customers can still obtain management access to stop/delete resources.
@@ -117,6 +139,7 @@ async function readAndMirrorEntitlement(organizationId: string, options: Entitle
       else await repos.organization.setBillingEntitlement(organizationId, owner.namespace, mirror);
     }
     return {
+      workspaceId: owner.workspaceId,
       entitlement,
       subscription,
       grant,
@@ -155,8 +178,21 @@ export async function assertNamespaceHasQuota(orgId: string, workspaceId?: Cloud
 }
 
 /** Applied immediately before starting new billable work, never before cleanup. */
-export async function assertCloudCanSpend(orgId: string, workspaceId?: CloudWorkspaceScope): Promise<void> {
-  const { entitlement, drift, tier } = await syncOblienEntitlement(orgId, { workspaceId });
+export function assertCloudCanSpend(orgId: string, workspaceId?: CloudWorkspaceScope): Promise<void> {
+  return assertCloudBillingAccess(orgId, workspaceId);
+}
+
+/** Deployment callers select the workspace on the server; paid coverage is still required to provision a VM. */
+export function assertCloudCanDeploy(orgId: string, workspaceId: CloudWorkspaceScope, vmId?: string): Promise<void> {
+  return assertCloudBillingAccess(orgId, workspaceId, { vmId });
+}
+
+async function assertCloudBillingAccess(
+  orgId: string,
+  workspaceId: CloudWorkspaceScope,
+  deployment?: { vmId?: string },
+): Promise<void> {
+  const { entitlement, subscription, drift, tier, workspaceId: ownerWorkspaceId } = await syncOblienEntitlement(orgId, { workspaceId });
   // Credits alone (including old top-ups) never activate a Cloud subscription.
   if (tier === "free") {
     throw new AppError("Choose a Cloud plan before building or running workloads", 402, "CLOUD_BILLING_BLOCKED");
@@ -166,13 +202,20 @@ export async function assertCloudCanSpend(orgId: string, workspaceId?: CloudWork
   }
   const balance = await getOblienBillingApi().getBalance(entitlement.namespace);
   const monthly = entitlement.billingMode === "monthly";
-  if (balance.blocking || (monthly
-    ? entitlement.computeCovered !== true || balance.billingMode !== "monthly" || balance.computeCovered !== true
-    : entitlement.status !== "active")) {
-    throw new AppError(monthly
-      ? "This server's paid coverage needs attention. Open billing to review its renewal or payment."
-      : "Your cloud subscription or credit balance needs attention before starting this workload", 402, "CLOUD_BILLING_BLOCKED");
+  if (!balance.blocking) {
+    if (!monthly && entitlement.status === "active") return;
+    if (monthly && balance.billingMode === "monthly") {
+      if (entitlement.computeCovered === true && balance.computeCovered === true) return;
+      if (deployment && ownerWorkspaceId && balance.computeCovered === false && redeployGraceDeadline(entitlement.capacity, subscription)) {
+        const binding = await repos.cloudDockerWorkspace.find({ ownerWorkspaceId }, orgId);
+        if (binding?.state === "ready" && binding.workspaceId && binding.namespace === entitlement.namespace &&
+            (deployment.vmId === undefined || binding.workspaceId === deployment.vmId)) return;
+      }
+    }
   }
+  throw new AppError(monthly
+    ? "This server's paid coverage needs attention. Open billing to review its renewal or payment."
+    : "Your cloud subscription or credit balance needs attention before starting this workload", 402, "CLOUD_BILLING_BLOCKED");
 }
 
 // Retired entry points fail closed while old queued Stripe jobs drain. They must

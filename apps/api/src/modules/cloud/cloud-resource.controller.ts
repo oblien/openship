@@ -2,6 +2,8 @@ import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics"
 import type { Context } from "hono";
 import { z } from "zod";
 import { AppError } from "@repo/core";
+import { checkPermissionOnResource } from "@repo/platform/engine/lib/authorization";
+import type { CloudResourceType } from "@repo/platform/engine/lib/cloud/resource-authority";
 import { getRequestContext } from "../../lib/request-context";
 import { ensureNamespace } from "@repo/platform/engine/lib/openship-cloud";
 import { createTenantCloudAdmin } from "@repo/platform/engine/lib/cloud-tenant-admin";
@@ -36,6 +38,17 @@ async function tenant(c: Context) {
   const ctx = getRequestContext(c);
   const workspaceId = await authorizeCloudRelayWorkspace(ctx, c.req.query("serverId"));
   return createTenantCloudAdmin(ctx.organizationId, await ensureNamespace(ctx.organizationId, workspaceId), workspaceId);
+}
+
+/** Resolve only against the authenticated Cloud tenant. A missing or
+ * inaccessible object gives the same response and never returns metadata. */
+export async function cloudResourceAccess(c: Context) {
+  const ctx = getRequestContext(c);
+  const { resourceType, resourceId } = await c.req.json<{ resourceType: CloudResourceType; resourceId: string }>();
+  if (resourceId === "*" || c.req.header("X-Organization-Id") !== ctx.organizationId ||
+    !await checkPermissionOnResource({ ...ctx, scopeMode: "fixed" }, { resourceType, resourceId, action: "read" }))
+    return c.json({ error: "Resource not found", code: "NOT_FOUND" }, 404);
+  return c.body(null, 204);
 }
 
 /** Each operation validates ownership through the same SaaS tenant delegate. */

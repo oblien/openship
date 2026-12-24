@@ -5,7 +5,7 @@ import {
 } from "@actions/workflow-parser";
 import { parseDocument } from "yaml";
 import { isDeepStrictEqual } from "node:util";
-import cronParser from "cron-parser";
+import cronParser, { type CronFields } from "cron-parser";
 import {
   ACTIONS_MAX_JOBS,
   ACTIONS_MAX_WORKFLOW_BYTES,
@@ -28,6 +28,68 @@ function unsupported(field: string): never {
   throw new ValidationError(
     `${field} requires a repository workflow in .github/workflows. Connect that file to use it with your Openship runners; standalone workflows do not support this feature.`,
   );
+}
+
+function hasShortScheduleGap(cron: string): boolean {
+  const fields = cronParser.parseExpression(cron, { tz: "UTC" }).fields;
+  // The parser sorts each field. Overlapping list entries still fire only once.
+  const minutes = [...new Set(fields.minute)];
+  if (minutes.some((minute, index) => index > 0 && minute - minutes[index - 1]! < 5)) return true;
+  // 58 then 00 is two minutes apart only when both of those hours actually run.
+  const wrap = 60 + minutes[0]! - minutes[minutes.length - 1]!;
+  if (wrap >= 5) return false;
+
+  const hours = new Set<number>(fields.hour);
+  const adjacent = fields.hour.some((hour) => hours.has(hour + 1));
+  const midnight = hours.has(23) && hours.has(0);
+  if (!adjacent && !midnight) return false;
+  // `#` is kept off the field list. An absent value is NaN and does not filter.
+  return calendarHasShortGap(fields, Number(cron.split("#")[1]), adjacent);
+}
+
+function calendarHasShortGap(fields: CronFields, occurrence: number, adjacent: boolean): boolean {
+  const months = new Set<number>(fields.month);
+  const days = new Set<number | string>(fields.dayOfMonth);
+  const weekdays = new Set<number | string>(fields.dayOfWeek);
+  const lastWeekday = new Set<number>();
+  for (const value of fields.dayOfWeek as readonly (number | string)[]) {
+    if (typeof value !== "string" || !value.includes("L")) continue;
+    const weekday = Number.parseInt(value, 10) % 7;
+    if (!Number.isNaN(weekday)) lastWeekday.add(weekday);
+  }
+  // `*` stores Sunday as both 0 and 7, so a real wildcard has length 8.
+  const anyWeekday = fields.dayOfWeek.length === 8;
+  // cron-parser's own wildcard test. February stays 29 in a common year too.
+  const monthDays = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+  // Every UTC calendar is one of these: leap or common, any weekday on January 1.
+  // The extra January 1 pairs December 31 with the next year. No date horizon.
+  for (const february of [28, 29]) {
+    for (let start = 0; start < 7; start++) {
+      let weekday = start;
+      let previous = false;
+      for (let index = 0; index <= 12; index++) {
+        const month = (index % 12) + 1;
+        const listed = monthDays[month - 1]!;
+        const length = month === 2 ? february : listed;
+        const anyDay = fields.dayOfMonth.length >= listed;
+        const limit = index === 12 ? 1 : length;
+        for (let day = 1; day <= limit; day++) {
+          const byDate = days.has(day) || (day === length && days.has("L"));
+          const byWeekday = weekdays.has(weekday) || (day + 7 > length && lastWeekday.has(weekday));
+          // A wildcard defers to the other field. Otherwise either field runs.
+          const matches =
+            months.has(month) &&
+            (!occurrence || Math.ceil(day / 7) === occurrence) &&
+            (anyWeekday ? byDate : anyDay ? byWeekday : byDate || byWeekday);
+          if (matches && (adjacent || previous)) return true;
+          previous = matches;
+          weekday = (weekday + 1) % 7;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 /** GitHub's parser owns syntax/context validation. Our checks cover controller capabilities. */
@@ -88,18 +150,7 @@ export async function parseActionWorkflow(
       const cron = record(entry).cron;
       if (typeof cron !== "string" || cron.trim().split(/\s+/).length !== 5)
         throw new ValidationError("Workflow schedules require five-field UTC cron expressions");
-      const minutes = [...cronParser.parseExpression(cron, { tz: "UTC" }).fields.minute]
-        .map(Number)
-        .sort((a, b) => a - b);
-      if (
-        minutes.some(
-          (minute, index) =>
-            minutes[(index + 1) % minutes.length]! +
-              (index + 1 === minutes.length ? 60 : 0) -
-              minute <
-            5,
-        )
-      )
+      if (hasShortScheduleGap(cron))
         throw new ValidationError("Workflow schedules must be at least five minutes apart");
       if (Object.keys(record(entry)).some((key) => key !== "cron"))
         unsupported("on.schedule options other than cron");

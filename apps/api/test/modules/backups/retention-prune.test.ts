@@ -101,6 +101,12 @@ async function seedRuns(
         policyId,
         projectId,
         destinationId,
+        // A service run is only ever created WITH its serviceId — the column
+        // goes null solely through the service row's deletion — so the
+        // sourceKind column default ("service") combined with no serviceId
+        // models an orphan, not an ordinary run. Ordinary project-scope runs
+        // are "project" (the standalone-app shape the fan-out writes).
+        sourceKind: "project",
         status: "succeeded",
         finishedAt: new Date(Date.UTC(2026, 0, 1 + i)),
         artifacts: [{ key: `artifact-${i}.tar` }],
@@ -190,6 +196,96 @@ describe("runRetentionSweep policy selection", () => {
     expect((await repos.backupRun.findById(app[1].id))?.deletedAt).toBeNull();
     expect((await repos.backupRun.findById(orphan.id))?.deletedAt).toBeNull();
     expect(h.deleted).toEqual(["artifact-0.tar"]);
+  });
+
+  it("keeps each deleted service's history in its own retention group", async () => {
+    // Deleting a service row sets backup_run.service_id NULL (the FK's
+    // ON DELETE set null). The grouping fallback then pooled EVERY dead
+    // service's runs into one "service:__project__" bucket, so two deleted
+    // services shared a single allowance and evicted each other's backups —
+    // including a service's only restore point.
+    const policy = await seedBackupPolicy(destinationId, { projectId, retainCount: 1 });
+    const alpha = await seedService(projectId, { name: "alpha" });
+    const beta = await seedService(projectId, { name: "beta" });
+    const alphaRun = await seedBackupRun(organizationId, {
+      policyId: policy.id,
+      projectId,
+      destinationId,
+      sourceKind: "service",
+      serviceId: alpha.id,
+      status: "succeeded",
+      finishedAt: new Date(Date.UTC(2026, 0, 1)),
+      objectKeyPrefix: "openship/proj/alpha/bkr_alpha",
+      artifacts: [{ key: "alpha.tar" }],
+    });
+    const betaRun = await seedBackupRun(organizationId, {
+      policyId: policy.id,
+      projectId,
+      destinationId,
+      sourceKind: "service",
+      serviceId: beta.id,
+      status: "succeeded",
+      finishedAt: new Date(Date.UTC(2026, 0, 2)),
+      objectKeyPrefix: "openship/proj/beta/bkr_beta",
+      artifacts: [{ key: "beta.tar" }],
+    });
+    // Permanent deletion is the trigger — exercise the real FK rather than a
+    // seeded NULL so the test walks the reported path end to end.
+    await db.delete(schema.service).where(eq(schema.service.id, alpha.id));
+    await db.delete(schema.service).where(eq(schema.service.id, beta.id));
+    expect((await repos.backupRun.findById(alphaRun.id))?.serviceId).toBeNull();
+    expect((await repos.backupRun.findById(betaRun.id))?.serviceId).toBeNull();
+
+    const outcome = await prunePolicy(policy);
+
+    expect(outcome.dropped).toBe(0);
+    expect((await repos.backupRun.findById(alphaRun.id))?.deletedAt).toBeNull();
+    expect((await repos.backupRun.findById(betaRun.id))?.deletedAt).toBeNull();
+    expect(h.deleted).toEqual([]);
+  });
+
+  it("still applies the count to each deleted service's own history", async () => {
+    // Grouping orphans per service must not become "never prune orphans": a
+    // deleted service that exceeded its own allowance still sheds its oldest,
+    // while another deleted service's runs stay out of its bucket entirely.
+    const policy = await seedBackupPolicy(destinationId, { projectId, retainCount: 2 });
+    const alpha = await seedService(projectId, { name: "alpha" });
+    const beta = await seedService(projectId, { name: "beta" });
+    for (let i = 0; i < 3; i++) {
+      await seedBackupRun(organizationId, {
+        policyId: policy.id,
+        projectId,
+        destinationId,
+        sourceKind: "service",
+        serviceId: alpha.id,
+        status: "succeeded",
+        finishedAt: new Date(Date.UTC(2026, 0, 1 + i)),
+        objectKeyPrefix: `openship/proj/alpha/bkr_alpha_${i}`,
+        artifacts: [{ key: `alpha-${i}.tar` }],
+      });
+    }
+    for (let i = 0; i < 2; i++) {
+      await seedBackupRun(organizationId, {
+        policyId: policy.id,
+        projectId,
+        destinationId,
+        sourceKind: "service",
+        serviceId: beta.id,
+        status: "succeeded",
+        finishedAt: new Date(Date.UTC(2026, 0, 10 + i)),
+        objectKeyPrefix: `openship/proj/beta/bkr_beta_${i}`,
+        artifacts: [{ key: `beta-${i}.tar` }],
+      });
+    }
+    await db.delete(schema.service).where(eq(schema.service.id, alpha.id));
+    await db.delete(schema.service).where(eq(schema.service.id, beta.id));
+
+    const outcome = await prunePolicy(policy);
+
+    // Alpha is over its own allowance by one — only alpha-0 goes. The pooled
+    // bucket this replaced would have dropped three runs across both services.
+    expect(outcome.dropped).toBe(1);
+    expect(h.deleted).toEqual(["alpha-0.tar"]);
   });
 
   it("prunes a cron-less policy that auto-triggers on pre-deploy", async () => {
@@ -314,7 +410,11 @@ describe("prunePolicy", () => {
       mailServerId,
       retainCount: 1,
     });
-    const runs = await seedRuns(policy.id, 3, { projectId: null, mailServerId });
+    const runs = await seedRuns(policy.id, 3, {
+      projectId: null,
+      sourceKind: "mail_server",
+      mailServerId,
+    });
 
     const outcome = await prunePolicy(policy);
 
@@ -332,7 +432,7 @@ describe("prunePolicy", () => {
       mailServerId,
       retainCount: 1,
     });
-    await seedRuns(policy.id, 2, { projectId: null, mailServerId });
+    await seedRuns(policy.id, 2, { projectId: null, sourceKind: "mail_server", mailServerId });
     await db.delete(schema.servers).where(eq(schema.servers.id, mailServerId));
 
     expect(await prunePolicy(policy)).toEqual({
@@ -375,7 +475,7 @@ describe("prunePolicy", () => {
     const policy = await seedBackupPolicy(destinationId, { projectId, retainCount: 1 });
     const api = await seedService(projectId, { name: "api" });
     const web = await seedService(projectId, { name: "web" });
-    await seedRuns(policy.id, 2, { serviceId: api.id });
+    await seedRuns(policy.id, 2, { sourceKind: "service", serviceId: api.id });
     await seedBackupRun(organizationId, {
       policyId: policy.id,
       projectId,
@@ -392,6 +492,36 @@ describe("prunePolicy", () => {
     expect(h.deleted).toEqual(["artifact-0.tar"]);
   });
 
+  it("keeps the newest run of each live service when both exceed the count", async () => {
+    // The symmetric case: two services, each over the allowance, each keeps
+    // exactly its newest run.
+    const policy = await seedBackupPolicy(destinationId, { projectId, retainCount: 1 });
+    const api = await seedService(projectId, { name: "api" });
+    const web = await seedService(projectId, { name: "web" });
+    for (const [svc, tag] of [
+      [api, "api"],
+      [web, "web"],
+    ] as const) {
+      for (let i = 0; i < 2; i++) {
+        await seedBackupRun(organizationId, {
+          policyId: policy.id,
+          projectId,
+          destinationId,
+          sourceKind: "service",
+          serviceId: svc.id,
+          status: "succeeded",
+          finishedAt: new Date(Date.UTC(2026, 0, 1 + i)),
+          artifacts: [{ key: `${tag}-${i}.tar` }],
+        });
+      }
+    }
+
+    const outcome = await prunePolicy(policy);
+
+    expect(outcome.dropped).toBe(2);
+    expect([...h.deleted].sort()).toEqual(["api-0.tar", "web-0.tar"]);
+  });
+
   it("ignores another policy's runs at the same destination", async () => {
     const mine = await seedBackupPolicy(destinationId, { projectId, retainCount: 1 });
     const svc = await seedService(projectId, { name: "api" });
@@ -401,7 +531,7 @@ describe("prunePolicy", () => {
       retainCount: 1,
     });
     await seedRuns(mine.id, 2);
-    await seedRuns(theirs.id, 2, { serviceId: svc.id });
+    await seedRuns(theirs.id, 2, { sourceKind: "service", serviceId: svc.id });
 
     const outcome = await prunePolicy(mine);
 
@@ -449,6 +579,7 @@ describe("a destination that refuses a delete does not lose the run", () => {
       policyId: policy.id,
       projectId,
       destinationId,
+      sourceKind: "project",
       status: "succeeded",
       finishedAt: new Date(Date.UTC(2026, 0, 1)),
       artifacts: [{ key: "old-a.tar" }, { key: "old-b.tar" }],

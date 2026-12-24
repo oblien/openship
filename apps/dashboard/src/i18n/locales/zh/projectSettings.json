@@ -1,4 +1,52 @@
 {
+  "hostingDomains": {
+    "validationCname": "请以“仅 DNS”模式添加此 CNAME 记录，为 {hostname} 验证 HTTPS 证书。请保留该记录以便续期。",
+    "verification": {
+      "certificate": "正在验证 HTTPS 证书",
+      "edge": "正在 CloudFront 上激活主机名",
+      "dns": "正在连接 DNS",
+      "failed": "请检查域名设置"
+    },
+    "title": "自定义域名",
+    "assignedAddress": "AWS 会在首次部署时分配 *.cloudfront.net 地址。",
+    "optionalHostname": "域名（可选）",
+    "invalidHostname": "请输入主机名，例如 app.example.com。",
+    "deployCertificate": "OpenShip 会在 AWS 的 us-east-1 区域查找已签发的证书。部署后，请在“域名和路由”中完成 DNS 设置。",
+    "certificate": "通过 ARN 选择证书",
+    "autoCertificate": "OpenShip 会查找涵盖此主机名的已签发 AWS 证书。",
+    "certificateHelp": "请使用在美国东部（弗吉尼亚北部）签发的证书，且证书须涵盖新主机名和此分配的所有现有别名。",
+    "certificates": "打开 AWS Certificate Manager",
+    "distribution": "打开提供商控制台",
+    "updating": "托管提供商正在部署域名配置。",
+    "dns": "DNS 设置",
+    "manual": "在 DNS 提供商处添加此记录。对于区域根域名，请使用别名记录或扁平化 CNAME。",
+    "missing": "已连接的 DNS 区域中没有匹配的记录。",
+    "configured": "已连接的 DNS 区域指向此分配。",
+    "conflict": "请在 DNS 提供商处检查现有 DNS 记录。",
+    "create": "创建 DNS 记录",
+    "proxy": "通过 {provider} 代理流量",
+    "manageDns": "在 {provider} 管理 DNS",
+    "rules": "在 {provider} 管理规则",
+    "refresh": "刷新",
+    "error": "未能完成对托管提供商的请求。"
+  },
+  "externalSecrets": {
+    "link": "关联外部密钥",
+    "hint": "OpenShip 在部署时读取此值。在密钥库中轮换后，重新部署即可生效。",
+    "store": "密钥库",
+    "variable": "环境变量",
+    "path": "密钥路径",
+    "field": "密钥字段或名称",
+    "replace": "此关联将替换已保存的值。",
+    "noStore": "此项目环境尚未获准使用任何密钥库。",
+    "connections": "管理连接",
+    "unlink": "取消关联",
+    "failed": "无法更新密钥关联。",
+    "project": "项目",
+    "environment": "环境",
+    "addAccess": "授予访问权限",
+    "removeAccess": "移除访问权限"
+  },
   "appInstall": {
     "configurationLoading": "正在加载应用配置…",
     "catalogLoadFailed": "无法加载应用详情。请重试后再安装。",
@@ -488,6 +536,9 @@
       "composeOther": "{count} 个 compose 服务",
       "both": "{subApps} 和 {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "编辑 Compose 文件和项目构建设置。更改将在下次部署时生效。"
+    },
     "runtime": {
       "title": "运行时配置",
       "description": "在此保存配置。更改将在下次部署时生效。",
@@ -610,14 +661,14 @@
   },
   "git": {
     "connectFirst": {
-      "title": "请先连接 GitHub",
-      "description": "关联你的 GitHub 账户，以便将仓库连接到此项目。",
+      "title": "请先连接 {provider}",
+      "description": "关联你的 {provider} 账户，以便将仓库连接到此项目。",
       "connecting": "连接中…",
-      "connect": "连接 GitHub"
+      "connect": "连接 {provider}"
     },
     "link": {
       "title": "关联仓库",
-      "description": "连接一个 GitHub 仓库，以启用由 webhook 触发的部署。",
+      "description": "连接一个 {provider} 仓库，以启用由 webhook 触发的部署。",
       "select": "选择仓库"
     },
     "picker": {
@@ -883,6 +934,9 @@
     "linkedTitleOther": "{count} 个项目连接到此应用",
     "linkedNote": "它们会继续运行，数据不受影响 — 只会失去此连接。重新部署即可生效。",
     "linkedNoteRecordOnly": "它们会继续运行，但关联会随记录一起删除 — 之后重新导入此应用也不会恢复。",
+    "dnsLabel": "同时删除 DNS 记录",
+    "dnsOn": "将从已连接的 DNS 提供商中删除 Openship 为这些域名创建的 DNS 记录。您自己的记录不会被修改。",
+    "dnsOff": "关闭：DNS 记录保留在提供商的区域中，并继续指向旧目标。",
     "recordOnlyLabel": "仅从 OpenShip 中移除",
     "recordOnlyDesc": "在服务器上保持应用及其数据运行 — 仅删除 OpenShip 中的记录。稍后您可以重新导入。",
     "recordOnlyReversible": "可逆 — 应用保留在您的服务器上。",
@@ -974,6 +1028,13 @@
       "servesPathHint": "发送到此域名的请求将从构建产物中的该路径提供服务。",
       "servesPathRedeploy": "新路径将在下次部署时生效。",
       "externalIngress": "外部 ingress 与 TLS",
+      "operatorOrigin": "自行管理回源路由",
+      "operatorOriginHint": "OpenShip 会保留现有代理配置。您需要自行维护指向服务的路由。",
+      "operatorOriginSaved": "现在由您管理 {hostname} 的回源路由。",
+      "openshipOriginSaved": "此路由将由 OpenShip 管理。选择「重试路由」即可立即应用。",
+      "operatorRoutes": "您管理的回源路由",
+      "openshipRoutes": "其他回源路由由 OpenShip 管理。",
+      "openshipRoute": "回源路由由 OpenShip 管理",
       "externalIngressDesc": "TLS 在您的反向代理（Cloudflare Tunnel、Nginx Proxy Manager 或负载均衡器）处终止。域名无需指向此服务器，OpenShip 也不会颁发证书。",
       "noWww": "该域名已存在于此项目中。"
     },
@@ -1078,6 +1139,7 @@
       "publishFailed": "域名已保存，但部署未启动 — 请重新部署以进行发布。"
     },
     "edge": {
+      "staleUpstream": "边缘路由需要更新",
       "setUp": "设置边缘",
       "ready": "边缘就绪",
       "checking": "正在检查边缘…",
@@ -1294,7 +1356,7 @@
     "bannerSettings": "安全横幅设置",
     "hideBanners": "隐藏安全横幅",
     "showBanners": "显示安全横幅",
-    "bannerDescription": "在此浏览器和工作区的仪表板顶部显示应用和服务器的安全通知。检查与通知渠道单独控制。",
+    "bannerDescription": "在此浏览器和工作区的监控页面显示应用和服务器的安全通知。检查与通知渠道单独控制。",
     "manualReviewRequired": "需要审查",
     "manualReviewDescription": "阅读指导以判断此公告是否适用。仅在符合其条件时进行更改。",
     "manualReviewUnverified": "尚未验证是否适用。需要检查配置或应用，才能确认此应用是否受影响。",
@@ -1346,6 +1408,7 @@
     "scanTask": "安全公告检查任务",
     "scanHint": "按保存的计划运行。检查结果会过期，失败的检查将以逐步延长的间隔重试。",
     "schedulerPaused": "定期检查已暂停。",
+    "noInspectionRequired": "当前的安全公告无需检查主机。",
     "checkPending": "检查待处理。缓存的信息可能已过期。",
     "verified": "版本检查通过",
     "needsReview": "需要检查",

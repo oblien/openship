@@ -1,6 +1,77 @@
-import { normalizeCustomHostname } from "@repo/core";
+import { isValidCustomHostname, isWildcardHostname, normalizeCustomHostname, projectDomainCapabilities } from "@repo/core";
 
-import type { DeploymentConfig, PublicEndpoint } from "@/context/deployment/types";
+import { awsComposePlacementLocked, updateAwsComposeService } from "@/context/deployment/aws/compose";
+import { deploymentRouteSource, type DeploymentConfig, type HostingRouteDraft } from "@/context/deployment/types";
+
+export function deploymentHostingRoutes(config: DeploymentConfig, service?: string): HostingRouteDraft[] {
+  if (service) {
+    const hosts = config.awsRelease?.compose?.services[service]?.hostnames ?? [];
+    const drafts = config.composeDomainDrafts?.[service];
+    return hosts.map((hostname, index) => ({
+      id: `compose-${service}-${index}`, ...drafts?.[index], hostname,
+    }));
+  }
+  if (config.hostingRoutes?.length) return config.hostingRoutes;
+  return [{
+    id: "primary", hostname: config.hostingHostname, dnsCredentialId: config.hostingDnsCredentialId,
+    replacement: config.hostingDnsReplacement,
+  }];
+}
+
+export function updateHostingRoutes(
+  config: DeploymentConfig,
+  routes: HostingRouteDraft[],
+  service?: string,
+): Partial<DeploymentConfig> {
+  if (!service) return {
+    hostingRoutes: routes,
+    hostingHostname: undefined,
+    hostingDnsCredentialId: undefined,
+    hostingDnsReplacement: undefined,
+  };
+  const choice = config.awsRelease?.compose?.services[service];
+  if (!choice?.hostnames) return {};
+  return {
+    ...updateAwsComposeService(config, service, {
+      ...choice, hostnames: routes.map(route => normalizeCustomHostname(route.hostname ?? "")),
+    }),
+    composeDomainDrafts: {
+      ...config.composeDomainDrafts,
+      [service]: routes.map(({ id, dnsCredentialId, replacement }) => ({ id, dnsCredentialId, replacement })),
+    },
+  };
+}
+
+export function activeHostingRoutes(config: DeploymentConfig) {
+  const shared = deploymentHostingRoutes(config);
+  if (config.awsRelease?.kind !== "compose") return shared;
+  if (!projectDomainCapabilities(config).customDomains) return [];
+  const dedicated = Object.entries(config.awsRelease.compose?.services ?? {}).flatMap(([name, choice]) =>
+    choice.target === "fargate" && choice.path && choice.hostnames
+      ? deploymentHostingRoutes(config, name) : [],
+  );
+  return [...shared, ...dedicated];
+}
+
+export function hostingRouteIssue(route: HostingRouteDraft, routes: HostingRouteDraft[]) {
+  if (route.hostname === undefined) return;
+  const name = normalizeCustomHostname(route.hostname);
+  if (!isValidCustomHostname(name) || isWildcardHostname(name)) return "invalid";
+  if (routes.some(other => other.id !== route.id && normalizeCustomHostname(other.hostname ?? "") === name))
+    return "duplicate";
+}
+
+export function selectedHostingDomains(config: DeploymentConfig) {
+  // Existing service bindings are already on the distribution. Replays must
+  // never re-authorize DNS just because a hostname appears in the saved plan.
+  const routes = activeHostingRoutes(config);
+  const existing = awsComposePlacementLocked(config) && config.awsRelease?.kind === "compose";
+  const deployed = new Set(config.activeAwsRoutes?.flatMap(route => route.hostnames ?? []));
+  const shared = new Set(deploymentHostingRoutes(config).map(route => route.id));
+  return routes.flatMap(({ id, hostname, dnsCredentialId, replacement }) =>
+    hostname === undefined || (existing && !shared.has(id) && (!config.activeAwsRoutes || deployed.has(hostname))) ? [] : [{ hostname: normalizeCustomHostname(hostname), ...(config.deployTarget !== "cloudflare" && dnsCredentialId && { dnsCredentialId, replacement }) }],
+  );
+}
 
 export interface DeploymentDnsTarget {
   hostname: string;
@@ -23,7 +94,7 @@ interface PersistedDeploymentForDns {
 
 type DeploymentDnsConfig = Pick<DeploymentConfig, "publicEndpoints" | "services" | "monorepoApps"> &
   Partial<
-    Pick<DeploymentConfig, "serviceDeploymentMode" | "deployTarget" | "serverId" | "workspaceId">
+    Pick<DeploymentConfig, "serviceDeploymentMode" | "deployTarget" | "serverId" | "workspaceId" | "noPublicRoute" | "projectType">
   >;
 
 function sameDeploymentDestination(
@@ -43,12 +114,6 @@ function sameDeploymentDestination(
 interface AppInstallRouteForDns {
   mode?: string;
   customDomain?: string | null;
-}
-
-function customHostname(endpoint: Pick<PublicEndpoint, "domainType" | "customDomain">) {
-  return endpoint.domainType === "custom"
-    ? normalizeCustomHostname(endpoint.customDomain)
-    : "";
 }
 
 /**
@@ -105,18 +170,16 @@ function groupCustomHostnames(hostnames: readonly string[]): DeploymentDnsTarget
     (hostname, index) => hostname && hostnames.indexOf(hostname) === index,
   );
   const set = new Set(unique);
-  const consumed = new Set<string>();
+
   const targets: DeploymentDnsTarget[] = [];
   for (const hostname of unique) {
-    if (consumed.has(hostname)) continue;
+    if (hostname.startsWith("www.") && !hostname.startsWith("www.www.") && set.has(hostname.slice(4))) continue;
     const www = `www.${hostname}`;
     if (!hostname.startsWith("www.") && set.has(www)) {
       targets.push({ hostname, includeWww: true });
-      consumed.add(www);
     } else {
       targets.push({ hostname, includeWww: false });
     }
-    consumed.add(hostname);
   }
   return targets;
 }
@@ -129,31 +192,55 @@ function groupCustomHostnames(hostnames: readonly string[]): DeploymentDnsTarget
  * legacy scalar fields. Keeping this traversal here prevents pre-deploy gates
  * from accidentally supporting only one deployment shape (#663).
  */
+function activeCustomHostnames(config: DeploymentDnsConfig) {
+  const hostnames: string[] = [];
+  function add(endpoint: { domainType?: string; customDomain?: string }) {
+    if (endpoint.domainType === "custom") hostnames.push(normalizeCustomHostname(endpoint.customDomain ?? ""));
+  }
+  const source = config.projectType && deploymentRouteSource({
+    projectType: config.projectType,
+    serviceDeploymentMode: config.serviceDeploymentMode ?? "single",
+  });
+  if ((!source || source === "project") && !config.noPublicRoute) {
+    for (const endpoint of config.publicEndpoints ?? []) add(endpoint);
+  }
+
+  const apps = source === "monorepo" || (!source && config.serviceDeploymentMode !== "single") ? config.monorepoApps : [];
+  for (const app of apps ?? []) {
+    if (app.enabled && app.exposed !== false)
+      for (const endpoint of app.publicEndpoints) add(endpoint);
+  }
+
+  const services = !source || source === "services" ? config.services : [];
+  for (const service of services ?? []) {
+    if (!service.exposed) continue;
+    if (service.publicEndpoints?.length) {
+      for (const endpoint of service.publicEndpoints) add(endpoint);
+      continue;
+    }
+    add(service);
+  }
+
+  return hostnames;
+}
+
+export function deploymentRoutingIssue(config: DeploymentConfig) {
+  const capabilities = projectDomainCapabilities(config);
+  if (capabilities.hosting !== "provider" || !capabilities.customDomains) return;
+  const routes = activeHostingRoutes(config);
+  if (routes.filter(route => route.hostname !== undefined).length > 100) return "limit";
+  for (const route of routes) {
+    const issue = hostingRouteIssue(route, routes);
+    if (issue) return issue;
+  }
+}
+
 export function deploymentDnsTargets(
   config: DeploymentDnsConfig,
   project?: PersistedDeploymentForDns | null,
 ): DeploymentDnsTarget[] {
-  const hostnames: string[] = [];
-  const add = (hostname: string) => {
-    if (hostname && !hostnames.includes(hostname)) hostnames.push(hostname);
-  };
-
-  for (const endpoint of config.publicEndpoints ?? []) add(customHostname(endpoint));
-
-  for (const app of config.serviceDeploymentMode === "single" ? [] : config.monorepoApps ?? []) {
-    if (app.enabled && app.exposed !== false)
-      for (const endpoint of app.publicEndpoints) add(customHostname(endpoint));
-  }
-
-  for (const service of config.services ?? []) {
-    if (!service.exposed) continue;
-    if (service.publicEndpoints?.length) {
-      for (const endpoint of service.publicEndpoints) add(customHostname(endpoint));
-      continue;
-    }
-    if (service.domainType === "custom") add(normalizeCustomHostname(service.customDomain ?? ""));
-  }
-
+  if (projectDomainCapabilities(config).hosting === "provider") return [];
+  const hostnames = activeCustomHostnames(config);
   // An existing route on the same serving destination needs no new DNS setup.
   // Filter before grouping apex/www so adding only www still gets its own preview.
   const existing =
@@ -165,4 +252,17 @@ export function deploymentDnsTargets(
         )
       : new Set<string>();
   return groupCustomHostnames(hostnames.filter((hostname) => !existing.has(hostname)));
+}
+
+/** Resolve only active custom routes. A hostname edited out of a draft never causes a DNS write. */
+export function selectedDeploymentDns(config: DeploymentDnsConfig & Pick<DeploymentConfig, "routingDnsConnections">) {
+  const connections = config.routingDnsConnections;
+  if (!connections) return [];
+  return deploymentDnsTargets(config).flatMap(({hostname, includeWww}) => {
+    const names = includeWww ? [hostname, `www.${hostname}`] : [hostname];
+    return names.flatMap(name => {
+      const connection = connections[name];
+      return connection ? [{ hostname: name, ...(typeof connection === "string" ? { credentialId: connection } : connection) }] : [];
+    });
+  });
 }

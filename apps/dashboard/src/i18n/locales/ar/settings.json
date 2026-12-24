@@ -117,7 +117,7 @@
       "mcp": "MCP",
       "team": "الفريق",
       "notifications": "الإشعارات",
-      "credentials": "الاتصالات",
+      "credentials": "التكاملات",
       "cloud": "السحابة",
       "infrastructure": "البنية التحتية",
       "instance": "النسخة",
@@ -136,7 +136,6 @@
     "connectPrompt": "اربط حساب GitHub الخاص بك لنشر المستودعات",
     "checkingConnection": "جارٍ التحقق من الاتصال…",
     "addAccount": "إضافة حساب",
-    "installApp": "تثبيت تطبيق GitHub",
     "manageOnGithub": "الإدارة على GitHub",
     "disconnect": "قطع الاتصال",
     "disconnectTitle": "قطع الاتصال بـ {label}",
@@ -519,6 +518,7 @@
         "stopped": "متوقف",
         "pauseTitle": "إيقاف كل شيء مؤقتاً",
         "pauseBody": "إيقاف كل مشروع مع الاحتفاظ بمساحة العمل — استأنف في أي وقت.",
+        "pauseManagedUnavailable": "يتعذر إيقاف أحد مشاريع مساحة العمل مؤقتًا في حالته الحالية.",
         "pauseButton": "إيقاف جميع المشاريع",
         "deleteTitle": "حذف مساحة العمل",
         "deleteBody": "يقوم بإزالة جميع المشاريع الـ {count} (الحاويات والمسارات) وحذف مساحة العمل. تظل بيانات وحدة التخزين قابلة للاسترداد. لا يمكن التراجع عن هذا الإجراء.",
@@ -816,13 +816,20 @@
       "enabled": "مفعّل",
       "disabled": "معطّل",
       "edit": "تعديل",
-      "updated": "تم تحديث القناة"
+      "updated": "تم تحديث القناة",
+      "connectX": "ربط X",
+      "reconnectX": "إعادة ربط X",
+      "xConnected": "تم ربط حساب X. أرسل اختبارًا للتحقق من التسليم.",
+      "xCancelled": "تم إلغاء ربط X",
+      "xExpired": "انتهت صلاحية ربط X. حاول مرة أخرى.",
+      "xFailed": "فشل ربط X. حاول مرة أخرى."
     },
     "describe": {
       "slackWebhook": "‏Webhook الخاص بـ Slack",
       "discordWebhook": "خطاف ويب Discord",
       "msteamsWebhook": "‏Webhook الخاص بـ Microsoft Teams",
-      "inApp": "أيقونة الجرس في لوحة التحكم"
+      "inApp": "أيقونة الجرس في لوحة التحكم",
+      "xNotConnected": "حساب X غير مرتبط"
     },
     "kinds": {
       "email": "البريد الإلكتروني",
@@ -831,7 +838,8 @@
       "discord": "Discord",
       "msteams": "Microsoft Teams",
       "telegram": "Telegram",
-      "in_app": "داخل التطبيق"
+      "in_app": "داخل التطبيق",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "التسمية (مثل بريد المناوبة)",
@@ -842,6 +850,7 @@
       "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
       "telegramTokenPlaceholder": "‏رمز البوت من @BotFather",
       "telegramChatPlaceholder": "‏معرّف المحادثة (مثال: -1001234567890)",
+      "telegramTopicPlaceholder": "‏اختياري: معرّف موضوع المنتدى (مثال: 42)",
       "telegramHint": "‏أنشئ بوتًا عبر @BotFather، ثم أرسل إليه رسالة (أو أضِفه إلى مجموعتك) حتى يُسمح له بالرد.",
       "adding": "جارٍ الإضافة…",
       "addChannel": "إضافة قناة",
@@ -852,7 +861,8 @@
         "address": "عنوان البريد الإلكتروني",
         "url": "رابط Webhook",
         "botToken": "رمز البوت",
-        "chatId": "معرّف المحادثة"
+        "chatId": "معرّف المحادثة",
+        "topicId": "معرّف الموضوع"
       },
       "saving": "جارٍ الحفظ…",
       "editHint": "اترك حقول بيانات الاعتماد فارغة للاحتفاظ بالأسرار المخزنة. تغيير الوجهة يتطلب اختبارًا جديدًا للتحقق من التسليم.",
@@ -860,7 +870,8 @@
       "secretHint": "انسخ هذا السر الآن للتحقق من توقيعات Webhook. يُعرض مرة واحدة فقط.",
       "noEmailTransport": "لم يتم إعداد خادم بريد إلكتروني على هذا المثيل، لذا لن يتم تسليم إشعارات البريد الإلكتروني.",
       "setUpSmtp": "إعداد SMTP ←",
-      "otherAddress": "عنوان آخر…"
+      "otherAddress": "عنوان آخر…",
+      "xHint": "المنشورات على X عامة. احفظ القناة، ثم اربط حسابك على X. تُنشر العناوين وأسماء المشاريع والروابط فقط، ولا تُنشر تفاصيل الأخطاء أو السجلات أبدًا."
     },
     "subscriptions": {
       "title": "ما الذي تريد أن تُشعَر به",
@@ -1581,14 +1592,25 @@
     "connect": "إضافة بيانات اعتماد",
     "delete": "حذف",
     "verify": "إعادة التحقق مع المزوّد",
-    "badgeActive": "تعمل",
+    "badgeActive": "نجح آخر تحقق",
+    "badgeSaved": "محفوظة",
+    "lastVerified": "آخر تحقق: {date}",
     "badgeInvalid": "تحتاج انتباهًا",
     "fieldName": "التسمية",
     "namePlaceholder": "مثال: GHCR للقراءة فقط",
     "secretKeptPlaceholder": "•••••••• (محفوظ — اتركه فارغًا للإبقاء عليه)",
     "selectPlaceholder": "اختر…",
+    "gitlab": {
+      "continue": "المتابعة باستخدام GitLab",
+      "useToken": "استخدام رمز وصول",
+      "useCli": "استخدام GitLab CLI",
+      "createToken": "إنشاء رمز على GitLab",
+      "oauthHelp": "اسمح لـ OpenShip بقراءة مستودعاتك وإدارة خطافات ويب النشر باستخدام حسابك في GitLab.",
+      "cliHelp": "سجّل الدخول على الجهاز الذي يشغّل OpenShip. عند الاتصال، يمكن لمساحة العمل استخدام حساب سطر الأوامر للوصول إلى المستودعات وتشغيل عمليات البناء على هذا الجهاز.",
+      "connectionName": "اسم الاتصال (اختياري)"
+    },
     "verifyNote": "يتحقق OpenShip من بيانات الاعتماد مع المزوّد قبل حفظها.",
-    "confirmDelete": "حذف \"{name}\"؟ سيتوقف كل ما يعتمد عليها عن العمل.",
+    "confirmDelete": "سيزيل OpenShip بيانات الاعتماد المحفوظة من مساحة العمل هذه. ستبقى الموارد لدى المزوّد.",
     "toast": {
       "loadFailed": "تعذّر تحميل بيانات الاعتماد",
       "created": "تمت إضافة بيانات الاعتماد",
@@ -1600,6 +1622,32 @@
       "verifyFailed": "رفض المزوّد بيانات الاعتماد"
     },
     "providers": {
+      "gitea": {
+        "summary": "انشر المستودعات من خادم Gitea.",
+        "createToken": "إنشاء رمز وصول على Gitea",
+        "selector": {
+          "label": "رابط Gitea",
+          "help": "استخدم عنوان HTTPS العام بدون منفذ أو مسار مستودع."
+        },
+        "fields": {
+          "apiToken": {
+            "label": "رمز الوصول",
+            "help": "اختر read:user وread:repository. يتطلب النشر عند الدفع أيضًا write:repository وصلاحيات مسؤول المستودع."
+          }
+        }
+      },
+      "gitlab": {
+        "selector": {
+          "label": "رابط GitLab",
+          "help": "اترك الحقل فارغًا لاستخدام GitLab.com."
+        },
+        "fields": {
+          "apiToken": {
+            "label": "رمز الوصول",
+            "help": "استخدم read_api وread_repository للتصفّح والاستنساخ. للنشر عند الدفع، اختر أيضًا api واستخدم حسابًا يمكنه إدارة خطافات الويب للمشروع."
+          }
+        }
+      },
       "docker-registry": {
         "label": "سجل الحاويات",
         "summary": "سحب الصور الخاصة من السجل أثناء عمليات النشر.",
@@ -1619,11 +1667,21 @@
       },
       "cloudflare": {
         "label": "Cloudflare",
-        "summary": "دع OpenShip يكتب سجلات DNS التي يحتاجها النطاق المخصص بدلاً من لصقها يدوياً.",
+        "summary": "أدِر DNS وانشر Workers من اتصال Cloudflare واحد.",
         "fields": {
           "apiToken": {
             "label": "رمز API",
-            "help": "رمز وصول مع صلاحيات Zone:Read و DNS:Edit على النطاقات التي تريد إدارتها بواسطة OpenShip. أنشئه من My Profile → API Tokens."
+            "help": "استخدم رمزًا يملك Zone Read وDNS Edit لنطاقاتك، أو Workers Scripts Write لحساب Workers."
+          },
+          "manageDns": {
+            "label": "إدارة سجلات DNS"
+          },
+          "manageWorkers": {
+            "label": "نشر Workers"
+          },
+          "accountId": {
+            "label": "معرّف حساب Workers",
+            "help": "حساب Cloudflare الذي ينشر فيه OpenShip خدمات Workers."
           }
         }
       },
@@ -1636,8 +1694,33 @@
             "help": "رمز بصلاحيات مخصصة تشمل قراءة النطاقات وإنشاءها وتحديثها وحذفها (domain). أنشئه من API → Tokens."
           }
         }
+      },
+      "azure-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "دور Owner في اشتراك Azure",
+            "help": "امنح التطبيق دور Owner في الاشتراك المحدد، بما في ذلك إدارة الوصول. أوقف هذا الخيار لمنح دور Contributor في مجموعة الموارد المحددة."
+          }
+        }
+      },
+      "gcp-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "دور Owner في مشروع Google Cloud",
+            "help": "امنح حساب الخدمة دور Owner في المشروع المحدد، بما في ذلك إدارة الوصول. أوقف هذا الخيار لمنح دور Compute Admin."
+          }
+        }
       }
-    }
+    },
+    "cloudSection": "السحابة",
+    "otherConnections": "اتصالات أخرى",
+    "notConnected": "غير متصل",
+    "addAccount": "إضافة حساب",
+    "connectionName": "اسم الاتصال",
+    "connectionType": "نوع الاتصال",
+    "integrationUnavailable": "هذا التكامل غير متاح في مساحة العمل هذه.",
+    "cloudAccounts": "الحسابات السحابية",
+    "disconnectTitle": "هل تريد قطع الاتصال بـ «{name}»؟"
   },
   "accountSecurity": {
     "title": "المصادقة الثنائية",

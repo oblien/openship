@@ -1,3 +1,4 @@
+import type { GitOperations } from "@repo/contracts";
 import type { ReferralOperations } from "@repo/contracts";
 import type { ActionOperations } from "@repo/contracts";
 import { createDeploymentHandle, type DeploymentHandle } from "./deployment-handle";
@@ -11,6 +12,7 @@ import {
   type ServiceOperations,
   type DomainOperations,
   type DnsOperations,
+  type ProviderOperations,
   type CredentialOperations,
   type ServerOperations,
   type SystemOperations,
@@ -96,6 +98,7 @@ export interface ScopedShip {
   readonly dns: DnsOperations;
   readonly credentials: CredentialOperations;
   readonly servers: ServerOperations;
+  readonly providers: ProviderOperations;
   readonly system: SystemOperations;
   readonly apps: AppOperations;
   readonly backupDestinations: BackupDestinationOperations;
@@ -105,6 +108,7 @@ export interface ScopedShip {
   /** @deprecated Use referralProgram. */
   readonly affiliates: ReferralOperations;
   readonly notices: NoticeOperations;
+  readonly git: GitOperations;
   readonly github: GitHubOperations;
   readonly permissions: PermissionOperations;
   readonly tokens: TokenOperations;
@@ -380,6 +384,7 @@ function createAttachedShip<Assertion>({
           }
         },
       } satisfies DomainOperations);
+      const providers = bindGroup(platform.providers) satisfies ProviderOperations;
       const dns = bindGroup(platform.dns) satisfies DnsOperations;
       const credentials = bindGroup(platform.credentials) satisfies CredentialOperations;
       const {
@@ -546,6 +551,7 @@ function createAttachedShip<Assertion>({
         services,
         domains,
         dns,
+        providers,
         credentials,
         servers,
         system: bindGroup(platform.system),
@@ -556,6 +562,7 @@ function createAttachedShip<Assertion>({
         referralProgram,
         affiliates: referralProgram,
         notices: bindGroup(platform.notices),
+        git: bindGroup(platform.git),
         github: bindGroup(platform.github),
         permissions: bindGroup(platform.permissions),
         tokens: bindGroup(platform.tokens),

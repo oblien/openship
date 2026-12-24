@@ -12,6 +12,7 @@
     "title": "新規プロジェクト",
     "subtitle": "アプリをデプロイするか、自分のプロジェクトをインポートします。",
     "tabs": {
+      "repositories": "リポジトリ",
       "folder": "フォルダ",
       "github": "GitHub",
       "templates": "テンプレート",
@@ -36,7 +37,7 @@
       "copyCode": "クリックしてコピー"
     },
     "default": {
-      "title": "デプロイするには GitHub に接続",
+      "title": "デプロイするには {provider} に接続",
       "descSelfHosted": "OpenShip がリポジトリにアクセスする方法を選択してください。",
       "descSaas": "GitHub アカウントを連携すると、リポジトリを閲覧し、プッシュのたびにデプロイできます。",
       "recommended": "推奨",
@@ -58,7 +59,9 @@
     "installationPicker": {
       "title": "GitHubへのアクセスを選択",
       "description": "このワークスペースで使用する既存のAppインストールを選択してください。",
-      "sharedHint": "他のOpenShip接続はそのまま維持されます。",
+      "allRepositories": "すべてのリポジトリ",
+      "selectedRepositories": "選択したリポジトリ",
+      "sharedHint": "このワークスペースは、このインストールに許可されたすべてのリポジトリを利用できます。接続の前に GitHub でアクセス範囲を確認してください。",
       "connect": "このアカウントを使用",
       "connected": "接続済み",
       "installAnother": "別のGitHubアカウントにインストール",
@@ -77,21 +80,35 @@
     }
   },
   "folderUpload": {
+    "hosting": {
+      "hint": "無料の静的サイト 1 件 · 25 MB · .opsh.io アドレス · カード不要",
+      "public": "リンクを知っている人は誰でも閲覧できます。公開用ファイルのみを選んでください。",
+      "publish": "無料で公開",
+      "replace": "サイトを置き換える",
+      "confirmReplace": "公開中のファイルをすべて置き換えますか？リンクは変わりません。",
+      "advanced": "デプロイウィザード",
+      "live": "無料サイトを公開しました",
+      "pending": "アドレスを予約しました。もう一度アップロードして公開を完了してください。",
+      "openProject": "プロジェクトを開く",
+      "publishing": "サイトを公開中…",
+      "tooLarge": "無料サイトの上限は 25 MB です。小さいフォルダを選ぶか、デプロイを続けてください。",
+      "tooMany": "無料サイトの上限は 1,000 ファイルです。小さいフォルダを選ぶか、デプロイを続けてください。",
+      "unsupported": "無料ホスティングではこのパスを公開できません。公開用にビルドしたフォルダーを選択してください。"
+    },
     "emptyFolder": "そのフォルダは空のようです（またはすべて無視されました）。プロジェクトフォルダを選択してください。",
     "uploadError": "フォルダのアップロードに失敗しました",
-    "stackTitle": "何をデプロイしますか？",
-    "stackDesc": "フォルダのスタックを選択してください。これによりビルド環境が設定されます。次にアップロードします。",
-    "backToStack": "スタック選択に戻る",
-    "uploadTitle": "{stack} フォルダをアップロード",
     "uploadSubtitle": "ブラウザ内でパッケージ化されます — node_modules、.git、ビルド出力はスキップされます",
     "dropTitle": "プロジェクトフォルダをドロップするか、クリックして参照してください",
-    "dropSubtitle": "フォルダ全体がアップロードされ、{stack} アプリとしてビルドされます",
+    "dropSubtitle": "OpenShip がプロジェクト設定を自動検出します。デプロイ前に確認できます。",
     "filesSingular": "{count} 件のファイル",
     "filesPlural": "{count} 件のファイル",
     "clearSelection": "選択をクリア",
     "packing": "フォルダをパッケージ化中…",
     "uploading": "アップロード中…",
-    "continue": "続行"
+    "continue": "アップロードしてスキャン",
+    "reading": "フォルダを読み込み中…",
+    "singleFolder": "プロジェクトフォルダを 1 つずつドロップしてください。",
+    "readError": "フォルダを読み込めませんでした。クリックして選択してください。"
   },
   "localProjects": {
     "title": "ローカルプロジェクト",
@@ -144,10 +161,10 @@
       "name": "名前",
       "stars": "スター"
     },
-    "addAccount": "GitHub アカウントを追加",
-    "installTitle": "GitHub App をインストール",
-    "installDesc": "アカウントまたは組織に GitHub App をインストールして、リポジトリへのアクセスを許可してください。",
-    "installButton": "GitHub App をインストール",
+    "addAccount": "{provider} アカウントを追加",
+    "installTitle": "このワークスペースに表示できるリポジトリがありません",
+    "installDesc": "インストール済みの GitHub App を接続するか、新たにインストールしてください。接続済みの場合は、チーム設定でリポジトリへのアクセス権を付与するようワークスペースの所有者に依頼してください。",
+    "installButton": "GitHub App を接続",
     "noMatching": "一致するリポジトリがありません",
     "noRepos": "リポジトリが見つかりません",
     "noMatchingDesc": "別の検索語を試すか、フィルターを調整してください",
@@ -170,12 +187,14 @@
     }
   },
   "sidebar": {
+    "selfHosted": "セルフホスト",
+    "customGit": "カスタム Git",
+    "importClone": "クローンしたフォルダーをインポート",
+    "giteaSetup": "HTTPS アドレスとアクセストークンを使って Gitea サーバーを接続します。",
     "overview": "概要",
     "total": "合計",
     "public": "公開",
     "private": "非公開",
-    "quickTip": "クイックヒント",
-    "quickTipDesc": "任意のリポジトリを選択すると、すぐにデプロイできます。プッシュのたびに自動デプロイするよう設定しましょう。",
     "connection": "接続",
     "openshipGithubApp": "OpenShip GitHub App",
     "connected": "接続済み",
@@ -187,14 +206,13 @@
     "notConnectedManage": "未接続 — 設定で管理",
     "optional": "任意",
     "footnote": "リポジトリの閲覧とデプロイに使用するGitHub接続を管理します。",
-    "manageGithubSettings": "設定で GitHub を管理",
     "methodToken": "GitHub トークン",
     "methodDevice": "GitHub サインイン"
   },
   "urlImport": {
-    "invalidUrl": "有効な GitHub リポジトリ URL を入力してください",
+    "invalidUrl": "有効な {providers} リポジトリ URL を入力してください",
     "title": "Git URL からインポート",
-    "description": "インポートするには公開リポジトリの URL を貼り付けてください。GitHub 接続は不要です。",
+    "description": "インポートするには公開リポジトリの URL を貼り付けてください。{providers} 接続は不要です。",
     "importButton": "リポジトリをインポート"
   },
   "customAppModal": {

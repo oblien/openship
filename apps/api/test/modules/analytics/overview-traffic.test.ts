@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
-  project: { id: "p1", organizationId: "org1", activeDeploymentId: "d1" as string | null },
-  sources: [] as Array<{ kind: string; domain: string; serverId?: string }>,
+  project: { id: "p1", organizationId: "org1", workspaceId: "workspace-one", activeDeploymentId: "d1" as string | null },
+  sources: [] as Array<{ kind: string; domain: string; deployTarget?: string; serverId?: string; destination?: { credentialId: string; region: string } }>,
   rows: [] as Array<{
     domain: string;
     minute: number;
@@ -19,8 +19,14 @@ const h = vi.hoisted(() => ({
   query: vi.fn(),
   scrape: vi.fn(async () => {}),
   cloud: vi.fn(),
+  account: vi.fn(),
+  namespaceAnalytics: vi.fn(),
+  linked: vi.fn(),
+  cloudClient: vi.fn(),
+  env: { CLOUD_MODE: true },
 }));
 
+vi.mock("@repo/platform/engine/modules/credentials/cloud-account", () => ({ resolveCloudAccount: h.account }));
 vi.mock("@repo/db", () => ({ repos: {
   project: { findById: async () => h.project },
   analytics: { queryBuckets: h.query },
@@ -33,8 +39,10 @@ vi.mock("@repo/platform/engine/lib/edge-management", () => ({
   fetchMgmt: h.readLive,
 }));
 vi.mock("@repo/platform/engine/modules/system/analytics-scraper", () => ({ scrapeServerIfStale: h.scrape }));
-vi.mock("@repo/platform/engine/lib/oblien-user-client", () => ({ getAdminOblienClient: () => ({ analytics: { timeseries: h.cloud } }) }));
-vi.mock("@repo/platform/engine/lib/cloud/client", () => ({ cloudClient: () => ({ analytics: { timeseries: h.cloud } }) }));
+vi.mock("@repo/platform/engine/config/env", () => ({ env: h.env }));
+vi.mock("@repo/platform/engine/modules/cloud/cloud-analytics.service", () => ({ getNamespaceAnalytics: h.namespaceAnalytics }));
+vi.mock("@repo/platform/engine/lib/cloud/server-link", () => ({ requireLinkedCloudServer: h.linked }));
+vi.mock("@repo/platform/engine/lib/cloud/client", () => ({ cloudClient: h.cloudClient }));
 
 const { getAnalyticsOverview } = await import("@repo/platform/engine/modules/analytics/analytics.service");
 const ctx = { organizationId: "org1" } as never;
@@ -43,7 +51,7 @@ const minute = Math.floor(now / 60_000);
 const row = (offset: number, requests: number, domain = "web.example.com") => ({ domain, minute: minute + offset, requests });
 
 beforeEach(() => {
-  h.project = { id: "p1", organizationId: "org1", activeDeploymentId: "d1" };
+  h.project = { id: "p1", organizationId: "org1", workspaceId: "workspace-one", activeDeploymentId: "d1" };
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(now);
   h.sources = [
@@ -53,7 +61,11 @@ beforeEach(() => {
   h.rows = [];
   h.live = [];
   h.scrape.mockClear();
+  h.env.CLOUD_MODE = true;
   h.cloud.mockReset();
+  h.namespaceAnalytics.mockReset().mockResolvedValue({ timeseries: h.cloud });
+  h.linked.mockReset();
+  h.cloudClient.mockReset().mockReturnValue({ analytics: { timeseries: h.cloud } });
   h.query
     .mockReset()
     .mockImplementation(async ({ domain, fromMinute, toMinute }) =>
@@ -92,6 +104,22 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("project traffic snapshot", () => {
+  it("uses the live AWS account for traffic and propagates upstream errors", async () => {
+    const domain = "example.cloudfront.net";
+    h.sources = [{ kind: "cloudfront", deployTarget: "aws", domain, destination: { credentialId: "connection", region: "eu-west-2" } }];
+    const hostingTraffic = vi.fn().mockResolvedValue([{ timestamp: 3600, requests: 15, upload: 4, download: 96 }]);
+    h.account.mockResolvedValue({ capabilities: { provider: "aws", hostingTraffic } });
+    const from = new Date(3600000).toISOString(), to = new Date(7200000).toISOString();
+    const result = await getAnalyticsOverview(ctx, "p1", from, to);
+    expect(h.account).toHaveBeenCalledWith("org1", "connection", "eu-west-2");
+    expect(hostingTraffic).toHaveBeenCalledWith("p1", domain, 3600000, 7200000);
+    expect(result.summary).toMatchObject({ totalRequests: 15, bandwidthIn: 4, bandwidthOut: 96, avgResponseTimeMs: null, uniqueVisitors: null });
+    expect(result.periods[0]).toMatchObject({ requests: 15, bandwidthOut: 96, avgResponseTimeMs: null });
+    hostingTraffic.mockRejectedValueOnce(new Error("GetMetricData access denied"));
+    await expect(getAnalyticsOverview(ctx, "p1", from, to)).rejects.toThrow("GetMetricData access denied");
+    expect(h.readLive).not.toHaveBeenCalled();
+    expect(h.cloud).not.toHaveBeenCalled();
+  });
   it("waits for the first published deployment before querying a reserved Cloud domain", async () => {
     h.project.activeDeploymentId = null;
     h.sources = [{ kind: "cloud", domain: "web.example.com" }];
@@ -99,12 +127,14 @@ describe("project traffic snapshot", () => {
     const pending = await getAnalyticsOverview(ctx, "p1");
     expect(pending.summary.lastUpdated).toBeNull();
     expect(pending.periods).toEqual([]);
+    expect(h.namespaceAnalytics).not.toHaveBeenCalled();
     expect(h.cloud).not.toHaveBeenCalled();
     expect(h.query).not.toHaveBeenCalled();
 
     h.project.activeDeploymentId = "first-published";
     h.cloud.mockResolvedValue({ data: [] });
-    await getAnalyticsOverview(ctx, "p1");
+    const empty = await getAnalyticsOverview(ctx, "p1");
+    expect(empty.summary.uniqueVisitors).toBeNull();
     expect(h.cloud).toHaveBeenCalledOnce();
   });
 
@@ -141,6 +171,7 @@ describe("project traffic snapshot", () => {
     h.rows = [{ ...row(-90, 1), responseTimeSeconds: 1 }];
     h.live = [{ ...row(-1, 99, "api.example.com"), responseTimeSeconds: 9.9 }];
     const result = await getAnalyticsOverview(ctx, "p1");
+    expect(result.summary.uniqueVisitors).toBeNull();
     expect(result.summary.avgResponseTimeMs).toBeCloseTo(109);
     expect(
       result.periods
@@ -160,13 +191,33 @@ describe("project traffic snapshot", () => {
           response_time_sum: domain === "web.example.com" ? 1 : 9.9,
           bandwidth_in: 0,
           bandwidth_out: 0,
-          unique_visitors: 1,
         },
       ],
     }));
     const result = await getAnalyticsOverview(ctx, "p1");
+    expect(h.namespaceAnalytics).toHaveBeenCalledExactlyOnceWith("org1", "workspace-one");
+    expect(h.cloudClient).not.toHaveBeenCalled();
+    expect(result.summary.uniqueVisitors).toBeNull();
     expect(result.summary.avgResponseTimeMs).toBeCloseTo(109);
     expect(result.periods.at(-1)?.avgResponseTimeMs).toBeCloseTo(109);
+  });
+
+  it("reads linked Cloud counters using the project's verified remote server identity", async () => {
+    h.env.CLOUD_MODE = false;
+    h.sources = [{ kind: "cloud", domain: "linked.example.com" }];
+    const remote = { organizationId: "remote-org", userId: "owner", apiUrl: "https://cloud.example.com", serverId: "server-two" };
+    h.linked.mockResolvedValue({ remote });
+    h.cloud.mockResolvedValue({ data: { data: [] } });
+    await getAnalyticsOverview(ctx, "p1");
+    expect(h.linked).toHaveBeenCalledExactlyOnceWith("org1", "workspace-one");
+    expect(h.cloudClient).toHaveBeenCalledExactlyOnceWith({ organizationId: "org1" }, remote);
+    expect(h.cloud).toHaveBeenCalledExactlyOnceWith("linked.example.com", expect.objectContaining({ interval: "hour" }), "server-two");
+    expect(h.namespaceAnalytics).not.toHaveBeenCalled();
+
+    h.cloud.mockClear();
+    h.linked.mockRejectedValue(new Error("Identity changed"));
+    await expect(getAnalyticsOverview(ctx, "p1")).rejects.toMatchObject({ statusCode: 502 });
+    expect(h.cloud).not.toHaveBeenCalled();
   });
 
   it("includes retained history before the latest DB row and all project domains", async () => {

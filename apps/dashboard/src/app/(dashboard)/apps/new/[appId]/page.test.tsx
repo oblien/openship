@@ -13,6 +13,7 @@ import AppInstallPage from "./page";
 
 const h = vi.hoisted(() => ({
   template: vi.fn(),
+  getSettings: vi.fn(),
   home: vi.fn(),
   hostFit: vi.fn(),
   services: vi.fn(),
@@ -39,6 +40,7 @@ const h = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({
   appsApi: {
     template: h.template,
+    getSettings: h.getSettings,
     hostFit: h.hostFit,
     install: h.install,
     updateSettings: h.updateSettings,
@@ -161,6 +163,7 @@ beforeEach(() => {
   h.appId = "convex";
   h.query = "projectId=draft";
   h.template.mockReset();
+  h.getSettings.mockReset().mockImplementation(async () => ({ data: { groups: getAppTemplate(h.appId)?.settings ?? [], values: [] } }));
   h.home.mockResolvedValue({ projects: [] });
   h.hostFit.mockReset().mockResolvedValue({
     data: {
@@ -265,6 +268,45 @@ it("offers an Ollama API provider without mistaking other AI apps for that proto
   expect(document.body.textContent).toContain("My Ollama");
   expect(document.body.textContent).not.toContain("My vLLM");
   expect(document.body.textContent).not.toContain("My chat");
+});
+
+it("opens a plan-owned Webmail draft with its locked VM, public address picker and managed settings", async () => {
+  h.info.mockResolvedValue({ data: { project: { slug: "team-webmail", managedMailServiceId: "business",
+    deployTarget: "cloud", serverId: "private-server", workspaceId: "private-workspace" } } });
+  h.getSettings.mockResolvedValue({ data: { groups: getAppTemplate("webmail")!.settings, values: [
+    { service: "webmail", key: "DEFAULT_IMAP_PORT", value: "993", set: true, secret: false },
+    { service: "webmail", key: "OPENSHIP_SENDING_KEY", value: "", set: true, secret: true },
+  ] } });
+  await renderApp({ appId: "webmail", cloud: true, draft: true });
+  expect(h.getSettings).toHaveBeenCalledWith("draft");
+  expect(container.textContent).toContain("993");
+  expect(container.textContent).toContain("Session encryption key");
+  expect(container.textContent).toContain("Sending configuration token");
+  expect(container.textContent).not.toContain("Create a send-only key");
+  expect(h.install).not.toHaveBeenCalled();
+});
+
+it("seeds an ordinary catalog draft from saved settings and submits only the user's changes", async () => {
+  const app = getAppTemplate("webmail")!;
+  h.getSettings.mockResolvedValue({ data: { groups: app.settings, values: [
+    { service: "webmail", key: "DEFAULT_IMAP_HOST", value: "imap.tenant.example", set: true, secret: false },
+    { service: "webmail", key: "OPENSHIP_SENDING_KEY", value: "", set: true, secret: true },
+  ] } });
+  await renderApp({ appId: "webmail", cloud: true, draft: true });
+  const inputs = [...container.querySelectorAll<HTMLInputElement>("input")];
+  expect(inputs.some(input => input.value === "imap.tenant.example")).toBe(true);
+  expect(inputs.find(input => input.type === "password")?.value).toBe("");
+  const smtp = [...container.querySelectorAll("label")].find(label => label.textContent?.trim() === "SMTP host")!;
+  const input = document.getElementById(smtp.htmlFor)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "smtp.tenant.example");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click("Install");
+  await click("Use free domains");
+  expect(h.updateSettings).toHaveBeenCalledExactlyOnceWith("draft", [
+    { service: "webmail", key: "DEFAULT_SMTP_HOST", value: "smtp.tenant.example" },
+  ]);
 });
 
 it("installs Cloud webmail with external IMAP/SMTP settings through the normal app and deployment APIs", async () => {

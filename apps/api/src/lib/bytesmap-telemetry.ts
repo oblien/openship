@@ -19,6 +19,7 @@ import type { BytesMapTelemetryConfig } from "./bytesmap-telemetry-config";
 import { randomUUID } from "node:crypto";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 
+// Export operational metadata only. Detailed diagnostics and identity stay in OpenShip.
 const fields = {
   source: "source",
   kind: "kind",
@@ -27,31 +28,22 @@ const fields = {
   requestId: "request_id",
   parentRequestId: "parent_request_id",
   errorId: "error_id",
-  eventId: "observation_id",
-  organizationId: "workspace_id",
-  userId: "user_id",
-  projectId: "project_id",
-  serverId: "server_id",
-  deploymentId: "deployment_id",
-  jobId: "job_id",
-  runId: "run_id",
   resourceType: "resource_type",
-  resourceId: "resource_id",
   statusCode: "status_code",
   method: "http_method",
   route: "http_route",
   attempt: "attempt",
-  code: "error_code",
   providerStatus: "provider_status",
-  providerCode: "provider_code",
-  providerRequestId: "provider_request_id",
   category: "error_category",
   handled: "handled",
-  untrusted: "untrusted",
   retryable: "retryable",
 } as const;
 
 type Dimensions = NonNullable<LogOptions["dimensions"]>;
+function isCode(value: string): boolean {
+  return /^[A-Z][A-Z0-9_]{0,63}$/.test(value);
+}
+
 function attributes(context: ErrorContext): Dimensions {
   const safe = diagnosticContext(context);
   const result: Dimensions = {};
@@ -59,6 +51,7 @@ function attributes(context: ErrorContext): Dimensions {
     const value = safe[name as keyof ErrorContext];
     if (value !== undefined) result[key] = value;
   }
+  if (safe.providerCode && isCode(safe.providerCode)) result.provider_code = safe.providerCode;
   if (safe.statusCode !== undefined) result.http_status_code = safe.statusCode;
   return result;
 }
@@ -179,7 +172,9 @@ export function createBytesMapTelemetry(
     },
   };
   function observeError(event: Readonly<ErrorEvent>) {
-    if (closed) return;
+    const { source, kind, untrusted } = event.context;
+    if (closed || untrusted || kind === "client") return;
+    if (source && source !== "api" && source !== "worker") return;
     const context = correlation(event.context);
     const active = telemetry.current();
     if (
@@ -188,7 +183,9 @@ export function createBytesMapTelemetry(
       ["error", "fatal"].includes(event.severity)
     )
       markOperationFailed(active);
-    telemetry.log(event.severity, event.error.message, {
+    // Error messages, stacks and causes can contain arbitrary application output.
+    const code = event.error.code ?? event.context.code;
+    telemetry.log(event.severity, `OpenShip ${event.category} error`, {
       context: context ?? null,
       timestamp: new Date(event.timestamp),
       dimensions: {
@@ -197,9 +194,8 @@ export function createBytesMapTelemetry(
         observation_id: event.eventId,
         error_id: event.errorId,
         error_category: event.category,
-        ...(event.error.code ? { error_code: event.error.code } : {}),
+        ...(code && isCode(code) ? { error_code: code } : {}),
       },
-      data: { diagnostic: JSON.stringify(event) },
     });
   }
   let disconnect: (() => void) | undefined;

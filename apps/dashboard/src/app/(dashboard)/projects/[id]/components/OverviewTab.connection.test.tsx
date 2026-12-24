@@ -25,6 +25,7 @@ vi.mock("@/context/ProjectSettingsContext", () => ({
 }));
 vi.mock("@/hooks/useProjectEndpoints", () => ({
   useProjectInfo: () => ({ isLoading: false }),
+  useAnalyticsGeo: () => ({ data: null }),
   useAnalyticsData: () => ({ data: null, isLoadingSummary: false, isLoadingPeriods: false }),
 }));
 vi.mock("@/lib/api/apps", () => ({ appsApi: { getConnection: h.connection } }));

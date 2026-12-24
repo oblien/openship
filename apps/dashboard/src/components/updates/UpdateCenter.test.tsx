@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { I18nProvider } from "@/components/i18n-provider";
+import { useUpdates } from "./useUpdates";
 import { UpdateCenter } from "./UpdateCenter";
 
 vi.mock("next/navigation", () => ({
@@ -19,6 +20,7 @@ vi.mock("./useUpdates", () => ({
       changelogUrl: "https://openship.io/changelog",
       latestChangelogUrl: "https://openship.io/changelog/v0-6-10",
     },
+    runtimeAdvisories: [],
     latest: { version: "0.7.0", tag: "v0.7.0", notes: "newer notes" },
     muted: false,
     desktop: false,
@@ -33,11 +35,15 @@ vi.mock("./useUpdates", () => ({
   }),
 }));
 
+function UpdateHarness() {
+  return <UpdateCenter updates={useUpdates()} />;
+}
+
 describe("UpdateCenter changelog links", () => {
   it("sends the post-update toast to that version on the OpenShip website", () => {
     const html = renderToStaticMarkup(
       <I18nProvider>
-        <UpdateCenter />
+        <UpdateHarness />
       </I18nProvider>,
     );
 

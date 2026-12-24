@@ -12,6 +12,7 @@ import {
 } from "streamdown";
 import { AssistantCopyButton } from "./AssistantCopyButton";
 import styles from "./assistant-markdown.module.css";
+import { useI18n } from "@/components/i18n-provider";
 
 export const assistantMarkdownComponents: Components = {
   code: AssistantCode,
@@ -28,9 +29,18 @@ export const assistantMarkdownComponents: Components = {
     ) : (
       <span>{children}</span>
     ),
-  img: ({ alt }) => <span className="text-muted-foreground">{alt || "Image"}</span>,
+  img: AssistantImage,
 };
+function AssistantImage({ alt }: ComponentProps<"img"> & ExtraProps) {
+  const { t } = useI18n();
+  return (
+    <span className="text-muted-foreground">
+      {typeof alt === "string" && alt ? alt : t.assistant.markdown.image}
+    </span>
+  );
+}
 function AssistantCode(props: ComponentProps<"code"> & ExtraProps) {
+  const { t } = useI18n();
   const { isAnimating } = useContext(StreamdownContext);
   const isIncomplete = useIsCodeFenceIncomplete();
   if (!("data-block" in props)) return <defaultComponents.code {...props} />;
@@ -39,7 +49,11 @@ function AssistantCode(props: ComponentProps<"code"> & ExtraProps) {
   // Streamdown owns parsing/highlighting. Reuse our clipboard fallback for HTTP self-hosted dashboards.
   return (
     <CodeBlock code={value} language={language} isIncomplete={isIncomplete} lineNumbers={false}>
-      <AssistantCopyButton value={value} label="Copy code" disabled={isAnimating} />
+      <AssistantCopyButton
+        value={value}
+        label={t.assistant.markdown.copyCode}
+        disabled={isAnimating}
+      />
     </CodeBlock>
   );
 }

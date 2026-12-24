@@ -1,5 +1,6 @@
 "use client";
 
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -13,6 +14,7 @@ import { ApplicationSettingsForm } from "@/components/project-settings/Applicati
 import { ProjectStatusBadge } from "@/components/shared/ProjectStatusBadge";
 import { RuntimeRoleConfigurationControl } from "@/components/services/RuntimeRoleConfiguration";
 import { RuntimeRolesCard } from "@/components/services/RuntimeRoles";
+import { useRuntimeRoles } from "@/hooks/useRuntimeRoles";
 import { canConfigureRuntimeRoles } from "@/lib/runtime-roles";
 import { applicationServiceRoute, projectApplication } from "@/lib/project-application";
 import { invalidateProjectCaches } from "@/hooks/useProjectEndpoints";
@@ -34,7 +36,7 @@ export function ProjectApplicationPanel({
   choices?: WorkloadChoice[];
   onRefresh?: () => void | Promise<void>;
 }) {
-  const { id, slug, projectData, servicesData, domain, buildData } = useProjectSettings();
+  const { id, slug, projectData, servicesData, domain, buildData, setActiveTab } = useProjectSettings();
   const { t } = useI18n();
   const router = useRouter();
   const application = projectApplication(projectData, servicesData.services);
@@ -46,34 +48,27 @@ export function ProjectApplicationPanel({
     (key) => key !== "terminal" && key !== "backup" && (key !== "volumes" || workload !== "static"),
   );
   const requested = slug?.[2] as WorkloadTab;
-  const [activeTab, setActiveTab] = useState<WorkloadTab>(
-    supported.includes(requested) ? requested : "overview",
-  );
+  const activeTab = supported.includes(requested) ? requested : "overview";
   const [envVisited, setEnvVisited] = useState(requested === "env");
   const [settingsVisited, setSettingsVisited] = useState(requested === "settings");
   const [envBusy, setEnvBusy] = useState(false);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const busy = envBusy || settingsBusy;
   const [refreshing, setRefreshing] = useState(false);
-  useEffect(() => {
-    setActiveTab(supported.includes(requested) ? requested : "overview");
-    // The route can change through browser history without remounting the app.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requested, workload]);
+  const roles = useRuntimeRoles(id, projectData.activeDeploymentId, activeTab === "overview");
   useEffect(() => {
     if (activeTab === "env") setEnvVisited(true);
     if (activeTab === "settings") setSettingsVisited(true);
   }, [activeTab]);
   const changeTab = (tab: WorkloadTab) => {
     if (busy) return;
-    setActiveTab(tab);
-    window.history.replaceState({}, "", `/projects/${id}/services/application/${tab}`);
+    setActiveTab("services", "application", tab);
   };
   const refresh = async () => {
     setRefreshing(true);
     try {
       invalidateProjectCaches(id);
-      await onRefresh?.();
+      await Promise.all([onRefresh?.(), activeTab === "overview" && roles.refresh()]);
     } finally {
       setRefreshing(false);
     }
@@ -111,11 +106,11 @@ export function ProjectApplicationPanel({
         }
         choices={choices}
         busy={busy}
-        onBack={() => router.push(`/projects/${id}/services`)}
+        onBack={() => router.push(projectEnvironmentHref(id, "services"))}
         onSwitch={(target) => {
           const service = servicesData.services.find((s) => s.id === target);
           router.push(
-            `/projects/${id}/services/${service ? applicationServiceRoute(service) : target}/${activeTab}`,
+            projectEnvironmentHref(id, "services", service ? applicationServiceRoute(service) : target, activeTab),
           );
         }}
         actions={
@@ -127,25 +122,27 @@ export function ProjectApplicationPanel({
               />
             )}
             <Button asChild size="sm" variant="secondary">
-              <Link href={`/projects/${id}/deployments`}>
+              <Link href={projectEnvironmentHref(id, "deployments")}>
                 {t.projects.sidebar.tabs.deployments}
               </Link>
             </Button>
             <Button
               variant="ghost"
               size="icon"
-              disabled={busy || refreshing}
+              className="size-8"
+              title={t.projects.services.refresh}
+              disabled={busy || refreshing || roles.loading}
               onClick={() => void refresh()}
               aria-label={t.projects.services.refresh}
             >
-              <Icon name="refresh" className={refreshing ? "animate-spin" : undefined} />
+              <Icon name="refresh" className={refreshing || roles.loading ? "motion-safe:animate-spin" : undefined} />
             </Button>
           </>
         }
         tabs={supported.map((key) => ({
           key,
           label: t.projectDetail.services.detail.tabs[key],
-          href: `/projects/${id}/services/application/${key}`,
+          href: projectEnvironmentHref(id, "services", "application", key),
         }))}
         value={activeTab}
         onChange={changeTab}
@@ -170,7 +167,7 @@ export function ProjectApplicationPanel({
               ))}
             </dl>
           </section>
-          <RuntimeRolesCard projectId={id} deploymentId={projectData.activeDeploymentId} />
+          <RuntimeRolesCard projectId={id} runtime={roles} />
         </>
       )}
       {(envVisited || activeTab === "env") && (

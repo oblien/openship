@@ -23,8 +23,10 @@
  * correctly, but it would make the clear tests untestable for the wrong reason.
  */
 
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
@@ -362,14 +364,18 @@ describe("restore reads its target from the artifact and validates it again", ()
 async function runRestore(
   dir: string,
   tarBytes: Buffer,
-  opts: { clear?: boolean; codec?: "zstd" | "none"; path?: string } = {},
+  opts: { clear?: boolean; codec?: "zstd" | "gzip" | "none"; expected?: Buffer; legacy?: boolean } = {},
 ) {
   const codec = opts.codec ?? "none";
   const { cmds, executor } = recorder(codec);
   await PathArchiveProducer.restore(
     service(),
     executor,
-    artifactRef({ metadata: { path: dir, compression: codec } }),
+    artifactRef({
+      metadata: { path: dir, compression: codec },
+      sizeBytes: (opts.expected ?? tarBytes).length,
+      sha256: opts.legacy ? "" : createHash("sha256").update(opts.expected ?? tarBytes).digest("hex"),
+    }),
     { clearTarget: opts.clear === true } as never,
   );
   const script = scriptOf(cmds.at(-1)!);
@@ -382,11 +388,62 @@ function tarWithRestoredFile(): Buffer {
   const src = mkdtempSync("/tmp/openship-path-src-");
   writeFileSync(join(src, "restored.txt"), "from the backup");
   const made = spawnSync("/usr/bin/tar", ["-c", "-C", src, "."], { maxBuffer: 8 * 1024 * 1024 });
+  rmSync(src, { recursive: true, force: true });
   expect(made.status, made.stderr?.toString()).toBe(0);
   return made.stdout;
 }
 
 describe("the generated restore script behaves as claimed under /bin/sh", () => {
+  it.each(["changed", "short", "invalid tar", "broken gzip", "empty tar"])(
+    "preserves the original folder on replacement failure (%s)",
+    async (failure) => {
+      const target = mkdtempSync("/tmp/openship-path-protect-");
+      try {
+        const original = tarWithRestoredFile();
+        const bytes = Buffer.from(original);
+        if (failure === "changed") {
+          // A valid tar with altered file contents still passes a listing check.
+          const offset = bytes.indexOf("from the backup");
+          expect(offset).toBeGreaterThan(0);
+          bytes[offset] = 65;
+        }
+        let input: Buffer = bytes;
+        if (failure === "short") input = bytes.subarray(0, -1);
+        if (failure === "invalid tar") input = gzipSync("not a tar archive");
+        if (failure === "broken gzip") input = gzipSync(bytes).subarray(0, -6);
+        if (failure === "empty tar") input = Buffer.alloc(1024);
+        writeFileSync(join(target, "only-copy"), "original");
+        const { run } = await runRestore(target, input, {
+          clear: true,
+          expected: failure === "changed" || failure === "short" ? original : input,
+          legacy: failure === "short",
+          codec: failure === "invalid tar" || failure === "broken gzip" ? "gzip" : "none",
+        });
+        const result = run();
+        expect(existsSync(join(target, "only-copy"))).toBe(true);
+        expect(readFileSync(join(target, "only-copy"), "utf8")).toBe("original");
+        expect(existsSync(join(target, "restored.txt"))).toBe(false);
+        expect(result.status).not.toBe(0);
+      } finally {
+        rmSync(target, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("extracts a verified gzip replacement and removes the old files", async () => {
+    const target = mkdtempSync("/tmp/openship-path-gzip-");
+    try {
+      writeFileSync(join(target, "old"), "old");
+      const { run } = await runRestore(target, gzipSync(tarWithRestoredFile()), { clear: true, codec: "gzip" });
+      const result = run();
+      expect(result.status, result.stderr.toString()).toBe(0);
+      expect(existsSync(join(target, "old"))).toBe(false);
+      expect(readFileSync(join(target, "restored.txt"), "utf8")).toBe("from the backup");
+    } finally {
+      rmSync(target, { recursive: true, force: true });
+    }
+  });
+
   it("creates the target when the container no longer has it", async () => {
     // The ordinary case for a rebuilt container, and the one thing that makes a path
     // artifact useful after the service was recreated from its image.
@@ -423,6 +480,30 @@ describe("the generated restore script behaves as claimed under /bin/sh", () => 
     expect(existsSync(join(target, ".hidden"))).toBe(false);
     expect(existsSync(join(target, "sub"))).toBe(false);
     expect(existsSync(join(target, "restored.txt"))).toBe(true);
+  });
+
+  it.each([0, 1])("refuses to extract over stale files when cleanup exits %i", async (code) => {
+    const root = mkdtempSync("/tmp/openship-path-incomplete-");
+    try {
+      const target = join(root, "target");
+      mkdirSync(target);
+      writeFileSync(join(target, ".stale"), "old");
+      // Make deletion fail deterministically even under root. Some find
+      // implementations do not propagate the child process's exit status.
+      writeFileSync(join(root, "rm"), [
+        "#!/bin/sh",
+        `case "$*" in *"/.stale"*) exit ${code} ;; esac`,
+        'exec /bin/rm "$@"',
+      ].join("\n"), { mode: 0o755 });
+      const { run } = await runRestore(target, tarWithRestoredFile(), { clear: true });
+      const result = run({ ...process.env, PATH: `${root}:${process.env.PATH}` });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr.toString()).toContain("clear");
+      expect(existsSync(join(target, ".stale"))).toBe(true);
+      expect(existsSync(join(target, "restored.txt"))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("confines the clear to the target: a sibling directory is untouched", async () => {

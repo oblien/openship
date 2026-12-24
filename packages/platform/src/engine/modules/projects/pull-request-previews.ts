@@ -1,5 +1,11 @@
+import { gitRepository, projectRepository, projectRepositoryRef, requireGitCapability } from "../git/provider";
+import type { GitPullRequest as PullRequest } from "../git/capabilities";
+import type { GitRepositoryRef } from "../git/types";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  DEFAULT_GIT_PROVIDER,
+  matchesProjectRepository,
+  managedReleaseTarget,
   AppError,
   safeErrorMessage,
   normalizeCustomHostname,
@@ -22,7 +28,6 @@ import type { ExecutionContext } from "@repo/platform";
 import { buildBackgroundContext } from "../../lib/background-context";
 import { resolveOrgOwner } from "../../lib/org-actor";
 import { nativeJobsEnabled } from "../../native/execution-policy";
-import { githubFetch } from "../github/github.auth";
 import { ensureSharedWebhook } from "./project-git-webhook";
 import { withProjectCreationLock, assertProjectQuota } from "./project-crud.service";
 import { triggerDeployment } from "../deployments/build.service";
@@ -36,13 +41,6 @@ import {
   syncPreviewRouteProtection,
 } from "../../lib/route-protection";
 
-interface PullRequest {
-  state: "open" | "closed";
-  draft?: boolean;
-  number: number;
-  head: { sha: string; ref: string; repo: { full_name: string } | null };
-  base: { ref: string; repo: { full_name: string } };
-}
 
 export function previewEligible(
   pr: PullRequest,
@@ -59,6 +57,19 @@ export function previewEligible(
   );
 }
 
+function supportsPreviewPlacement(source: Project) {
+  return !source.clusterId && !managedReleaseTarget(source);
+}
+
+function assertPreviewPlacement(source: Project) {
+  if (!supportsPreviewPlacement(source))
+    throw new AppError(
+      "PR preview automation requires a Docker or direct server deployment target.",
+      400,
+      "PREVIEW_TARGET_UNSUPPORTED",
+    );
+}
+
 /** Previews inherit build configuration; persistent data and production env are separate. */
 export function previewEnvironmentInput(
   source: Project,
@@ -66,6 +77,7 @@ export function previewEnvironmentInput(
   number: number,
   branch: string,
 ) {
+  assertPreviewPlacement(source);
   const suffix = createHash("sha256").update(source.id).digest("hex").slice(0, 6);
   const slug = `${source.slug.slice(0, 35)}-pr-${number}-${suffix}`;
   const safeVolumes = (volumes: readonly string[] | null | undefined, deployed = true) => {
@@ -86,10 +98,11 @@ export function previewEnvironmentInput(
   };
   const commands = (row: {
     installCommand?: string | null;
+    runtimeInstallCommand?: string | null;
     buildCommand?: string | null;
     startCommand?: string | null;
   }) => {
-    for (const command of [row.installCommand, row.buildCommand, row.startCommand])
+    for (const command of [row.installCommand, row.runtimeInstallCommand, row.buildCommand, row.startCommand])
       if (inspectCommandEnvironment(command ?? "").keys.length)
         throw new AppError(
           "Move embedded command variables to Environment before enabling previews. Configure preview values separately.",
@@ -109,6 +122,7 @@ export function previewEnvironmentInput(
     "framework",
     "packageManager",
     "installCommand",
+    "runtimeInstallCommand",
     "buildCommand",
     "outputDirectory",
     "productionPaths",
@@ -250,39 +264,29 @@ export async function configurePreviews(
     throw new AppError("Disable previews and finish cleanup before changing their password source.",
       409, "PREVIEW_ROUTE_PROTECTION_MANAGED");
   if (settings.enabled) {
+    assertPreviewPlacement(source);
     await readPreviewRouteProtection(ctx, source, { ...settings, baseDomain });
     if (
       source.environmentType === "preview" ||
-      source.gitProvider !== "github" ||
       !source.gitOwner ||
       !source.gitRepo
     )
-      throw new AppError("Enable previews on a GitHub-backed source environment.", 400);
-    if (source.clusterId)
-      throw new AppError(
-        "PR preview automation requires a Docker or direct server deployment target.",
-        400,
-      );
+      throw new AppError("Enable previews on a repository-backed source environment.", 400);
     previewEnvironmentInput(
       source,
       await repos.service.listByProject(source.id),
       1,
       source.gitBranch ?? "main",
     );
-    await ensureSharedWebhook(ctx, source, source.gitOwner, source.gitRepo);
-    // This also verifies that the chosen GitHub identity can read pull requests.
-    const open = await githubFetch<PullRequest[]>({
-      ctx,
-      owner: source.gitOwner,
-      repo: source.gitRepo,
-      url: `https://api.github.com/repos/${encodeURIComponent(source.gitOwner)}/${encodeURIComponent(source.gitRepo)}/pulls`,
-      params: { state: "open", base: source.gitBranch, per_page: 100 },
-    });
+    const previews = requireGitCapability(projectRepository(ctx, source).pullRequests, "pull request previews");
+    await ensureSharedWebhook(ctx, source, projectRepositoryRef(source));
+    const open = await previews.list({ base: source.gitBranch });
     await repos.project.update(source.id, { previewSettings: { ...settings, baseDomain } });
     for (const pr of open.filter((pr) => previewEligible(pr, source)))
       await repos.pullRequestPreview.enqueue({
         organizationId: source.organizationId,
         sourceProjectId: source.id,
+        provider: source.gitProvider ?? DEFAULT_GIT_PROVIDER,
         owner: source.gitOwner,
         repo: source.gitRepo,
         number: pr.number,
@@ -295,15 +299,14 @@ export async function configurePreviews(
   return { settings: { ...settings, baseDomain } };
 }
 
-export async function enqueuePullRequestPreviews(payload: unknown) {
-  const value = payload as { number?: number; repository?: { full_name?: string } };
-  if (!Number.isSafeInteger(value.number) || value.number! < 1 || !value.repository?.full_name)
-    return;
-  const [owner, repo] = value.repository.full_name.split("/");
+export async function enqueuePullRequestPreviews(ref: GitRepositoryRef, number: number, organizationIds?: readonly string[]) {
+  if (!Number.isSafeInteger(number) || number < 1) return;
+  const { provider, namespace: owner, name: repo } = ref;
   if (!owner || !repo) return;
-  for (const source of await repos.project.findByGitRepo(owner, repo)) {
+  for (const source of await repos.project.findByGitRepo(ref, organizationIds)) {
     if (
       !source.previewSettings?.enabled ||
+      !supportsPreviewPlacement(source) ||
       source.deletedAt ||
       source.environmentType === "preview"
     )
@@ -311,9 +314,10 @@ export async function enqueuePullRequestPreviews(payload: unknown) {
     await repos.pullRequestPreview.enqueue({
       organizationId: source.organizationId,
       sourceProjectId: source.id,
+      provider,
       owner,
       repo,
-      number: value.number!,
+      number,
     });
   }
 }
@@ -408,41 +412,25 @@ async function reconcile(row: PullRequestPreview, token: string) {
   const ctx = buildBackgroundContext({
     userId: actor.userId,
     organizationId: row.organizationId,
-    label: "github:pr-preview",
+    label: "git:pr-preview",
   });
   const source = await repos.project.findByIdInOrganization(
     row.sourceProjectId,
     row.organizationId,
   );
-  const root = `https://api.github.com/repos/${encodeURIComponent(row.owner)}/${encodeURIComponent(row.repo)}`;
-  const request = <T>(
-    url: string,
-    method: "GET" | "POST" | "PATCH" = "GET",
-    params?: Record<string, unknown>,
-  ) =>
-    githubFetch<T>({
-      ctx,
-      owner: row.owner,
-      repo: row.repo,
-      url,
-      method,
-      params,
-      authorizeAs: "read",
-    });
+  const ref = { provider: row.provider ?? DEFAULT_GIT_PROVIDER, namespace: row.owner, name: row.repo };
+  const previews = requireGitCapability(gitRepository(ctx, ref).pullRequests, "pull request previews");
   const assertLease = async () => {
     if (!nativeJobsEnabled() || !(await repos.pullRequestPreview.renew(row.id, token)))
       throw new Error("Preview reconciliation lease ended");
   };
   await assertLease();
-  const sameRepository =
-    source?.gitOwner?.toLowerCase() === row.owner.toLowerCase() &&
-    source?.gitRepo?.toLowerCase() === row.repo.toLowerCase();
   const pr =
     source?.previewSettings?.enabled &&
-    sameRepository &&
+    matchesProjectRepository(source, ref) &&
     !source.deletedAt &&
     !source.deletionInProgress
-      ? await request<PullRequest>(`${root}/pulls/${row.number}`)
+      ? await previews.get(row.number)
       : null;
   let child = row.projectId
     ? await repos.project.findByIdInOrganization(row.projectId, row.organizationId)
@@ -469,6 +457,10 @@ async function reconcile(row: PullRequestPreview, token: string) {
     if (child || row.commentId) await publishComment("Preview environment removed.", null);
     return;
   }
+  // Existing preview jobs can predate a change of destination. Closed
+  // previews must still be cleaned up, but never start a fresh local build.
+  assertPreviewPlacement(source);
+  if (child) assertPreviewPlacement(child);
   if (!child) {
     const services = await repos.service.listByProject(source.id);
     const input = previewEnvironmentInput(source, services, row.number, pr.head.ref);
@@ -567,9 +559,7 @@ async function reconcile(row: PullRequestPreview, token: string) {
     if (!id) {
       // Recover an accepted POST whose response was lost; never add one comment per commit.
       for (let page = 1; ; page++) {
-        const comments = await request<Array<{ id: number; body: string }>>(
-          `${root}/issues/${row.number}/comments?per_page=100&page=${page}`,
-        );
+        const comments = await previews.comments(row.number, page);
         const found = comments.find((comment) => comment.body.startsWith(marker));
         if (found) {
           id = String(found.id);
@@ -579,12 +569,7 @@ async function reconcile(row: PullRequestPreview, token: string) {
       }
     }
     await assertLease();
-    if (id) await request(`${root}/issues/comments/${id}`, "PATCH", { body });
-    else
-      id = String(
-        (await request<{ id: number }>(`${root}/issues/${row.number}/comments`, "POST", { body }))
-          .id,
-      );
+    id = await previews.comment(row.number, body, id ?? undefined);
     await repos.pullRequestPreview.update(row.id, token, {
       commentId: id,
       publishedDigest: digest,
@@ -598,24 +583,20 @@ export async function runPullRequestPreviewsSweep() {
   for (const source of await repos.pullRequestPreview.claimSources()) {
     try {
       const actor = await resolveOrgOwner(source.organizationId);
-      if (!actor || !source.gitOwner || !source.gitRepo) continue;
+      if (!actor || !source.gitOwner || !source.gitRepo || !supportsPreviewPlacement(source)) continue;
       const ctx = buildBackgroundContext({
         userId: actor.userId,
         organizationId: source.organizationId,
-        label: "github:preview-discovery",
+        label: "git:preview-discovery",
       });
       for (let page = 1; ; page++) {
-        const prs = await githubFetch<PullRequest[]>({
-          ctx,
-          owner: source.gitOwner,
-          repo: source.gitRepo,
-          url: `https://api.github.com/repos/${encodeURIComponent(source.gitOwner)}/${encodeURIComponent(source.gitRepo)}/pulls`,
-          params: { state: "open", base: source.gitBranch, per_page: 100, page },
-        });
+        const previews = requireGitCapability(projectRepository(ctx, source).pullRequests, "pull request previews");
+        const prs = await previews.list({ base: source.gitBranch, page });
         for (const pr of prs.filter((pr) => previewEligible(pr, source)))
           await repos.pullRequestPreview.enqueue({
             organizationId: source.organizationId,
             sourceProjectId: source.id,
+        provider: source.gitProvider ?? DEFAULT_GIT_PROVIDER,
             owner: source.gitOwner,
             repo: source.gitRepo,
             number: pr.number,

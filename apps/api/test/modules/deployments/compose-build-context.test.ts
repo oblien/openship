@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { resolveComposeBuildContext } from "@repo/platform/engine/modules/deployments/compose/build.service";
+import {
+  composeBuildDirectory,
+  resolveComposeBuildContext,
+} from "@repo/platform/engine/modules/deployments/compose/build.service";
 
 /**
  * Compose resolves `build.context` relative to the COMPOSE FILE's directory, not
@@ -109,5 +112,48 @@ describe("resolveComposeBuildContext", () => {
       );
       expect(resolveComposeBuildContext(root, "./api")).toBe("api");
     }
+  });
+});
+
+/**
+ * A project created through the API, CLI or SDK with only `composePath` keeps an
+ * empty `rootDirectory`; the compose directory must come from the declared path,
+ * or `../../api` from `deploy/docker-compose/compose.yml` escapes the repository.
+ */
+describe("composeBuildDirectory", () => {
+  it("uses the directory of a declared compose file", () => {
+    const snapshot = { rootDirectory: "", composePath: "deploy/docker-compose/compose.yml" };
+    expect(composeBuildDirectory(snapshot)).toBe("deploy/docker-compose");
+    expect(resolveComposeBuildContext(composeBuildDirectory(snapshot), "../../api")).toBe("api");
+  });
+
+  it("uses a declared compose folder as it is", () => {
+    expect(composeBuildDirectory({ rootDirectory: "", composePath: "./deploy/stack/" })).toBe(
+      "deploy/stack",
+    );
+  });
+
+  it.each([".", "./", "stack.yaml"])("honors a declared repo root at %s", (composePath) => {
+    expect(composeBuildDirectory({ rootDirectory: "packages/api", composePath })).toBe("");
+  });
+
+  it("rejects the same parent traversal as the Compose scanner", () => {
+    expect(() => composeBuildDirectory({ composePath: "deploy/../stack.yml" })).toThrow(
+      /inside the repository/,
+    );
+  });
+
+  it("falls back to rootDirectory when no compose path is declared", () => {
+    expect(composeBuildDirectory({ rootDirectory: "packages/api" })).toBe("packages/api");
+    expect(composeBuildDirectory({ rootDirectory: "packages/api", composePath: "  " })).toBe(
+      "packages/api",
+    );
+    expect(composeBuildDirectory({})).toBe("");
+  });
+
+  it("agrees with a scanned project, whose rootDirectory is the compose directory", () => {
+    expect(
+      composeBuildDirectory({ rootDirectory: "deploy", composePath: "deploy/docker-compose.yml" }),
+    ).toBe("deploy");
   });
 });

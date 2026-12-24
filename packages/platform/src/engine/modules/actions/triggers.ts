@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
+import { requestsOpenshipRunner } from "./github-runner-labels";
 import { githubActionActor } from "./run-access";
 import cronParser from "cron-parser";
-import { repos } from "@repo/db";
-import { ValidationError, isFullCommitSha, safeErrorMessage } from "@repo/core";
+import { githubActionRunId, repos } from "@repo/db";
+import { DEFAULT_GIT_PROVIDER, ValidationError, isFullCommitSha, safeErrorMessage } from "@repo/core";
 import { diagnostics } from "@repo/core/diagnostics";
 import { nativeJobsEnabled } from "../../native/execution-policy";
 import { resolveExecutionAuthority } from "../../lib/execution-authority";
+import { webhookRepository } from "../github/webhook-repository";
 import { githubFetch } from "../github/github.auth";
 import { getFileContent } from "../github/github.service";
 import { GitHubApiError } from "../github/github.error";
@@ -15,11 +17,31 @@ import { matchesActionFilters } from "./trigger-pattern";
 import { ActionWebhookInbox } from "./webhook-inbox";
 import { actionPullRequest, resolvePullRequestRevision, type ActionPullRequest } from "./pull-request-revision";
 
+// Job events have a run ID but no workflow ID. A previous attempt identifies
+// the same workflow when a rerun queues before its new attempt is mirrored.
+function queuedJobOwner(event: Record<string, unknown>) {
+  if (event.action !== "queued") return;
+  const { labels, run_id: id, run_attempt: attempt } = record(event.workflow_job);
+  if (!Number.isSafeInteger(id) || !Array.isArray(labels) || !labels.every((label) => typeof label === "string")) return;
+  if (!requestsOpenshipRunner(labels)) return;
+  const number = typeof attempt === "number" && Number.isSafeInteger(attempt) && attempt > 1 ? attempt : 1;
+  const owners = new Map<string, string | undefined>();
+  return async (org: string) => {
+    if (!owners.has(org)) {
+      const lookup = (n: number) => repos.actions.run(org, githubActionRunId(org, String(id), n));
+      const run = (await lookup(number)) ?? (number > 1 ? await lookup(1) : undefined);
+      owners.set(org, run?.workflowId);
+    }
+    return owners.get(org);
+  };
+}
+
 /** Called only after the delivering GitHub App signature has been verified. */
 export async function enqueueActionWebhook(
   eventName: string,
   value: unknown,
   delivery: string,
+  organizationIds?: readonly string[],
 ): Promise<void> {
   if (
     !nativeJobsEnabled() ||
@@ -28,14 +50,15 @@ export async function enqueueActionWebhook(
   )
     return;
   const event = record(value);
-  const repository = record(event.repository);
   const installationId = record(event.installation).id;
-  if (typeof repository.full_name !== "string" || !Number.isSafeInteger(installationId)) return;
+  const ref = webhookRepository(event);
+  if (!ref || !Number.isSafeInteger(installationId)) return;
   if (Buffer.byteLength(JSON.stringify(event)) > 2 * 1024 * 1024)
     throw new ValidationError("Actions webhook payload exceeds 2 MiB");
-  const [owner, repo] = repository.full_name.split("/");
-  if (!owner || !repo) return;
-  for (const workflow of await repos.actions.matchingWorkflows(owner, repo)) {
+  const jobOwner = eventName === "workflow_job" ? queuedJobOwner(event) : undefined;
+  if (eventName === "workflow_job" && !jobOwner) return;
+  const owner = ref.namespace;
+  for (const workflow of await repos.actions.matchingWorkflows(ref, organizationIds)) {
     const installation = await repos.gitInstallation.findByOrgAndOwner(
       workflow.organizationId,
       owner,
@@ -50,6 +73,8 @@ export async function enqueueActionWebhook(
         const workflowId = record(event.workflow_run).workflow_id;
         if (String(workflowId) === workflow.githubWorkflowId)
           await repos.actions.requestGitHubSync(workflow.organizationId, workflow.id);
+      } else if (jobOwner && (await jobOwner(workflow.organizationId)) === workflow.id) {
+        await repos.actions.requestGitHubSync(workflow.organizationId, workflow.id);
       }
       continue;
     }
@@ -90,11 +115,11 @@ export async function dispatchActionWebhook(
   const event = record(value);
   const repository = record(event.repository);
   const installationId = record(event.installation).id;
-  if (typeof repository.full_name !== "string" || !Number.isSafeInteger(installationId)) return;
-  const [owner, repo] = repository.full_name.split("/");
-  if (!owner || !repo) return;
-  for (const workflow of await repos.actions.matchingWorkflows(owner, repo)) {
-    if (workflow.organizationId !== target.organizationId || workflow.id !== target.workflowId)
+  const repositoryRef = webhookRepository(event);
+  if (!repositoryRef || !Number.isSafeInteger(installationId)) return;
+  const { namespace: owner, name: repo } = repositoryRef;
+  for (const workflow of await repos.actions.matchingWorkflows(repositoryRef, [target.organizationId])) {
+    if (workflow.id !== target.workflowId)
       continue;
     const installation = await repos.gitInstallation.findByOrgAndOwner(
       workflow.organizationId,
@@ -261,7 +286,7 @@ export async function dispatchActionWebhook(
         workflowRevision,
         event,
         untrusted,
-        actor: String(record(event.sender).login ?? "github"),
+        actor: String(record(event.sender).login ?? DEFAULT_GIT_PROVIDER),
       });
       await repos.actions.workflowError(workflow.organizationId, workflow.id, null);
     } catch (error) {

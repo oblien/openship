@@ -1,18 +1,11 @@
 "use client";
 
+import type { DomainDnsRecord } from "@/lib/api/domains";
+
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import React, { useState } from "react";
 import { useI18n, interpolate } from "@/components/i18n-provider";
-
-export interface DnsRecordCardRecord {
-  type: "CNAME" | "A" | "TXT";
-  /** Zone-relative label (`@`, `app`) — what most provider forms want. */
-  host: string;
-  /** Fully-qualified record name — the always-correct fallback. */
-  name?: string;
-  value: string;
-}
 
 /**
  * One DNS record, laid out as the form the user is about to fill in at their
@@ -28,8 +21,10 @@ export interface DnsRecordCardRecord {
 export default function DnsRecordCard({
   record,
   onCopy,
+  purpose: customPurpose,
 }: {
-  record: DnsRecordCardRecord;
+  record: Pick<DomainDnsRecord, "host" | "value"> & { type: DomainDnsRecord["type"] | "ALIAS"; name?: string };
+  purpose?: string;
   /** Host-level copy (toast). Clipboard is written here when omitted. */
   onCopy?: (text: string) => void | Promise<void>;
 }) {
@@ -60,12 +55,13 @@ export default function DnsRecordCard({
   // reads as nonsense.
   const verifiedHostname = hostname.replace(/^_[^.]+\./, "");
 
+  const isAddress = record.type === "A" || record.type === "AAAA";
   const purpose =
-    record.type === "A"
+    isAddress
       ? interpolate(r.purposeA, { hostname })
       : record.type === "TXT"
         ? interpolate(r.purposeTxt, { hostname: verifiedHostname })
-        : isAliasCname
+        : record.type === "ALIAS" || isAliasCname
           ? interpolate(r.purposeCnameAlias, { hostname, target: record.value })
           : interpolate(r.purposeCname, { hostname });
 
@@ -75,7 +71,7 @@ export default function DnsRecordCard({
         <span className="mt-px shrink-0 rounded-md bg-foreground px-2 py-0.5 text-xs font-bold tracking-wide text-background">
           {record.type}
         </span>
-        <p className="text-sm leading-relaxed text-muted-foreground">{purpose}</p>
+        <p className="text-sm leading-relaxed text-muted-foreground">{customPurpose ?? purpose}</p>
       </div>
 
       <div className="space-y-1 px-4 py-3">
@@ -116,10 +112,10 @@ export default function DnsRecordCard({
           copied={copied === "value"}
           onCopy={() => copy(record.value, "value")}
         />
-        <FieldRow label={r.fieldTtl} value={r.ttlValue} muted />
+        {record.type !== "ALIAS" && <FieldRow label={r.fieldTtl} value={r.ttlValue} muted />}
       </div>
 
-      {record.type === "A" ? (
+      {isAddress ? (
         <p className="border-t border-border/40 px-4 py-2.5 text-xs leading-relaxed text-muted-foreground/80">
           {r.proxyNote}
         </p>

@@ -1,21 +1,31 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
-import { Hono } from "hono";
+import type { ImapFlow } from "imapflow";
 import { db, schema } from "../src/db";
 import { mailboxId, type MailboxCredentials } from "../src/mail/identity";
-import { authenticateGrant, createGrant, listGrants, revokeGrant } from "../src/mail/grants";
+import { mailToolLabels, mailPermissions } from "../src/lib/mail-permissions";
+import {
+  manageAgent,
+  authenticateGrant,
+  createGrant,
+  listGrants,
+  revokeGrant,
+} from "../src/mail/grants";
 import {
   approveJob,
   cancelJob,
   enqueueSend,
   jobDetails,
   listJobs,
+  jobStatus,
   readJob,
+  sendingInSent,
   rescheduleJob,
   runOutboxPass,
 } from "../src/mail/outbox";
 import { mailRouteInternals, prepareMessage, sendInput } from "../src/mail/messages";
-import { mailMcpRoutes } from "../src/mail/mcp";
+import { mcpApp as app, mcpRequest as request, callTool as call } from "./fixtures/mail-mcp";
 import { encryptSecret, decryptSecret } from "../src/lib/crypto";
 import { saveSession, deleteSession } from "../src/lib/session";
 import * as driver from "../src/lib/imap-driver";
@@ -25,6 +35,8 @@ import { composeRfc822, decodeAttachments } from "../src/lib/smtp";
 import { simpleParser } from "mailparser";
 import { env } from "../src/env";
 import * as imap from "../src/lib/imap";
+import { bindHostedSending } from "../src/mail/sending-settings";
+import { deliverMailboxMessage } from "../src/lib/outbound";
 import { createDraft } from "../src/mail/drafts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -123,6 +135,29 @@ describe("mailbox authority", () => {
 });
 
 describe("durable sends and approvals", () => {
+  it("tracks a send under its final Sent Message-ID across retries and removes it after dispatch", async () => {
+    const requestId = crypto.randomUUID();
+    const queued = enqueueSend(alice, message, undefined, { requestId });
+    enqueueSend(alice, message, undefined, { requestId });
+    enqueueSend(alice, message, new Date(Date.now() + 86_400_000).toISOString());
+    const expectedId = `<${queued.messageId}@example.test>`;
+    expect(sendingInSent(alice)).toEqual([
+      {
+        messageId: expectedId,
+        subject: message.message.subject,
+        to: message.message.to,
+        sender: alice.email,
+        createdAt: expect.any(Number),
+        error: null,
+        state: "pending",
+      },
+    ]);
+    expect(sendingInSent(bob)).toEqual([]);
+    await runOutboxPass(Date.now() + 30_000);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[3].messageId).toBe(expectedId);
+    expect(sendingInSent(alice)).toEqual([]);
+  });
   it("filters scheduled mail before pagination, keeps delivery issues visible, and scopes both views", () => {
     const later = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
     const pending = [30, 10, 20].map((minutes) => enqueueSend(alice, message, later(minutes)));
@@ -222,6 +257,29 @@ describe("durable sends and approvals", () => {
     expect(send).not.toHaveBeenCalled();
     expect(readJob(alice, proposed.messageId).state).toBe("cancelled");
   });
+  it("shows a missing hosted relay as a failed send with its reason in Sent", async () => {
+    expect(bindHostedSending("shared")).toBe(true);
+    try {
+      send.mockImplementationOnce((smtp, imap, from, input) =>
+        deliverMailboxMessage(smtp, imap, { ...input, from, attachments: undefined }),
+      );
+      const queued = enqueueSend(alice, message);
+      await runOutboxPass(Date.now() + 30_000);
+      await runOutboxPass(Date.now() + 60_000);
+      const expected = {
+        state: "failed",
+        error: expect.stringContaining("enable mailbox sending"),
+      };
+      expect(jobStatus(alice, queued.messageId)).toEqual(expected);
+      expect(() => jobStatus(bob, queued.messageId)).toThrow("not found");
+      expect(sendingInSent(alice)[0]).toMatchObject(expected);
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      db.delete(schema.mailInstance)
+        .where(eq(schema.mailInstance.id, "hosted-sending-namespace"))
+        .run();
+    }
+  });
   it("does not blindly resend when SMTP acknowledgement is uncertain", async () => {
     send.mockRejectedValueOnce(new Error("connection lost after DATA"));
     const queued = enqueueSend(alice, message);
@@ -229,6 +287,15 @@ describe("durable sends and approvals", () => {
     await runOutboxPass(Date.now() + 60_000);
     expect(send).toHaveBeenCalledTimes(1);
     expect(readJob(alice, queued.messageId).state).toBe("uncertain");
+  });
+  it("keeps a submitted message visible if its Sent copy could not be saved, without retrying delivery", async () => {
+    send.mockResolvedValueOnce({ messageId: "<sent@example.test>", sentCopySaved: false });
+    const queued = enqueueSend(alice, message);
+    await runOutboxPass(Date.now() + 30_000);
+    await runOutboxPass(Date.now() + 60_000);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(readJob(alice, queued.messageId).state).toBe("done");
+    expect(sendingInSent(alice)[0]?.state).toBe("done");
   });
   it("makes cancellation lose cleanly after dispatch has started", async () => {
     let complete!: () => void;
@@ -273,7 +340,7 @@ describe("durable sends and approvals", () => {
     const child = Bun.spawn(
       [process.execPath, "-e", script, JSON.stringify(alice), queued.messageId],
       {
-        cwd: new URL("..", import.meta.url).pathname,
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
         stdout: "pipe",
         stderr: "pipe",
         env: {
@@ -430,23 +497,419 @@ describe("shared MIME encoding", () => {
 });
 
 describe("mail MCP transport", () => {
-  const app = new Hono().route("/mcp", mailMcpRoutes);
-  const request = (
-    token: string,
-    method: string,
-    params = {},
-    extra: Record<string, string> = {},
-  ) =>
-    app.request("/mcp", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-        ...extra,
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  const result = (response: { content: { text: string }[]; isError?: boolean }) => {
+    expect(response.isError).toBeUndefined();
+    return JSON.parse(response.content[0]!.text);
+  };
+
+  it("publishes valid tool schemas and gates each privileged action independently", async () => {
+    const owner = { ...alice, email: "discovery@example.test" };
+    const { token } = createGrant(owner, {
+      name: "All",
+      scopes: mailPermissions.map((p) => p.scope),
+      expiresInDays: 1,
     });
+    const { tools } = (await (await request(token, "tools/list")).json()).result;
+    expect(tools.map((tool: { name: string }) => tool.name).sort()).toEqual(
+      Object.keys(mailToolLabels).sort(),
+    );
+    for (const tool of tools) expect(tool.inputSchema.type).toBe("object");
+    expect(
+      tools.find((tool: { name: string }) => tool.name === "mail_send").annotations.openWorldHint,
+    ).toBe(true);
+    const basic = createGrant(owner, {
+      name: "Legacy",
+      scopes: ["mail:read", "mail:draft", "mail:send"],
+      expiresInDays: 1,
+    });
+    for (const name of [
+      "mail_send",
+      "mail_delete_draft",
+      "mail_trash",
+      "mail_delete",
+      "mail_update_settings",
+      "mail_manage_notification_channel",
+      "mail_discard_newsletter_draft",
+      "mail_schedule_newsletter",
+      "mail_get_attachment",
+      "mail_cancel_send",
+    ]) {
+      const denied = await call(basic.token, name, {
+        ...message.message,
+        requestId: crypto.randomUUID(),
+        id: "uid:1",
+      });
+      expect(denied.content[0].text).toBe("Tool not granted.");
+    }
+    expect(listJobs(owner).items).toHaveLength(0);
+  });
+
+  it("limits newsletter access to the three read-only tools", async () => {
+    const editor = { ...alice, email: "editor@example.test" };
+    const reader = createGrant(editor, { name: "Inbox", scopes: ["mail:read", "mail:send-direct"], expiresInDays: 1 });
+    const { token } = createGrant(editor, {
+      name: "Newsletter reader",
+      scopes: ["mail:newsletters"],
+      expiresInDays: 1,
+    });
+    const { tools } = (await (await request(token, "tools/list")).json()).result;
+    const names = tools.map((tool: { name: string }) => tool.name).sort();
+    expect(names).toEqual([
+      "mail_get_newsletter",
+      "mail_list_newsletters",
+      "mail_list_subscribers",
+    ]);
+    for (const name of names)
+      expect((await call(reader.token, name)).content[0].text).toBe("Tool not granted.");
+    expect(result(await call(token, "mail_list_newsletters"))).toMatchObject({ lists: [], campaigns: [] });
+    expect((await call(token, "mail_send")).content[0].text).toBe("Tool not granted.");
+  });
+
+  it("rejects a newsletter write when the grant changes during hosted IMAP verification", async () => {
+    const editor = { ...alice, email: "revoked-editor@example.test" };
+    const { token, id } = createGrant(editor, {
+      name: "Newsletter groups",
+      scopes: ["mail:newsletters", "mail:newsletter-subscribers"],
+      expiresInDays: 1,
+    });
+    const host = env.DEFAULT_IMAP_HOST;
+    const port = env.DEFAULT_IMAP_PORT;
+    expect(bindHostedSending("shared")).toBe(true);
+    const probe = spyOn(imap, "probeImap")
+      .mockImplementationOnce(async () => {
+        manageAgent(editor, id, ["mail:newsletters"]);
+        return true;
+      })
+      .mockResolvedValue(true);
+    try {
+      env.DEFAULT_IMAP_HOST = editor.imapHost;
+      env.DEFAULT_IMAP_PORT = editor.imapPort;
+      const denied = await call(token, "mail_create_subscriber_group", { name: "No access" });
+      expect(denied.isError).toBe(true);
+      expect(result(await call(token, "mail_list_newsletters")).lists).toEqual([]);
+    } finally {
+      probe.mockRestore();
+      env.DEFAULT_IMAP_HOST = host;
+      env.DEFAULT_IMAP_PORT = port;
+      db.delete(schema.mailInstance)
+        .where(eq(schema.mailInstance.id, "hosted-sending-namespace"))
+        .run();
+    }
+  });
+
+  it("rechecks hosted newsletter reads even while the MCP grant is valid", async () => {
+    const editor = { ...alice, email: "hosted-editor@example.test" };
+    const { token } = createGrant(editor, {
+      name: "Newsletter reader",
+      scopes: ["mail:newsletters"],
+      expiresInDays: 1,
+    });
+    const host = env.DEFAULT_IMAP_HOST;
+    const port = env.DEFAULT_IMAP_PORT;
+    expect(bindHostedSending("shared")).toBe(true);
+    const probe = spyOn(imap, "probeImap").mockResolvedValue(true);
+    try {
+      env.DEFAULT_IMAP_HOST = editor.imapHost;
+      env.DEFAULT_IMAP_PORT = editor.imapPort;
+      expect(result(await call(token, "mail_list_newsletters"))).toHaveProperty("campaigns");
+      probe.mockResolvedValue(false);
+      for (const name of ["mail_list_newsletters", "mail_list_subscribers", "mail_get_newsletter"]) {
+        const denied = await call(token, name, name === "mail_get_newsletter" ? { id: crypto.randomUUID() } : {});
+        expect(denied.isError).toBe(true);
+        expect(denied.content[0].text).toBe("Mailbox access is no longer valid.");
+      }
+      probe.mockRejectedValueOnce(new Error("private IMAP details")).mockResolvedValue(true);
+      const outage = await call(token, "mail_list_subscribers");
+      expect(outage.isError).toBe(true);
+      expect(outage.content[0].text).not.toContain("private IMAP details");
+      expect(result(await call(token, "mail_list_newsletters"))).toHaveProperty("campaigns");
+      env.DEFAULT_IMAP_HOST = "changed.example.test";
+      expect((await call(token, "mail_list_newsletters")).isError).toBe(true);
+      expect(probe).toHaveBeenCalledTimes(6);
+    } finally {
+      probe.mockRestore();
+      env.DEFAULT_IMAP_HOST = host;
+      env.DEFAULT_IMAP_PORT = port;
+      db.delete(schema.mailInstance).where(eq(schema.mailInstance.id, "hosted-sending-namespace")).run();
+    }
+  });
+
+  it("queues direct sends once, binds identity, enforces the undo window and limits status to the issuing connection", async () => {
+    const sender = createGrant(alice, {
+      name: "Sender",
+      scopes: ["mail:send-direct"],
+      expiresInDays: 1,
+    });
+    const other = createGrant(alice, {
+      name: "Other",
+      scopes: ["mail:send-direct"],
+      expiresInDays: 1,
+    });
+    const payload = {
+      ...message.message,
+      requestId: crypto.randomUUID(),
+      mailboxId: mailboxId(bob),
+    };
+    expect((await call(sender.token, "mail_send", message.message)).isError).toBe(true);
+    expect(
+      (await call(sender.token, "mail_send", { ...payload, fromEmail: bob.email })).isError,
+    ).toBe(true);
+    expect(
+      (
+        await call(sender.token, "mail_send", {
+          ...payload,
+          scheduleAt: new Date(Date.now() + 2 * 86400000).toISOString(),
+        })
+      ).isError,
+    ).toBe(true);
+    const start = Date.now();
+    const queued = result(await call(sender.token, "mail_send", payload));
+    expect(queued.state).toBe("pending");
+    expect(queued.sendAt).toBeGreaterThanOrEqual(start + 15000);
+    expect(result(await call(sender.token, "mail_send", payload))).toEqual(queued);
+    expect(
+      (await call(sender.token, "mail_send", { ...payload, subject: "Changed" })).isError,
+    ).toBe(true);
+    expect(listJobs(bob).items).toHaveLength(0);
+    expect(listJobs(alice).items).toHaveLength(1);
+    expect((await call(other.token, "mail_send_status", queued)).isError).toBe(true);
+    await runOutboxPass(queued.sendAt - 1);
+    expect(send).not.toHaveBeenCalled();
+    await Promise.all([runOutboxPass(queued.sendAt), runOutboxPass(queued.sendAt)]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![2]).toContain(alice.email);
+    expect(send.mock.calls[0]![3].to).toEqual(message.message.to);
+    expect(result(await call(sender.token, "mail_send_status", queued)).state).toBe("done");
+  });
+
+  it("separates proposals from direct sends across permission changes and expiry", async () => {
+    for (const keep of ["mail:send", "mail:send-direct"] as const) {
+      const grant = createGrant(alice, {
+        name: "Mailer",
+        scopes: ["mail:send", "mail:send-direct"],
+        expiresInDays: 1,
+      });
+      const payload = { ...message.message, requestId: crypto.randomUUID() };
+      const direct = result(await call(grant.token, "mail_send", payload));
+      expect((await call(grant.token, "mail_prepare_send", payload)).isError).toBe(true);
+      const proposal = result(
+        await call(grant.token, "mail_prepare_send", { ...message.message, directSend: true }),
+      );
+      expect(proposal.state).toBe("approval");
+      approveJob(alice, proposal.messageId, 1);
+      manageAgent(alice, grant.id, [keep]);
+      expect(jobStatus(alice, direct.messageId).state).toBe(
+        keep === "mail:send-direct" ? "pending" : "cancelled",
+      );
+      expect(jobStatus(alice, proposal.messageId).state).toBe(
+        keep === "mail:send" ? "pending" : "cancelled",
+      );
+      if (keep === "mail:send") revokeGrant(alice, grant.id);
+      else
+        db.update(schema.mailGrant)
+          .set({ expiresAt: Date.now() - 1 })
+          .where(eq(schema.mailGrant.id, grant.id))
+          .run();
+    }
+    await runOutboxPass(Date.now() + 40000);
+    expect(send).not.toHaveBeenCalled();
+    expect(listJobs(alice).items.every((item) => item.state === "cancelled")).toBe(true);
+  });
+
+  it("requires attachment access to forward a file and rechecks after loading the original", async () => {
+    const grant = createGrant(alice, {
+      name: "Forward",
+      scopes: ["mail:read", "mail:send-direct"],
+      expiresInDays: 1,
+    });
+    const get = spyOn(mailRouteInternals, "getThread").mockResolvedValue({
+      latest: { attachments: [{ filename: "invoice", contentType: "text/plain", body: "YQ==" }] },
+    } as never);
+    try {
+      const args = {
+        ...message.message,
+        requestId: crypto.randomUUID(),
+        isForward: true,
+        originalMessageId: "uid:1",
+      };
+      expect((await call(grant.token, "mail_send", args)).isError).toBe(true);
+      get.mockImplementationOnce(async () => {
+        manageAgent(alice, grant.id, ["mail:send-direct"]);
+        return { latest: { attachments: [] } } as never;
+      });
+      expect((await call(grant.token, "mail_send", args)).isError).toBe(true);
+      expect(listJobs(alice).items).toHaveLength(0);
+    } finally {
+      get.mockRestore();
+    }
+  });
+
+  it("sends an existing draft with its saved recipients and attachments only with file access", async () => {
+    const draft = {
+      subject: "Report",
+      to: [{ email: "recipient@example.test" }],
+      cc: [],
+      bcc: [{ email: "copy@example.test" }],
+      sender: { email: alice.email },
+      references: "<first@example.test>",
+      inReplyTo: "<first@example.test>",
+      decodedBody: "<p>Here you go.</p>",
+      attachments: [{ filename: "report.txt", contentType: "text/plain", body: "YQ==", size: 1 }],
+    };
+    const get = spyOn(driver, "getThread").mockResolvedValue({ latest: draft } as never);
+    try {
+      const limited = createGrant(alice, {
+        name: "Limited",
+        scopes: ["mail:read", "mail:send-direct"],
+        expiresInDays: 1,
+      });
+      const args = { id: "uid:42", requestId: crypto.randomUUID() };
+      const preview = result(await call(limited.token, "mail_get_draft", { id: args.id }));
+      expect(preview.attachments[0].body).toBeUndefined();
+      expect((await call(limited.token, "mail_send_draft", args)).isError).toBe(true);
+      expect(listJobs(alice).items).toHaveLength(0);
+      const allowed = createGrant(alice, {
+        name: "Files",
+        scopes: ["mail:read", "mail:send-direct", "mail:attachments"],
+        expiresInDays: 1,
+      });
+      expect(
+        (await call(allowed.token, "mail_send_draft", { ...args, to: [bob.email] })).isError,
+      ).toBe(true);
+      const queued = result(await call(allowed.token, "mail_send_draft", args));
+      expect(get.mock.calls.at(-1)?.[2]).toBe("drafts");
+      expect(jobDetails(alice, queued.messageId).payload).toMatchObject({
+        message: {
+          to: ["recipient@example.test"],
+          bcc: ["copy@example.test"],
+          inReplyTo: draft.inReplyTo,
+          attachments: [{ name: "report.txt", base64: "YQ==", type: "text/plain" }],
+        },
+      });
+    } finally {
+      get.mockRestore();
+    }
+  });
+
+  it("isolates draft deletion, flags, trash and permanent deletion by mailbox and folder", async () => {
+    const ops: string[] = [];
+    const connection = spyOn(imap, "withImap").mockImplementation(async (auth, use) => {
+      expect(auth.user).toBe(alice.email);
+      return use({
+        getMailboxLock: async (folder: string) => {
+          ops.push(folder);
+          return { release() {} };
+        },
+        messageDelete: async (ids: number[]) => {
+          ops.push("delete " + ids);
+          return true;
+        },
+        messageMove: async (ids: number[], folder: string) => {
+          ops.push("move " + ids + " " + folder);
+          return true;
+        },
+      } as never);
+    });
+    try {
+      const { token } = createGrant(alice, {
+        name: "Clean",
+        scopes: ["mail:delete-drafts", "mail:trash", "mail:organize"],
+        expiresInDays: 1,
+      });
+      const input = { ids: ["uid:42"], folder: "trash", mailboxId: mailboxId(bob) };
+      for (const label of ["INBOX", "SPAM", "\\Deleted", "$Snoozed"]) {
+        expect(
+          (await call(token, "mail_modify_labels", { ...input, addLabels: [label] })).isError,
+        ).toBe(true);
+      }
+      expect((await call(token, "mail_trash", input)).isError).toBe(true);
+      expect((await call(token, "mail_trash", { ...input, folder: "drafts" })).isError).toBe(true);
+      expect((await call(token, "mail_delete", input)).isError).toBe(true);
+      result(
+        await call(token, "mail_delete_draft", {
+          id: "uid:41",
+          folder: "inbox",
+          mailboxId: mailboxId(bob),
+        }),
+      );
+      result(await call(token, "mail_trash", { ...input, folder: "inbox" }));
+      const purge = createGrant(alice, {
+        name: "Empty",
+        scopes: ["mail:delete"],
+        expiresInDays: 1,
+      });
+      expect((await call(purge.token, "mail_delete", { ...input, folder: "inbox" })).isError).toBe(
+        true,
+      );
+      result(await call(purge.token, "mail_delete", input));
+      expect(ops).toEqual(["Drafts", "delete 41", "INBOX", "move 42 Trash", "Trash", "delete 42"]);
+    } finally {
+      connection.mockRestore();
+    }
+  });
+
+  it("limits saved templates and preferences to the authorized mailbox", async () => {
+    const scopes = ["mail:settings", "mail:templates"] as const;
+    const { token } = createGrant(alice, { name: "Editor", scopes: [...scopes], expiresInDays: 1 });
+    const other = createGrant(bob, { name: "Other", scopes: [...scopes], expiresInDays: 1 });
+    const template = result(
+      await call(token, "mail_create_template", { name: "My reply", body: "Hello" }),
+    );
+    result(await call(other.token, "mail_delete_template", template));
+    expect(
+      result(await call(token, "mail_list_templates")).templates.map((t: { id: string }) => t.id),
+    ).toContain(template.id);
+    result(await call(token, "mail_delete_template", template));
+    expect((await call(token, "mail_update_settings", { password: "invalid" })).isError).toBe(true);
+    const prior = result(await call(token, "mail_get_settings")).settings;
+    result(await call(token, "mail_update_settings", { timezone: "Asia/Tokyo" }));
+    expect(result(await call(token, "mail_get_settings")).settings.timezone).toBe("Asia/Tokyo");
+    expect(result(await call(other.token, "mail_get_settings")).settings.timezone).not.toBe(
+      "Asia/Tokyo",
+    );
+    result(await call(token, "mail_update_settings", { timezone: prior.timezone }));
+  });
+
+  it("combines mailbox search with custom labels and never widens missing labels", async () => {
+    const { token } = createGrant(
+      { ...alice, email: "search@example.test" },
+      { name: "Search", scopes: ["mail:read"], expiresInDays: 1 },
+    );
+    const searches: unknown[] = [];
+    const client = {
+      mailbox: { exists: 7, flags: new Set(["Work"]), permanentFlags: new Set(["Travel"]) },
+      getMailboxLock: async () => ({ release() {} }),
+      search: async (criteria: unknown) => {
+        searches.push(criteria);
+        return [];
+      },
+    } as unknown as ImapFlow;
+    const connection = spyOn(imap, "withImap").mockImplementation(async (_auth, run) =>
+      run(client),
+    );
+    try {
+      result(
+        await call(token, "mail_search", {
+          q: "label:Work from:alex@example.org",
+          folder: "important",
+          labelIds: ["Travel"],
+        }),
+      );
+      expect(searches).toEqual([
+        {
+          keyword: "$Important",
+          from: "alex@example.org",
+          or: [{ keyword: "Travel" }, { keyword: "Work" }],
+        },
+      ]);
+      expect(result(await call(token, "mail_search", { q: "label:Missing" })).threads).toEqual([]);
+      expect((await call(token, "mail_search", { labelIds: ["$Important"] })).isError).toBe(true);
+      expect(searches).toHaveLength(1);
+    } finally {
+      connection.mockRestore();
+    }
+  });
+
   it("supports the standard MCP initialize and tools handshake over HTTP", async () => {
     const grant = createGrant(alice, {
       name: "SDK reader",
@@ -464,6 +927,10 @@ describe("mail MCP transport", () => {
       expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual([
         "mail_search",
         "mail_read",
+        "mail_sender",
+        "mail_list_drafts",
+        "mail_get_draft",
+        "mail_list_labels",
       ]);
       const result = await client.callTool({ name: "mail_prepare_send", arguments: {} });
       expect(result.isError).toBe(true);
@@ -482,6 +949,10 @@ describe("mail MCP transport", () => {
     expect(result.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
       "mail_search",
       "mail_read",
+      "mail_sender",
+      "mail_list_drafts",
+      "mail_get_draft",
+      "mail_list_labels",
     ]);
     const forbidden = await (
       await request(grant.token, "tools/call", { name: "mail_prepare_send", arguments: {} })

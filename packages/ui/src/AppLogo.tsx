@@ -11,8 +11,17 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
  */
 const BRAND_LOGO: Record<
   string,
-  { slug?: string; src?: string; catalogIcon?: IconName; fill?: boolean; darkInvert?: boolean }
+  {
+    slug?: string;
+    src?: string;
+    catalogIcon?: IconName;
+    fill?: boolean;
+    darkInvert?: boolean;
+    lightTile?: boolean;
+  }
 > = {
+  github: { src: "/provider-logos/github.svg", darkInvert: true },
+  gitlab: { src: "/icons/gitlab.png" },
   railway: { src: "/provider-logos/railway.svg", darkInvert: true },
   vercel: { src: "/provider-logos/vercel.svg", darkInvert: true },
   // Runner capabilities are local information; their platform mark works offline too.
@@ -50,7 +59,7 @@ const BRAND_LOGO: Record<
   // slug it used to resolve left the card on the generic app glyph. Vendored brand SVG
   // instead (indigo gradient, so it reads on light and dark alike — no invert).
   nocodb: { src: "/app-logos/nocodb.svg" },
-  // Grafana's mark stays colored; Gitea's tea-cup mark is fine as-is.
+  // Grafana and Gitea keep their brand colors on all themes.
   grafana: { slug: "grafana" },
   appwrite: { slug: "appwrite" },
   alertmanager: { slug: "prometheus" },
@@ -60,7 +69,7 @@ const BRAND_LOGO: Record<
   // simpleicons has no Loki mark, so the official logo is vendored.
   loki: { src: "/app-logos/loki.png" },
   victoriametrics: { slug: "victoriametrics" },
-  gitea: { slug: "gitea" },
+  gitea: { src: "/app-logos/gitea.svg" },
   "paperless-ngx": { src: "/app-logos/paperless-ngx.svg" },
   "wiki-js": { src: "/app-logos/wiki-js.png", fill: true },
   homepage: { src: "/app-logos/homepage.png", fill: true },
@@ -79,9 +88,8 @@ const BRAND_LOGO: Record<
   qdrant: { slug: "qdrant" },
   // Neon's mark is brand green (#34D59A) — colored, stays visible everywhere.
   neon: { slug: "neon" },
-  // PostHog + Umami marks are near-black (#000000) → darkInvert flips them to
-  // white on the dark/dim tiles so they don't vanish. Meilisearch is brand pink.
-  posthog: { slug: "posthog", darkInvert: true },
+  // The full-color PostHog mark has a black face that needs a light surface.
+  posthog: { src: "/app-logos/posthog.svg", lightTile: true },
   meilisearch: { slug: "meilisearch" },
   umami: { slug: "umami", darkInvert: true },
   redis: { catalogIcon: "redis" },
@@ -163,7 +171,7 @@ export function AppLogo({
   icon?: IconName;
   className?: string;
   fallback?: ReactNode;
-  /** Disable on fixed light surfaces, even when the operating system prefers dark. */
+  /** Disable dark-theme adjustments on fixed light surfaces. */
   invertOnDark?: boolean;
 }) {
   const [failedSource, setFailedSource] = useState<string>();
@@ -176,7 +184,9 @@ export function AppLogo({
   // Anything else that looks like an address is not a slug either: show the fallback
   // rather than asking simpleicons for a path it cannot serve.
   const slugImage = logoImageSource(slug);
-  const resolvedSlug = slug && /[:/]/.test(slug) ? undefined : (slug ?? cfg?.slug);
+  // A brand entry can alias a catalog slug to the mark simpleicons actually serves
+  // (alertmanager -> prometheus), so look the alias up before using the slug as-is.
+  const resolvedSlug = slug && /[:/]/.test(slug) ? undefined : slug ? (BRAND_LOGO[slug]?.slug ?? slug) : cfg?.slug;
   const url =
     src ??
     slugImage ??
@@ -207,9 +217,14 @@ export function AppLogo({
   // parent tile's radius) so they don't render as a hard square.
   // Non-fill marks: object-contain so a non-square brand SVG fits the box without
   // squishing (square favicons/simpleicons are unaffected).
-  const base = cfg?.fill
+  let imageClass = cfg?.fill
     ? "size-full object-cover rounded-[inherit]"
     : `${className} object-contain`;
+  if (invertOnDark && cfg?.darkInvert) imageClass += " dark:invert dim:invert";
+  if (invertOnDark && cfg?.lightTile && cfg.src === url) {
+    imageClass +=
+      " dark:bg-white dim:bg-white dark:rounded-[22%] dim:rounded-[22%] dark:p-0.5 dim:p-0.5";
+  }
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
@@ -218,7 +233,7 @@ export function AppLogo({
       alt=""
       loading="lazy"
       decoding="async"
-      className={cfg?.darkInvert && invertOnDark ? `${base} dark:invert dim:invert` : base}
+      className={imageClass}
       onError={() => setFailedSource(url)}
     />
   );

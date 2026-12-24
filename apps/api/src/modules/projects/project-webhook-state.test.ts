@@ -89,7 +89,7 @@ const load = () => import("@repo/platform/engine/modules/projects/project-crud.s
 const gitProject = {
   gitOwner: "acme",
   gitRepo: "app",
-  webhookId: 4242 as number | null,
+  webhookId: "4242" as string | null,
   webhookDomain: null as string | null,
   autoDeploy: true as boolean | null,
   deployTarget: "local" as string | null,
@@ -103,6 +103,15 @@ describe("resolveProjectWebhookState", () => {
     h.sharedLookups = 0;
   });
 
+  it("reports a stale domain hook as inactive when the controller is on another host", async () => {
+    h.strategy = "domain";
+    const { resolveProjectWebhookState } = await load();
+    const state = await resolveProjectWebhookState("org_1", {
+      ...gitProject, webhookDomain: "hooks.example.test", domainWebhookAvailable: false,
+    });
+    expect(state).toMatchObject({ strategy: "none", webhookActive: false });
+  });
+
   it("reports an active delivery path for an enabled repo-strategy project", async () => {
     const { resolveProjectWebhookState } = await load();
 
@@ -110,7 +119,7 @@ describe("resolveProjectWebhookState", () => {
 
     expect(state.strategy).toBe("repo");
     expect(state.webhookActive).toBe(true);
-    expect(state.sharedWebhookId).toBe(4242);
+    expect(state.sharedWebhookId).toBe("4242");
     // The project's own column answered it — no org-wide lookup needed.
     expect(h.sharedLookups).toBe(0);
   });

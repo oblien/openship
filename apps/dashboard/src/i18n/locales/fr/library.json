@@ -12,6 +12,7 @@
     "title": "Nouveau projet",
     "subtitle": "Déployez une application ou importez votre projet.",
     "tabs": {
+      "repositories": "Dépôts",
       "folder": "Dossier",
       "github": "GitHub",
       "templates": "Modèles",
@@ -36,7 +37,7 @@
       "copyCode": "Cliquer pour copier"
     },
     "default": {
-      "title": "Connectez GitHub pour déployer",
+      "title": "Connectez {provider} pour déployer",
       "descSelfHosted": "Choisissez comment OpenShip accède à vos dépôts.",
       "descSaas": "Liez votre compte GitHub pour parcourir vos dépôts et déployer à chaque push.",
       "recommended": "Recommandé",
@@ -58,7 +59,9 @@
     "installationPicker": {
       "title": "Choisir un accès GitHub",
       "description": "Sélectionnez une installation existante de l’App pour cet espace de travail.",
-      "sharedHint": "Vos autres connexions OpenShip restent inchangées.",
+      "allRepositories": "Tous les dépôts",
+      "selectedRepositories": "Dépôts sélectionnés",
+      "sharedHint": "Cet espace de travail pourra utiliser tous les dépôts autorisés pour cette installation. Vérifiez les accès sur GitHub avant de la connecter.",
       "connect": "Utiliser ce compte",
       "connected": "Déjà connecté",
       "installAnother": "Installer sur un autre compte GitHub",
@@ -77,21 +80,35 @@
     }
   },
   "folderUpload": {
+    "hosting": {
+      "hint": "Un site statique gratuit · 25 Mo · Adresse .opsh.io · Sans carte bancaire",
+      "public": "Toute personne disposant du lien peut consulter ces fichiers. Publiez uniquement des fichiers publics.",
+      "publish": "Publier gratuitement",
+      "replace": "Remplacer le site",
+      "confirmReplace": "Remplacer tous les fichiers du site en ligne ? Le lien restera le même.",
+      "advanced": "Assistant de déploiement",
+      "live": "Votre site gratuit est en ligne",
+      "pending": "Adresse réservée. Renvoyez le dossier pour terminer la publication.",
+      "openProject": "Ouvrir le projet",
+      "publishing": "Publication du site…",
+      "tooLarge": "Les sites gratuits sont limités à 25 Mo. Choisissez un dossier plus petit ou poursuivez le déploiement.",
+      "tooMany": "Les sites gratuits sont limités à 1 000 fichiers. Choisissez un dossier plus petit ou poursuivez le déploiement.",
+      "unsupported": "Ce chemin est incompatible avec l’hébergement gratuit. Choisissez le dossier du site prêt à publier."
+    },
     "emptyFolder": "Ce dossier semble vide (ou tout a été ignoré). Choisissez un dossier de projet.",
     "uploadError": "Échec de l'envoi du dossier",
-    "stackTitle": "Que déployez-vous ?",
-    "stackDesc": "Choisissez la stack de votre dossier — cela définit l'environnement de build. Vous l'enverrez ensuite.",
-    "backToStack": "Retour à la sélection de la stack",
-    "uploadTitle": "Envoyer votre dossier {stack}",
     "uploadSubtitle": "Empaqueté dans votre navigateur — node_modules, .git et la sortie de build sont ignorés",
     "dropTitle": "Déposez votre dossier de projet ou cliquez pour parcourir",
-    "dropSubtitle": "Le dossier entier est envoyé et compilé comme une application {stack}",
+    "dropSubtitle": "OpenShip détecte les paramètres du projet. Vérifiez-les avant le déploiement.",
     "filesSingular": "{count} fichier",
     "filesPlural": "{count} fichiers",
     "clearSelection": "Effacer la sélection",
     "packing": "Empaquetage du dossier…",
     "uploading": "Envoi…",
-    "continue": "Continuer"
+    "continue": "Importer et analyser",
+    "reading": "Lecture du dossier…",
+    "singleFolder": "Déposez un seul dossier de projet à la fois.",
+    "readError": "Impossible de lire le dossier. Essayez de le sélectionner avec le bouton Parcourir."
   },
   "localProjects": {
     "title": "Projets locaux",
@@ -144,10 +161,10 @@
       "name": "Nom",
       "stars": "Étoiles"
     },
-    "addAccount": "Ajouter un compte GitHub",
-    "installTitle": "Installer l'application GitHub",
-    "installDesc": "Installez l'application GitHub sur votre compte ou votre organisation pour accorder l'accès à vos dépôts.",
-    "installButton": "Installer l'application GitHub",
+    "addAccount": "Ajouter un compte {provider}",
+    "installTitle": "Aucun dépôt visible dans cet espace de travail",
+    "installDesc": "Connectez une installation existante de l’application GitHub ou installez-la. Si elle est déjà connectée, demandez au propriétaire de vous donner accès au dépôt dans les paramètres de l’équipe.",
+    "installButton": "Connecter l’application GitHub",
     "noMatching": "Aucun dépôt correspondant",
     "noRepos": "Aucun dépôt trouvé",
     "noMatchingDesc": "Essayez un autre terme de recherche ou ajustez vos filtres",
@@ -170,12 +187,14 @@
     }
   },
   "sidebar": {
+    "selfHosted": "Auto-hébergé",
+    "customGit": "Autre serveur Git",
+    "importClone": "Importer un dossier cloné",
+    "giteaSetup": "Connectez votre serveur Gitea avec son adresse HTTPS et un jeton d’accès.",
     "overview": "Aperçu",
     "total": "Total",
     "public": "Public",
     "private": "Privé",
-    "quickTip": "Astuce rapide",
-    "quickTipDesc": "Sélectionnez n'importe quel dépôt pour le déployer instantanément. Configurez des déploiements automatiques à chaque push.",
     "connection": "Connexion",
     "openshipGithubApp": "Application GitHub OpenShip",
     "connected": "Connecté",
@@ -187,14 +206,13 @@
     "notConnectedManage": "Non connecté — gérer dans les paramètres",
     "optional": "Facultatif",
     "footnote": "Gérez les connexions GitHub utilisées pour parcourir et déployer les dépôts.",
-    "manageGithubSettings": "gérer GitHub dans les paramètres",
     "methodToken": "Jeton GitHub",
     "methodDevice": "Connexion GitHub"
   },
   "urlImport": {
-    "invalidUrl": "Saisissez une URL de dépôt GitHub valide",
+    "invalidUrl": "Saisissez une URL de dépôt {providers} valide",
     "title": "Importer depuis une URL Git",
-    "description": "Collez l'URL d'un dépôt public à importer. Aucune connexion GitHub requise.",
+    "description": "Collez l'URL d'un dépôt public à importer. Aucune connexion {providers} requise.",
     "importButton": "Importer le dépôt"
   },
   "customAppModal": {

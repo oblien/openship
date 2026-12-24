@@ -337,6 +337,13 @@ export const AUDIT_EVENTS: Record<string, AuditEventDef> = {
   // Category `system`: these are instance-wide settings, not a domain operation — unlike
   // the dns_credential pair below, which stays under `domains` because that is where the
   // operator was standing when they connected it.
+  "credential.worker_storage_created": {
+    category: "system",
+    action: "created a Worker resource using",
+    label: "Worker resource created",
+    tone: "info",
+    description: "An administrator created Cloudflare storage or a queue for a Worker.",
+  },
   "credential.created": {
     category: "system",
     action: "added a credential for",
@@ -525,6 +532,12 @@ export const AUDIT_EVENTS: Record<string, AuditEventDef> = {
     category: "servers",
     action: "ran an admin action on the mail server",
     label: "Mail server admin action",
+    tone: "warning",
+  },
+  "mail.marketing.paused": {
+    category: "servers",
+    action: "paused newsletter sending for",
+    label: "Newsletter sending paused",
     tone: "warning",
   },
   // Catalogued because the taxonomy scan is deliberately over-inclusive: it greps

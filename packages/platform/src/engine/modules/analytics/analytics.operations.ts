@@ -12,7 +12,7 @@ import { trackBackgroundWork } from "../../lib/background-work";
 import { assertResourceInOrg } from "../../lib/resource-access";
 import { resolveProjectTrafficSources } from "../../lib/project-analytics";
 import { fetchMgmt } from "../../lib/edge-management";
-import { getAdminOblienClient } from "../../lib/oblien-user-client";
+import { env } from "../../config/env";
 import { sshManager } from "../../lib/ssh-manager";
 import { scrapeServerIfStale } from "../system/analytics-scraper";
 import { pushProjectAnalyticsConfig } from "./analytics-config.service";
@@ -27,7 +27,7 @@ async function analyticsRead(ctx: ExecutionContext) {
 }
 async function trafficRead(ctx: ExecutionContext, id: string) {
   await analyticsRead(ctx);
-  if (!getAdminOblienClient() && (await resolveProjectTrafficSources(id)).some(source => source.kind === "cloud"))
+  if (!env.CLOUD_MODE && (await resolveProjectTrafficSources(id)).some(source => source.kind === "cloud"))
     assertCloudProxyScope(ctx);
 }
 function minute(value: string | undefined, fallback: number): number {
@@ -70,7 +70,7 @@ export const analyticsDependencies: AnalyticsDependencies = {
       assertResourceInOrg(project, "Project", ctx.organizationId, id);
       const { enabled } = input;
       await repos.project.update(id, { collectPaths: enabled });
-      const target = await resolveProjectPushTarget(id);
+      const target = project.awsRelease || project.cloudflareRelease ? null : await resolveProjectPushTarget(id);
       if (target) await pushProjectAnalyticsConfig(id, target.serverId).catch((diagnosticFailure) => {
         observeCaughtError(diagnosticFailure, "platform/engine/modules/analytics/analytics.operations");
       });

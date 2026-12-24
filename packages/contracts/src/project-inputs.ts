@@ -1,3 +1,8 @@
+import { AwsBuildSizeSchema, AwsReleaseDestinationSchema } from "./compute/aws/release";
+import { CloudflareReleaseDestinationSchema } from "./compute/cloudflare/release";
+export { AwsReleaseDestinationSchema, CloudflareReleaseDestinationSchema };
+import { EnvPhasesSchema } from "./environment-scope";
+import { GitNamespace, GitRepositoryName } from "./git-inputs";
 import { ProjectEdgePagesSchema } from "./edge-pages";
 /**
  * Project validation schemas - Shared TypeBox operation contracts.
@@ -8,6 +13,7 @@ import { ProjectEdgePagesSchema } from "./edge-pages";
 import { Type, type Static, type TLiteral } from "@sinclair/typebox";
 import { GitHubDeploymentChecksSchema } from "./deployment-checks";
 import {
+  DEFAULT_GIT_PROVIDER,
   STACK_IDS,
   MAX_IMAGE_URL_LENGTH,
   RUNTIME_VERSION_PATTERN,
@@ -21,6 +27,8 @@ import {
 } from "@repo/core";
 
 // ─── Shared enums (derived from registry) ────────────────────────────────────
+
+const RuntimeInstallCommandSchema = Type.String({ maxLength: 1000 });
 
 export const RuntimeVersionSchema = Type.String({
   pattern: RUNTIME_VERSION_PATTERN,
@@ -92,6 +100,7 @@ export const MonorepoSubAppFieldsSchema = {
     Type.String({ minLength: 1, maxLength: 200, pattern: NO_TRAVERSAL_PATTERN }),
   ),
   installCommand: Type.Optional(Type.String({ maxLength: 1000 })),
+  runtimeInstallCommand: Type.Optional(RuntimeInstallCommandSchema),
   buildCommand: Type.Optional(Type.String({ maxLength: 1000 })),
   startCommand: Type.Optional(Type.String({ maxLength: 1000 })),
   // `*` not `+`: an empty string is the pipeline's own "serve from root / unset"
@@ -383,6 +392,8 @@ export const SetReleaseSourceBody = Type.Object({
 });
 
 export const CreateProjectBody = Type.Object({
+  cloudflareRelease: Type.Optional(CloudflareReleaseDestinationSchema),
+  awsRelease: Type.Optional(AwsReleaseDestinationSchema),
   autoDeployCancelBuilds: Type.Optional(Type.Boolean()),
   githubChecks: Type.Optional(Type.Union([GitHubDeploymentChecksSchema, Type.Null()])),
   name: Type.String({ minLength: 1, maxLength: 100 }),
@@ -405,9 +416,9 @@ export const CreateProjectBody = Type.Object({
   // Local source
   localPath: Type.Optional(Type.String({ maxLength: 1000 })),
   // Git source
-  gitProvider: Type.Optional(Type.String({ default: "github" })),
-  gitOwner: Type.Optional(Type.String({ maxLength: 100 })),
-  gitRepo: Type.Optional(Type.String({ maxLength: 100 })),
+  gitProvider: Type.Optional(Type.String({ default: DEFAULT_GIT_PROVIDER })),
+  gitOwner: Type.Optional(Type.String({ maxLength: GitNamespace.maxLength })),
+  gitRepo: Type.Optional(Type.String({ maxLength: GitRepositoryName.maxLength })),
   gitBranch: Type.Optional(Type.String({ default: "main" })),
   installationId: Type.Optional(Type.Number()),
   // Release/dist source (gitProvider === "release")
@@ -416,6 +427,7 @@ export const CreateProjectBody = Type.Object({
   framework: Type.Optional(FrameworkEnum),
   packageManager: Type.Optional(PackageManagerEnum),
   installCommand: Type.Optional(Type.String({ maxLength: 500 })),
+  runtimeInstallCommand: Type.Optional(Type.Union([RuntimeInstallCommandSchema, Type.Null()])),
   buildCommand: Type.Optional(Type.String({ maxLength: 500 })),
   // `*` not `+`: an empty string is the pipeline's own "serve from root / unset"
   // value (build-config default, `!outputDirectory` checks), so `""` must be a
@@ -563,7 +575,7 @@ export const CreateProjectBody = Type.Object({
 // `serverId` is create/ensure-only. Keeping it out of the generic PATCH body is
 // also what keeps PROJECT_UPDATE_KEYS from becoming a target-retargeting path.
 export const UpdateProjectBody = Type.Object({
-  ...Type.Partial(Type.Omit(CreateProjectBody, ["serverId"])).properties,
+  ...Type.Partial(Type.Omit(CreateProjectBody, ["serverId", "awsRelease", "cloudflareRelease"])).properties,
   iconUrl: Type.Optional(Type.Union([Type.String({ maxLength: MAX_IMAGE_URL_LENGTH }), Type.Null()])),
 });
 
@@ -577,6 +589,13 @@ export const EnsureProjectBody = Type.Composite([
   Type.Object({
     projectId: Type.Optional(
       Type.String({ description: "Update this existing project instead of creating a new one." }),
+    ),
+    // Corrections compare the exact selections loaded by the administrator.
+    expectedWorkerDraft: Type.Optional(CloudflareReleaseDestinationSchema),
+    expectDraft: Type.Optional(
+      Type.Boolean({
+        description: "Reject this update if the saved project has already started a deployment.",
+      }),
     ),
     deploymentEnvironment: Type.Optional(
       Type.Union(EnvironmentEnum.anyOf, {
@@ -634,6 +653,7 @@ export const CreateProjectEnvironmentBody = Type.Object({
  * secrets — the project-level full-replace endpoint has been removed.)
  */
 export const MergeEnvVarsBody = Type.Object({
+  envPhases: Type.Optional(EnvPhasesSchema),
   environment: EnvironmentEnum,
   upserts: Type.Array(
     Type.Object({
@@ -684,6 +704,7 @@ export const UpdateResourcesBody = Type.Object({
 
 /** POST /:id/git/link — link a git repository to the project. */
 export const LinkRepoBody = Type.Object({
+  provider: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
   owner: Type.String({ minLength: 1, description: "GitHub repo owner." }),
   repo: Type.String({ minLength: 1, description: "GitHub repo name." }),
   branch: Type.Optional(
@@ -721,12 +742,16 @@ export const SetSleepModeBody = Type.Object({
  */
 export const SetOptionsBody = Type.Object(
   {
+    awsBuildSize: Type.Optional(AwsBuildSizeSchema),
+    awsBuildCache: Type.Optional(Type.Boolean()),
+    awsPageCache: Type.Optional(Type.Boolean()),
     autoDeployCancelBuilds: CreateProjectBody.properties.autoDeployCancelBuilds,
     githubChecks: CreateProjectBody.properties.githubChecks,
     /** Save a scanned source ref and its build settings in the same update. */
     gitBranch: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
     buildCommand: Type.Optional(Type.String()),
     installCommand: Type.Optional(Type.String()),
+    runtimeInstallCommand: CreateProjectBody.properties.runtimeInstallCommand,
     outputDirectory: Type.Optional(Type.String()),
     productionPaths: Type.Optional(Type.String()),
     /** Persistent mounts; `null` restores the stack's defaults. */

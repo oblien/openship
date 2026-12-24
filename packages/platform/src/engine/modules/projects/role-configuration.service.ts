@@ -10,6 +10,7 @@ import {
   shouldUseProjectServicePipeline,
 } from "../deployments/compose/project-services";
 import { snapshotToClass } from "../deployments/deployment-class";
+import { assertProjectSourceAccess } from "../../lib/local-source-authority";
 import { findActiveDeployment } from "../../lib/active-deployment";
 import { assertResourceInOrg, assertNotControlPlane } from "../../lib/resource-access";
 import { withLiveProjectRuntimeMutation } from "../../lib/project-runtime-lock";
@@ -19,7 +20,7 @@ import {
   withDeploymentRuntime,
 } from "../../lib/deployment-runtime";
 import { platform } from "../../lib/platform-config";
-import { assertGitHubRepoAccess } from "../github/github-access";
+import { assertProjectRepositoryAccess } from "../git/provider";
 import {
   checkNoActiveBuild,
   createQueuedDeployment,
@@ -100,7 +101,7 @@ export async function configureRuntimeRoles(
   const project = await repos.project.findById(id);
   assertResourceInOrg(project, "Project", ctx.organizationId, id);
   assertNotControlPlane(project);
-  await assertGitHubRepoAccess(ctx, { owner: project.gitOwner, repo: project.gitRepo });
+  await assertProjectRepositoryAccess(ctx, project);
   const parsed = parseOpenshipConfig({ roles: input.roles });
   if (parsed.errors.length) throw new ValidationError(parsed.errors.join("; "));
   const roles = JSON.parse(JSON.stringify(parsed.config?.roles ?? [])) as StackRole[];
@@ -128,6 +129,9 @@ export async function configureRuntimeRoles(
     const active = await findActiveDeployment(live);
     const reason = await unsupported(live, active);
     if (reason) throw new ValidationError(reason);
+    // Check the frozen source before persisting role changes and the queued job.
+    // startBuild checks again after the mutation lock is released.
+    await assertProjectSourceAccess(ctx, live, active!.meta as DeploymentConfigSnapshot);
     return withDeploymentRuntime(active!, async (runtime) => {
       if (!(runtime instanceof DockerRuntime) || !runtime.supports("roles"))
         throw new ValidationError("This runtime cannot configure roles.");
@@ -173,6 +177,6 @@ export async function configureRuntimeRoles(
   });
   if (!result) throw new AppError("Project cleanup is pending.", 409, "PROJECT_UNAVAILABLE");
   // The normal worker owns cancellation, history, logs and recovery; release the request lock first.
-  await startBuild(result.deploymentId);
+  await startBuild(ctx, result.deploymentId);
   return result;
 }

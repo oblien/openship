@@ -5,18 +5,86 @@ vi.mock("@repo/platform/engine/lib/oblien-client", () => ({
   getOblienClient: () => ({ vms: { getQuota: h.quota }, namespaces: { get: h.get, update: h.update } }),
 }));
 import { toOblienVmLimits } from "@repo/adapters";
-import { cloudNamespaceLimits, initialCloudNamespaceLimits, readCloudCapacity, readCloudCapacityPool, syncCloudResourceLimits } from "@repo/platform/engine/lib/cloud-resource-limits";
+import {
+  cloudNamespaceLimits, initialCloudNamespacePolicy, readCloudCapacity, readCloudCapacityPool,
+  syncCloudResourceLimits, syncCloudPublishingLimits,
+} from "@repo/platform/engine/lib/cloud-resource-limits";
 
 beforeEach(() => {
   vi.resetAllMocks();
   h.quota.mockImplementation(() => { throw new Error("Openship must not calculate provider capacity"); });
-  h.get.mockResolvedValue({ data: { id: "ns-a", slug: "tenant-a", resource_limits: null } });
+  h.get.mockResolvedValue({ success: true, data: { id: "ns-a", slug: "tenant-a", status: "active", resource_limits: null } });
   h.update.mockImplementation(async (_id, input) => ({ data: { id: "ns-a", slug: "tenant-a", ...input,
     effective_resource_limits: { max_vms: 52, max_vcpus: 32, max_ram_mb: 65536, max_disk_gb: 1024 },
   } }));
 });
 
 describe("Oblien-owned namespace capacity", () => {
+  it("reconciles a legacy free namespace without touching VM policy or relaxing operator limits", async () => {
+    h.get.mockResolvedValue({ success: true, data: { id: "ns-a", slug: "tenant-a", status: "active", resource_limits: {
+      max_vms: 0, max_pages: 0, pages_max_storage_bytes: 1024, uploads_max_pending: 1,
+      uploads_monthly_bytes: 2_000_000_000, uploads_max_file_bytes: 4096,
+    } } });
+    await syncCloudPublishingLimits("tenant-a", "free");
+    expect(h.update).toHaveBeenCalledWith("ns-a", { metadata: { openshipFreePublishing: {
+      pages_max_upload_bytes: { applied: 27_097_152, previous: null },
+      pages_monthly_deployments: { applied: 100, previous: null },
+      uploads_monthly_bytes: { applied: 1_000_000_000, previous: 2_000_000_000 },
+    } }, resource_limits: {
+      pages_max_upload_bytes: 27_097_152, pages_monthly_deployments: 100, uploads_monthly_bytes: 1_000_000_000,
+    } });
+  });
+
+  it("restores inheritance on a paid upgrade and leaves unrelated limits alone", async () => {
+    await syncCloudPublishingLimits("tenant-a", "free");
+    const free = h.update.mock.calls[0]![1].resource_limits;
+    expect(free).toEqual({
+      max_pages: 1, pages_max_storage_bytes: 25_000_000, pages_max_upload_bytes: 27_097_152,
+      pages_monthly_deployments: 100, uploads_max_pending: 2, uploads_monthly_bytes: 1_000_000_000,
+    });
+    h.get.mockResolvedValue({ data: { id: "ns-a", slug: "tenant-a", metadata: h.update.mock.calls[0]![1].metadata, resource_limits: { ...free, uploads_max_file_bytes: 4096 } } });
+    await syncCloudResourceLimits("tenant-a", "pro");
+    expect(h.update).toHaveBeenLastCalledWith("ns-a", { metadata: { openshipFreePublishing: {} }, resource_limits: {
+      ...toOblienVmLimits(cloudNamespaceLimits("pro")), ...Object.fromEntries(Object.keys(free).map(key => [key, null])),
+    } });
+    h.update.mockClear();
+    h.get.mockResolvedValue({ success: true, data: { id: "ns-a", slug: "tenant-a", status: "active", resource_limits: { max_pages: 1, pages_monthly_deployments: 20 } } });
+    await syncCloudPublishingLimits("tenant-a", "pro");
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it("restores tracked limits independently and keeps operator metadata and overrides", async () => {
+    const tenant = { id: "ns-a", slug: "tenant-a", status: "active" };
+    h.get.mockResolvedValue({ data: { ...tenant, metadata: { owner: "team" }, resource_limits: {
+      pages_monthly_deployments: 500, max_pages: 1,
+    } } });
+    await syncCloudPublishingLimits("tenant-a", "free");
+    const patch = h.update.mock.calls[0]![1];
+    expect(patch.metadata.owner).toBe("team");
+    h.get.mockResolvedValue({ data: { ...tenant, ...patch, resource_limits: {
+      ...patch.resource_limits, max_pages: 1, uploads_max_pending: 1, uploads_monthly_bytes: 0,
+    } } });
+    await syncCloudPublishingLimits("tenant-a", "pro");
+    expect(h.update).toHaveBeenLastCalledWith("ns-a", {
+      resource_limits: { pages_monthly_deployments: 500, pages_max_upload_bytes: null, pages_max_storage_bytes: null },
+      metadata: { owner: "team", openshipFreePublishing: {} },
+    });
+  });
+
+  it("leaves untracked paid limits intact even if all six match the free defaults", async () => {
+    await syncCloudPublishingLimits("tenant-a", "free");
+    const resource_limits = h.update.mock.calls[0]![1].resource_limits;
+    h.get.mockResolvedValue({ data: { id: "ns-a", slug: "tenant-a", status: "active", resource_limits } });
+    h.update.mockClear();
+    await syncCloudResourceLimits("tenant-a", "pro");
+    expect(h.update).toHaveBeenCalledWith("ns-a", { resource_limits: toOblienVmLimits(cloudNamespaceLimits("pro")) });
+  });
+
+  it("rejects a policy change when the provider did not save its ownership record", async () => {
+    h.update.mockImplementationOnce(async (_id, { resource_limits }) => ({ data: { slug: "tenant-a", resource_limits } }));
+    await expect(syncCloudPublishingLimits("tenant-a", "free")).rejects.toMatchObject({ code: "CLOUD_RESOURCE_LIMITS_UNCONFIRMED" });
+  });
+
   it("displays provider allocations in their real units without using credit balances or owner limits", async () => {
     h.get.mockResolvedValue({ success: true, data: { slug: "tenant-a",
       effective_resource_limits: toOblienVmLimits(cloudNamespaceLimits("pro")),
@@ -51,7 +119,7 @@ describe("Oblien-owned namespace capacity", () => {
   });
   it("declares finite retail VM and aggregate caps without reading enterprise owner capacity", async () => {
     expect(cloudNamespaceLimits("team")).toEqual({ max_workspaces: 1, max_vcpus: 8, max_ram_mb: 32768, max_disk_gb: 600, max_total_vcpus: 8, max_total_ram_mb: 32768, max_total_disk_gb: 600 });
-    await expect(initialCloudNamespaceLimits()).resolves.toEqual({ max_vms: 0, max_vcpus: 1, max_ram_mb: 1024, max_disk_gb: 8, max_total_vcpus: 0, max_total_ram_mb: 0, max_total_disk_gb: 0 });
+    expect(initialCloudNamespacePolicy().resource_limits).toEqual({ max_vms: 0, max_vcpus: 1, max_ram_mb: 1024, max_disk_gb: 8, max_total_vcpus: 0, max_total_ram_mb: 0, max_total_disk_gb: 0 });
     await syncCloudResourceLimits("tenant-a", "team");
     expect(h.update).toHaveBeenCalledWith("ns-a", { resource_limits: toOblienVmLimits(cloudNamespaceLimits("team")) });
     expect(h.quota).not.toHaveBeenCalled();

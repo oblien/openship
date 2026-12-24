@@ -3,6 +3,7 @@
     "title": "Yeni Proje",
     "subtitle": "Bir uygulama dağıtın veya kendi projenizi içe aktarın.",
     "tabs": {
+      "repositories": "Depolar",
       "folder": "Klasör",
       "github": "GitHub",
       "templates": "Şablonlar",
@@ -27,7 +28,7 @@
       "copyCode": "Kopyalamak için tıklayın"
     },
     "default": {
-      "title": "Dağıtım yapmak için GitHub'a bağlanın",
+      "title": "Dağıtım yapmak için {provider} hesabınıza bağlanın",
       "descSelfHosted": "OpenShip'in depolarınıza nasıl erişeceğini seçin.",
       "descSaas": "Depolara göz atmak ve her push işleminde dağıtım yapmak için GitHub hesabınızı bağlayın.",
       "recommended": "Önerilen",
@@ -49,7 +50,9 @@
     "installationPicker": {
       "title": "GitHub erişimini seçin",
       "description": "Bu çalışma alanı için mevcut bir App kurulumunu seçin.",
-      "sharedHint": "Diğer OpenShip bağlantılarınız korunur.",
+      "allRepositories": "Tüm depolar",
+      "selectedRepositories": "Seçilen depolar",
+      "sharedHint": "Bu çalışma alanı, bu kurulumun erişebildiği tüm depoları kullanabilir. Bağlamadan önce GitHub’daki depo izinlerini gözden geçirin.",
       "connect": "Bu hesabı kullan",
       "connected": "Zaten bağlı",
       "installAnother": "Başka bir GitHub hesabına yükle",
@@ -68,21 +71,35 @@
     }
   },
   "folderUpload": {
+    "hosting": {
+      "hint": "Bir ücretsiz statik site · 25 MB · .opsh.io adresi · Kart gerekmez",
+      "public": "Bağlantıya sahip herkes dosyaları görebilir. Yalnızca herkese açık dosyaları yayımlayın.",
+      "publish": "Ücretsiz yayımla",
+      "replace": "Siteyi değiştir",
+      "confirmReplace": "Yayındaki tüm dosyalar değiştirilsin mi? Bağlantı aynı kalacak.",
+      "advanced": "Dağıtım sihirbazı",
+      "live": "Ücretsiz siteniz yayında",
+      "pending": "Adres ayrıldı. Yayını tamamlamak için klasörü tekrar yükleyin.",
+      "openProject": "Projeyi aç",
+      "publishing": "Site yayımlanıyor…",
+      "tooLarge": "Ücretsiz siteler en fazla 25 MB olabilir. Daha küçük bir klasör seçin veya dağıtıma devam edin.",
+      "tooMany": "Ücretsiz siteler en fazla 1.000 dosya içerebilir. Daha küçük bir klasör seçin veya dağıtıma devam edin.",
+      "unsupported": "Ücretsiz barındırmada bu yol yayımlanamaz. Sitenizin yayına hazır klasörünü seçin."
+    },
     "emptyFolder": "Bu klasör boş görünüyor (veya her şey yoksayıldı). Bir proje klasörü seçin.",
     "uploadError": "Klasör yüklenemedi",
-    "stackTitle": "Ne dağıtıyorsunuz?",
-    "stackDesc": "Klasörünüz için teknoloji yığınını seçin — bu derleme ortamını belirler. Bir sonraki adımda yükleyeceksiniz.",
-    "backToStack": "Yığın seçimine dön",
-    "uploadTitle": "{stack} klasörünüzü yükleyin",
     "uploadSubtitle": "Tarayıcınızda paketlenir — node_modules, .git ve derleme çıktıları atlanır",
     "dropTitle": "Proje klasörünüzü sürükleyin veya göz atmak için tıklayın",
-    "dropSubtitle": "Tüm klasör bir {stack} uygulaması olarak yüklenir ve derlenir",
+    "dropSubtitle": "OpenShip proje ayarlarını algılar. Dağıtımdan önce ayarları gözden geçirebilirsiniz.",
     "filesSingular": "{count} dosya",
     "filesPlural": "{count} dosya",
     "clearSelection": "Seçimi temizle",
     "packing": "Klasör paketleniyor…",
     "uploading": "Yükleniyor…",
-    "continue": "Devam et"
+    "continue": "Yükle ve tara",
+    "reading": "Klasör okunuyor…",
+    "singleFolder": "Her seferinde yalnızca bir proje klasörü bırakın.",
+    "readError": "Klasör okunamadı. Göz atarak seçmeyi deneyin."
   },
   "localProjects": {
     "title": "Yerel Projeler",
@@ -135,10 +152,10 @@
       "name": "Ad",
       "stars": "Yıldızlar"
     },
-    "addAccount": "GitHub hesabı ekle",
-    "installTitle": "GitHub Uygulamasını Kur",
-    "installDesc": "Depolarınıza erişim izni vermek için GitHub Uygulamasını hesabınıza veya organizasyonunuza kurun.",
-    "installButton": "GitHub Uygulamasını Kur",
+    "addAccount": "{provider} hesabı ekle",
+    "installTitle": "Bu çalışma alanında görünen depo yok",
+    "installDesc": "Mevcut bir GitHub App kurulumunu bağlayın veya uygulamayı yükleyin. Zaten bağlıysa çalışma alanı sahibinden ekip ayarlarında deponuza erişim vermesini isteyin.",
+    "installButton": "GitHub App’i bağla",
     "noMatching": "Eşleşen depo yok",
     "noRepos": "Depo bulunamadı",
     "noMatchingDesc": "Farklı bir arama terimi deneyin veya filtrelerinizi ayarlayın",
@@ -161,12 +178,14 @@
     }
   },
   "sidebar": {
+    "selfHosted": "Özel sunucu",
+    "customGit": "Özel Git",
+    "importClone": "Klonlanmış klasörü içe aktar",
+    "giteaSetup": "Gitea sunucunuzu HTTPS adresi ve erişim belirteciyle bağlayın.",
     "overview": "Genel Bakış",
     "total": "Toplam",
     "public": "Herkese açık",
     "private": "Özel",
-    "quickTip": "Hızlı İpucu",
-    "quickTipDesc": "Anında dağıtmak için herhangi bir depoyu seçin. Her push işleminde otomatik dağıtımları yapılandırın.",
     "connection": "Bağlantı",
     "openshipGithubApp": "OpenShip GitHub Uygulaması",
     "connected": "Bağlandı",
@@ -178,14 +197,13 @@
     "notConnectedManage": "Bağlı değil — Ayarlar kısmında yönetin",
     "optional": "İsteğe bağlı",
     "footnote": "Depoları görüntülemek ve dağıtmak için kullanılan GitHub bağlantılarını yönetin.",
-    "manageGithubSettings": "GitHub'ı Ayarlar kısmında yönetin",
     "methodToken": "GitHub belirteci",
     "methodDevice": "GitHub ile oturum açma"
   },
   "urlImport": {
-    "invalidUrl": "Geçerli bir GitHub depo URL'si girin",
+    "invalidUrl": "Geçerli bir {providers} depo URL'si girin",
     "title": "Git URL'sinden İçe Aktar",
-    "description": "İçe aktarmak için herkese açık bir depo URL'si yapıştırın. GitHub bağlantısı gerekmez.",
+    "description": "İçe aktarmak için herkese açık bir depo URL'si yapıştırın. {providers} bağlantısı gerekmez.",
     "importButton": "Depoyu İçe Aktar"
   },
   "ghCliConsent": {

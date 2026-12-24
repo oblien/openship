@@ -6,6 +6,7 @@ import type { CSSProperties, ReactNode } from "react";
 // so that build lives ONLY in the docs document — navigating between docs and
 // the marketing site is a full page load, so the fumadocs reset can never
 // bleed into the product pages. See (site)/layout.tsx for the marketing root.
+import { BrowserCapture } from "@/components/browser-capture";
 import "fumadocs-ui/style.css";
 // Match the marketing site's typeface. fonts.css is PURE @font-face (no Tailwind
 // reset), so it registers Gellix in this isolated docs document without pulling
@@ -25,7 +26,7 @@ export const metadata: Metadata = {
   // Docs pages set only relative OG/canonical URLs; this resolves them.
   metadataBase: new URL(SITE_URL),
   title: { default: "OpenShip Docs", template: "%s – OpenShip" },
-  robots: { index: true, follow: true },
+  robots: { index: true, follow: true, googleBot: { "max-image-preview": "large" } },
 };
 
 export const viewport: Viewport = {
@@ -41,6 +42,7 @@ export default function DocsRootLayout({ children }: { children: ReactNode }) {
       </head>
       <body className="min-h-screen antialiased" style={{ fontFamily: "var(--font-sans)" }}>
         {children}
+        <BrowserCapture />
       </body>
     </html>
   );

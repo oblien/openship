@@ -1,0 +1,40 @@
+---
+title: "Zwei Bestellungen für einen Sitzplatz"
+description: "PostgreSQL verhindert doppelte Buchungen über mehrere API-Instanzen hinweg."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "PostgreSQL speichert die Buchung für B12 nur einmal"
+author: "OpenShip Team"
+---
+
+Zwei Käufer sehen B12 frei. Die Kombination aus Vorstellung und Platz muss eindeutig sein.
+
+## Ausprobieren
+
+In derselben Testsitzung liefert das erste INSERT eine Zeile, das zweite keine.
+
+```sql
+CREATE TEMP TABLE booking (
+  show_id integer,
+  seat text,
+  PRIMARY KEY (show_id, seat)
+);
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+SELECT count(*) FROM booking;
+```
+
+## Worauf es ankommt
+
+Erst nach dem Commit bestätigen. Für Vorstellung 43 kann B12 erneut reserviert werden.
+
+[OpenShip-Anleitung](/docs/guides/database-migrations)
+
+Quelle · [PostgreSQL · INSERT](https://www.postgresql.org/docs/current/sql-insert.html)

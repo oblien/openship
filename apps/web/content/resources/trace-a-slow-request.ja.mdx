@@ -1,0 +1,34 @@
+---
+title: "アプリのログは 120 ms なのにブラウザでは 900 ms かかる理由"
+description: "同じリクエストを複数のログで追跡します。"
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "一部の計測値が欠けたリソース履歴"
+author: "OpenShip Team"
+---
+
+ブラウザはアプリで処理する前後の時間も計測します。
+
+## 試してみる
+
+同じ ID をプロキシとアプリのログで検索します。単位はミリ秒です。
+
+```http
+X-Request-ID: r41
+Server-Timing: app;dur=120, db;dur=36
+```
+
+```text
+r41  browser   900 ms
+r41    edge    810 ms
+r41      app   120 ms
+r41        db   36 ms
+```
+
+## 確認のポイント
+
+プロキシの 810 ms のうちアプリは 120 ms です。残り 690 ms の接続や待ち時間、転送を確認します。DB の時間はアプリに含まれます。
+
+[OpenShip ガイド](/docs/guides/logs-monitoring)
+
+参考 · [MDN · Server-Timing](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Server-Timing)

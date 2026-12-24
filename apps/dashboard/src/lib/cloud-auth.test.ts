@@ -90,12 +90,36 @@ describe("app installation post-auth return", () => {
 });
 
 it("preserves a landing-page plan purchase through login without allowing arbitrary billing routes", () => {
+  for (const plan of ["basic", "priority"]) {
+    const manage = `/billing/manage?plan=${plan}&interval=annual`;
+    expect(validateReturnTo(manage)).toBe(manage);
+    expect(validateReturnTo(`${manage}&interval=monthly`)).toBeNull();
+  }
   const destination = "/billing/plans?newServer=1&plan=starter&startCheckout=1&checkoutIntent=72e918ec-8d9c-4b81-bf43-7a5790ca239a";
   const login = authContinuationHref("/login", destination);
   const signup = buildAuthPageHref("/register", new URL(login, "https://app.openship.io").searchParams);
   expect(getPostAuthRedirect(new URL(signup, "https://app.openship.io").searchParams)).toBe(destination);
   for (const unsafe of ["//evil.test/billing/plans", "/billing/plans/../../settings", "/billing/plans\\evil.test", "/billing/plans%2fextra", "/billing/payment"])
     expect(validateReturnTo(unsafe)).toBeNull();
+});
+
+it("only resumes the ticket form and scoped billing URLs used in customer email", () => {
+  for (const path of [
+    "/support?new=1", "/billing/payment?organizationId=org_one&workspaceId=ws_two",
+    "/resources?product=email&organizationId=org_one",
+    "/resources?product=email&serviceId=managed-mail-one&organizationId=org_one&tab=payment",
+  ]) {
+    const login = new URL(authContinuationHref("/login", path), "https://app.openship.io");
+    expect(getPostAuthRedirect(login.searchParams)).toBe(path);
+  }
+  for (const path of [
+    "/support?new=1&next=/settings", "/support?ticket=123",
+    "/billing/payment?organizationId=", "/billing/payment?organizationId=a&next=/settings",
+    "/billing/manage?organizationId=a%2Fb", "/billing/overview/extra?organizationId=a",
+    "/resources?product=email&serviceId=a%2Fb&organizationId=org_one",
+    "/resources?product=email&organizationId=org_one&next=/settings",
+    "/resources?product=email&organizationId=&tab=payment",
+  ]) expect(validateReturnTo(path)).toBeNull();
 });
 
 it.each(["monthly", "annual"] as const)("keeps a referral and %s plan through signup, verification and organization selection", (interval) => {
@@ -110,8 +134,8 @@ it.each(["monthly", "annual"] as const)("keeps a referral and %s plan through si
   expect(new URL(destination, "https://app.openship.io").searchParams.get("ref")).toBe("AF-PARTNER");
 });
 
-describe("migration post-auth return", () => {
-  it.each(["/library/migrate", "/library/migrate?from=railway", "/library/migrate?from=vercel", "/library/migrate?from=server"])(
+describe("repository library post-auth return", () => {
+  it.each(["/library", "/library/migrate", "/library/migrate?from=railway", "/library/migrate?from=vercel", "/library/migrate?from=server"])(
     "preserves %s through the existing auth continuation", (destination) => {
       let href = authContinuationHref("/login", destination);
       for (const route of ["/register", "/two-factor", "/select-organization"] as const) {

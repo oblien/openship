@@ -162,13 +162,17 @@ export default function ProjectsPage() {
 function ProjectsSkeleton({ view }: { view: ProjectView }) {
   if (view === "list") {
     return (
-      <div className="divide-y divide-border/50 rounded-2xl bg-card" aria-busy="true">
+      <div className="@container/project-row divide-y divide-border/50 rounded-2xl bg-card" aria-busy="true">
         {Array.from({ length: 5 }, (_, index) => (
-          <div key={index} className="flex items-center gap-3 px-4 py-3.5 motion-safe:animate-pulse">
+          <div key={index} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3.5 motion-safe:animate-pulse @xl/project-row:flex @xl/project-row:gap-4 @xl/project-row:px-5">
             <div className="size-10 shrink-0 rounded-xl bg-muted" />
-            <div className="min-w-0 flex-1 space-y-2">
+            <div className="col-span-2 min-w-0 space-y-2 @xl/project-row:w-44 @3xl/project-row:w-56">
               <div className="h-4 w-32 max-w-full rounded bg-muted" />
               <div className="h-3 w-48 max-w-full rounded bg-muted" />
+            </div>
+            <div className="col-span-2 flex flex-1 items-center gap-2">
+              <div className="size-5 rounded-md bg-muted" />
+              <div className="h-3 w-20 rounded bg-muted" />
             </div>
             <div className="h-4 w-12 rounded bg-muted" />
           </div>
@@ -180,23 +184,25 @@ function ProjectsSkeleton({ view }: { view: ProjectView }) {
   return (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-3" aria-busy="true">
       {Array.from({ length: 6 }, (_, index) => (
-        <div key={index} className="flex min-w-0 flex-col gap-2 rounded-2xl bg-card p-4 motion-safe:animate-pulse" aria-hidden="true">
-          <div className="flex items-center gap-3">
-            <div className="size-10 shrink-0 rounded-xl bg-muted" />
+        <div key={index} className="@container/tile min-w-0 rounded-2xl bg-card pt-4 motion-safe:animate-pulse" aria-hidden="true">
+          <div className="mx-4 flex h-11 items-center gap-2 @min-[22rem]/tile:gap-3">
+            <div className="size-8 shrink-0 rounded-xl bg-muted @min-[22rem]/tile:size-10" />
             <div className="min-w-0 flex-1">
-              <div className="h-6 w-28 max-w-full rounded bg-muted" />
-              <div className="mt-0.5 h-5 w-40 max-w-full rounded bg-muted" />
+              <div className="h-4 w-24 max-w-full rounded bg-muted" />
+              <div className="mt-1.5 h-3 w-32 max-w-full rounded bg-muted" />
             </div>
-            <div className="size-6 shrink-0 rounded-lg bg-muted" />
+            <div className="h-4 w-12 rounded-lg bg-muted" />
+            <div className="h-2 w-5 rounded bg-muted" />
           </div>
-          <div className="flex h-4 items-center justify-between">
+          <div className="mx-4 flex h-12 items-center gap-2 @min-[18rem]/tile:gap-5">
+            <div className="h-3 w-16 rounded bg-muted" />
             <div className="h-3 w-24 rounded bg-muted" />
-            <div className="h-3 w-12 rounded bg-muted" />
+            <div className="h-3 w-8 rounded bg-muted" />
           </div>
-          <div className="flex min-h-7 items-center gap-2">
-            <div className="h-6 w-28 rounded-lg bg-muted" />
-            <div className="h-6 w-12 rounded-lg bg-muted" />
-            <div className="ms-auto h-3 w-10 rounded bg-muted" />
+          <div className="mx-4 flex items-center gap-1.5 border-t border-border/50 py-2.5">
+            <div className="size-5 rounded-md bg-muted" />
+            <div className="h-3 w-20 rounded bg-muted" />
+            <div className="ms-auto h-3 w-12 rounded bg-muted" />
           </div>
         </div>
       ))}

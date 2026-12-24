@@ -13,9 +13,10 @@ import { AppError, OperationError, ValidationError, type DeploymentEvent } from 
 import type { PlatformKernel } from "./index";
 import type { PlatformDeploymentOperations } from "./deployments";
 import type { PlatformProjectOperations } from "./projects";
-import { ProjectControlSchemas, ServiceCollectionSchemas, ServiceResourceSchemas, DomainCollectionSchemas, DomainResourceSchemas, DomainScopedSchemas, DnsOperationSchemas, CredentialCollectionSchemas, CredentialResourceSchemas, ServerCollectionSchemas, ServerResourceSchemas } from "@repo/contracts";
+import { ProjectControlSchemas, ServiceCollectionSchemas, ServiceResourceSchemas, DomainCollectionSchemas, DomainResourceSchemas, DomainScopedSchemas, DnsOperationSchemas, ProviderOperationSchemas, CredentialCollectionSchemas, CredentialResourceSchemas, ServerCollectionSchemas, ServerResourceSchemas } from "@repo/contracts";
 import type { PlatformServiceOperations } from "./services";
 import type { PlatformDomainOperations } from "./domains";
+import type { PlatformProviderOperations } from "./providers";
 import type { PlatformDnsOperations } from "./dns";
 import type { PlatformCredentialOperations } from "./credentials";
 import type { PlatformServerOperations } from "./servers";
@@ -44,6 +45,8 @@ import type { PlatformTokenOperations } from "./tokens";
 import { PermissionCollectionSchemas, PermissionResourceSchemas } from "@repo/contracts";
 import type { PlatformPermissionOperations } from "./permissions";
 import { GitHubCollectionSchemas, GitHubResourceSchemas } from "@repo/contracts";
+import { GitCollectionSchemas } from "@repo/contracts";
+import type { PlatformGitOperations } from "./git";
 import type { PlatformGitHubOperations } from "./github";
 import { NoticeCollectionSchemas } from "@repo/contracts";
 import type { PlatformNoticeOperations } from "./notices";
@@ -211,6 +214,7 @@ export async function createNativePlatform(value: NativePlatformOptions): Promis
   };
   const serviceResources = Object.fromEntries([...Object.keys(ServiceCollectionSchemas), ...Object.keys(ServiceResourceSchemas)].map(name => [name, (...args: unknown[]) => call(`services.${name}`, ...args)])) as Omit<PlatformServiceOperations, "streamLogs">;
   const domainResources = Object.fromEntries(Object.keys({ ...DomainCollectionSchemas, ...DomainResourceSchemas, ...DomainScopedSchemas }).map(name => [name, (...args: unknown[]) => call(`domains.${name}`, ...args)])) as Omit<PlatformDomainOperations, "verifyStream">;
+  const providers = Object.fromEntries(Object.keys(ProviderOperationSchemas).map(name => [name, (...args: unknown[]) => call(`providers.${name}`, ...args)])) as PlatformProviderOperations;
   const dns = Object.fromEntries(Object.keys(DnsOperationSchemas).map(name => [name, (...args: unknown[]) => call(`dns.${name}`, ...args)])) as PlatformDnsOperations;
   const serverResources = Object.fromEntries([...Object.keys({ ...ServerCollectionSchemas, ...ServerResourceSchemas }), "getInstallSession", "respondToInstall"].map(name => [name, (...args: unknown[]) => call(`servers.${name}`, ...args)])) as Omit<PlatformServerOperations, "openInstallStream" | "openInstallEvents" | "openMonitor" | "openContainerApplyStream" | "openContainerApplyEvents" | "openManagedNetworkPreparationEvents" | "openManagedNetworkOperationEvents" | "openClusterEvents" | "openClusterRuntimeEvents" | "openClusterStorageEvents">;
   const credentials = Object.fromEntries(Object.keys({ ...CredentialCollectionSchemas, ...CredentialResourceSchemas }).map(name => [name, (...args: unknown[]) => call(`credentials.${name}`, ...args)])) as PlatformCredentialOperations;
@@ -316,12 +320,14 @@ export async function createNativePlatform(value: NativePlatformOptions): Promis
     services: Object.freeze(services),
     domains: Object.freeze(domains),
     dns: Object.freeze(dns),
+    providers: Object.freeze(providers),
     credentials: Object.freeze(credentials),
     servers: Object.freeze(servers),
     backups: Object.freeze(backups),
     referralProgram: Object.freeze(Object.fromEntries(Object.keys(ReferralOperationSchemas).map(name => [name, (...args: unknown[]) => call(`referralProgram.${name}`, ...args)]))) as PlatformReferralOperations,
     billing: Object.freeze(Object.fromEntries(Object.keys({ ...BillingPublicSchemas, ...BillingOperationSchemas }).map(name => [name, (...args: unknown[]) => call(`billing.${name}`, ...args)]))) as PlatformBillingOperations,
     notices: Object.freeze(Object.fromEntries(Object.keys({ ...NoticeCollectionSchemas }).map(name => [name, (...args: unknown[]) => call(`notices.${name}`, ...args)]))) as PlatformNoticeOperations,
+    git: Object.freeze(Object.fromEntries(Object.keys(GitCollectionSchemas).map(name => [name, (...args: unknown[]) => call(`git.${name}`, ...args)]))) as PlatformGitOperations,
     github: Object.freeze(Object.fromEntries(Object.keys({ ...GitHubCollectionSchemas, ...GitHubResourceSchemas }).map(name => [name, (...args: unknown[]) => call(`github.${name}`, ...args)]))) as PlatformGitHubOperations,
     permissions: Object.freeze(Object.fromEntries(Object.keys({ ...PermissionCollectionSchemas, ...PermissionResourceSchemas }).map(name => [name, (...args: unknown[]) => call(`permissions.${name}`, ...args)]))) as PlatformPermissionOperations,
     tokens: Object.freeze(Object.fromEntries(Object.keys({ ...TokenCollectionSchemas, ...TokenResourceSchemas }).map(name => [name, (...args: unknown[]) => call(`tokens.${name}`, ...args)]))) as PlatformTokenOperations,

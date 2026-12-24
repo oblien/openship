@@ -4,10 +4,10 @@ export type ServerTab =
   | "overview"
   | "migrations"
   | "components"
-  | "github"
   | "pages"
   | "security"
   | "ports"
+  | "firewall"
   | "terminal";
 /** Connected self-hosted server tools. Managed pools use Resources instead. */
 export const SERVER_TABS: { key: ServerTab; icon: IconName; desktopOnly?: boolean }[] = [
@@ -15,7 +15,7 @@ export const SERVER_TABS: { key: ServerTab; icon: IconName; desktopOnly?: boolea
   { key: "runs", icon: "terminal" },
   { key: "migrations", icon: "migration" },
   { key: "components", icon: "server-settings" },
-  { key: "github", icon: "git-branch" },
+  { key: "firewall", icon: "shield" },
   { key: "security", icon: "shield" },
   { key: "pages", icon: "code" },
   { key: "ports", icon: "port-forwarding", desktopOnly: true },

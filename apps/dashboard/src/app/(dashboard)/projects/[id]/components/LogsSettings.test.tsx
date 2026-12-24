@@ -107,6 +107,29 @@ const clearButton = () =>
   )!;
 
 describe("project log source controls", () => {
+  it("offers all ECS logs or one task and hides managed databases and server logs", async () => {
+    state.project = {
+      name: "ECS", deployTarget: "aws", domains: [{ domain: "app.example.org" }],
+      awsRelease: { kind: "compose", compose: { services: {
+        worker: { target: "fargate" }, db: { target: "mysql" },
+      } } },
+    };
+    state.servicesData.services = [
+      { id: "worker", name: "worker", kind: "compose", image: "worker:1", exposed: false },
+      { id: "db", name: "db", kind: "compose", image: "mysql:8", exposed: false },
+    ];
+    await act(async () => root.render(<LogsSettings />));
+    expect(host.textContent).toContain("Amazon CloudWatch");
+    expect(host.querySelector('[role="tab"]')).toBeNull();
+    expect(host.querySelector("[data-stream]")?.getAttribute("data-stream")).toBe("projects/project/logs/stream");
+    const picker = host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!;
+    await act(async () => picker.click());
+    const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+    expect(options).toHaveLength(2);
+    await act(async () => options.find(option => option.textContent?.includes("worker"))!.click());
+    expect(host.querySelector("[data-stream]")?.getAttribute("data-stream")).toBe("projects/project/services/worker/logs/stream");
+  });
+
   it("keeps Project runtime separate from a Redis service added to a Dockerfile app", async () => {
     state.project = {
       name: "NestJS",
@@ -261,7 +284,16 @@ describe("project log source controls", () => {
     );
     expect(state.roles.refresh).toHaveBeenCalledOnce();
   });
+  it("omits the Edge request log view for cloud runtimes", async () => {
+    state.project = { ...state.project, hasServer: true, workloadType: "web" };
+    await act(async () => root.render(<LogsSettings />));
+    expect(host.querySelector('[role="tab"]')).toBeNull();
+    expect(host.querySelector('[role="region"]:not([hidden])')?.getAttribute("aria-label"))
+      .toBe(baseDictionary.projectSettings.logs.terminal);
+  });
+
   it("shows static request logs without a redundant tab or dangling panel label", async () => {
+    state.project = { ...state.project, deployTarget: "server", domains: [{ domain: "self.example" }] };
     await act(async () => root.render(<LogsSettings />));
     expect(host.querySelector('[role="tablist"]')).toBeNull();
     expect(host.querySelector('[role="tabpanel"]')).toBeNull();
@@ -275,7 +307,7 @@ describe("project log source controls", () => {
   });
 
   it("keeps keyboard selection, panel labels and actions tied to the active runtime source", async () => {
-    state.project = { ...state.project, hasServer: true, workloadType: "web" };
+    state.project = { ...state.project, deployTarget: "server", domains: [{ domain: "self.example" }], hasServer: true, workloadType: "web" };
     await act(async () => root.render(<LogsSettings />));
     const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
     expect(tabs.map((tab) => tab.textContent)).toEqual([

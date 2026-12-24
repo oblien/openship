@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { simulateProjectHistory, useTestPathname } from "../../../../../../test/helpers/project-navigation";
 import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,7 +45,7 @@ vi.mock("@/hooks/useProjectEndpoints", () => ({
   invalidateProjectCaches: vi.fn(),
   PROJECT_INFO_NOT_FOUND: "missing",
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: api.push, replace: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ usePathname: () => useTestPathname(), useRouter: () => ({ push: api.push, replace: vi.fn() }) }));
 vi.mock("@/context/PlatformContext", () => ({ usePlatform: () => ({ isServerHost: true }) }));
 vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ showToast: api.toast }) }));
 vi.mock("@/components/i18n-provider", () => ({
@@ -63,6 +64,7 @@ let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => {
   vi.clearAllMocks();
+  simulateProjectHistory();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   api.services.mockResolvedValue({ success: true, services: [] });
   api.connections.mockResolvedValue({ data: [] });
@@ -90,6 +92,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -192,7 +195,10 @@ describe("project environment access (GH-881)", () => {
       );
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    expect(button("Save").matches(":disabled")).toBe(true);
+    expect(button("Rebuild and redeploy").matches(":disabled")).toBe(true);
     await act(async () => button("Apply changes").click());
+    expect(button("Save").matches(":disabled")).toBe(false);
     expect(api.mergeEnv).not.toHaveBeenCalled();
     await act(async () => button("Save").click());
     expect(api.mergeEnv).toHaveBeenCalledExactlyOnceWith("project", {
@@ -416,6 +422,39 @@ describe("permanent configuration ownership", () => {
     }
   });
 
+  it.each([
+    { framework: "docker-compose", composePath: "compose.yml" },
+    { framework: "unknown", composePath: null },
+  ])("links $framework Compose project Settings to the configuration wizard", async ({ framework, composePath }) => {
+    api.services.mockResolvedValue({ success: true, services: [{ id: "cache", name: "redis", kind: "compose" }] });
+    await mountProject(framework, <BuildSettings />, {
+      projectType: "services",
+      composePath,
+      gitOwner: "acme",
+      gitRepo: "stack",
+      gitProvider: "github",
+    });
+    const link = host.querySelector<HTMLAnchorElement>('a[href^="/deploy/"]');
+    expect(link).not.toBeNull();
+    expect(link?.textContent).toContain("Edit Configuration");
+    const url = new URL(link!.href);
+    expect(url.searchParams.get("projectId")).toBe("project");
+    expect(url.searchParams.get("mode")).toBe("config");
+    expect(host.querySelector('a[href$="/application/settings"]')).toBeNull();
+  });
+
+  it("edits the generated image install step from the app’s advanced settings", async () => {
+    api.setOptions.mockResolvedValue({ success: true, data: { ...saved, runtimeMode: "docker", runtimeInstallCommand: "apk add curl" } });
+    await mountProject("nextjs", <ApplicationSettingsForm />, { options, runtimeMode: "docker" });
+    await act(async () => button("Advanced").click());
+    const input = host.querySelector<HTMLInputElement>('input[id$="-runtimeInstallCommand"]');
+    expect(input).not.toBeNull();
+    await editInput(input!, "apk add curl");
+    await act(async () => button("Save").click());
+    expect(api.setOptions).toHaveBeenCalledExactlyOnceWith("project", { runtimeInstallCommand: "apk add curl" });
+    expect(button("Save").disabled).toBe(true);
+  });
+
   it("saves only edited app configuration inline without touching environment or deploying", async () => {
     api.setOptions.mockResolvedValue({ success: true, data: { ...saved, buildCommand: "bun run build:production" } });
     await mountProject("nextjs", <ApplicationSettingsForm />, { options, runtimeMode: "bare" });
@@ -454,6 +493,7 @@ describe("permanent configuration ownership", () => {
   it("retains an unsaved app configuration when switching local tabs", async () => {
     await mountProject("nextjs", <ProjectApplicationPanel />, { options, runtimeMode: "bare" });
     await act(async () => host.querySelector<HTMLAnchorElement>('a[href$="/application/settings"]')!.click());
+    expect(window.location.pathname).toBe("/projects/project/services/application/settings");
     await editInput(host.querySelector('input[value="bun run build"]')!, "bun run build:draft");
     await act(async () => button("Overview").click());
     await act(async () => host.querySelector<HTMLAnchorElement>('a[href$="/application/settings"]')!.click());

@@ -39,8 +39,12 @@ export interface BuildMessage extends SSEMessage {
     | "cancelled"
     | "prompt"
     | "service-status"
+    | "build-timing"
     | "install-phase"
     | "unknown";
+  deploymentId?: string;
+  startedAt?: string;
+  durationMs?: number | null;
   promptId?: string;
   title?: string;
   actions?: Array<{ id: string; label: string; variant?: string }>;
@@ -51,6 +55,7 @@ export interface BuildMessage extends SSEMessage {
   error?: string;
   phase?: string;
   currentStep?: number;
+  phaseDurations?: Record<string, number>;
   verification?: import("@repo/core").DeploymentVerification;
   progress?: number;
   eventId?: number;
@@ -76,7 +81,7 @@ export interface BuildMessageCallbacks {
   ) => void;
   onCanceled?: (message?: string) => void;
   onPhaseChange?: (phase: string) => void;
-  onProgress?: (currentStep: number, progress: number, verification?: import("@repo/core").DeploymentVerification) => void;
+  onProgress?: (currentStep: number, progress: number, verification?: import("@repo/core").DeploymentVerification, phaseDurations?: Record<string, number>) => void;
   onReconnected?: () => void;
   onContainerExit?: (exitCode: number, message?: string) => void;
   onPrompt?: (prompt: {
@@ -87,6 +92,7 @@ export interface BuildMessageCallbacks {
     details?: Record<string, unknown>;
   }) => void;
   onServiceStatus?: (status: ServiceStatusEvent) => void;
+  onBuildTiming?: (id: string, start: string, durationMs: number | null) => void;
   onInstallPhase?: (phase: {
     id: InstallPhaseId;
     status: InstallPhaseStatus;
@@ -120,6 +126,7 @@ export const createBuildMessageProcessor = (
       }
 
       // Per-service status update (compose projects)
+      if (jsonData?.type === "build-timing") return jsonData;
       if (jsonData?.type === "service-status") {
         return { type: "service-status", ...jsonData };
       }
@@ -206,7 +213,8 @@ export const createBuildMessageProcessor = (
 
         case "progress":
           if (message.currentStep !== undefined && message.progress !== undefined) {
-            if (message.verification) callbacks.onProgress?.(message.currentStep, message.progress, message.verification);
+            if (message.phaseDurations) callbacks.onProgress?.(message.currentStep, message.progress, message.verification, message.phaseDurations);
+            else if (message.verification) callbacks.onProgress?.(message.currentStep, message.progress, message.verification);
             else callbacks.onProgress?.(message.currentStep, message.progress);
           }
           // Also write log if it exists
@@ -304,6 +312,12 @@ export const createBuildMessageProcessor = (
           });
           break;
 
+        case "build-timing":
+          if (message.deploymentId && message.startedAt && Number.isFinite(Date.parse(message.startedAt)) &&
+            (message.durationMs === null || (typeof message.durationMs === "number" && Number.isFinite(message.durationMs) && message.durationMs >= 0))) {
+            callbacks.onBuildTiming?.(message.deploymentId, message.startedAt, message.durationMs);
+          }
+          break;
         case "install-phase":
           if (message.id && message.status) {
             callbacks.onInstallPhase?.({

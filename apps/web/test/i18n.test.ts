@@ -215,7 +215,7 @@ describe("article and release translations", () => {
         );
         expect(code(text)).toEqual(code(source));
         expect(links(text)).toEqual(links(source));
-        for (const field of ["date", "category", "author"])
+        for (const field of ["date", "category", "author", "featured"])
           expect(text.match(new RegExp(`^${field}:.*$`, "m"))?.[0]).toBe(
             source.match(new RegExp(`^${field}:.*$`, "m"))?.[0],
           );

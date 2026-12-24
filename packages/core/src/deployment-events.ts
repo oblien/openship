@@ -22,6 +22,12 @@ export interface DeploymentVerification {
   urls: string[];
 }
 
+/** Measured inside the worker or publisher, independently of log delivery time. */
+export interface DeploymentPhaseTiming {
+  phase: "jobQueue" | "workerProvision" | "artifactUpload" | "builderSetup" | "sourceCheckout" | "installCommand" | "buildCommand" | "edgePublish" | "edgeCache" | "certificate";
+  durationMs: number;
+}
+
 export interface LogEntry<Step extends string = BuildStep> {
   timestamp: string;
   message: string;
@@ -30,6 +36,7 @@ export interface LogEntry<Step extends string = BuildStep> {
   step?: Step;
   /** Step lifecycle status */
   stepStatus?: "running" | "completed" | "failed" | "skipped";
+  phaseTiming?: DeploymentPhaseTiming;
   verification?: DeploymentVerification;
   /** Compose service name when this log belongs to one service. */
   serviceName?: string;

@@ -1,0 +1,40 @@
+---
+title: "同じ座席への二重予約を PostgreSQL で防ぐ"
+description: "複数の API が同時に予約を受けても一席だけ確保します。"
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "PostgreSQL で座席 B12 が1回だけ登録される結果"
+author: "OpenShip Team"
+---
+
+両方の利用者に B12 が空席と表示されても、公演と座席を複合キーにすれば重複を防げます。
+
+## 試してみる
+
+同じテストセッションで実行します。最初の挿入だけが行を返します。
+
+```sql
+CREATE TEMP TABLE booking (
+  show_id integer,
+  seat text,
+  PRIMARY KEY (show_id, seat)
+);
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+SELECT count(*) FROM booking;
+```
+
+## 確認のポイント
+
+コミット後に予約を確定します。公演を 43 に変えれば B12 を再び予約できます。
+
+[OpenShip ガイド](/docs/guides/database-migrations)
+
+参考 · [PostgreSQL · INSERT](https://www.postgresql.org/docs/current/sql-insert.html)

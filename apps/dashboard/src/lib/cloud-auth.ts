@@ -249,6 +249,13 @@ export function validateReturnTo(input: string | null): string | null {
     isRepositoryDeploy ||
     /^\/apps\/new\/[A-Za-z0-9][A-Za-z0-9_-]*$/.test(pathOnly) ||
     pathOnly === "/billing/plans" ||
+    /^\/billing\/manage\?plan=(?:basic|priority)(?:&interval=(?:monthly|annual))?$/.test(input) ||
+    // Customer email links reopen the ticket form or the specified workspace's billing page.
+    input === "/support?new=1" ||
+    /^\/billing\/(?:payment|manage|overview)\?organizationId=[\w-]+(?:&workspaceId=[\w-]+)?$/.test(input) ||
+    /^\/resources\?product=email(?:&serviceId=[\w-]+)?&organizationId=[\w-]+(?:&tab=payment)?$/.test(input) ||
+    pathOnly === "/emails" ||
+    input === "/library" ||
     pathOnly === "/library/migrate" ||
     pathOnly === "/cloud-billing" ||
     ALLOWED_PREFIXES.some((prefix) => {

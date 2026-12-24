@@ -70,6 +70,7 @@ beforeEach(() => {
         overview: h.collection,
         enroll: h.collection,
         offers: h.collection,
+        deleteOffer: h.collection,
         requestPayout: h.collection,
       } as never,
     }),
@@ -96,6 +97,14 @@ describe("referral HTTP authority", () => {
       expect.objectContaining({ userId: "alice", role: "member" }),
       undefined,
     );
+  });
+
+  it("accepts an empty request stream for referral enrollment", async () => {
+    const response = await app.request("/api/referral-program/enroll", {
+      method: "POST", headers: { "x-user": "alice" }, body: "",
+    });
+    expect(response.status).toBe(200);
+    expect(h.collection).toHaveBeenCalledWith(expect.objectContaining({ userId: "alice" }), undefined);
   });
 
   it("denies scoped credentials and read-only payout requests before provider access", async () => {
@@ -129,6 +138,28 @@ describe("referral HTTP authority", () => {
     expect((await request("/payouts/review", { status: "paid" })).status).toBe(404);
     expect((await request("/payouts/queue")).status).toBe(404);
     expect(h.collection).not.toHaveBeenCalled();
+  });
+
+  it("only accepts a link ID from a writable personal account for deletion", async () => {
+    const id = "18f9eda9-6310-4440-a115-7907da5c485b";
+    const path = "/offers/delete";
+    expect((await request(path, { id }, {})).status).toBe(401);
+    for (const header of ["x-project-token", "x-read-only"]) {
+      expect((await request(path, { id }, { "x-user": "alice", [header]: "1" })).status).toBe(403);
+    }
+    for (const body of [{ id: "bad" }, { id, participantKey: "bob" }, { id, canDelete: true }]) {
+      expect((await request(path, body)).status).toBe(400);
+    }
+    expect(h.collection).not.toHaveBeenCalled();
+    h.collection.mockResolvedValue({ id, deleted: true });
+    const response = await request(path, { id });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(await response.json()).toEqual({ data: { id, deleted: true } });
+    expect(h.collection).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ userId: "alice" }),
+      { id },
+    );
   });
 
   it("validates pagination then sends the numeric values through the shared operation", async () => {

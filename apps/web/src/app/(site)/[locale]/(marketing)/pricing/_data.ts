@@ -1,32 +1,48 @@
 import type { Copy } from "@/i18n/copy";
-import { UI, money, paidLadder, type CloudPricing } from "@/lib/pricing";
+import { cloudFrom, money, type CloudPricing } from "@/lib/pricing";
 import { cloudPlanHref } from "@/lib/cloud-links";
-import { CLOUD_SLA } from "@/lib/cloud-service";
+import { cloudSlaPlanSummary } from "@/lib/cloud-service";
+import { FREE_STATIC_HOSTING } from "@/lib/product";
 
 export interface FaqItem {
   q: string;
   a: string;
+  link?: { href: string; label: string };
 }
 
-export function faq(pricing: CloudPricing, copy: Copy): FaqItem[] {
-  const ladder = paidLadder(pricing);
+export function pricingFaqs(pricing: CloudPricing, copy: Copy) {
+  const startingPrice = cloudFrom(pricing);
+  const annual = pricing.management?.annual;
 
-  return [
+  const privacy = { href: "/privacy#support-access", label: copy("Read our privacy policy") };
+  const compute: FaqItem[] = [
+    {
+      q: copy("Will my Compute price go up after the first month or year?"),
+      a: copy(
+        "No. As long as you keep the same plan, your regular price stays the same, even if new customers pay more. If you use a temporary discount, you’ll pay that regular price when it ends.",
+      ),
+    },
+    {
+      q: copy("Do I get a dedicated virtual machine?"),
+      a: copy(
+        "Yes. Each new Compute plan comes with a VM dedicated to your Cloud Space. Your apps and builds share its memory, disk and vCPUs. Other customers can share the physical CPU cores.",
+      ),
+    },
+    {
+      q: copy("What can support see?"),
+      a: copy(
+        "When you ask for help or approve a review, support sees deployment details and error reports with sensitive values removed. We don’t browse your code, databases, files or secrets as part of support.",
+      ),
+      link: privacy,
+    },
     {
       q: copy("How much does OpenShip Cloud cost?"),
       a: [
-        ladder
-          ? copy("Plans are {value0}, {value1}.", {
-              value0: String(ladder),
-              value1: String(UI.billedMonthly),
-            })
+        pricing.freeTier ? copy("Hosting one static site is free.") : null,
+        startingPrice
+          ? copy("Cloud plans start at {value0}/month.", { value0: startingPrice })
           : copy("See your dashboard for current Cloud plans and availability."),
-        pricing.annual.enabled
-          ? copy("Choose Yearly to see the full annual price, paid once a year.")
-          : null,
-        copy(
-          "Each subscription includes one Cloud Space for your projects, with no per-seat fees. Share the included CPU, RAM and storage across your projects and builds.",
-        ),
+        copy("You pay per Cloud Space. Adding teammates costs nothing extra. Manage is a separate plan for servers you provide."),
         pricing.customTiers.length > 0
           ? copy("Enterprise limits and pricing are agreed with sales.")
           : null,
@@ -34,69 +50,119 @@ export function faq(pricing: CloudPricing, copy: Copy): FaqItem[] {
         .filter((text): text is string => text !== null)
         .join(" "),
     },
+    ...(pricing.freeTier
+      ? [
+          {
+            q: copy(FREE_STATIC_HOSTING.question),
+            a: copy(FREE_STATIC_HOSTING.answer),
+            link: { href: "/docs/guides/free-static-hosting", label: copy("Publish a static site for free") },
+          },
+        ]
+      : []),
     {
-      q: copy("What does a Cloud Space include?"),
+      q: copy("Do I need to buy compute credits?"),
       a: copy(
-        "A Cloud Space is a shared resource pool. Its subscription covers the purchased CPU, RAM and storage for the entire paid period. Your apps and builds share those resources, with no second compute-credit allowance. Managed proxy transfer and backups are separate. Existing subscriptions keep their saved terms, shown in Billing.",
+        "No. New monthly and yearly Cloud plans cover CPU, RAM and storage for the entire paid period. Managed proxy traffic and backups are billed separately. Older metered plans keep the terms shown in Billing.",
       ),
     },
     {
       q: copy("Do all Cloud plans include an uptime SLA and support?"),
-      a: copy(
-        "Yes. Every paid OpenShip Cloud plan includes a {value0}% monthly uptime guarantee for OpenShip-managed infrastructure, whether billed monthly or annually. If we miss it, you can request service credits under the Cloud SLA in our Terms of Service. Maintenance announced at least {value1} days in advance is excluded only within its announced window. Contact support by email, through the app, or from our public support page. The guarantee does not cover servers you host yourself, free trials, or preview and beta features.",
-        {
-          value0: String(CLOUD_SLA.monthlyUptimePercent),
-          value1: String(CLOUD_SLA.maintenanceNoticeDays),
-        },
-      ),
-    },
-    {
-      q: copy("How is capacity shared?"),
-      a: copy(
-        "Your projects and builds share the Cloud Space’s CPU, RAM and disk. Container limits do not allocate another machine or disk. Your dashboard shows actual usage separately from purchased capacity; add another Cloud Space when you need a separate resource pool.",
-      ),
+      a: [
+        cloudSlaPlanSummary(copy),
+        copy(
+          "Every paid Cloud Space includes support and service credits under the Cloud SLA, with monthly or annual billing. The SLA covers OpenShip-managed infrastructure.",
+        ),
+      ].join(" "),
     },
     {
       q: copy("Can I change or cancel my plan?"),
       a: copy(
-        "Cancel renewal from Billing and keep access until the end of your paid period. Upgrades use the provider’s prorated price and apply after payment. Resource reductions and billing-mode changes start at renewal. Review the amount due, effective date and any required restarts before confirming. Retained disks can incur storage charges after coverage ends until they are deleted.",
+        "In Billing, you can upgrade at a prorated price or schedule a smaller plan for renewal. Cancel renewal to keep access until your paid period ends. Storage charges continue for any disks you keep.",
+      ),
+    },
+  ];
+
+  const manage: FaqItem[] = [
+    {
+      q: copy("Can I use a VPS from my own provider?"),
+      a: copy(
+        "Yes. Add your Linux server in Servers → Add Server with its public IP and an SSH key or password. You can keep your existing VPS and use Manage without buying Compute.",
+      ),
+      link: { href: "/docs/guides/custom-servers", label: copy("Connect your VPS") },
+    },
+    {
+      q: copy("Does my app’s traffic go through OpenShip Cloud?"),
+      a: copy(
+        "When your domain points to your VPS, requests go straight to that server. It handles HTTPS and routes requests to your app. OpenShip Cloud connects separately over SSH to deploy and monitor your app.",
       ),
     },
     {
-      q: copy("Can I manage my own servers from Cloud?"),
+      q: copy("How are my SSH credentials protected?"),
+      a: copy(
+        "We encrypt saved SSH passwords, private keys and passphrases at rest. OpenShip decrypts them to connect to your server. Support staff don’t see these values during a review.",
+      ),
+      link: privacy,
+    },
+    {
+      q: copy("How much does server management cost?"),
       a: pricing.management
         ? copy(
-            "{value0}Standalone management starts at {value1} per workspace per month for {value2} servers. Additional servers cost {value3} each per month. You provide the compute and storage.",
+            "Manage Basic costs {basic} per workspace each month and covers {count} servers. Each additional server costs {extra} per month.",
             {
-              value0: String(
-                pricing.management.includedWithCloud
-                  ? copy(
-                      "Paid Cloud Spaces include basic management for {value0} of your own servers. ",
-                      { value0: String(pricing.management.includedServers) },
-                    )
-                  : "",
-              ),
-              value1: String(money(pricing.management.monthlyCents)),
-              value2: String(pricing.management.includedServers),
-              value3: String(money(pricing.management.extraServerMonthlyCents)),
+              basic: money(pricing.management.monthlyCents),
+              count: pricing.management.includedServers,
+              extra: money(pricing.management.extraServerMonthlyCents),
             },
-          )
-        : copy(
-            "Choose Server management to see the current plans for managing your own infrastructure through OpenShip Cloud.",
-          ),
+          ) + (annual
+            ? " " + copy(
+                "Billed yearly, Basic costs {basic}, Priority costs {priority} and each extra server costs {extra}.",
+                {
+                  basic: money(annual.basicCents),
+                  priority: money(annual.priorityCents),
+                  extra: money(annual.extraServerCents),
+                },
+              )
+            : "")
+        : copy("Management pricing is temporarily unavailable."),
     },
     {
-      q: copy("Is managed email included?"),
+      q: copy("Can I connect my cloud accounts to Manage?"),
       a: copy(
-        "Cloud resource pools host your applications; they do not provision a mail server. Managed email is coming soon. Self-hosted mail is available on your own server.",
+        "Yes. Connect AWS, Azure or Google Cloud in Settings → Integrations. Each VM you add or create uses one server slot. Connecting an account or deploying a Cloudflare Worker uses none. You pay your provider for usage.",
       ),
+      link: { href: "/docs/guides/cloud-account-destinations", label: copy("Connect a cloud account") },
     },
     {
       q: copy("What happens if I cancel Manage?"),
       a: copy(
-        "Management remains available through your paid period. Your apps, databases and files keep running on your servers. Once the allowance ends, OpenShip Cloud stops managing those servers; it does not delete or stop them. You can manage them directly or subscribe again.",
+        "When your paid period ends, OpenShip stops deploying and monitoring your apps. Your apps and databases keep running, and your files stay on your servers.",
       ),
     },
+  ];
+
+  const mail: FaqItem[] = [
+    {
+      q: copy("Can I buy email separately?"),
+      a: copy(
+        "Yes. Choose the Sending API for outgoing email or a mailbox plan to send and receive email on your domain.",
+      ),
+    },
+    {
+      q: copy("What’s the difference between shared and dedicated mailboxes?"),
+      a: copy(
+        "Shared mailboxes use a mail server with other customers. A dedicated plan runs your mailboxes on their own virtual machine. Both include webmail, IMAP and the Sending API.",
+      ),
+    },
+    {
+      q: copy("Do newsletters count toward my sending limit?"),
+      a: [
+        copy("Yes. Newsletters and emails sent through the API share your monthly sending allowance."),
+        copy("Each recipient uses 1 send plus 10 extra sends per MB of attachments, rounded up."),
+      ].join(" "),
+    },
+  ];
+
+  const general: FaqItem[] = [
     {
       q: copy("Is self-hosting really free?"),
       a: copy(
@@ -106,11 +172,17 @@ export function faq(pricing: CloudPricing, copy: Copy): FaqItem[] {
     {
       q: copy("Can I move between Cloud and my own servers?"),
       a: copy(
-        "Yes. OpenShip uses standard containers and supports migration between Cloud and your own infrastructure. Your apps are portable, so you can choose where they run as your needs change.",
+        "Yes. OpenShip can move Docker images and data between your servers and OpenShip Cloud. Schedule a maintenance window because the source containers stop while OpenShip copies the data.",
       ),
+      link: { href: "/docs/guides/server-to-server-migration", label: copy("Open migration guide") },
     },
   ];
+
+  return { compute, manage, mail, general };
+}
+
+export function faq(pricing: CloudPricing, copy: Copy): FaqItem[] {
+  return Object.values(pricingFaqs(pricing, copy)).flat();
 }
 
 export const CLOUD_CTA_HREF = cloudPlanHref();
-export const SELF_HOST_CTA_HREF = "/docs/getting-started/quickstart";
