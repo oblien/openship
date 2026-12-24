@@ -1,9 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { config, proxy } from "./proxy";
 
 describe("dashboard proxy middleware", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("checks Desktop hosts before page redirects and rendering", () => {
+    vi.stubEnv("DEPLOY_MODE", "desktop");
+    const page = (host: string) => proxy(new NextRequest("http://localhost/login", { headers: { host } }));
+    expect(page("app.example.org").status).toBe(403);
+    expect(page("127.0.0.1:33001").status).toBe(200);
+  });
+
   it.each(["/api", "/api/proxy/api/projects/folder/upload/session", "/api/auth/sign-in/email", "/api/mcp"])(
     "does not buffer API request bodies through middleware: %s", (url) => {
       expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url })).toBe(false);
