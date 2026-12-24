@@ -21,15 +21,24 @@ import {
   reportCaughtError as observeCaughtError,
   diagnostics as errorDiagnostics,
 } from "@repo/core/diagnostics";
-import { createHmac } from "node:crypto";
+import { chatRequest, webhookHeaders } from "@repo/core/notifications";
 import { repos, type NotificationChannel, type NotificationDelivery } from "@repo/db";
 import { CLOUD_MAIL_UNAVAILABLE, sendMail } from "@repo/platform/engine/lib/mail";
 import { isSaasDeployment } from "../config/saas-deployment";
-import { decrypt } from "@repo/platform/engine/lib/encryption";
+import { decrypt, encrypt } from "@repo/platform/engine/lib/encryption";
 import { findCategory, headlineForEventType } from "@repo/platform/engine/lib/notification-categories";
 import { env } from "@repo/platform/engine/config/env";
 import { safeFetch } from "@repo/platform/engine/lib/safe-fetch";
 import { trackBackgroundWork } from "./background-work";
+import {
+  buildXPostText,
+  xChannelLock,
+  postToX,
+  refreshXTokens,
+  X_REFRESH_SKEW_MS,
+  XProviderError,
+  type XChannelConfig,
+} from "@repo/platform/engine/lib/notification-x";
 import { canReceiveNotification } from "./notification-access";
 import { notificationPreferenceAllows } from "./notification-preferences";
 
@@ -182,95 +191,7 @@ export function renderEmailHtml(delivery: NotificationDelivery): string {
   );
 }
 
-/* ─── Chat-webhook payload builders ───────────────────────────────────────── */
-
-// Slack Block Kit caps a `section` text object at 3000 characters and a
-// `header` plain_text at 150; a Discord embed caps `title` at 256 and
-// `description` at 4096.
-const SLACK_HEADER_LIMIT = 150;
-const SLACK_SECTION_LIMIT = 3000;
-const DISCORD_TITLE_LIMIT = 256;
-const DISCORD_DESCRIPTION_LIMIT = 4096;
-
-// The Slack section body is wrapped in a ```…``` code fence — reserve its width
-// so the wrapped text still fits SLACK_SECTION_LIMIT.
-const SLACK_CODE_FENCE_OVERHEAD = "```\n".length + "\n```".length;
-
-/** Clamp `text` to `max` characters, marking a cut with a trailing ellipsis. */
-function truncate(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
-}
-
-interface SlackMessage {
-  text: string;
-  blocks: Array<Record<string, unknown>>;
-}
-
-/** Slack incoming-webhook payload for a rendered message, clamped to Slack's
- *  block-text limits. */
-export function buildSlackMessage(input: { title: string; body: string }): SlackMessage {
-  const title = truncate(input.title, SLACK_HEADER_LIMIT);
-  const body = truncate(input.body, SLACK_SECTION_LIMIT - SLACK_CODE_FENCE_OVERHEAD);
-  return {
-    text: title,
-    blocks: [
-      { type: "header", text: { type: "plain_text", text: title } },
-      { type: "section", text: { type: "mrkdwn", text: "```\n" + body + "\n```" } },
-    ],
-  };
-}
-
-interface DiscordMessage {
-  username: string;
-  avatar_url: string;
-  embeds: Array<Record<string, unknown>>;
-}
-
-/** Discord webhook payload (single embed) for a rendered message, clamped to
- *  Discord's embed title/description limits. */
-export function buildDiscordMessage(input: {
-  title: string;
-  body: string;
-  timestamp: string;
-}): DiscordMessage {
-  return {
-    username: "Openship",
-    avatar_url: "https://openship.io/favicon.ico",
-    embeds: [
-      {
-        title: truncate(input.title, DISCORD_TITLE_LIMIT),
-        description: truncate(input.body, DISCORD_DESCRIPTION_LIMIT),
-        color: 0x3b82f6,
-        timestamp: input.timestamp,
-      },
-    ],
-  };
-}
-
-// Telegram caps sendMessage `text` at 4096 characters.
-const TELEGRAM_TEXT_LIMIT = 4096;
-
-/**
- * Escape the three characters Telegram's HTML parse mode reserves. Not the same
- * job as `escapeHtml` below: Telegram decodes `&`/`<`/`>` entities only, and an
- * unescaped one anywhere in the text 400s the ENTIRE send — so a repo named
- * `foo & bar` or a log line containing `<nil>` would silently drop every alert.
- */
-function escapeTelegramHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-/** `parse_mode: "HTML"` text for a rendered message, bold headline + body,
- *  clamped to Telegram's limit. */
-export function buildTelegramText(input: { title: string; body: string }): string {
-  const head = `<b>${escapeTelegramHtml(input.title)}</b>`;
-  const body = escapeTelegramHtml(input.body);
-  const text = body ? `${head}\n\n${body}` : head;
-  if (text.length <= TELEGRAM_TEXT_LIMIT) return text;
-  // Slicing already-escaped text can land inside an entity ("…&am"), which
-  // Telegram rejects outright — drop a dangling one before the ellipsis.
-  return `${text.slice(0, TELEGRAM_TEXT_LIMIT - 1).replace(/&[a-z]*$/, "")}…`;
-}
+export { buildDiscordMessage, buildSlackMessage, buildTelegramText } from "@repo/core/notifications";
 
 /* ─── Channel workers ─────────────────────────────────────────────────────── */
 
@@ -345,19 +266,7 @@ async function sendWebhook(
   // HMAC signature so the receiver can verify the request came from
   // Openship. The secret is set when the user creates the channel and
   // stored encrypted in channel.config — we sign the raw body.
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    "User-Agent": "Openship-Webhook/1.0",
-  };
-  if (config.hmacSecret) {
-    // The secret is encrypt()'d at storage time (see
-    // notifications.controller sanitizeChannelConfig). Decrypt before
-    // signing — otherwise we sign with ciphertext and the receiver's
-    // HMAC verify always fails.
-    const secret = decrypt(config.hmacSecret);
-    const sig = createHmac("sha256", secret).update(body).digest("hex");
-    headers["X-Openship-Signature-256"] = `sha256=${sig}`;
-  }
+  const headers = webhookHeaders(body, config.hmacSecret ? decrypt(config.hmacSecret) : undefined);
 
   // SSRF-safe delivery: safeFetch resolves once, pins the validated IP (closes
   // the DNS-rebind window a validate-then-fetch leaves open), preserves SNI/Host,
@@ -390,73 +299,30 @@ async function sendInApp(_delivery: NotificationDelivery): Promise<void> {
   // inbox. The runner will mark this as sent immediately on return.
 }
 
-async function sendDiscord(
+async function sendChatWebhook(
   delivery: NotificationDelivery,
   channel: NotificationChannel,
 ): Promise<void> {
+  const kind = channel.kind === "slack" ? "slack" : "discord";
+  const provider = kind === "slack" ? "Slack" : "Discord";
   const config = channel.config as { webhookUrl?: string };
   if (!config?.webhookUrl) {
-    throw new NotificationDeliveryError("Discord channel has no webhook URL configured");
+    throw new NotificationDeliveryError(provider + " channel has no webhook URL configured");
   }
-
-  // Webhook URL is encrypted at storage time.
-  const webhookUrl = decrypt(config.webhookUrl);
-
-  const { title, body } = renderMessage(delivery);
-  // Guard the embed timestamp: a missing/invalid createdAt (e.g. a synthetic test
-  // delivery) makes `new Date(...).toISOString()` throw "Invalid time value" — the
-  // reported Discord "invalid time" error. Fall back to now.
-  const at = delivery.createdAt ? new Date(delivery.createdAt) : new Date();
-  const discordPayload = buildDiscordMessage({
-    title,
-    body,
-    timestamp: (Number.isNaN(at.getTime()) ? new Date() : at).toISOString(),
-  });
-
-  // SSRF-safe: pin the resolved IP and never follow a redirect, like the other
-  // webhook workers. Discord's host is fixed so this is defense-in-depth, but it
-  // removes the last raw-fetch redirect-follower on the delivery path.
-  const allowPrivate = !env.CLOUD_MODE && env.NOTIFY_WEBHOOK_ALLOW_INTERNAL;
-  const res = await safeFetch(webhookUrl, {
+  const { url, payload } = chatRequest(
+    { kind, webhookUrl: decrypt(config.webhookUrl) },
+    renderMessage(delivery),
+    delivery.createdAt ? new Date(delivery.createdAt) : undefined,
+  );
+  const res = await safeFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(discordPayload),
+    body: JSON.stringify(payload),
     timeoutMs: 10_000,
-    allowPrivate,
+    allowPrivate: !env.CLOUD_MODE && env.NOTIFY_WEBHOOK_ALLOW_INTERNAL,
   });
   if (!res.ok) {
-    throw new NotificationDeliveryError(providerFailureMessage({ status: res.status }, "Discord webhook delivery failed"));
-  }
-}
-
-async function sendSlack(
-  delivery: NotificationDelivery,
-  channel: NotificationChannel,
-): Promise<void> {
-  const config = channel.config as { webhookUrl?: string; channelName?: string };
-  if (!config?.webhookUrl) {
-    throw new NotificationDeliveryError("Slack channel has no webhook URL configured");
-  }
-
-  // The webhook URL is encrypt()'d at storage time. Decrypt before
-  // POSTing — sending ciphertext to fetch() would fail URL parsing.
-  const webhookUrl = decrypt(config.webhookUrl);
-
-  const { title, body } = renderMessage(delivery);
-  const slackPayload = buildSlackMessage({ title, body });
-
-  // SSRF-safe: the Slack (or compatible) webhook URL is user-configured, so pin
-  // the resolved IP just like the generic webhook path.
-  const allowPrivate = !env.CLOUD_MODE && env.NOTIFY_WEBHOOK_ALLOW_INTERNAL;
-  const res = await safeFetch(webhookUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(slackPayload),
-    timeoutMs: 10_000,
-    allowPrivate,
-  });
-  if (!res.ok) {
-    throw new NotificationDeliveryError(providerFailureMessage({ status: res.status }, "Slack webhook delivery failed"));
+    throw new NotificationDeliveryError(providerFailureMessage({ status: res.status }, provider + " webhook delivery failed"));
   }
 }
 
@@ -530,25 +396,19 @@ async function sendTelegram(
   if (!config?.botToken) throw new NotificationDeliveryError("Telegram channel has no bot token configured");
   if (!config?.chatId) throw new NotificationDeliveryError("Telegram channel has no chat ID configured");
 
-  // Bot token is encrypted at storage time.
-  const botToken = decrypt(config.botToken);
-
-  const { title, body } = renderMessage(delivery);
-  const payload: Record<string, unknown> = {
-    chat_id: config.chatId,
-    text: buildTelegramText({ title, body }),
-    parse_mode: "HTML",
-    disable_web_page_preview: true,
-  };
-  // Forum topic, when the channel points at one thread of a supergroup.
-  if (config.messageThreadId) payload.message_thread_id = Number(config.messageThreadId);
+  const { url, payload } = chatRequest({
+    kind: "telegram",
+    botToken: decrypt(config.botToken),
+    chatId: config.chatId,
+    messageThreadId: config.messageThreadId,
+  }, renderMessage(delivery));
 
   // The host is fixed (api.telegram.org), so unlike the user-URL workers there's
   // no allowPrivate escape hatch to honor — still routed through safeFetch for
   // the IP pin, the redirect refusal and the timeout.
   // The shared channel error boundary exposes approved summaries and codes
   // for transport failures; response bodies never become public error text.
-  const res = await safeFetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+  const res = await safeFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -578,6 +438,91 @@ async function sendTelegram(
   }
 }
 
+/** Public-safe post content: no error text, logs, commits or resource ids. */
+export function buildXPost(delivery: NotificationDelivery): string {
+  const { title, description, message } = notificationContent(delivery);
+  const payload = (delivery.payload ?? {}) as Record<string, unknown>;
+  // Delivery messages and deep links can contain incident details, IDs or signed URLs.
+  const url = typeof payload.url === "string" && URL.canParse(payload.url) ? new URL(payload.url) : undefined;
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+  return buildXPostText({
+    title,
+    message: delivery.category === "test" ? message : description,
+    project: str(payload.projectName),
+    service: str(payload.serviceName),
+    url: url && (url.protocol === "https:" || url.protocol === "http:") ? url.origin : undefined,
+  });
+}
+
+function xFailure(error: unknown): NotificationDeliveryError {
+  if (error instanceof XProviderError) {
+    const message = providerFailureMessage({ status: error.status }, error.message);
+    return error.permanent ? new PermanentNotificationError(message) : new NotificationDeliveryError(message);
+  }
+  return new NotificationDeliveryError(providerFailureMessage(error, "X delivery failed"));
+}
+
+/**
+ * A usable access token for the channel, refreshing it when it is about to
+ * expire. X rotates the refresh token on every use, so two concurrent
+ * refreshes would burn each other's grant: the refresh runs under a
+ * per-channel lock, re-reads the row inside it, and swaps the config only if
+ * nobody changed it meanwhile. The caller's `channel.config` is updated in
+ * place so the test endpoint's verify-if-unchanged check sees the new tokens.
+ */
+async function xAccessToken(channel: NotificationChannel): Promise<string> {
+  const current = channel.config as XChannelConfig;
+  if (!current?.accessToken || !current.refreshToken) {
+    throw new PermanentNotificationError("X channel is not connected to an account");
+  }
+  const fresh = (cfg: XChannelConfig) =>
+    !!cfg.expiresAt && Date.parse(cfg.expiresAt) - Date.now() > X_REFRESH_SKEW_MS;
+  if (fresh(current)) return decrypt(current.accessToken);
+
+  return xChannelLock(channel.id).run(async () => {
+    const row = await repos.notificationChannel.findById(channel.id);
+    const cfg = row?.config as XChannelConfig | undefined;
+    if (!row || !cfg?.accessToken || !cfg.refreshToken) {
+      throw new PermanentNotificationError("X channel is not connected to an account");
+    }
+    if (cfg.accountId !== current.accountId || (channel.verified && (!row.verified || !row.enabled))) {
+      throw new PermanentNotificationError("X channel changed before delivery");
+    }
+    if (fresh(cfg)) {
+      channel.config = row.config;
+      return decrypt(cfg.accessToken);
+    }
+    let tokens;
+    try {
+      tokens = await refreshXTokens(decrypt(cfg.refreshToken));
+    } catch (error) {
+      throw xFailure(error);
+    }
+    const next: XChannelConfig = {
+      ...cfg,
+      accessToken: encrypt(tokens.accessToken),
+      refreshToken: tokens.refreshToken ? encrypt(tokens.refreshToken) : cfg.refreshToken,
+      expiresAt: new Date(Date.now() + tokens.expiresInSeconds * 1000).toISOString(),
+    };
+    const saved = await repos.notificationChannel.replaceConfigIfUnchanged(row, next as Record<string, unknown>);
+    if (!saved) throw new NotificationDeliveryError("X channel changed while its token was refreshed");
+    channel.config = saved.config;
+    return tokens.accessToken;
+  });
+}
+
+async function sendX(delivery: NotificationDelivery, channel: NotificationChannel): Promise<void> {
+  const accessToken = await xAccessToken(channel);
+  let text = buildXPost(delivery);
+  // X refuses identical posts from one account, so repeated tests need a unique suffix.
+  if (delivery.category === "test") text = `${text} (${new Date().toISOString().slice(0, 19).replace("T", " ")} UTC)`;
+  try {
+    await postToX(accessToken, text);
+  } catch (error) {
+    throw xFailure(error);
+  }
+}
+
 /* ─── Worker registry ─────────────────────────────────────────────────────── */
 
 const WORKERS: Record<
@@ -587,10 +532,11 @@ const WORKERS: Record<
   email: sendEmail,
   webhook: sendWebhook,
   in_app: sendInApp,
-  slack: sendSlack,
-  discord: sendDiscord,
+  slack: sendChatWebhook,
+  discord: sendChatWebhook,
   msteams: sendMSTeams,
   telegram: sendTelegram,
+  x: sendX,
 };
 
 /**

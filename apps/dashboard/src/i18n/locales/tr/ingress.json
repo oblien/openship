@@ -32,6 +32,7 @@
   "managedConnector": "Yönetilen sunucu bağlayıcısı",
   "autoDomains": "Yeni özel alan adlarını bağla",
   "autoDomainsHint": "Bu sunucudaki yeni özel alan adları bu tüneli kullanır. Mevcut alan adları değişmez.",
+  "tunnelDnsCredential": "Bu alan adı için başka bir DNS bağlantısı seçseniz bile tünel DNS ayarları {name} ile kaydedilen Cloudflare kimlik bilgisini kullanır.",
   "autoEnabled": "Yeni özel alan adları bu tüneli kullanır.",
   "autoDisabled": "Mevcut alan adlarını projenin alan adı ayarlarından bağlayın.",
   "defaultProtected": "Yeni alan adları seçilen Access ilkesini gerektirir.",

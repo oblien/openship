@@ -80,15 +80,18 @@ export function getNavSections(
   const settingsItems: NavItem[] = [
     { key: "settings", href: "/settings", icon: "settings" },
   ];
-  // Billing is available on Cloud and on installations linked to a Cloud account.
+  // Connected account statements stay local even without an OpenShip Cloud plan.
   if (isSaaS) {
     settingsItems.push({ key: "billing", href: "/billing", icon: "credit-card", alsoAt: ["/resources"] });
     settingsItems.push({ key: "referrals", href: "/referrals", icon: "gift" });
+  } else {
+    settingsItems.push({ key: "billing", href: "/billing/providers", icon: "credit-card", alsoAt: ["/billing"] });
   }
   // Keep audit history alongside account settings and billing.
   settingsItems.push({ key: "audit", href: "/audit", icon: "clipboard-list" });
 
   const infraItems: NavItem[] = [
+    { key: "providers", href: "/providers", icon: "clouds" },
     { key: "servers", href: "/servers", icon: "server" },
     ...(cloudMail ? [] : [EMAILS_ITEM]),
     { key: "jobs", href: "/jobs", icon: "clock" },

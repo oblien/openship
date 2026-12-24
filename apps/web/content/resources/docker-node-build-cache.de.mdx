@@ -1,0 +1,35 @@
+---
+title: "Warum installiert Docker nach einer CSS-Änderung alle Pakete neu?"
+description: "Mit zwei Builds lässt sich der npm-Cache prüfen."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Docker nutzt npm ci aus dem Cache und baut die App neu"
+author: "OpenShip Team"
+---
+
+Wer vor `npm ci` alles kopiert, macht den Installationsschritt von jeder CSS-Datei abhängig.
+
+## Ausprobieren
+
+Zuerst Paketdatei und Lockfile kopieren. Das Beispiel setzt voraus, dass die Installation ohne Quellcode läuft. Zwischen zwei Builds eine Farbe ändern.
+
+```dockerfile
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+```
+
+```sh
+docker build --progress=plain --target build -t cache-lab .
+```
+
+## Worauf es ankommt
+
+Auf demselben Builder sollte beim Installieren `CACHED` stehen. Bei geändertem Lockfile muss die Installation neu laufen.
+
+[OpenShip-Anleitung](/docs/guides/deploy-from-github)
+
+Quelle · [Docker · Build cache](https://docs.docker.com/build/cache/optimize/)

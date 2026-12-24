@@ -40,7 +40,7 @@ it("names the failed image, explains GHCR access, and opens the existing registr
   expect(host.textContent).toContain("ghcr.io/org/private:main");
   expect(host.textContent).toContain("read:packages");
   expect(host.textContent).toContain("Refresh images & redeploy");
-  expect(host.querySelector('a[href="/settings?tab=connections#docker-registry"]')).not.toBeNull();
+  expect(host.querySelector('a[href="/settings?tab=connections&provider=docker-registry"]')).not.toBeNull();
   expect(host.querySelectorAll("button")).toHaveLength(0);
 });
 
@@ -50,7 +50,7 @@ it("renders untrusted metadata as text and never derives a link from it", async 
   expect(host.textContent).toContain('<img src=x onerror="alert(1)">');
   expect(host.querySelector("img")).toBeNull();
   expect(host.textContent).not.toContain("read:packages");
-  expect(host.querySelector('a')?.getAttribute("href")).toBe("/settings?tab=connections#docker-registry");
+  expect(host.querySelector('a')?.getAttribute("href")).toBe("/settings?tab=connections&provider=docker-registry");
 });
 
 it.each(["building", "verifying", "ready", "cancelled"] as const)("clears recovery after %s", async status => {

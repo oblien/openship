@@ -1,0 +1,22 @@
+---
+title: "O que o OpenShip isola em uma implantação com Docker"
+description: "Publique a loja e mantenha o banco de dados e o cache na rede do projeto."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Serviço web público conectado ao PostgreSQL e ao Redis em uma rede privada"
+author: "OpenShip Team"
+---
+
+Quem compra precisa acessar a página de pagamento. O serviço web faz a consulta ao banco de dados.
+
+## Conecte os serviços
+
+Direcione o domínio para `web`. Nesse serviço, use `db:5432` e `cache:6379`. Dentro do contêiner web, `localhost` aponta para o próprio contêiner. Cada projeto Docker tem sua rede de serviços.
+
+## Confira outras formas de acesso
+
+Um arquivo Compose importado pode incluir `5432:5432`. [O Docker pode publicar essa porta em todas as interfaces do servidor](https://docs.docker.com/engine/network/port-publishing/). Remova mapeamentos desnecessários, confira o firewall e mantenha a autenticação do banco.
+
+O OpenShip associa volumes gerenciados ao projeto. Montar o mesmo diretório do servidor em dois projetos pode compartilhar arquivos entre eles. Os contêineres usam o mesmo kernel. Separe em máquinas diferentes as cargas que exigem isolamento maior.
+
+[Guia de isolamento](/docs/security/isolation) · [Permissões do espaço de trabalho](/docs/security/permissions)

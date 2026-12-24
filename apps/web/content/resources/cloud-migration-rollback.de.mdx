@@ -1,0 +1,30 @@
+---
+title: "Wann lässt sich eine Cloud-Migration sicher rückgängig machen?"
+description: "Eine Bestellung zeigt, wie ein DNS-Wechsel einen Verkauf verschwinden lassen kann und welche Informationen du vor dem Umzug brauchst."
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "Importübersicht für ein Vercel-Projekt und PostgreSQL"
+author: "OpenShip Team"
+---
+
+Solange das Ziel nur Lesezugriffe erlaubt, ist der Rückweg einfach. Nach dem ersten Schreibzugriff kann die Rückkehr zur alten Datenbank einen echten Geschäftsvorgang verbergen.
+
+## Die verschwundene Bestellung
+
+Um 10 Uhr pausiert ein Shop den Bestellvorgang und kopiert seine Datenbank. Auf beiden Seiten ist 814 die letzte Bestellung. Um 10:20 Uhr nimmt der neue Shop Bestellung 815 an. Drei Minuten später melden Kunden Probleme bei der Anmeldung.
+
+Stellst du sofort den alten DNS-Eintrag wieder her, landen manche Kunden bei einer Datenbank, die Bestellung 815 nie gesehen hat. Die Karte wurde vielleicht schon belastet. Ein weiterer Versuch kann die Zahlung oder den Versand der Quittung verdoppeln.
+
+## Was du vor dem Wechsel festhalten solltest
+
+- Die letzte verarbeitete Bestellung und die Ereignis-ID beim Zahlungsanbieter.
+- Alle Anwendungen, Worker und geplanten Aufgaben mit Schreibzugriff.
+- Wer die Kasse sperren kann und wie ihr beide Datenbanken vergleicht.
+
+Die höchste Nummer zeigt keine Änderungen an früheren Bestellungen. Prüfe auch Erstattungen, Statusänderungen und wartende Aufträge.
+
+## Der Weg zurück
+
+Lass die Quelle nach dem [Kopieren der Railway-Volumes](/docs/cloud/railway-volumes) gestoppt. Hat das Ziel neue Daten angenommen, pausiere Schreibzugriffe und gleiche die Daten vor der Rückkehr ab. Vielleicht ist der Anmeldefehler schneller direkt am Ziel behoben.
+
+Wenn du [beim Umzug von Vercel dieselbe PostgreSQL-Datenbank behältst](/docs/cloud/vercel-postgres), prüfe, ob der alte Code das aktuelle Schema lesen kann. Lass nur eine Worker-Gruppe Zahlungen verarbeiten und [prüfe den Wechsel](/docs/cloud/dns-cutover) aus mehreren Netzen.

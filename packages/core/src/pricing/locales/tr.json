@@ -59,7 +59,7 @@
   },
   "features": {
     "everythingIn": "{inherited} planındaki her şey, ayrıca:",
-    "staticOnly": "Yalnızca statik siteler — SSG, SPA ve düz HTML",
+    "staticOnly": "Hazır klasörden {maxProjects} statik proje",
     "anyWorkload": "Her şeyi çalıştırın — container, Compose, worker, Postgres, Redis",
     "runningServices": "{runningServices} çalışan uygulama, veritabanı veya worker",
     "buildMinutes": "Ayda {buildMinutes} build dakikası",

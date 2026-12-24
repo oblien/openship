@@ -4,7 +4,7 @@ import { repos, type Project } from "@repo/db";
 import type { ActionOperations } from "@repo/contracts";
 import type { ExecutionContext } from "../../../context";
 import { authorization } from "../../lib/authorization";
-import { ensureSharedWebhook } from "../projects/project-git-webhook";
+import { ensureProjectWebhook } from "../projects/project-webhook-route";
 import { requireActionWorkflow } from "./action.service";
 import { visibleAction } from "./access";
 import { assertRequiredPushWorkflow } from "./required-checks";
@@ -135,12 +135,7 @@ export async function updateActionProjectPolicy(
 
     if (
       strategy !== "app" &&
-      !(await ensureSharedWebhook(
-        ctx,
-        project,
-        projectRepositoryRef(project),
-        strategy === "domain" ? await requireGitCapability(projectGitProvider(project).connections.domainWebhookUrl, "domain webhooks")(project.webhookDomain!) : undefined,
-      ))
+      !(await ensureProjectWebhook(ctx, project, projectRepositoryRef(project), strategy))
     )
       throw new AppError(
         "Could not register the repository webhook. Check your repository access and try again.",

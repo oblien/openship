@@ -1,3 +1,5 @@
+import type { DashboardRuntimeTargetId } from "@repo/core";
+
 export interface BytesMapTelemetryConfig {
   endpoint: string;
   dataset: string;
@@ -18,13 +20,17 @@ export interface BytesMapTelemetryEnvironment {
   NODE_ENV?: string;
 }
 
-/** Explicit Cloud configuration only; a desktop connected to Cloud never exports. */
+/** Check this process’s own target. A connected installation can also point at Cloud. */
 export function resolveBytesMapTelemetry(
   input: BytesMapTelemetryEnvironment,
+  target: DashboardRuntimeTargetId,
 ): BytesMapTelemetryConfig | null {
+  // A copied production environment must never turn on export in dev:saas.
+  const localTest = target === "local-saas" && input.OPENSHIP_BYTESMAP_ENVIRONMENT === "local-saas";
   if (
+    (target !== "cloud-saas" && !localTest) ||
     input.CLOUD_MODE !== true ||
-    input.DEPLOY_MODE === "desktop" ||
+    input.DEPLOY_MODE !== "cloud" ||
     input.OPENSHIP_BYTESMAP_ENABLED !== true
   )
     return null;

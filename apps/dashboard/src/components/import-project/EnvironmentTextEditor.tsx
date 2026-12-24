@@ -1,138 +1,138 @@
 "use client";
 
-import { useId, useState } from "react";
-import { Icon as UiIcon } from "@repo/ui/icons";
-import { EnvFileSyntaxError } from "@repo/core";
-import { Modal } from "@/components/ui/Modal";
+import { createContext, useContext, useId, useLayoutEffect, useState } from "react";
+import { EnvFileSyntaxError, isMaskedValue } from "@repo/core";
 import { Textarea } from "@/components/ui/textarea";
-import { Button } from "@/components/ui/button";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { environmentFromText, environmentToText } from "@/lib/environment-text";
 import type { EnvironmentVariableRow } from "./types";
 
-type Props = {
-  rows: EnvironmentVariableRow[];
-  onChange: (rows: EnvironmentVariableRow[]) => void;
-  readOnlyKeys?: string[];
-  disabled?: boolean;
-  className?: string;
-};
+/** A deployment wizard can contain several independent app editors. */
+export const EnvironmentDraftContext = createContext<((id: string, pending: boolean) => void) | null>(null);
 
-/** The draft is isolated until Apply, so host Save/Deploy actions cannot submit partial text. */
-export function EnvironmentTextEditor(props: Props) {
+export function useEnvironmentTextDraft(
+  rows: EnvironmentVariableRow[],
+  apply: (rows: EnvironmentVariableRow[]) => void,
+  validate: (rows: EnvironmentVariableRow[]) => string | undefined,
+  onPendingChange?: (pending: boolean) => void,
+) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        disabled={props.disabled}
-        className={props.className}
-      >
-        <UiIcon name="file-text" className="size-3.5" />
-        {t.importProject.environmentVariables.textEditor.edit}
-      </button>
-      {open && <TextDialog {...props} onClose={() => setOpen(false)} />}
-    </>
-  );
+  const copy = t.importProject.environmentVariables.textEditor;
+  const id = useId();
+  const report = useContext(EnvironmentDraftContext);
+  const [draft, setDraft] = useState<{
+    session: symbol;
+    snapshot: EnvironmentVariableRow[];
+    original: string;
+    text: string;
+  } | null>(null);
+  const [error, setError] = useState("");
+  const dirty = Boolean(draft && draft.text !== draft.original);
+
+  useLayoutEffect(() => {
+    if (!dirty) return;
+    report?.(id, true);
+    onPendingChange?.(true);
+    return () => {
+      report?.(id, false);
+      onPendingChange?.(false);
+    };
+  }, [dirty, id, onPendingChange, report]);
+
+  function open(source = rows) {
+    try {
+      const original = environmentToText(source);
+      setDraft({ session: Symbol(), snapshot: source, original, text: original });
+      setError("");
+    } catch {
+      // diagnostics-ignore: Malformed user-entered keys are handled inline.
+      setError(copy.invalidRows);
+    }
+  }
+
+  function cancel() {
+    setDraft(null);
+    setError("");
+  }
+
+  function finish() {
+    if (draft && dirty) {
+      if (JSON.stringify(draft.snapshot) !== JSON.stringify(rows)) {
+        setError(copy.stale);
+        return false;
+      }
+      let next: EnvironmentVariableRow[];
+      try {
+        next = environmentFromText(draft.text, draft.snapshot);
+      } catch (cause) {
+        // diagnostics-ignore: Environment values must never enter diagnostics.
+        setError(cause instanceof EnvFileSyntaxError
+          ? interpolate(copy.invalidLine, { line: String(cause.line) })
+          : copy.invalid);
+        return false;
+      }
+      const issue = validate(next);
+      if (issue) {
+        setError(issue);
+        return false;
+      }
+      apply(next);
+    }
+    cancel();
+    return true;
+  }
+
+  function edit(text: string) {
+    setDraft(current => current && { ...current, text });
+    setError("");
+  }
+
+  function appendFile(content: string) {
+    setDraft(current => {
+      if (!current || current.session !== draft?.session) return current;
+      const separator = current.text && !current.text.endsWith("\n") ? "\n" : "";
+      return { ...current, text: current.text + separator + content };
+    });
+  }
+
+  return { draft, dirty, error, open, cancel, finish, edit, appendFile };
 }
 
-function TextDialog({
-  rows,
-  onChange,
-  readOnlyKeys,
-  disabled,
-  onClose,
-}: Props & { onClose: () => void }) {
+export function EnvironmentTextEditor({ value, onChange, rows, disabled, error, demoMode }: {
+  value: string;
+  onChange: (text: string) => void;
+  rows: EnvironmentVariableRow[];
+  disabled: boolean;
+  error: string;
+  demoMode: boolean;
+}) {
   const { t } = useI18n();
-  const ev = t.importProject.environmentVariables;
-  const copy = ev.textEditor;
+  const copy = t.importProject.environmentVariables.textEditor;
   const id = useId();
-  const [snapshot] = useState(rows);
-  const [initial] = useState(() => {
-    try {
-      return { text: environmentToText(rows), valid: true };
-    } catch {
-      // diagnostics-ignore: Invalid row names/duplicates are shown as form validation.
-      return { text: "", valid: false };
-    }
-  });
-  const [text, setText] = useState(initial.text);
-  const [error, setError] = useState<string | null>(initial.valid ? null : copy.invalidRows);
-  const apply = () => {
-    if (disabled || !initial.valid) return;
-    if (JSON.stringify(snapshot) !== JSON.stringify(rows)) {
-      setError(copy.stale);
-      return;
-    }
-    let next: EnvironmentVariableRow[];
-    try {
-      next = environmentFromText(text, snapshot, readOnlyKeys);
-    } catch (cause) {
-      // diagnostics-ignore: User-entered text is validated without logging environment values.
-      setError(
-        cause instanceof EnvFileSyntaxError
-          ? interpolate(copy.invalidLine, { line: String(cause.line) })
-          : copy.invalid,
-      );
-      return;
-    }
-    onChange(next);
-    onClose();
-  };
   return (
-    <Modal
-      isOpen
-      onClose={onClose}
-      maxWidth="820px"
-      width="94vw"
-      zIndex={10020}
-      footer={
-        <div className="flex flex-wrap justify-end gap-2 border-t border-border/50 px-6 py-4">
-          <Button variant="ghost" onClick={onClose}>
-            {ev.cancel}
-          </Button>
-          <Button onClick={apply} disabled={disabled || !initial.valid}>
-            {copy.apply}
-          </Button>
-        </div>
-      }
-    >
-      <div className="space-y-4 p-6">
-        <div className="pe-8">
-          <h3 className="text-base font-semibold text-foreground">{copy.title}</h3>
-          <p id={`${id}-help`} className="mt-2 text-sm text-muted-foreground">
-            {copy.hint}
-          </p>
-        </div>
-        <Textarea
-          autoFocus
-          dir="ltr"
-          aria-label={copy.title}
-          aria-describedby={`${id}-help${error ? ` ${id}-error` : ""}`}
-          aria-invalid={Boolean(error)}
-          variant="filled"
-          value={text}
-          onChange={(event) => {
-            setText(event.target.value);
-            setError(null);
-          }}
-          disabled={disabled || !initial.valid}
-          spellCheck={false}
-          autoComplete="off"
-          autoCapitalize="off"
-          autoCorrect="off"
-          rows={14}
-          className="min-h-64 max-h-[55vh] font-mono text-sm leading-6"
-        />
-        <p className="text-xs text-muted-foreground">{copy.savedValues}</p>
-        {error && (
-          <p id={`${id}-error`} role="alert" className="text-sm text-danger">
-            {error}
-          </p>
-        )}
-      </div>
-    </Modal>
+    <div className="space-y-2">
+      <Textarea
+        autoFocus
+        dir="ltr"
+        aria-label={copy.title}
+        aria-describedby={id + "-hint" + (error ? " " + id + "-error" : "")}
+        aria-invalid={Boolean(error)}
+        variant="filled"
+        value={value}
+        placeholder="KEY=value"
+        onChange={event => onChange(event.target.value)}
+        disabled={disabled}
+        spellCheck={false}
+        autoComplete="off"
+        autoCapitalize="off"
+        autoCorrect="off"
+        rows={Math.min(16, Math.max(6, value.trimEnd().split("\n").length + 1))}
+        className={`min-h-36 font-mono text-sm leading-6 ${demoMode ? "blur-[5px] select-none" : ""}`}
+      />
+      <p id={id + "-hint"} className="text-xs text-muted-foreground">
+        {copy.hint}{rows.some(row => row.preserveValue || isMaskedValue(row.value) || row.removalDisabled) && " " + copy.savedValues}
+      </p>
+      {error && <p id={id + "-error"} role="alert" className="text-sm text-danger">{error}</p>}
+    </div>
   );
 }

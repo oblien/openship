@@ -29,7 +29,7 @@ async function openCheckout(pack: Pack) {
     idempotencyKey: "mail-pack:" + pack.id,
     offer: {
       reference: "openship:mail:recipient-pack:v1:" + pack.recipients,
-      name: "OpenShip Mail · " + pack.recipients.toLocaleString("en-US") + " extra recipients",
+      name: "OpenShip Mail · " + pack.recipients.toLocaleString("en-US") + " extra sends",
       description: "One-time sending allowance for the current UTC calendar month.",
       currency: "usd",
       unitAmount: pack.priceCents,

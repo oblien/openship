@@ -48,7 +48,7 @@ POST /api/system/migration/start
 />
 
 - `POST /api/system/migration/start-cloud` — Path B, migrate to Openship Cloud. Body: `{ allowNonEmptyTarget?: boolean }`.
-- `POST /api/system/migration/start-tunnel` — Path C, expose via an edge tunnel. Body: `{ slug: string }` (required).
+- `POST /api/system/migration/start-tunnel` returns HTTP 410 (`HOSTED_TUNNEL_RETIRED`). Older tunneled instances keep their data locally. Use switch-back to clear the saved tunnel settings.
 - `POST /api/system/migration/switch-back` — reverse any of them. Body: `{ abandonRemote?: boolean }`.
 
 <Callout title="Switch-back cuts teammates off" type="warn">
@@ -150,7 +150,7 @@ capability restrictions; `migrations` is the separate workload move/copy API.
 | Team-migration readiness check (read-only). | `instance.preflightMigration(input)`<br />Remote client | `POST /api/system/migration/preflight`<br />`settings:admin` · Self-hosted |
 | Earlier server migration (501 unavailable; use Instance location). | `instance.migrateToServer(input)`<br />Remote client | `POST /api/system/migration/start`<br />`settings:admin` · Self-hosted |
 | Migrate → Openship Cloud. | `instance.migrateToCloud(input?)`<br />Remote client | `POST /api/system/migration/start-cloud`<br />`settings:admin` · Self-hosted |
-| Expose this instance via an edge tunnel. | `instance.exposeTunnel(input)`<br />Remote client | `POST /api/system/migration/start-tunnel`<br />`settings:admin` · Self-hosted |
+| Hosted Edge Tunnels have been retired (HTTP 410). | `instance.exposeTunnel(input)`<br />Remote client | `POST /api/system/migration/start-tunnel`<br />`settings:admin` · Self-hosted |
 | Reverse a migration back to single-user. | `instance.switchBack(input?)`<br />Remote client | `POST /api/system/migration/switch-back`<br />`settings:admin` · Self-hosted |
 | Preview a project selection and its dependencies (instance administrator). | `instance.previewExport(input?)`<br />Remote client | `POST /api/system/data-transfer/preview`<br />`settings:admin` · Self-hosted |
 | Export the instance or selected projects (instance administrator). | `instance.exportData(input?)`<br />Remote client | `POST /api/system/data-transfer/export`<br />`settings:admin` · Self-hosted |

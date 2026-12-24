@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { integrationSettingsHref } from "@/lib/integration-navigation";
 import { useDeployment } from "@/context/DeploymentContext";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
@@ -26,7 +27,7 @@ export function DeploymentRegistryAccessNotice() {
       {registry === "ghcr.io" && <p className="mt-1 text-sm text-muted-foreground">{copy.githubHint}</p>}
       <p className="mt-1 text-sm text-muted-foreground">{copy.retryHint}</p>
       <Button asChild variant="secondary" size="sm" className="mt-3">
-        <Link href="/settings?tab=connections#docker-registry">{copy.manageAccess}</Link>
+        <Link href={integrationSettingsHref("docker-registry")}>{copy.manageAccess}</Link>
       </Button>
     </section>
   );

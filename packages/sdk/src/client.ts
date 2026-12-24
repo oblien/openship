@@ -12,6 +12,7 @@ import { createRemoteProjectOperations } from "./project-client";
 import { createRemoteSourceOperations } from "./source-client";
 import { createRemoteServiceOperations } from "./service-client";
 import { createRemoteDomainOperations } from "./domain-client";
+import { createRemoteProviderOperations } from "./provider-client";
 import { createRemoteDnsOperations } from "./dns-client";
 import { createRemoteCredentialOperations } from "./credential-client";
 import { createRemoteServerOperations } from "./server-client";
@@ -56,7 +57,7 @@ import { createRemoteMigrationOperations } from "./migration-client";
 import type { MigrationOperations } from "@repo/contracts";
 import { createRemoteInstanceOperations } from "./instance-client";
 import type { InstanceOperations } from "@repo/contracts";
-import type { ProjectOperations, SourceOperations, ServiceOperations, DomainOperations, DnsOperations, CredentialOperations, ServerOperations, SystemOperations, AppOperations } from "@repo/contracts";
+import type { ProjectOperations, SourceOperations, ServiceOperations, DomainOperations, DnsOperations, ProviderOperations, CredentialOperations, ServerOperations, SystemOperations, AppOperations } from "@repo/contracts";
 
 export { ApiError } from "./errors";
 export { OpenshipOperatorClient, type OpenshipOperatorClientOptions } from "./operator-client";
@@ -88,6 +89,7 @@ export class OpenshipClient {
   readonly dns: DnsOperations;
   readonly credentials: CredentialOperations;
   readonly servers: ServerOperations;
+  readonly providers: ProviderOperations;
   readonly system: SystemOperations;
   readonly apps: AppOperations;
   readonly backupDestinations: BackupDestinationOperations;
@@ -127,6 +129,7 @@ export class OpenshipClient {
     this.dns = createRemoteDnsOperations(http);
     this.credentials = createRemoteCredentialOperations(http);
     this.servers = createRemoteServerOperations(http);
+    this.providers = createRemoteProviderOperations(http);
     this.system = createRemoteSystemOperations(http);
     this.apps = createRemoteAppOperations(http);
     this.backupDestinations = createRemoteBackupDestinationOperations(http);

@@ -7,22 +7,21 @@ import { setActiveOrganizationId } from "@/lib/api/client";
 import { useI18n } from "@/components/i18n-provider";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { PageContainer } from "@/components/ui/PageContainer";
-import { BillingHeader } from "@/app/(dashboard)/billing/_components/BillingHeader";
+import { UnavailablePanel } from "@/app/(dashboard)/billing/_components/BillingUnavailable";
+import { BillingStatusPage } from "@/app/(dashboard)/billing/_components/BillingHeader";
 import BillingTabSkeleton from "@/app/(dashboard)/billing/_components/BillingTabSkeleton";
 import { changeMailPlanHref, emailPlansHref, parseMailProduct } from "@repo/core/managed-mail";
 import type { BillingTab } from "@/app/(dashboard)/billing/_components/billing-tabs";
 import { newServerBillingHref, scopedBillingHref, planResourceHref, type PlanResource, type PlanDetailTab } from "@/lib/billing-links";
 
-const organizations = (
-  authClient as unknown as {
-    organization: {
-      setActive: (input: {
-        organizationId: string;
-      }) => Promise<{ error?: { message?: string } | null }>;
-    };
-  }
-).organization;
+type LinkFailure = "denied" | "signIn" | "temporary";
+
+function linkFailure(status?: number): LinkFailure {
+  if (status === 401) return "signIn";
+  if (status === 0 || status === 408 || status === 429 || (status && status >= 500))
+    return "temporary";
+  return "denied";
+}
 
 /** A billing email must never silently open checkout for a different active org. */
 export function CloudBillingLink({
@@ -47,7 +46,8 @@ export function CloudBillingLink({
   planTab?: PlanDetailTab;
 }) {
   const { t } = useI18n();
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<LinkFailure | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let disposed = false;
     if (
@@ -56,15 +56,16 @@ export function CloudBillingLink({
       (workspaceId?.length ?? 0) > 255 ||
       ((resource && ("pool" in resource ? resource.pool : resource.serviceId))?.length ?? 0) > 255
     ) {
-      setFailed(true);
+      setFailure("denied");
       return;
     }
-    void organizations
+    setFailure(null);
+    void authClient.organization
       .setActive({ organizationId })
       .then((result) => {
         if (disposed) return;
         if (result.error) {
-          setFailed(true);
+          setFailure(linkFailure(result.error.status));
           return;
         }
         setActiveOrganizationId(organizationId);
@@ -101,29 +102,39 @@ export function CloudBillingLink({
       })
       .catch((diagnosticFailure) => {
         observeCaughtError(diagnosticFailure, "dashboard/components/billing/CloudBillingLink");
-        if (!disposed) setFailed(true);
+        if (!disposed) setFailure("temporary");
       });
     return () => {
       disposed = true;
     };
-  }, [organizationId, tab, workspaceId, newServer, purchase, returnQuery, resource, planTab]);
-  const content = failed ? (
-    <div role="alert" className="space-y-4 rounded-2xl bg-card p-5">
-      <p className="text-sm text-muted-foreground">{t.billing.creditAlert.wrongOrganization}</p>
-      <Button asChild variant="secondary">
-        <Link href="/billing">{t.billing.creditAlert.backToBilling}</Link>
-      </Button>
+  }, [organizationId, tab, workspaceId, newServer, purchase, returnQuery, resource, planTab, attempt]);
+  const { unavailable, creditAlert } = t.billing;
+  const copy = failure === "temporary"
+    ? unavailable.loadFailed
+    : failure === "signIn"
+      ? unavailable.signInRequired
+      : { title: unavailable.forbidden.title, description: creditAlert.wrongOrganization };
+  const content = failure ? (
+    <div role="alert">
+      <UnavailablePanel title={copy.title} description={copy.description}>
+        {failure === "temporary" && (
+          <Button onClick={() => setAttempt((value) => value + 1)}>
+            {unavailable.unreachable.tryAgain}
+          </Button>
+        )}
+        {failure === "signIn" && (
+          <Button asChild>
+            <Link href="/login">{unavailable.signInRequired.signIn}</Link>
+          </Button>
+        )}
+        <Button asChild variant="secondary">
+          <Link href="/billing">{creditAlert.backToBilling}</Link>
+        </Button>
+      </UnavailablePanel>
     </div>
   ) : (
     <BillingTabSkeleton />
   );
 
-  return embedded ? (
-    content
-  ) : (
-    <PageContainer className="space-y-6">
-      <BillingHeader />
-      {content}
-    </PageContainer>
-  );
+  return embedded ? content : <BillingStatusPage>{content}</BillingStatusPage>;
 }

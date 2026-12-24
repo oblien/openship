@@ -16,6 +16,16 @@ import { useI18n } from "@/components/i18n-provider";
  */
 export const SELF_UPDATE_COMMAND = "openship update";
 
+export function SelfUpdateCommand() {
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <CopyCommand command={SELF_UPDATE_COMMAND} />
+      <span className="text-xs text-muted-foreground">{t.widgets.updates.useExternalTerminal}</span>
+    </div>
+  );
+}
+
 /**
  * A command the operator has to run themselves, as a click-to-copy chip.
  *

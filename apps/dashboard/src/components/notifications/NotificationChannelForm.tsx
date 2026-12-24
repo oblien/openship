@@ -25,6 +25,7 @@ const DEFAULT_KIND_CHOICES: ChannelKind[] = [
   "discord",
   "msteams",
   "telegram",
+  "x",
 ];
 
 /** Shared by Settings and inline workflow setup; credentials never leave this form. */
@@ -50,6 +51,7 @@ export function NotificationChannelForm({
   const [webhookUrl, setWebhookUrl] = useState("");
   const [botToken, setBotToken] = useState("");
   const [chatId, setChatId] = useState(String(channel?.config.chatId ?? ""));
+  const [topicId, setTopicId] = useState(String(channel?.config.messageThreadId ?? ""));
   const [signingSecret, setSigningSecret] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -102,7 +104,10 @@ export function NotificationChannelForm({
     else if (kind === "webhook") config = { url: url.trim() };
     else if (kind === "slack" || kind === "discord" || kind === "msteams")
       config = { webhookUrl: webhookUrl.trim() };
-    else if (kind === "telegram") config = { botToken: botToken.trim(), chatId: chatId.trim() };
+    else if (kind === "telegram") {
+      config = { botToken: botToken.trim(), chatId: chatId.trim() };
+      if (topicId.trim()) config.messageThreadId = topicId.trim();
+    }
 
     inFlight.current = true;
     setError(null);
@@ -122,12 +127,14 @@ export function NotificationChannelForm({
             changedConfig.channelName = channel.config.channelName;
         } else if (
           kind === "telegram" &&
-          (botToken.trim() || chatId.trim() !== channel.config.chatId)
+          (botToken.trim() ||
+            chatId.trim() !== channel.config.chatId ||
+            topicId.trim() !== String(channel.config.messageThreadId ?? ""))
         ) {
+          // The server replaces the whole config, so an empty topic clears it.
           changedConfig = { chatId: chatId.trim() };
           if (botToken.trim()) changedConfig.botToken = botToken.trim();
-          if (channel.config.messageThreadId != null)
-            changedConfig.messageThreadId = channel.config.messageThreadId;
+          if (topicId.trim()) changedConfig.messageThreadId = topicId.trim();
         }
       }
       const result = channel
@@ -138,6 +145,21 @@ export function NotificationChannelForm({
         : await notificationsApi.createChannel({ kind, label: label.trim(), config });
       if (!active.current) return;
       saved.current = result.channel;
+      // A new X channel is useless until an account is connected: go straight
+      // to X's consent screen. The callback lands back on this settings page.
+      if (!channel && result.channel.kind === "x") {
+        try {
+          const { authorizeUrl } = await notificationsApi.authorizeXChannel(result.channel.id);
+          window.location.assign(authorizeUrl);
+        } catch (err) {
+          // The channel exists; close the form so a retry uses "Connect X" on it
+          // instead of creating a duplicate.
+          if (active.current)
+            showToast(getApiErrorMessage(err), "error", t.settings.common.toast.notifications);
+          await onSaved(result.channel);
+        }
+        return;
+      }
       onCreated?.(result.channel);
       showToast(
         channel
@@ -312,7 +334,7 @@ export function NotificationChannelForm({
           />
         </label>
       )}
-      {/* The only kind needing two inputs: a bot identity plus a destination. */}
+      {/* A bot identity plus a destination chat, optionally narrowed to a forum topic. */}
       {kind === "telegram" && (
         <>
           <label className="block space-y-2 text-sm text-foreground">
@@ -338,10 +360,26 @@ export function NotificationChannelForm({
               onChange={(e) => setChatId(e.target.value)}
             />
           </label>
+          <label className="block space-y-2 text-sm text-foreground">
+            <span>{t.settings.notifications.form.labels.topicId}</span>
+            <Input
+              variant="filled"
+              disabled={busy}
+              type="text"
+              inputMode="numeric"
+              placeholder={t.settings.notifications.form.telegramTopicPlaceholder}
+              value={topicId}
+              onChange={(e) => setTopicId(e.target.value)}
+            />
+          </label>
           <p className="text-xs text-muted-foreground">
             {t.settings.notifications.form.telegramHint}
           </p>
         </>
+      )}
+
+      {kind === "x" && (
+        <p className="text-xs text-muted-foreground">{t.settings.notifications.form.xHint}</p>
       )}
 
       {error && (

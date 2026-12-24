@@ -20,7 +20,7 @@ import { PolicyEditor } from "@/components/backup/PolicyEditor";
 import { BackupRunCard } from "@/components/backup/BackupRunCard";
 import { BackupStatusChip } from "@/components/backup/BackupStatusChip";
 import { RestoreWizard } from "@/components/backup/RestoreWizard";
-import { EDITABLE_KINDS, KIND_ICONS, kindLabel, DestinationVerificationBadge } from "@/components/backup/destinationDisplay";
+import { EDITABLE_KINDS, DestinationIcon, kindLabel, DestinationVerificationBadge } from "@/components/backup/destinationDisplay";
 import { partsFromCron } from "@/lib/backup-schedule";
 import { formatBytes } from "@/lib/formatBytes";
 import { isBackupRunning, latestBackupRun, mergeBackupRuns } from "@/lib/backup-run-state";
@@ -661,7 +661,7 @@ export function BackupSettings(): React.JSX.Element {
                       <li key={destination.id} className="px-5 py-4">
                         <div className="flex items-start gap-2.5">
                           <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/50 text-muted-foreground">
-                            <Icon name={KIND_ICONS[destination.kind]} className="size-4" />
+                            <DestinationIcon destination={destination} className={destination.managed ? "size-8 rounded-lg" : "size-4"} />
                           </div>
                           <div className="min-w-0 flex-1">
                             {editable ? (
@@ -680,7 +680,7 @@ export function BackupSettings(): React.JSX.Element {
                               </p>
                             )}
                             <p className="mt-0.5 text-xs text-muted-foreground">
-                              {kindLabel(destination.kind, m)}
+                              {kindLabel(destination, m)}
                             </p>
                           </div>
                           <DropdownMenu
@@ -760,6 +760,7 @@ export function BackupSettings(): React.JSX.Element {
         <CreateDestinationModal
           isOpen
           destination={destinationEditor.destination}
+          destinations={destinations}
           onClose={() => setDestinationEditor(null)}
           onSaved={(destination) => {
             saveDestination(destination);

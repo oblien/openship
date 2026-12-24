@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { repos } from "@repo/db";
+import { repos, type Deployment } from "@repo/db";
 import { seedOrg, seedProject, seedService } from "../../helpers/seed";
 import {
   ensureProject,
   updateOptions,
   updateProject,
 } from "@repo/platform/engine/modules/projects/project-crud.service";
+import { buildConfigSnapshot } from "@repo/platform/engine/modules/deployments/build.service";
+import { createBuildConfig } from "@repo/platform/engine/modules/deployments/build-config";
 
 describe("saved build commands", () => {
   async function fixture(overrides: Record<string, unknown> = {}) {
@@ -50,6 +52,23 @@ describe("saved build commands", () => {
       }
     },
   );
+
+  it("freezes the runtime install step for each release and lets settings clear it", async () => {
+    const { owner, project } = await fixture();
+    const previous = buildConfigSnapshot(project);
+    await updateOptions(project.id, { runtimeInstallCommand: "  apk add curl  " }, owner.organizationId);
+    const saved = (await repos.project.findById(project.id))!;
+    expect(saved.runtimeInstallCommand).toBe("apk add curl");
+    const snapshot = buildConfigSnapshot(saved);
+    await updateProject(project.id, { runtimeInstallCommand: null }, owner.organizationId);
+    expect(buildConfigSnapshot((await repos.project.findById(project.id))!).runtimeInstallCommand).toBeUndefined();
+    const options = {
+      project: saved, dep: { branch: "main", trigger: "rollback" } as Deployment,
+      sessionId: "saved", envVars: {}, resources: { cpuCores: 0, memoryMb: 0, diskMb: 0 },
+    };
+    expect(createBuildConfig({ ...options, snapshot }).runtimeInstallCommand).toBe("apk add curl");
+    expect(createBuildConfig({ ...options, snapshot: previous }).runtimeInstallCommand).toBeUndefined();
+  });
 
   it("keeps unrelated legacy edits possible and allows an explicit repair", async () => {
     const { owner, project } = await fixture({ installCommand: "" });

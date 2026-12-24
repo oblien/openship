@@ -306,9 +306,14 @@ function noServiceManager(reason: string): ServiceRules {
   return { enableStart: refuse, isActive: refuse };
 }
 
+const enableSystemdUnit = (unit: string) => `systemctl enable --now ${unit}`;
+
+// Updates to existing Ubuntu VMs must reproduce their original cloud-init data.
+export const legacyDockerBootCommand = enableSystemdUnit("docker");
+
 const SERVICE: Readonly<Record<SystemServiceManager, ServiceRules>> = {
   systemd: {
-    enableStart: (unit) => answered([`systemctl enable --now ${unit}`]),
+    enableStart: (unit) => answered([enableSystemdUnit(unit)]),
     // `--quiet` because the caller wants the exit code, and a unit name echoed onto
     // stdout is the kind of thing a `!output` check reads as "running".
     isActive: (unit) => answered([`systemctl is-active --quiet ${unit}`]),

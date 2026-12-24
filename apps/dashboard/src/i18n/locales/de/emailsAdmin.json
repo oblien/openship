@@ -371,7 +371,7 @@
       "remediation": "Der Server lauscht, aber mindestens ein öffentlicher Port ist nicht erreichbar. Erlaube TCP 25, 465, 587 und 993 sowohl in der Host-Firewall als auch in der Provider-Firewall/Sicherheitsgruppe/NSG.",
       "reachableHint": "Lauscht auf dem Host und ist von der Steuerung erreichbar.",
       "blockedHint": "Lauscht auf dem Host, aber die öffentliche Verbindung wurde abgelehnt.",
-      "blockedTimeoutHint": "Lauscht auf dem Host, aber die öffentliche Verbindung lief in ein Timeout — meist durch eine Provider-Firewall.",
+      "blockedTimeoutHint": "Lauscht auf dem Host, aber die öffentliche Verbindung lief in ein Timeout.",
       "notListeningHint": "Kein Prozess lauscht auf diesem Port.",
       "notExposedHint": "Lauscht nur auf Loopback; entfernte Clients können keine Verbindung herstellen.",
       "unknownHint": "Die öffentliche Erreichbarkeit konnte nicht geprüft werden.",

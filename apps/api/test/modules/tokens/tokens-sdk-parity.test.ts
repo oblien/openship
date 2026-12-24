@@ -36,6 +36,12 @@ describe("token lifecycle shared by native SDK and HTTP", () => {
     expect(issued.token).toMatch(/^opsh_pat_/);
     expect(issued.scoped).toBe(true);
     const actor = remote(owner, issued.token);
+    const scoped = await clients(owner, { tokenScope: { tokenId: issued.id },
+      credential: { organizationId: owner.orgId, readOnly: true } });
+    for (const projects of [scoped.native.projects, actor.projects]) {
+      expect((await projects.getHome()).projects.map(row => row.id)).toEqual([p.id]);
+      expect((await projects.list()).data.map(row => row.id)).toEqual([p.id]);
+    }
     expect((await actor.projects.get(p.id)).id).toBe(p.id);
     await expect(actor.projects.get(hidden.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
     const listed = await c.remote.tokens.list();

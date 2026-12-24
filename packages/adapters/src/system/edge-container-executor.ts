@@ -1,7 +1,7 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { CommandExecutor, LogEntry } from "../types";
 import { EXECUTOR_DELEGATE } from "./elevated-executor";
-import { logEntry, sq } from "./local-shell";
+import { logEntry, mkdirCommand, sq } from "./local-shell";
 import { edgeFailureReason, resolveOurEdgeContainer } from "./proxy/detect";
 import { explainEdgeDown, isEdgeDownFailure } from "./edge-exec-error";
 import { framedCatCommand, unframeFileRead } from "./exact-file-read";
@@ -251,9 +251,9 @@ export function edgeContainerExecutor<E extends CommandExecutor>(
       },
       // mkdir/rm are idempotent and rare (route register/deregister), so both homes
       // get them unconditionally rather than paying a probe to decide.
-      mkdir: async (path: string) => {
-        await inner.mkdir(path);
-        await inner.exec(inContainer(`mkdir -p ${sq(path)}`)).catch((diagnosticFailure) => {
+      mkdir: async (path: string, mkdirOpts?: { mode?: number }) => {
+        await inner.mkdir(path, mkdirOpts);
+        await inner.exec(inContainer(mkdirCommand(path, mkdirOpts?.mode))).catch((diagnosticFailure) => {
           observeCaughtError(diagnosticFailure, "adapters/system/edge-container-executor");
         });
       },

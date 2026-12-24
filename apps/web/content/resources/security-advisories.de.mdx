@@ -1,0 +1,26 @@
+---
+title: "So funktionieren Sicherheitshinweise in OpenShip"
+description: "Finde den betroffenen Dienst und prüfe nach dem Deployment, ob die Korrektur aktiv ist."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Ein signierter Sicherheitshinweis für einen laufenden Node.js-Dienst"
+author: "OpenShip Team"
+---
+
+Zwei Anwendungen mit dem Tag `node:22-alpine` können unterschiedliche Images verwenden, wenn zwischen den Deployments mehrere Wochen liegen.
+
+## Den Befund einordnen
+
+Öffne **Monitoring → Sicherheit** und prüfe die betroffenen Anwendungen. OpenShip überprüft die Signatur der Regeln und gleicht sie lokal mit Image-Digests und beobachteten Laufzeitversionen ab. Die Bestandsdaten bleiben in deiner Installation.
+
+Ein betroffener Digest oder eine beobachtete Version bestätigt den Treffer. Der Tag allein ergibt einen möglichen Treffer. Bei unbekanntem Status fehlen Daten. Wiederhole die Prüfung, sobald der Dienst läuft.
+
+## Die Korrektur prüfen
+
+Standardmäßig löst eine Warnung kein Deployment aus. Prüfe den vorgeschlagenen Patch für unterstützte Node.js- oder Bun-Builds. Ein eigenes Dockerfile oder eine festgelegte Version kann eine manuelle Änderung erfordern.
+
+Unter **Einstellungen → Benachrichtigungen** wählst du die bestätigten Kanäle für Warnungen. Pro Projekt kannst du die automatische Aktualisierung geeigneter Dienste mit fertigem Image aktivieren. Dafür muss der betroffene Digest feststehen und derselbe Tag auf den signierten Ersatz verweisen.
+
+Kontrolliere danach die aktive Version. Das Ausblenden des Banners und ein OpenShip-Update ändern das Anwendungsimage nicht. Prüfe die Abhängigkeiten separat.
+
+[Regeln für Sicherheitshinweise](https://github.com/oblien/openship/blob/main/docs/security-advisories.md) · [Update-API](/docs/api/updates#security-advisories)

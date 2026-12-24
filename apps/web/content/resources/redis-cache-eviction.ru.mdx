@@ -1,0 +1,27 @@
+---
+title: "Почему ключ Redis исчез до истечения TTL"
+description: "Отличайте вытеснение данных от истечения срока хранения."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Redis показывает 1 476 вытеснений и ни одного истечения срока"
+author: "OpenShip Team"
+---
+
+При нехватке памяти Redis может удалить ключ раньше срока. Сравните счётчики одного узла за минуту без перезапуска.
+
+## Проверка
+
+При лимите 2 МБ и политике `allkeys-lru` в тесте было 1 476 вытеснений и ни одного истечения срока.
+
+```sh
+redis-cli INFO stats | grep -E '^(evicted_keys|expired_keys|keyspace_hits|keyspace_misses):'
+redis-cli INFO memory | grep -E '^(used_memory|maxmemory|maxmemory_policy):'
+```
+
+## Что проверить
+
+900 попаданий и 100 промахов дают 90 %. При 98 % промахов было бы 20. Храните важные сеансы и задачи отдельно от временного кэша.
+
+[Руководство OpenShip](/docs/guides/logs-monitoring)
+
+Источник · [Redis eviction policies](https://redis.io/docs/latest/develop/reference/eviction/)

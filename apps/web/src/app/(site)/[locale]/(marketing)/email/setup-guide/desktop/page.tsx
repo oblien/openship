@@ -1,7 +1,6 @@
 "use client";
 import { useCopy } from "@/i18n/use-copy";
 
-import { Mail } from "lucide-react";
 import { Callout, GuideLayout, GuideSection, Steps } from "../_components/guide-layout";
 
 export default function DesktopGuidePage() {
@@ -9,7 +8,7 @@ export default function DesktopGuidePage() {
 
   return (
     <GuideLayout
-      icon={Mail}
+      icon="mail"
       title={copy("Desktop clients")}
       subtitle={copy(
         "Thunderbird, Outlook, Apple Mail (covered separately), Spark, K-9 - the IMAP/SMTP setup is identical. This guide uses Thunderbird; the field names match almost every other client.",

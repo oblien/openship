@@ -1,0 +1,41 @@
+---
+title: "How long will a cloud migration take?"
+description: "An 80 GiB database, a 45-minute maintenance window and one rehearsal that changes the decision."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Railway migration review with a web service, PostgreSQL and Redis"
+author: "OpenShip Team"
+---
+
+A transfer estimate answers one question. Customers want to know how long checkout will be unavailable. Start the clock when the last writer stops and end it when a test order succeeds on the destination.
+
+## Put a clock on each step
+
+Consider a shop moving a database and keeping its existing payment provider. In this example a rehearsal measures 64 MiB/s end to end for the copy. The restore starts only after the last byte arrives. The source can prepare the archive before the freeze only if the method also captures later changes.
+
+```text
+80 GiB = 81,920 MiB
+81,920 MiB ÷ 64 MiB/s = 1,280 s
+
+00:00  pause writes
+00:40  start copy        +21:20
+22:00  restore           +09:00
+31:00  verify            +04:00
+35:00  reopen
+```
+
+That leaves ten minutes. Time how long it takes to reopen the original shop too. If reopening takes six minutes, the latest safe decision point is minute 39. Set an earlier checkpoint based on transfer progress so a slow copy does not consume the entire window.
+
+## Decide when to turn back
+
+On the day, the first 8 GiB take 4 minutes and 16 seconds. That is 32 MiB/s. At that rate the full copy takes 42 minutes and 40 seconds. The new total is 56 minutes and 20 seconds. A 45-minute window can no longer accommodate this plan.
+
+## What to record in the rehearsal
+
+Use the same route between regions, the same compression and a representative mix of files. Divide **bytes actually transferred** by elapsed time. If the tool streams data directly into a restore, measure the combined phase once. Adding separate copy and restore durations would count part of that time twice.
+
+Keep the destination read-only until the checks pass. Once a customer can place an order there, switching back requires reconciling writes. Put a person in charge of that decision and give them the two clocks that matter, elapsed time and time to recover.
+
+[Prepare the DNS cutover and verification checks](/docs/cloud/dns-cutover)
+
+[Will a rollback lose new orders?](/blog/cloud-migration-rollback)

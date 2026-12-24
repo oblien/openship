@@ -13,7 +13,7 @@ import { updatesApi } from "@/lib/api/updates";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/Switch";
 import Link from "next/link";
-import { encodeProjectSlug } from "@/utils/repoSlug";
+import { projectConfigurationHref } from "@/utils/repoSlug";
 import { InvestigationLink } from "@/components/assistant/InvestigationLink";
 import { RuntimeSourceUpdate } from "./RuntimeSourceUpdate";
 
@@ -372,7 +372,7 @@ export function SecurityProjectReview({
                   variant="secondary"
                   onClick={() =>
                     router.push(
-                      `/deploy/${encodeProjectSlug(projectId)}?${new URLSearchParams({ projectId, mode: "config" })}`,
+                      projectConfigurationHref(projectId),
                     )
                   }
                 >

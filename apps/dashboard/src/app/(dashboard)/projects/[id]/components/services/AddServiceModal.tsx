@@ -1,5 +1,6 @@
 "use client";
 
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -623,7 +624,7 @@ function AddServiceForm({
             </p>
             {projectId && (
               <Button asChild variant="secondary">
-                <Link href={`/projects/${projectId}/source`} onClick={onClose}>
+                <Link href={projectEnvironmentHref(projectId, "source")} onClick={onClose}>
                   {t.projectDetail.services.addModal.repositorySource.connectRepository}
                 </Link>
               </Button>
@@ -652,6 +653,7 @@ function AddServiceForm({
                 />
               ) : undefined
             }
+            projectId={projectId}
             projectName={projectName}
             selected={selected}
             name={name}
@@ -786,6 +788,7 @@ function CatalogCard({ entry, onClick }: { entry: ImageCatalogEntry; onClick: ()
 
 function ConfigureStep({
   repositoryFields,
+  projectId,
   projectName,
   selected,
   name,
@@ -814,6 +817,7 @@ function ConfigureStep({
   onSubmit,
 }: {
   repositoryFields?: React.ReactNode;
+  projectId?: string;
   projectName: string;
   selected: ImageCatalogEntry | null;
   name: string;
@@ -843,6 +847,7 @@ function ConfigureStep({
 }) {
   const { t } = useI18n();
   const m = t.projectDetail.services.addModal;
+  const [pendingText, setPendingText] = useState(false);
   const portList = useMemo(
     () =>
       ports
@@ -853,7 +858,7 @@ function ConfigureStep({
   );
 
   return (
-    <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <form onSubmit={event => pendingText ? event.preventDefault() : onSubmit(event)} className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="min-h-0 flex-1 overflow-y-auto">
         <fieldset disabled={saving} className="min-w-0 space-y-5 px-6 py-5">
           {selected && !isCustom(selected) && (
@@ -990,6 +995,7 @@ function ConfigureStep({
               mode="settings"
               envVars={envRows}
               onEnvVarsChange={setEnvRows}
+              onTextDraftPendingChange={setPendingText}
               isEditingMode={true}
               setIsEditingMode={() => {
                 /* always editing in this modal */
@@ -1001,6 +1007,7 @@ function ConfigureStep({
 
           <div className="rounded-2xl border border-border/50 bg-muted/10 p-4">
             <RoutingSettingsCard
+              projectId={projectId}
               projectName={projectName}
               domain={domain}
               customDomain={customDomain}
@@ -1045,7 +1052,7 @@ function ConfigureStep({
         </button>
         <button
           type="submit"
-          disabled={saving}
+          disabled={saving || pendingText}
           className="inline-flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
         >
           {saving ? (

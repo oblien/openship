@@ -1,7 +1,13 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import type { DeploymentEvent } from "@repo/contracts";
+import { isRecord, type DeploymentEvent } from "@repo/contracts";
 import { fail } from "./cmd-helpers";
 import { isJsonMode, printJsonLine } from "./output";
+
+/** Operation streams can report failure in a final event on a successful HTTP response. */
+export const operationCompletion = {
+  event: "complete",
+  successful: (data: unknown) => isRecord(data) && data.status === "completed",
+};
 
 /** Preserve event payloads in automation; errors in a successful SSE response still fail. */
 export async function printEvents(

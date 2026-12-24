@@ -57,6 +57,38 @@ it("renders the actual before/after values and keeps Configure optional", async 
   expect(apply).not.toHaveBeenCalled();
 });
 
+it("shows one locked status per private change and never prints a legacy advanced object", async () => {
+  await act(async () =>
+    root.render(
+      <ComposeReviewDialog
+        review={{
+          ...review,
+          composeDiff: [
+            {
+              ...review.composeDiff[0]!,
+              fields: [
+                { path: "environment.TITLE", before: "••••••••", after: "••••••••" },
+                { path: "build.args.TOKEN", before: null, after: "never-render-this" },
+                { path: "advanced", before: null, after: '{"environmentTemplateKeys":["TITLE"]}' },
+              ],
+            },
+          ],
+        }}
+        onClose={() => {}}
+        onConfigure={() => {}}
+        onApply={vi.fn()}
+      />,
+    ),
+  );
+  expect(el.textContent).toContain(copy.secretsHidden);
+  expect(el.textContent).toContain("environment.TITLE");
+  expect(el.textContent).toContain("build.args.TOKEN");
+  expect(el.textContent).toContain(copy.added);
+  expect(el.textContent).not.toMatch(/••|never-render-this|environmentTemplateKeys/);
+  expect(el.querySelectorAll("pre")).toHaveLength(0);
+  expect(el.textContent).not.toContain(copy.preservationHint);
+});
+
 it("allows only one in-flight deployment and passes the reviewed revision", async () => {
   let resolve!: () => void;
   const apply = vi.fn(

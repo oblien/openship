@@ -20,6 +20,7 @@ interface TriggerRequest {
 
 const h = vi.hoisted(() => ({
   imagePresent: false,
+  missingImages: new Set<string>(),
   inspectedImages: [] as string[],
   triggerDeployment: vi.fn(),
   target: null as Record<string, unknown> | null,
@@ -41,8 +42,7 @@ vi.mock("@repo/db", () => ({
     },
     project: { findById: async () => h.project },
     service: { listByDeployment: async () => h.serviceImages, listByProject: h.liveServices },
-    serviceDeployment: { effectiveImagesAsOf: async () => new Map() },
-    member: { listByOrganization: async () => [{ userId: "org-owner" }] },
+    serviceDeployment: { latestByProject: async () => new Map(), effectiveImagesAsOf: async () => new Map() },
   },
 }));
 
@@ -57,7 +57,7 @@ vi.mock("@repo/adapters", async (original) => {
 
     async imageExistsLocally(ref: string): Promise<boolean> {
       h.inspectedImages.push(ref);
-      return h.imagePresent;
+      return h.imagePresent && !h.missingImages.has(ref);
     }
 
     async dispose(): Promise<void> { h.runtimeDisposed = true; }
@@ -90,8 +90,11 @@ vi.mock("@repo/platform/engine/modules/deployments/build.service", () => ({
   triggerDeployment: h.triggerDeployment,
 }));
 
-import { resolveRestorePlan, rollback } from "@repo/platform/engine/modules/deployments/rollback/rollback-orchestrator";
+import { buildBackgroundContext } from "@repo/platform/engine/lib/background-context";
+import { planNeedsRepository, resolveRestorePlan, rollback } from "@repo/platform/engine/modules/deployments/rollback/rollback-orchestrator";
 import { snapshotNeedsGitSource, withoutPinnedArtifacts } from "@repo/platform/engine/modules/deployments/pinned-artifacts";
+
+const ctx = buildBackgroundContext({ userId: "requester", organizationId: "org-1" });
 
 beforeEach(() => {
   h.runtimeName = "docker";
@@ -100,8 +103,9 @@ beforeEach(() => {
   h.pathExists.mockReset();
   h.pathExists.mockResolvedValue(false);
   h.serviceImages = [];
-  h.liveServices.mockReset();
+  h.liveServices.mockReset().mockResolvedValue([]);
   h.imagePresent = false;
+  h.missingImages.clear();
   h.inspectedImages = [];
   h.triggerDeployment.mockReset();
   h.triggerDeployment.mockResolvedValue({ deployment: { id: "dep-restored" } });
@@ -223,7 +227,7 @@ describe("rollback — reacquire a frozen release image", () => {
       source: "git", repoUrl: "https://github.com/acme/app", branch: "main",
       framework: "node", serviceDeploymentMode: "single",
     };
-    await rollback("dep-target");
+    await rollback(ctx, "dep-target");
     const [, request] = h.triggerDeployment.mock.calls[0] as [unknown, TriggerRequest];
     expect(request.commitSha).toBeUndefined();
     expect(request.reuseSnapshot.meta).toMatchObject({
@@ -245,7 +249,7 @@ describe("rollback — reacquire a frozen release image", () => {
     h.target!.imageRef = "compose";
     h.target!.meta = { deployTarget: "cloud", runtimeMode: "docker", buildStrategy: "server",
       serviceDeploymentMode: "services", workspaceId: "shared-vm", cloudDockerWorkspace: binding, composeServices: services };
-    await rollback("dep-target");
+    await rollback(ctx, "dep-target");
     const [, request] = h.triggerDeployment.mock.calls[0] as [unknown, TriggerRequest];
     expect(request.reuseSnapshot.meta).toMatchObject({
       cloudDockerWorkspace: binding, workspaceId: "shared-vm", composeServices: services,
@@ -254,7 +258,7 @@ describe("rollback — reacquire a frozen release image", () => {
     expect(request.reuseSnapshot.envVars).toEqual({ API_KEY: "encrypted-frozen" });
   });
   it("replays the immutable snapshot without a commit, repository, or stale local pin", async () => {
-    await rollback("dep-target");
+    await rollback(ctx, "dep-target");
 
     expect(h.inspectedImages).toEqual(["ghcr.io/acme/app:v1.2.3"]);
     expect(h.triggerDeployment).toHaveBeenCalledTimes(1);
@@ -273,6 +277,236 @@ describe("rollback — reacquire a frozen release image", () => {
     expect(request.reuseSnapshot.meta.releaseTag).toBe("v1.2.3");
     expect(request.reuseSnapshot.meta.handoverAppImage).toBeUndefined();
     expect(JSON.stringify(request.reuseSnapshot.meta)).not.toContain("changed-{tag}");
+  });
+});
+
+describe("mixed Compose rollback", () => {
+  const worker = { name: "worker", build: "./worker" };
+
+  beforeEach(() => {
+    h.imagePresent = true;
+    h.missingImages.add("worker:old");
+    h.serviceImages = [
+      { serviceId: "web", serviceName: "web", imageRef: "web:old" },
+      { serviceId: "worker", serviceName: "worker", imageRef: "worker:old" },
+    ];
+    h.project!.gitProvider = "github";
+    h.target!.imageRef = "compose";
+    h.target!.branch = "main";
+    h.target!.meta = {
+      serviceDeploymentMode: "services",
+      composeServices: [{ name: "web", build: "./web" }, worker],
+      handoverImages: { worker: "worker:stale" },
+    };
+  });
+
+  describe.each(["absent", "empty"])("with an %s frozen service list", (list) => {
+    beforeEach(() => {
+      h.target!.meta = {
+        serviceDeploymentMode: "services",
+        ...(list === "empty" ? { composeServices: [] } : {}),
+        handoverImages: { worker: "worker:stale" },
+      };
+    });
+
+    function savedServices(config: Record<string, unknown>) {
+      h.liveServices.mockResolvedValue([
+        { id: "web", name: "web", kind: "compose", enabled: true, build: "./web" },
+        { id: "worker", name: "worker", kind: "compose", enabled: true, ...config },
+      ]);
+    }
+
+    it("refuses a missing saved source build before starting a rollback", async () => {
+      savedServices({ build: "./worker" });
+      await expect(resolveRestorePlan("dep-target")).resolves.toMatchObject({
+        plan: { mode: "ineligible", code: "ROLLBACK_ARTIFACT_GONE" },
+      });
+      await expect(rollback(ctx, "dep-target")).rejects.toMatchObject({
+        code: "ROLLBACK_ARTIFACT_GONE",
+      });
+      expect(h.triggerDeployment).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [{ build: "./worker" }, true],
+      [{ image: "redis:7" }, false],
+    ] as const)("checks repository access for live services with %j", async (config, expected) => {
+      h.target!.imageRef = "app:old";
+      h.target!.commitSha = "a".repeat(40);
+      h.serviceImages = [];
+      h.liveServices.mockResolvedValue([
+        { id: "worker", name: "worker", kind: "compose", enabled: true, ...config },
+      ]);
+      const { plan } = await resolveRestorePlan("dep-target");
+      expect(plan).toMatchObject({ mode: "redeploy-pinned", rebuildServices: [] });
+      expect(planNeedsRepository(plan)).toBe(expected);
+    });
+
+    it("checks a live source worker even without any deployment service rows", async () => {
+      h.target!.imageRef = "app:old";
+      h.serviceImages = [];
+      h.liveServices.mockResolvedValue([
+        { id: "worker", name: "worker", kind: "compose", enabled: true, build: "./worker" },
+      ]);
+      await expectMissingCommit();
+    });
+
+    it("keeps explicit single-app restores independent of live workers", async () => {
+      h.target!.imageRef = "app:old";
+      h.serviceImages = [];
+      (h.target!.meta as Record<string, unknown>).serviceDeploymentMode = "single";
+      savedServices({ build: "./worker" });
+      await rollback(ctx, "dep-target");
+      expect(h.triggerDeployment).toHaveBeenCalledOnce();
+      expect(h.liveServices).not.toHaveBeenCalled();
+    });
+
+    it("checks missing service builds when only the app image survived", async () => {
+      h.target!.imageRef = "app:old";
+      h.serviceImages = h.serviceImages.filter(row => row.serviceName === "worker");
+      savedServices({ build: "./worker" });
+      await expect(rollback(ctx, "dep-target")).rejects.toMatchObject({
+        code: "ROLLBACK_ARTIFACT_GONE",
+      });
+      expect(h.triggerDeployment).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["registry", { image: "redis:7" }],
+      ["inline", { build: ".", advanced: { build: { dockerfile: "FROM alpine" } } }],
+      ["retained", { build: "./worker" }],
+      ["recorded commit", { build: "./worker" }],
+    ] as const)("allows the saved %s worker", async (kind, config) => {
+      savedServices(config);
+      if (kind === "retained") h.missingImages.clear();
+      if (kind === "recorded commit") h.target!.commitSha = "a".repeat(40);
+      await rollback(ctx, "dep-target");
+      const [, request] = h.triggerDeployment.mock.calls[0] as [unknown, TriggerRequest];
+      expect(request.commitSha).toBe(h.target!.commitSha ?? undefined);
+      expect(request.reuseSnapshot.meta.handoverImages).toEqual(
+        kind === "retained" ? { web: "web:old", worker: "worker:old" } : { web: "web:old" },
+      );
+    });
+  });
+
+  async function expectMissingCommit() {
+    expect((await resolveRestorePlan("dep-target")).plan).toMatchObject({
+      mode: "ineligible", code: "ROLLBACK_ARTIFACT_GONE",
+    });
+    await expect(rollback(ctx, "dep-target")).rejects.toMatchObject({
+      code: "ROLLBACK_ARTIFACT_GONE",
+    });
+    expect(h.triggerDeployment).not.toHaveBeenCalled();
+  }
+
+  describe("with a frozen primary app", () => {
+    const database = { id: "db", name: "db", kind: "compose", enabled: true, image: "postgres:16" };
+
+    beforeEach(() => {
+      h.target!.imageRef = "app:old";
+      h.serviceImages = [];
+      h.project!.slug = "web";
+      h.target!.meta = {
+        framework: "docker",
+        serviceDeploymentMode: "services",
+        primaryAppServiceName: "web",
+        composeServices: [{ name: "web", kind: "monorepo" }, { name: "db", image: "postgres:16" }],
+      };
+      h.liveServices.mockResolvedValue([database]);
+    });
+
+    it("uses the live primary for a legacy frozen list without a primary name", async () => {
+      h.project!.slug = "app";
+      h.target!.meta = {
+        framework: "docker",
+        composeServices: [{ name: "app", kind: "monorepo" }, { name: "db", image: "postgres:16" }],
+      };
+      h.liveServices.mockResolvedValue([
+        { id: "app", name: "app", kind: "monorepo", enabled: true, sortOrder: -1 },
+        database,
+      ]);
+      const { resolveServicePipelineMode } = await import("@repo/platform/engine/modules/deployments/build-pipeline");
+      const mode = await resolveServicePipelineMode(
+        h.project as Parameters<typeof resolveServicePipelineMode>[0],
+        h.target!.meta as Parameters<typeof resolveServicePipelineMode>[1],
+      );
+      expect(mode.primaryApp?.app.name).toBe("app");
+      expect(mode.primaryApp?.infrastructure.map(service => service.name)).toEqual(["db"]);
+      expect((await resolveRestorePlan("dep-target")).plan).toMatchObject({
+        mode: "redeploy-pinned", handoverAppImage: "app:old", handoverImages: {},
+      });
+      await rollback(ctx, "dep-target");
+      const [, request] = h.triggerDeployment.mock.calls[0] as [unknown, TriggerRequest];
+      expect(request.commitSha).toBeUndefined();
+      expect(request.reuseSnapshot.meta.handoverAppImage).toBe("app:old");
+    });
+
+    it("rejects a frozen source worker even when single mode skips service discovery", async () => {
+      h.target!.meta = { serviceDeploymentMode: "single", composeServices: [worker] };
+      await expectMissingCommit();
+      expect(h.liveServices).not.toHaveBeenCalled();
+    });
+
+    it("requires a web pin after the live primary is removed", expectMissingCommit);
+
+    it("accepts the app image when web is still the live primary", async () => {
+      h.liveServices.mockResolvedValue([
+        { id: "web", name: "web", kind: "monorepo", enabled: true, sortOrder: -1 },
+        database,
+      ]);
+      await rollback(ctx, "dep-target");
+      expect(h.triggerDeployment).toHaveBeenCalledOnce();
+    });
+
+    it.each(["matching pin", "recorded commit"])("allows a %s", async (kind) => {
+      if (kind === "matching pin") {
+        h.serviceImages = [{ serviceId: "web", serviceName: "web", imageRef: "web:old" }];
+      } else {
+        h.target!.commitSha = "a".repeat(40);
+      }
+      await rollback(ctx, "dep-target");
+      const [, request] = h.triggerDeployment.mock.calls[0] as [unknown, TriggerRequest];
+      expect(request.commitSha).toBe(h.target!.commitSha ?? undefined);
+      if (kind === "matching pin") expect(request.reuseSnapshot.meta.handoverImages).toEqual({ web: "web:old" });
+    });
+  });
+
+  it("refuses to rebuild a missing service from branch HEAD without a release commit", async () => {
+    await expect(rollback(ctx, "dep-target")).rejects.toMatchObject({
+      code: "ROLLBACK_ARTIFACT_GONE",
+    });
+    expect(h.triggerDeployment).not.toHaveBeenCalled();
+    expect((await resolveRestorePlan("dep-target")).plan).toMatchObject({
+      mode: "ineligible", code: "ROLLBACK_ARTIFACT_GONE",
+    });
+  });
+
+  it("rebuilds only from the recorded commit and retains the surviving pin", async () => {
+    h.target!.commitSha = "a".repeat(40);
+    const { plan } = await resolveRestorePlan("dep-target");
+    expect(planNeedsRepository(plan)).toBe(true);
+    await rollback(ctx, "dep-target");
+    const [, request] = h.triggerDeployment.mock.calls[0] as [unknown, TriggerRequest];
+    expect(request.commitSha).toBe(h.target!.commitSha);
+    expect(request.reuseSnapshot.meta.handoverImages).toEqual({ web: "web:old" });
+    expect(snapshotNeedsGitSource(request.reuseSnapshot.meta)).toBe(true);
+  });
+
+  it.each([
+    ["image-only", { image: "redis:7" }],
+    ["inline", { build: ".", advanced: { build: { dockerfile: "FROM alpine" } } }],
+    ["retained", { build: "./worker" }],
+  ] as const)("allows a commit-free restore with a %s worker", async (kind, config) => {
+    if (kind === "retained") h.missingImages.clear();
+    (h.target!.meta as Record<string, unknown>).composeServices = [
+      { name: "web", build: "./web" }, { name: "worker", ...config },
+    ];
+    const { plan } = await resolveRestorePlan("dep-target");
+    expect(planNeedsRepository(plan)).toBe(false);
+    await rollback(ctx, "dep-target");
+    const [, request] = h.triggerDeployment.mock.calls[0] as [unknown, TriggerRequest];
+    expect(request.commitSha).toBeUndefined();
+    expect(snapshotNeedsGitSource(request.reuseSnapshot.meta)).toBe(false);
   });
 });
 
@@ -308,7 +542,7 @@ describe("legacy Compose configuration integrity (#985)", () => {
       const { plan } = await resolveRestorePlan("dep-target");
       expect(plan).toMatchObject({ mode: "ineligible", code: "ROLLBACK_CONFIGURATION_REDACTED" });
       expect(JSON.stringify(plan)).not.toContain("release-password");
-      await expect(rollback("dep-target")).rejects.toMatchObject({
+      await expect(rollback(ctx, "dep-target")).rejects.toMatchObject({
         code: "ROLLBACK_CONFIGURATION_REDACTED",
       });
       expect(h.triggerDeployment).not.toHaveBeenCalled();

@@ -1,6 +1,6 @@
 {
   "name": "openship",
-  "version": "1.0.2",
+  "version": "2.1.2",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -85,7 +85,7 @@
     "dockerode": "^5.0.1",
     "open": "^10.2.0",
     "ora": "^9.3.0",
-    "ssh2": "^1.17.0",
+    "ssh2": "^2.0.0",
     "@sinclair/typebox": "^0.34.48"
   },
   "devDependencies": {

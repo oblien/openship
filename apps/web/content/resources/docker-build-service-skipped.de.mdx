@@ -1,0 +1,33 @@
+---
+title: "Docker ist mit dem Build fertig. Warum startet meine API nicht?"
+description: "Ein Versuch mit PostgreSQL und Redis zeigt, wann ein Image fertig ist, ein Container läuft und ein abhängiger Dienst starten darf."
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "Compose zeigt Redis als bereit und den Client mit Exitcode 0"
+author: "OpenShip Team"
+---
+
+Die letzte grüne Zeile im Build-Protokoll kann zu einem anderen Dienst gehören. Wird die API anschließend übersprungen, weil für Redis ein Healthcheck fehlt, ergibt ein weiterer Build der API nur ein neues Image mit demselben Problem.
+
+## Drei Ereignisse in einem Protokoll
+
+Ein Image ist fertig, sobald Docker daraus einen Container erstellen kann. Der Container läuft, wenn sein Prozess startet. Die Bedingung `service_healthy` setzt eine erfolgreiche Prüfung voraus. Redis parallel zum API-Build herunterzuladen ändert lediglich den Zeitpunkt, zu dem die Images vorliegen.
+
+## Ein Versuch zum Nachmachen
+
+Wir haben das [Compose-Beispiel](/docs/cloud/compose-healthchecks) mit PostgreSQL 17, Redis 7 und einem kurzlebigen SQL-Client ausgeführt. Der Client hing von beiden Diensten ab. Wir haben keine Ports auf dem Host veröffentlicht.
+
+```text
+redis   healthy
+db      healthy
+probe   SELECT 1 → 1
+probe   exit 0
+```
+
+Das ist der gekürzte Ablauf. Redis und PostgreSQL können auch in umgekehrter Reihenfolge bereit sein. Der Client startete erst nach beiden Prüfungen. Nach seiner einzigen Abfrage beendete er sich mit Code null. Bei einer API wäre ein Ende an dieser Stelle erklärungsbedürftig.
+
+## Was belegt der Versuch?
+
+Der Client konnte PostgreSQL über das private Netz erreichen und sich anmelden. Ob der eigentliche Benutzer die nötigen Rechte hat, eine Tabelle fehlt oder der Worker einen Redis-Auftrag verarbeiten kann, bleibt offen.
+
+Notiere die **erste in der Fehlermeldung genannte Abhängigkeit**. Vergleiche den aktiven Healthcheck mit der [von OpenShip importierten Compose-Konfiguration](/docs/guides/compose-multi-service). Teste nach dem Start der API einen lesenden Zugriff. Schlägt der öffentliche Aufruf weiter fehl, [verfolge die Anfrage durch den Proxy](/docs/cloud/diagnose-502).

@@ -73,6 +73,7 @@
     "serverSelector": {
       "serverLabel": "Server",
       "loadingServers": "Server werden geladen…",
+      "loadFailed": "Server konnten nicht geladen werden",
       "noServerConnected": "Kein Server verbunden",
       "connectServerFirst": "Füge jetzt einen hinzu, ohne diese Seite zu verlassen.",
       "addServer": "Server hinzufügen",
@@ -609,6 +610,7 @@
       "recommended": "Empfohlen",
       "info": "Hinweis"
     },
+    "useExternalTerminal": "Über SSH oder die VPS-Konsole ausführen. Die Verbindung zum Dashboard wird kurz unterbrochen.",
     "viewChangelog": "Changelog anzeigen",
     "available": "ist verfügbar",
     "youreOn": "· du nutzt {version}",

@@ -1,3 +1,4 @@
+import { redactAuthentication } from "../redact-authentication";
 import { KnownValueText } from "./known-value-text";
 
 /** Diagnostics are an allowlist, never a serialization of a request or SDK error. */
@@ -24,18 +25,10 @@ export function redactDiagnosticText(value: string, limit = 2048, secrets: reado
   const input = secrets.some(Boolean)
     ? new KnownValueText(value, secrets, MAX_SECRET_INPUT)
     : value.slice(0, MAX_INPUT);
-  const text = input
+  const sanitized = input
     .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "")
-    .replace(
-      /-----BEGIN [^-]*(?:PRIVATE KEY|CERTIFICATE)-----[\s\S]*?(?:-----END [^-]+-----|$)/g,
-      "[REDACTED PEM]",
-    )
-    .replace(
-      /\b(?:authorization|proxy-authorization|cookie|set-cookie|x-internal-token|x-api-key)\s*[:=][^\r\n]*/gi,
-      "[REDACTED HEADER]",
-    )
-    .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "[REDACTED AUTH]")
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
+  const text = redactAuthentication(sanitized)
     .replace(
       /\bchallenge\s+["'][^"'\r\n]*(?:["']|$)(?:,\s*expected\s+["'][^"'\r\n]*(?:["']|$))?/gi,
       "challenge [REDACTED]",

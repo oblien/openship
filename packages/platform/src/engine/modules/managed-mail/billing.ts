@@ -1,19 +1,23 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { AppError, mailMonthlyCents, PRICING } from "@repo/core";
 import { repos } from "@repo/db";
 import { z } from "zod";
+import type { ServiceRenewalGrace } from "@repo/contracts";
+import { serviceCoverage } from "../billing/service-coverage";
 import { computeMailCoverage } from "../billing/compute-coverage";
 import type { MailPlan } from "@repo/contracts/managed-mail";
 import { mailTierRecipients, PAID_MAIL_PLANS, type MailProduct, type PaidMailPlan } from "@repo/core/managed-mail";
-import { env, runtimeTarget } from "../../config/env";
+import { mailReturnUrl, subscriptionReturnUrls } from "../billing/billing-return-url";
+import { env } from "../../config/env";
 import { getOblienBillingApi } from "../../lib/oblien-client";
 import { ensureCloudNamespace } from "../../lib/oblien-namespace";
 import { isExpiredCheckout } from "../billing/workspace-checkout";
 import { createProvisionLock } from "../../lib/provision-lock";
+import { sendingNamespace } from "./sending-policy";
+
+export { sendingNamespace };
 
 const paidPlan = z.enum(PAID_MAIL_PLANS);
-export const sendingNamespace = (org: string) =>
-  "openship-mail-" + createHash("sha256").update(org).digest("hex").slice(0, 32);
 export function ensureMailNamespace(namespace: string) {
   return ensureCloudNamespace({
     name: "Openship Mail",
@@ -60,7 +64,7 @@ export function mailServiceOffer(plan: PaidMailPlan, product: Exclude<MailProduc
 
 export async function paidEmailPlan(
   org: string,
-): Promise<{ plan: PaidMailPlan; until: Date; dedicated: boolean; sendingOnly: boolean } | null> {
+): Promise<(MailEntitlement & { plan: PaidMailPlan; sendingOnly: boolean }) | null> {
   const row = await repos.managedMail.account(org);
   if (!row?.namespaceReady) return null;
   const provider = getOblienBillingApi();
@@ -89,23 +93,12 @@ export async function paidEmailPlan(
     subscription.offer.currency !== terms.currency
   )
     throw new AppError("The mail subscription does not match this organization.", 502);
-  const until = new Date(subscription.periodEnd ?? "");
-  if (
-    !["active", "trialing", "past_due"].includes(subscription.status) ||
-    !(until.getTime() > Date.now())
-  )
-    return null;
-  const entitlement = await provider.getEntitlement(row.namespace);
-  if (
-    entitlement.namespace !== row.namespace ||
-    entitlement.billingMode !== "service" ||
-    entitlement.computeCovered ||
-    Date.parse(entitlement.periodEnd ?? "") !== until.getTime() ||
-    Date.parse(entitlement.periodStart ?? "") !== Date.parse(subscription.periodStart ?? "")
-  )
-    throw new AppError("The paid email period could not be verified.", 502);
-  if (!entitlement.serviceCovered || entitlement.status !== "active") return null;
-  return { plan, until, dedicated: false, sendingOnly: product.data === "sending" };
+  if (subscription.status === "canceled" || subscription.status === "paused") return null;
+  const coverage = serviceCoverage(row.namespace, subscription, await provider.getEntitlement(row.namespace));
+  return coverage && {
+    plan, until: new Date(coverage.until), renewalGrace: coverage.renewalGrace,
+    dedicated: false, sendingOnly: product.data === "sending",
+  };
 }
 
 const planGrant = z.object({
@@ -146,9 +139,10 @@ const grantSchema = z.record(z.string(), z.union([
 export interface MailEntitlement {
   plan: MailPlan;
   until: Date;
+  renewalGrace?: ServiceRenewalGrace;
   dedicated: boolean;
   sendingOnly?: boolean;
-  allowance?: { recipients: number; dailyRecipients: number; domains: number; mailboxes?: number; storageMB?: number };
+  allowance?: { recipients: number; dailyRecipients: number; recipientsPerMinute?: number; domains: number; mailboxes?: number; storageMB?: number };
 }
 export function mailEntitlementLimits(grant: MailEntitlement) {
   const plan = PRICING.mail.plans[grant.plan];
@@ -199,17 +193,10 @@ export function reservedMailGrant(org: string) {
   return configuredGrant(org, true);
 }
 
-function emailReturnUrl(org: string) {
-  const url = new URL("/emails", runtimeTarget.dashboard);
-  url.searchParams.set("organizationId", org);
-  return url.href;
-}
-
 type Account = NonNullable<Awaited<ReturnType<typeof repos.managedMail.account>>>;
 type Intent = NonNullable<Account["checkout"]>;
 
 async function checkoutSession(row: Account, intent: Intent) {
-  const back = emailReturnUrl(row.organizationId);
   const product = intent.product ?? "mailboxes";
   const result = await getOblienBillingApi().createCheckout({
     kind: "subscription",
@@ -217,8 +204,7 @@ async function checkoutSession(row: Account, intent: Intent) {
     namespace: row.namespace,
     offer: mailServiceOffer(intent.plan, product),
     idempotencyKey: intent.key,
-    successUrl: product === "sending" ? back + "&mailView=sending&tab=sending" : back,
-    cancelUrl: back,
+    ...subscriptionReturnUrls(row.organizationId, { service: product }, intent.returnMode),
     metadata: {
       openship_product: "mail",
       openship_namespace: row.namespace,
@@ -252,9 +238,9 @@ export async function mailCheckoutSummary(
   account: Account | null | undefined,
   hasPaidMail: boolean,
 ) {
+  if (hasPaidMail) return { hasBillingAccount: true };
   const intent = account?.checkout;
   if (!account || !intent) return {};
-  if (hasPaidMail) return { hasBillingAccount: !!intent.id };
   const state = intent.id ? await checkoutState(account.namespace, intent.id) : "open";
   if (state === "fulfilled" || state === "expired")
     return { hasBillingAccount: state === "fulfilled" };
@@ -282,6 +268,7 @@ export async function emailCheckout(
   org: string,
   plan: PaidMailPlan,
   product: Exclude<MailProduct, "dedicated"> = "mailboxes",
+  returnMode: Intent["returnMode"] = "service",
 ) {
   return createProvisionLock("managed-mail:checkout:" + org).run(async () => {
     if (product === "mailboxes") assertHostedMailEnrollment();
@@ -310,7 +297,7 @@ export async function emailCheckout(
     if (!intent) {
       if (!PRICING.mail.plans[plan].checkoutAvailable)
         throw new AppError("This email plan is unavailable for checkout.", 409);
-      intent = { key: randomUUID(), plan, product };
+      intent = { key: randomUUID(), plan, product, returnMode };
       await repos.managedMail.updateAccount(org, { checkout: intent });
     }
     return { url: (await checkoutSession(row, intent)).url };
@@ -347,7 +334,7 @@ export async function emailPortal(org: string) {
     throw new AppError("No email billing account exists.", 404);
   const { url } = await getOblienBillingApi().createPortal({
     namespace: row.namespace,
-    returnUrl: emailReturnUrl(org),
+    returnUrl: mailReturnUrl(org),
   });
   return { url };
 }

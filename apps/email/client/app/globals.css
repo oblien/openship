@@ -543,3 +543,18 @@
   -ms-overflow-style: none; /* IE and Edge */
   scrollbar-width: none; /* Firefox */
 }
+
+/* Settings fields share a filled surface across pages and agent dialogs. */
+.mail-settings :is(input:not([type=checkbox],[type=radio],[type=file],[type=hidden]), button[role=combobox], textarea:not(.ProseMirror)) {
+  background-color: color-mix(in srgb, var(--foreground) 5%, transparent);
+  border: 0;
+  border-radius: 0.75rem;
+  box-shadow: none;
+  min-height: 2.625rem;
+  padding-inline: 0.875rem;
+  font-size: 0.875rem;
+}
+.mail-settings :is(input, button[role=combobox], textarea):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--foreground) 45%, transparent);
+  outline-offset: 2px;
+}

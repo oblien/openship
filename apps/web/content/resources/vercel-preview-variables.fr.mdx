@@ -1,0 +1,27 @@
+---
+title: "Pourquoi l’aperçu Next.js utilise encore la production après Vercel"
+description: "L’adresse de l’API peut être intégrée au code du navigateur."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Éditeur de variables de compilation et d’exécution"
+author: "OpenShip Team"
+---
+
+Next.js remplace les références directes à `NEXT_PUBLIC_API_URL` pendant le build.
+
+## Faire le test
+
+Compilez avec une adresse et démarrez avec une autre. Inspectez une requête de lecture du navigateur.
+
+```sh
+NEXT_PUBLIC_API_URL=https://api.example.com npm run build
+NEXT_PUBLIC_API_URL=https://preview-api.example.com npm run start
+```
+
+## Points à vérifier
+
+La première adresse subsiste. Relancez le build avec la valeur de prévisualisation. Gardez les secrets hors des variables publiques.
+
+[Guide OpenShip](/docs/cloud/vercel-postgres)
+
+Référence · [Vercel · Environments](https://vercel.com/docs/environment-variables) · [Next.js · Environment variables](https://nextjs.org/docs/app/guides/environment-variables)

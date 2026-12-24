@@ -36,6 +36,7 @@ const ZERO_USAGE: ResourceUsage = {
 
 interface Props {
   usage: ProjectUsage | null;
+  cpuAndMemoryOnly?: boolean;
   isConnected: boolean;
   isConnecting?: boolean;
   error: string | null;
@@ -231,6 +232,7 @@ const ServiceChip: React.FC<{
 
 export const ResourceCards: React.FC<Props> = ({
   usage,
+  cpuAndMemoryOnly = false,
   isConnected,
   isConnecting = false,
   error,
@@ -275,8 +277,8 @@ export const ResourceCards: React.FC<Props> = ({
   if (!usage) {
     if (connectionNotice) return connectionNotice;
     return (
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        {[0, 1, 2, 3].map((i) => (
+      <div className={cpuAndMemoryOnly ? "grid grid-cols-2 gap-4" : "grid grid-cols-2 gap-4 sm:grid-cols-4"}>
+        {(cpuAndMemoryOnly ? [0, 1] : [0, 1, 2, 3]).map((i) => (
           <div key={i} className="space-y-2">
             <div className="h-3 w-16 rounded bg-muted" />
             <div className="h-7 w-20 rounded bg-muted" />
@@ -305,7 +307,7 @@ export const ResourceCards: React.FC<Props> = ({
     <>
       <div className="space-y-4">
         {connectionNotice}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className={cpuAndMemoryOnly ? "grid grid-cols-2 gap-3" : "grid grid-cols-2 gap-3 sm:grid-cols-4"}>
           <Metric
             icon={<UiIcon name="cpu" className="size-4" />}
             label={m.cpu}
@@ -322,20 +324,20 @@ export const ResourceCards: React.FC<Props> = ({
             fill={memTotal ? o.memoryMb / memTotal : undefined}
             subtext={memTotal ? interpolate(m.ofMemory, { total: formatMb(memTotal) }) : undefined}
           />
-          <Metric
+          {!cpuAndMemoryOnly && <Metric
             icon={<UiIcon name="network" className="size-4" />}
             label={m.network}
             value={formatBytes(o.networkRxBytes + o.networkTxBytes)}
             subtext={`↓ ${formatBytes(o.networkRxBytes)} · ↑ ${formatBytes(o.networkTxBytes)}`}
-          />
-          <Metric
+          />}
+          {!cpuAndMemoryOnly && <Metric
             icon={<UiIcon name="hard-drive" className="size-4" />}
             label={m.diskIo}
             value={formatMb(o.diskMb)}
             // Labelled I/O, not "disk", on purpose: the runtimes report CUMULATIVE
             // block I/O here, not space used. Calling it disk usage would be wrong.
             subtext={m.diskIo}
-          />
+          />}
         </div>
 
         {hasServiceChips && (

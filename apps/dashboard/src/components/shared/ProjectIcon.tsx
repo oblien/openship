@@ -31,13 +31,16 @@ export function ProjectIcon({
         className={`${className} object-contain`}
       />
     );
-  if (appTemplateId)
-    return <AppLogo appId={appTemplateId} className={`${className} object-contain`} />;
-  return (
+
+  const fallback = (
     <ProjectStackIcon
       framework={project.framework}
       serviceDeploymentMode={project.serviceDeploymentMode}
       className={className}
     />
+  );
+  if (!appTemplateId) return fallback;
+  return (
+    <AppLogo appId={appTemplateId} className={`${className} object-contain`} fallback={fallback} />
   );
 }

@@ -50,7 +50,7 @@ export type DisplayDnsRecord = DnsRecord & { badge?: ReactNode; note?: ReactNode
 interface DnsRecordsViewProps {
   records: DnsRecords | DisplayDnsRecord[];
   domain?: string;
-  /** Grid columns at lg+. Default 2; pass 1 for a tighter sidebar layout. */
+  /** Limit to one column inside a sidebar. */
   columns?: 1 | 2;
 }
 
@@ -65,15 +65,19 @@ export function DnsRecordsView({
 }: DnsRecordsViewProps) {
   const { t } = useI18n();
   const rows: DisplayDnsRecord[] = Array.isArray(records) ? records : recordsToList(records);
-  const colsClass = columns === 1 ? "grid-cols-1" : "grid-cols-1 lg:grid-cols-2";
   return (
-    <ul aria-label={t.emailsAdmin.dns.heading} className={`grid ${colsClass} gap-3`}>
-      {rows.map(rec => (
-        <li key={recordKey(rec)} className="grid min-w-0">
-          <DnsRecordCard rec={rec} domain={domain} />
-        </li>
-      ))}
-    </ul>
+    <div className="@container/records min-w-0">
+      <ul aria-label={t.emailsAdmin.dns.heading} className={cn(
+        "grid min-w-0 grid-cols-1 gap-3",
+        columns === 2 && rows.length > 1 && "@min-[42rem]/records:grid-cols-2",
+      )}>
+        {rows.map(rec => (
+          <li key={recordKey(rec)} className="grid min-w-0 grid-cols-1">
+            <DnsRecordCard rec={rec} domain={domain} />
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -88,18 +92,18 @@ export function DnsRecordCard({
   const { t } = useI18n();
   const w = t.widgets.shared.dnsRecords;
   return (
-    <div className="bg-card rounded-xl border border-border/60 p-4">
-      <div className="flex items-center gap-2 mb-3">
-        <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+    <div className="min-w-0 rounded-2xl bg-card px-4 py-3">
+      <div className="mb-1 flex flex-wrap items-center gap-2">
+        <span className="rounded-md bg-muted px-2 py-1 font-mono text-xs font-medium uppercase">
           {rec.type}
         </span>
         {rec.type === "MX" && rec.priority !== undefined && (
-          <span className="text-xs text-muted-foreground/70">
+          <span className="text-xs text-muted-foreground">
             {interpolate(w.priority, { n: String(rec.priority) })}
           </span>
         )}
         {rec.required === false && (
-          <span className="text-xs text-muted-foreground/70 ms-auto">
+          <span className="text-xs text-muted-foreground ms-auto">
             {w.recommended}
           </span>
         )}
@@ -107,55 +111,35 @@ export function DnsRecordCard({
       </div>
 
       <DnsRecordFields rec={rec} domain={domain} />
-      {rec.note && <p className="mt-3 text-xs text-muted-foreground">{rec.note}</p>}
+      {rec.note && <p className="mt-1 break-words text-xs leading-relaxed text-muted-foreground">{rec.note}</p>}
     </div>
   );
 }
 
-export function DnsRecordFields({ rec, domain, stacked = false }: { rec: DnsRecord; domain?: string; stacked?: boolean }) {
+function DnsRecordFields({ rec, domain }: { rec: DnsRecord; domain?: string }) {
   const { t } = useI18n();
-  const w = t.widgets.shared.dnsRecords;
-  const displayedName = domain ? displayDnsName(rec.name, domain) : rec.name;
-
+  const { name, value } = t.widgets.shared.dnsRecords;
   return (
-    <div className={stacked ? "divide-y divide-border/60 rounded-xl border border-border/60 bg-background/40" : "space-y-2 font-mono text-[12px]"}>
-      <DnsRecordField
-        stacked={stacked}
-        fieldLabel={w.name}
-        value={displayedName}
-      />
-      <DnsRecordField
-        stacked={stacked}
-        fieldLabel={w.value}
-        value={rec.value}
-      />
+    <dl className="divide-y divide-border/50">
+      <DnsRecordField label={name} value={domain ? displayDnsName(rec.name, domain) : rec.name} />
+      <DnsRecordField label={value} value={rec.value} />
+    </dl>
+  );
+}
+
+function DnsRecordField({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="relative -mx-2 min-w-0 space-y-1 rounded-lg py-2.5 ps-2 pe-11 transition-colors has-[[data-copied=true]]:bg-success-bg">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="break-all text-start font-mono text-[13px] leading-relaxed">
+        <bdi dir="ltr">{value}</bdi>
+        <RecordCopy value={value} label={label} className="absolute end-1 top-1/2 -translate-y-1/2" />
+      </dd>
     </div>
   );
 }
 
-function DnsRecordField({
-  fieldLabel,
-  value,
-  stacked,
-}: {
-  fieldLabel: string;
-  value: string;
-  stacked: boolean;
-}) {
-  return (
-    <div className={stacked ? "rounded-lg transition-colors has-[[data-copied=true]]:bg-success-bg grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3" : "group/dns-field flex items-start gap-2"}>
-      <span className={stacked ? "text-xs text-muted-foreground" : "text-xs text-muted-foreground/70 font-sans w-10 shrink-0 mt-0.5"}>
-        {fieldLabel}
-      </span>
-      <div dir="ltr" className={stacked ? "col-start-1 break-all text-start font-mono text-[13px] leading-relaxed text-foreground" : "flex-1 min-w-0 bg-muted/40 transition-colors group-has-[[data-copied=true]]/dns-field:bg-success-bg rounded-md px-2 py-1.5 text-foreground/90 break-all"}>
-        {value}
-      </div>
-      <RecordCopy value={value} label={fieldLabel} className="col-start-2 row-start-1 row-span-2" />
-    </div>
-  );
-}
-
-function RecordCopy({ value, label, showLabel = false, className }: {
+export function RecordCopy({ value, label, showLabel = false, className }: {
   value: string;
   label: string;
   showLabel?: boolean;

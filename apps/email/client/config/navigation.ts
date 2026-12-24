@@ -1,9 +1,11 @@
 import {
   Archive,
+  Bell,
   Bin,
   ExclamationCircle,
   Folder,
   Inbox,
+  MessageSquare,
   SettingsGear,
   Stars,
   Tabs,
@@ -14,7 +16,7 @@ import {
   Clock,
 } from '@/components/icons/icons';
 import { MessageSquareIcon } from 'lucide-react';
-import { AssistantIcon, ScheduledIcon } from '@/components/icons/mail-icons';
+import { AssistantIcon, NewslettersIcon, ScheduledIcon } from '@/components/icons/mail-icons';
 import { m } from '@/paraglide/messages';
 
 export interface NavItem {
@@ -70,6 +72,7 @@ export const navigationConfig: Record<string, NavConfig> = {
             shortcut: 'g + t',
           },
           { id: 'scheduled', title: 'Scheduled', url: '/mail/scheduled', icon: ScheduledIcon },
+          { id: 'newsletters', title: 'Newsletters', url: '/mail/newsletters', icon: NewslettersIcon },
         ],
       },
       {
@@ -170,6 +173,7 @@ export const navigationConfig: Record<string, NavConfig> = {
             icon: SettingsGear,
             shortcut: 'g + s',
           },
+          { title: 'Notifications', url: '/settings/notifications', icon: Bell },
           { title: 'AI & agents', url: '/settings/agents', icon: AssistantIcon },
           {
             title: m['navigation.settings.privacy'](),
@@ -209,11 +213,6 @@ export const navigationConfig: Record<string, NavConfig> = {
           //   icon: Tabs,
           //   disabled: true,
           // },
-          // {
-          //   title: "Notifications",
-          //   url: "/settings/notifications",
-          //   icon: BellIcon,
-          // },
         ].map((item) => ({
           ...item,
           isSettingsPage: true,
@@ -223,17 +222,18 @@ export const navigationConfig: Record<string, NavConfig> = {
   },
 };
 
-export const bottomNavItems = [
+export const utilityNavItems: NavItem[] = [
   {
-    title: '',
-    items: [
-      {
-        id: 'settings',
-        title: m['navigation.sidebar.settings'](),
-        url: '/settings/general',
-        icon: SettingsGear,
-        isSettingsButton: true,
-      },
-    ],
+    title: m['navigation.sidebar.feedback'](),
+    url: 'https://github.com/oblien/openship/issues',
+    icon: MessageSquare,
+    target: '_blank',
+  },
+  {
+    id: 'settings',
+    title: m['navigation.sidebar.settings'](),
+    url: '/settings/general',
+    icon: SettingsGear,
+    isSettingsButton: true,
   },
 ];

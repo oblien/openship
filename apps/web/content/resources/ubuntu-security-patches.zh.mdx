@@ -1,0 +1,22 @@
+---
+title: "如何在 OpenShip 中审核 Ubuntu 安全补丁"
+description: "查看软件包变更、安排维护时间，并确认重启后运行的内核版本。"
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Ubuntu 服务器的软件包更新与独立的重启确认步骤"
+author: "OpenShip Team"
+---
+
+即使应用响应正常，主机上的软件包也可能受安全问题影响。先打开公告中指定的服务器。
+
+## 审核更新计划
+
+从监控的安全页面进入服务器运行记录。再次检查只会刷新观测结果。审核补丁时，可以查看 APT 建议安装的具体版本和依赖项。此流程需要受支持的自管 Ubuntu 主机、Python 3、`python3-apt` 及相应权限。
+
+确认近期备份并安排维护窗口。批准记录绑定操作人、服务器连接、公告及具体计划，十分钟后失效。计划有变化时请重新审核。
+
+## 核对正在运行的内核
+
+新内核安装后，系统可能仍在运行旧内核。请单独确认重启。服务器恢复后，核对当前内核，并向应用发送实际请求。
+
+[服务器维护](https://github.com/oblien/openship/blob/main/docs/security-advisories.md#customer-operated-server-maintenance) · [Ubuntu 自动更新设置](https://documentation.ubuntu.com/server/how-to/software/automatic-updates/)

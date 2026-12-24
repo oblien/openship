@@ -1,0 +1,26 @@
+---
+title: "OpenShip Desktop 如何通过 SSH 连接你的 VPS"
+description: "从电脑到 Linux 服务器，了解 SSH 的加密范围，以及如何临时访问私有服务。"
+date: "2026-12-17"
+category: "Security"
+imageAlt: "OpenShip Desktop 通过 SSH 连接远程 Linux 服务器"
+author: "OpenShip Team"
+---
+
+你可以从笔记本电脑部署网店、查看日志，无需将管理面板暴露在互联网上。
+
+## 哪些服务在本机运行
+
+Desktop 在 `127.0.0.1` 上启动控制面板和 API，数据库也保存在本机。应用窗口在沙箱中运行。请保护系统账户、加密磁盘，并避免使用反向代理把本地 API 对外开放。
+
+## SSH 保护哪一段连接
+
+选择直连 SSH 和代理认证后，系统 SSH 客户端可以使用代理中已加载的密钥，无需将私钥粘贴到 OpenShip。首次连接前，通过云服务商的控制台独立核对主机密钥指纹。如果指纹发生变化，先查明原因。
+
+[SSH 加密的是电脑与服务器之间的通信](https://www.rfc-editor.org/rfc/rfc4251.html)。服务器能够读取它执行的命令。访客访问网店时使用独立的 HTTPS 连接。
+
+## 临时打开内部面板
+
+在端口页面，将远程端口 `3000` 转发到一个空闲的本地端口。通过本地地址查看指标，结束后停止转发。
+
+[连接服务器与端口转发](/docs/guides/custom-servers) · [桌面端的本地访问机制](/docs/security/auth#desktop--zero-auth-loopback-mode)

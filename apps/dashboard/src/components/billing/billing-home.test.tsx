@@ -6,6 +6,7 @@ import { PRICING } from "@repo/core";
 import type { BillingPendingCheckout, ManagementState, ServerDetail } from "@repo/contracts";
 import { I18nProvider } from "@/components/i18n-provider";
 import { baseDictionary } from "@/i18n";
+import { ApiError } from "@/lib/api/client";
 import { BillingHome } from "./BillingHome";
 
 const h = vi.hoisted(() => ({
@@ -19,7 +20,7 @@ const h = vi.hoisted(() => ({
   replace: vi.fn(),
   remove: vi.fn(),
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: h.replace }) }));
+vi.mock("next/navigation", () => ({ usePathname: () => window.location.pathname, useRouter: () => ({ replace: h.replace }) }));
 vi.mock("@/lib/auth-client", () => ({
   useSession: () => ({ data: { user: { id: h.user }, session: { activeOrganizationId: h.org } } }),
 }));
@@ -90,6 +91,7 @@ beforeEach(() => {
   h.user = "owner-a";
   h.org = "org-a";
   h.cloud = "cloud-a";
+  localStorage.clear();
   h.list.mockResolvedValue({ servers: [] });
   h.management.mockResolvedValue(freeManagement());
   h.mail.mockResolvedValue({ plan: null, service: null });
@@ -102,6 +104,16 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+});
+
+it("explains a workspace billing denial without offering retries or purchases", async () => {
+  const denied = new ApiError(403, "Forbidden", { code: "BILLING_ACCESS_REQUIRED" });
+  h.management.mockRejectedValue(denied);
+  h.checkouts.mockRejectedValue(denied);
+  await render();
+  expect(host.textContent).toContain(baseDictionary.billing.unavailable.forbidden.title);
+  expect(host.textContent).not.toContain(baseDictionary.billing.plansRoute.tryAgain);
+  expect(host.textContent).not.toContain(baseDictionary.billing.hub.addPlan);
 });
 
 it("shows one card per Cloud space, a saved Manage subscription and an Add plan card", async () => {
@@ -131,6 +143,102 @@ it("shows one card per Cloud space, a saved Manage subscription and an Add plan 
   expect(h.replace).not.toHaveBeenCalled();
 });
 
+it("distinguishes delayed processing from a retry without reporting a second payment due", async () => {
+  const period = { paidThrough: "2026-11-01T00:00:00Z", deadline: "2026-11-03T00:00:00Z" };
+  const manage = paidManagement();
+  manage.subscription!.status = "past_due";
+  manage.subscription!.renewalGrace = { phase: "processing", ...period };
+  h.management.mockResolvedValue(manage);
+  h.mail.mockResolvedValue({
+    plan: "team", product: "mailboxes", service: null,
+    subscriptionPlan: { plan: "team", product: "mailboxes", renewalGrace: { phase: "retrying", ...period } },
+  });
+  await render();
+  const copy = baseDictionary.billing.serviceRenewal;
+  const card = host.querySelector('a[href^="/billing/manage"]');
+  expect(card?.getAttribute("href")).toBe("/billing/manage?organizationId=org-a");
+  expect(card?.textContent).toContain(copy.processing);
+  expect(card?.textContent).not.toContain(baseDictionary.billing.hub.reviewPayment);
+  expect(host.querySelector('a[href^="/resources?product=email"]')?.textContent).toContain(copy.retrying);
+  expect(host.textContent).not.toContain(baseDictionary.billing.hub.paymentRequired);
+});
+
+it("links to payment review when Manage is retrying even if the subscription still says active", async () => {
+  const manage = paidManagement();
+  manage.subscription!.renewalGrace = {
+    phase: "retrying", paidThrough: "2026-11-01T00:00:00Z", deadline: "2026-11-03T00:00:00Z",
+  };
+  h.management.mockResolvedValue(manage);
+  await render();
+  const card = host.querySelector('a[href^="/billing/manage"]');
+  expect(card?.getAttribute("href")).toBe("/billing/manage?tab=payment&organizationId=org-a");
+  expect(card?.textContent).toContain(baseDictionary.billing.serviceRenewal.retrying);
+  expect(card?.textContent).toContain(baseDictionary.billing.hub.reviewPayment);
+  expect(card?.textContent).not.toContain(baseDictionary.billing.hub.paymentRequired);
+});
+
+const trialManagement = (days: number): ManagementState => ({
+  ...freeManagement(), active: true, serverLimit: 3,
+  trial: { status: "active", endsAt: new Date(Date.now() + days * 86_400_000).toISOString() },
+});
+
+it("keeps paid plan selection available from day one without opening a reminder", async () => {
+  h.management.mockResolvedValue(trialManagement(25));
+  await render();
+  const link = host.querySelector('a[href="/billing/manage?organizationId=org-a"]');
+  expect(link?.textContent).toContain("Basic trial ends");
+  expect(link?.textContent).toContain(baseDictionary.billing.onboarding.choosePlan);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("offers plans in the final week and remembers dismissal per customer and organization", async () => {
+  h.management.mockResolvedValue(trialManagement(7));
+  const dialog = () => document.querySelector('[role="dialog"]');
+  await render();
+  expect(dialog()?.textContent).toContain(baseDictionary.billing.managementPlans.trialReminder);
+  expect(dialog()?.querySelector("a")?.getAttribute("href")).toBe("/billing/manage?organizationId=org-a");
+  await act(async () => dialog()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(dialog()).toBeNull();
+  h.org = "org-b";
+  await render();
+  expect(dialog()?.querySelector("a")?.getAttribute("href")).toBe("/billing/manage?organizationId=org-b");
+  await act(async () => dialog()!.querySelector("button")!.click());
+  h.org = "org-a";
+  await render();
+  expect(dialog()).toBeNull();
+  h.user = "owner-b";
+  await render();
+  expect(dialog()).not.toBeNull();
+  expect(h.replace).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["expired", { ...trialManagement(-1), active: false }],
+  ["checkout", { ...trialManagement(2), pendingCheckout: true }],
+  ["disabled purchases", { ...trialManagement(2), purchasesAvailable: false }],
+  ["covered", { ...trialManagement(2), cloudIncluded: true }],
+  ["subscribed", { ...trialManagement(2), subscription: paidManagement().subscription }],
+  ["past deadline", trialManagement(0)],
+] as const)("suppresses the Manage reminder for %s", async (_, state) => {
+  h.management.mockResolvedValue(state);
+  await render();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("does not cover a pending payment with a trial prompt", async () => {
+  h.management.mockResolvedValue(trialManagement(3));
+  h.checkouts.mockResolvedValue({ items: [pendingPayment()] });
+  await render();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("keeps the reminder out of dedicated mail checkout recovery", async () => {
+  h.management.mockResolvedValue(trialManagement(2));
+  h.mail.mockResolvedValue({ services: [{ id: "mail-1", placement: "dedicated", pendingCheckout: true }] });
+  await render();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
 it("does not invent a separate purchased subscription for included Basic management", async () => {
   h.list.mockResolvedValue({ servers: [space("production", "Production")] });
   h.management.mockResolvedValue({
@@ -145,15 +253,13 @@ it("does not invent a separate purchased subscription for included Basic managem
   expect(h.replace).not.toHaveBeenCalled();
 });
 
-it("opens the plans route when the remaining unpaid space still has projects", async () => {
+it("keeps connected provider billing accessible even with only unpaid drafts", async () => {
   h.list.mockResolvedValue({ servers: [space("draft", "Unpaid draft", "free")] });
   await render();
-  expect(h.replace).toHaveBeenCalledExactlyOnceWith(
-    "/billing/plans?newServer=1&organizationId=org-a",
-  );
+  expect(h.replace).not.toHaveBeenCalled();
   expect(host.textContent).not.toContain("Unpaid draft");
-  expect(host.querySelector('[role="status"]')).not.toBeNull();
-  expect(host.querySelector('a[href*="/billing/plans"]')).toBeNull();
+  expect(host.querySelector('a[href="/billing/providers"]')).not.toBeNull();
+  expect(host.querySelector('a[href="/billing/plans?newServer=1&organizationId=org-a"]')).not.toBeNull();
 });
 
 it("waits for both inventories before deciding an account has no purchased plans", async () => {
@@ -171,7 +277,7 @@ it("waits for both inventories before deciding an account has no purchased plans
   expect(h.replace).not.toHaveBeenCalled();
 });
 
-it("waits for the Cloud inventory before redirecting an empty account", async () => {
+it("waits for the Cloud inventory before showing plan and provider options", async () => {
   let finish!: (value: { servers: ServerDetail[] }) => void;
   h.list.mockReturnValue(
     new Promise((resolve) => {
@@ -181,9 +287,9 @@ it("waits for the Cloud inventory before redirecting an empty account", async ()
   await render();
   expect(h.replace).not.toHaveBeenCalled();
   await act(async () => finish({ servers: [] }));
-  expect(h.replace).toHaveBeenCalledExactlyOnceWith(
-    "/billing/plans?newServer=1&organizationId=org-a",
-  );
+  expect(h.replace).not.toHaveBeenCalled();
+  expect(host.querySelector('a[href="/billing/plans?newServer=1&organizationId=org-a"]')).not.toBeNull();
+  expect(host.querySelector('a[href="/billing/providers"]')).not.toBeNull();
 });
 
 it("keeps inventory failures distinct from an empty account and retries the same reads", async () => {
@@ -193,9 +299,9 @@ it("keeps inventory failures distinct from an empty account and retries the same
   expect(h.replace).not.toHaveBeenCalled();
   await act(async () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
   expect(h.list).toHaveBeenCalledTimes(2);
-  expect(h.replace).toHaveBeenCalledExactlyOnceWith(
-    "/billing/plans?newServer=1&organizationId=org-a",
-  );
+  expect(h.replace).not.toHaveBeenCalled();
+  expect(host.querySelector('a[href="/billing/plans?newServer=1&organizationId=org-a"]')).not.toBeNull();
+  expect(host.querySelector('a[href="/billing/providers"]')).not.toBeNull();
 });
 
 it("discards the previous account's cards immediately and ignores late inventory responses", async () => {
@@ -283,6 +389,42 @@ it("adds payment attention to the existing plan card without duplicating it", as
   await render();
   expect(host.querySelectorAll('a[href^="/resources?pool=production"]')).toHaveLength(1);
   expect(host.querySelector('a[href="/resources?pool=production&tab=payment"]')).not.toBeNull();
+});
+it("does not show a charge or a pending-payment badge when the provider could not confirm payment status", async () => {
+  h.checkouts.mockResolvedValue({
+    items: [{ ...pendingPayment(), state: "unavailable", canResume: false, canCancel: false }],
+  });
+  await render();
+  const card = host.querySelector('a[href="/resources?pool=draft&tab=payment"]')!;
+  expect(card.textContent).toContain(baseDictionary.billing.pendingPayments.states.unavailable);
+  expect(card.textContent).not.toContain(baseDictionary.billing.hub.paymentPending);
+  expect(card.textContent).not.toContain("$47.00");
+});
+it("keeps a confirmed payment visible when another lookup for the same plan fails", async () => {
+  const first = pendingPayment();
+  h.checkouts.mockResolvedValue({
+    items: [
+      { ...first, state: "unavailable", canResume: false, canCancel: false },
+      { ...first, id: "payment-two", checkoutId: "cs-two", amountCents: 2400 },
+    ],
+  });
+  await render();
+  const card = host.querySelector('a[href="/resources?pool=draft&tab=payment"]')!;
+  expect(card.textContent).toContain(baseDictionary.billing.hub.paymentRequired);
+  expect(card.textContent).toContain("$24.00");
+  expect(card.textContent).not.toContain("$47.00");
+});
+it("keeps an overdue renewal visible without displaying an unconfirmed checkout amount", async () => {
+  const server = space("production", "Production");
+  server.managed!.subscriptionStatus = "past_due";
+  h.list.mockResolvedValue({ servers: [server] });
+  h.checkouts.mockResolvedValue({
+    items: [{ ...pendingPayment(server), state: "unavailable", canResume: false, canCancel: false }],
+  });
+  await render();
+  const card = host.querySelector('a[href="/resources?pool=production&tab=payment"]')!;
+  expect(card.textContent).toContain(baseDictionary.billing.hub.paymentRequired);
+  expect(card.textContent).not.toContain("$47.00");
 });
 it("waits for unfinished-payment inventory before deciding an account is empty", async () => {
   let finish!: (value: { items: BillingPendingCheckout[] }) => void;

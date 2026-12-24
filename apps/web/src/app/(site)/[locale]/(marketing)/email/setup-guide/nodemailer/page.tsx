@@ -1,16 +1,15 @@
 "use client";
 import { useCopy } from "@/i18n/use-copy";
 
-import { Code2 } from "lucide-react";
 import { Callout, GuideLayout, GuideSection, Steps } from "../_components/guide-layout";
-import { CodeBlock } from "../_components/code-block";
+import { CodeBlock } from "@/components/marketing/code-block";
 
 export default function NodemailerGuidePage() {
   const copy = useCopy();
 
   return (
     <GuideLayout
-      icon={Code2}
+      icon="code"
       title={copy("Send via code")}
       subtitle={copy(
         "Send mail from your application using any SMTP library. We show the Node.js / nodemailer flow because it's the most common - every other language uses the exact same fields.",

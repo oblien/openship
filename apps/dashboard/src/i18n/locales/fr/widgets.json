@@ -73,6 +73,7 @@
     "serverSelector": {
       "serverLabel": "Serveur",
       "loadingServers": "Chargement des serveurs…",
+      "loadFailed": "Impossible de charger les serveurs",
       "noServerConnected": "Aucun serveur connecté",
       "connectServerFirst": "Ajoutez-en un maintenant sans quitter cette page.",
       "addServer": "Ajouter un serveur",
@@ -609,6 +610,7 @@
       "recommended": "Recommandé",
       "info": "Informatif"
     },
+    "useExternalTerminal": "Lancez la commande via SSH ou dans la console du VPS. Le tableau de bord se déconnectera brièvement.",
     "viewChangelog": "Voir le journal des modifications",
     "available": "est disponible",
     "youreOn": "· vous utilisez la {version}",

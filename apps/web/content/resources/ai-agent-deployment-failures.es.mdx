@@ -1,0 +1,30 @@
+---
+title: "Convierte un despliegue fallido en un borrador de pull request"
+description: "Configura un agente de OpenShip para investigar un fallo de compilación, mostrar las pruebas y proponer un cambio para revisión en GitHub."
+date: "2026-12-18"
+category: "Guide"
+imageAlt: "Un borrador de pull request corrige la importación de Cart en la página de pago"
+author: "OpenShip Team"
+---
+
+La tienda no compila y muestra `Cannot find module './Cart'`. La versión anterior sigue atendiendo a los clientes. Reiniciarla podría interrumpir el servicio y la siguiente compilación seguiría fallando.
+
+## Empieza por el registro de compilación
+
+En **AI Agents → Automations**, crea un disparador **Deployment failed** para la aplicación de pruebas. Elige un [agente de solo lectura](/blog/mcp-agent-permissions), permite que lea las rutas pertinentes y selecciona **Investigate & notify**. Dale una tarea concreta.
+
+> Busca el primer error de la compilación fallida. Cita la línea del registro, identifica el commit y contrasta la importación con sus archivos. Si no puedes confirmar la causa, indica qué falta.
+
+Activa el flujo para el próximo fallo. En este caso, `src/checkout.tsx` importa `./Cart`, pero el archivo se movió a `src/ui/Cart.tsx`. Basta con cambiar una línea.
+
+## Revisa la propuesta
+
+Para futuros fallos elige **Ask before fixing** y permite **Open a pull request**. Conecta el repositorio de GitHub y concede escritura solo en las rutas que el agente pueda modificar. Revisa y reactiva el flujo tras cambiar los permisos.
+
+Comprueba el commit base y las diferencias en la conversación o en **Run history**. Aquí solo debería cambiar la importación a `./ui/Cart`. Si cambió la base, investiga el nuevo commit.
+
+## Prueba el cambio
+
+La aprobación crea una rama y un borrador de PR. Compila, prueba el pago y revisa los cambios antes de fusionar. Tras el [despliegue de pruebas](/blog/deploy-with-ai-agent), comprueba que el nuevo commit esté activo.
+
+Usa una [automatización de estado independiente](/docs/dashboard/assistant#automations) cuando una aplicación en ejecución deje de responder.

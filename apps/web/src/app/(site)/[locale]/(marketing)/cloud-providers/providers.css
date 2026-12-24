@@ -1,0 +1,408 @@
+.providers {
+  --site-container-max: 1192px;
+  overflow-wrap: anywhere;
+}
+.providers-intro {
+  text-align: center;
+  padding-top: clamp(120px, 10vw, 162px);
+}
+.providers h1 {
+  font-size: clamp(46px, 5.3vw, 76px);
+  font-weight: 500;
+  letter-spacing: -0.055em;
+  line-height: 1.08;
+  text-wrap: balance;
+  margin-bottom: 22px;
+}
+.providers-intro h1 em {
+  color: var(--th-text-secondary);
+  font-weight: 300;
+}
+.providers-intro h1:dir(rtl) em {
+  font-style: normal;
+}
+.providers-intro p {
+  margin-inline: auto;
+  max-width: 780px;
+  text-wrap: balance;
+  font-size: clamp(16px, 1.4vw, 19px);
+  line-height: 1.6;
+  color: var(--th-text-body);
+}
+.providers-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px 26px;
+  margin-block-start: 28px;
+}
+.providers-intro .providers-actions {
+  justify-content: center;
+}
+.providers-actions a {
+  white-space: normal;
+}
+.providers-actions svg {
+  flex: none;
+}
+.providers-actions .th-btn:focus-visible {
+  background: var(--th-text-heading);
+}
+.provider-map {
+  max-width: 1000px;
+  margin: clamp(36px, 3.6vw, 58px) auto clamp(56px, 5vw, 82px);
+}
+.provider-map h2 {
+  text-align: center;
+  font-size: clamp(28px, 3vw, 40px);
+  font-weight: 500;
+  line-height: 1.15;
+  letter-spacing: -0.04em;
+  margin-bottom: 36px;
+}
+.provider-hub,
+.provider-map a span {
+  display: grid;
+  place-items: center;
+  margin-inline: auto;
+}
+.provider-hub {
+  width: 56px;
+  aspect-ratio: 1;
+  border-radius: 18px;
+  background: #151517;
+}
+.provider-hub::after {
+  content: "";
+  width: 54%;
+  aspect-ratio: 1;
+  border: 4px solid white;
+  border-radius: 50%;
+}
+.provider-map svg {
+  display: block;
+  width: 100%;
+  height: clamp(42px, 4vw, 66px);
+}
+.provider-map path {
+  fill: none;
+  stroke: #d3d3d8;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.provider-map ul {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.provider-map a {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  border-radius: 16px;
+  font-size: clamp(14px, 1.3vw, 17px);
+  line-height: 1.3;
+  font-weight: 500;
+}
+.provider-map a span {
+  aspect-ratio: 1;
+  width: clamp(60px, 5.6vw, 78px);
+  border-radius: 30%;
+  background: #f6f6f7;
+  transition: background 160ms ease;
+}
+.providers img {
+  object-fit: contain;
+}
+.provider-map img {
+  width: 52%;
+  height: 52%;
+}
+.provider-map :is([data-provider="aws"], [data-provider="cloudflare"]) img {
+  width: 68%;
+  height: 68%;
+}
+.providers [data-provider="openship-cloud"] img {
+  border-radius: 28%;
+}
+.provider-map a:is(:hover, :focus-visible, [aria-current]) span {
+  background: #eaeaec;
+}
+.provider-map a:is(:hover, :focus-visible, [aria-current]) bdi {
+  text-decoration: underline;
+  text-underline-offset: 5px;
+}
+.provider-directory {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  margin-bottom: clamp(60px, 7vw, 112px);
+}
+.provider-profile {
+  display: flex;
+  flex-direction: column;
+  padding: clamp(26px, 2.7vw, 40px);
+  border-radius: 30px;
+  background: #f7f7f8;
+  scroll-margin-top: 96px;
+}
+.provider-profile:target {
+  background: #eeeef1;
+}
+.provider-profile h2 a,
+.provider-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+  line-height: 1.2;
+  font-weight: 500;
+}
+.provider-profile h2 {
+  font-size: clamp(27px, 2.4vw, 34px);
+  line-height: 1.2;
+  letter-spacing: -0.04em;
+  margin-bottom: 14px;
+}
+.provider-profile h2 a:hover {
+  color: var(--th-text-body);
+}
+.provider-profile img,
+.provider-brand img {
+  width: 44px;
+  height: 44px;
+  flex: none;
+}
+.provider-profile p,
+.provider-lead h1 ~ p {
+  font-size: 17px;
+  line-height: 1.65;
+  color: var(--th-text-body);
+  text-wrap: pretty;
+}
+.provider-profile p {
+  margin-bottom: 26px;
+}
+.provider-profile figure {
+  background: white;
+  padding: 20px 24px 24px;
+  border-radius: 20px;
+  margin-top: auto;
+}
+.provider-profile figcaption {
+  font-size: 14px;
+  color: var(--th-text-body);
+  margin-bottom: 18px;
+}
+.provider-profile ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px 16px;
+}
+.provider-profile li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  line-height: 1.4;
+  font-size: 16px;
+}
+.provider-profile strong {
+  font-weight: 500;
+}
+.provider-profile small {
+  display: block;
+  color: var(--th-text-body);
+}
+.provider-profile .cloud-symbol {
+  flex: none;
+  width: 34px;
+  height: 34px;
+}
+.providers .product-answers {
+  border-top: 1px solid var(--th-divider);
+}
+
+.provider-detail {
+  padding-top: clamp(128px, 10vw, 156px);
+}
+.provider-back {
+  color: var(--th-text-body);
+  margin-bottom: 36px;
+}
+.provider-back:dir(rtl) svg,
+.providers-actions:dir(rtl) svg {
+  transform: scaleX(-1);
+}
+.provider-lead {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  align-items: center;
+  gap: clamp(36px, 5vw, 76px);
+}
+.provider-brand {
+  margin-bottom: 22px;
+  font-size: 19px;
+}
+.provider-lead h1 {
+  font-size: clamp(44px, 4.4vw, 62px);
+}
+.provider-lead p + p {
+  margin-top: 12px;
+}
+.provider-demo {
+  display: grid;
+  align-items: center;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(42px, 5.5vw, 90px) 24px;
+  border-radius: 32px;
+  background: #f8f8f9;
+}
+.provider-benefits {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  margin-block: clamp(40px, 5vw, 76px) clamp(60px, 7vw, 104px);
+}
+.provider-benefits .marketing-link {
+  grid-template-columns: 1fr auto;
+  align-content: start;
+  gap: 14px;
+  padding: 24px;
+  border-radius: 22px;
+  background: #f7f7f8;
+}
+.provider-benefits .marketing-link:hover {
+  background: #efeff1;
+}
+.provider-benefits .marketing-link-copy {
+  grid-column: 1 / -1;
+}
+.provider-benefits .marketing-link-arrow {
+  grid-area: 1 / 2;
+}
+.provider-benefits .marketing-link h2 {
+  font-size: 22px;
+  letter-spacing: -0.035em;
+}
+.provider-benefits .marketing-link p {
+  font-size: 16px;
+}
+@media (max-width: 1060px) {
+  .provider-profile li {
+    font-size: 15px;
+    gap: 10px;
+  }
+  .provider-profile figure {
+    padding: 18px;
+  }
+  .provider-profile .cloud-symbol {
+    width: 30px;
+    height: 30px;
+  }
+  .provider-demo {
+    padding-inline: 10px;
+  }
+  .provider-demo .cloud-resources li {
+    font-size: 14px;
+  }
+}
+@media (max-width: 900px) {
+  .provider-directory,
+  .provider-lead,
+  .provider-benefits {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .provider-benefits .marketing-link {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 18px;
+  }
+  .provider-benefits .marketing-link-copy,
+  .provider-benefits .marketing-link-arrow {
+    grid-area: auto;
+  }
+  .provider-demo {
+    padding-block: 44px;
+  }
+}
+@media (max-width: 700px) {
+  .provider-detail {
+    padding-top: 104px;
+  }
+  .provider-map ul {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 20px;
+  }
+  .provider-map svg,
+  .provider-hub {
+    display: none;
+  }
+  .provider-map a {
+    font-size: 13px;
+    gap: 9px;
+  }
+  .provider-map a span {
+    width: 54px;
+  }
+  .provider-profile {
+    padding: 22px;
+    border-radius: 24px;
+  }
+  .provider-profile h2 a {
+    gap: 12px;
+  }
+  .provider-profile img,
+  .provider-brand img {
+    width: 36px;
+    height: 36px;
+  }
+  .provider-profile p,
+  .provider-lead h1 ~ p {
+    font-size: 16px;
+  }
+  .providers-actions {
+    gap: 16px;
+  }
+  .provider-demo {
+    padding: 34px 8px;
+    border-radius: 22px;
+  }
+  .provider-benefits .marketing-link {
+    padding: 20px;
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+  }
+  .provider-benefits .marketing-link-copy {
+    grid-column: 1 / -1;
+  }
+  .provider-benefits .marketing-link-arrow {
+    grid-area: 1 / 2;
+  }
+}
+@media (max-width: 480px) {
+  .providers-intro h1 {
+    font-size: min(11.25vw, 46px);
+  }
+  .providers-intro h1 em {
+    display: block;
+  }
+  .providers-actions {
+    flex-direction: column;
+    text-align: center;
+  }
+  .providers-actions .th-btn {
+    justify-content: center;
+    width: 100%;
+  }
+  .provider-profile li {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .provider-profile ul {
+    gap: 18px 10px;
+  }
+  .provider-demo .cloud-resources li {
+    font-size: clamp(11px, 3.3vw, 14px);
+  }
+}

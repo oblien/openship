@@ -55,6 +55,33 @@ import * as sources from "@repo/platform/engine/modules/migration/migration-sour
 import * as platformImports from "@repo/platform/engine/modules/migration/platform-import-plan";
 import type { PlatformMigrationReview, PlatformMigrationSource } from "@repo/contracts";
 
+import * as providerImports from "@repo/platform/engine/modules/migration/provider-import";
+
+export async function discoverProvider(c: Context) {
+  return c.json(await providerImports.discoverProvider(getRequestContext(c), await c.req.json()));
+}
+export async function providerInventory(c: Context) {
+  return c.json(await providerImports.providerInventory(getRequestContext(c), await c.req.json()));
+}
+export async function reviewProvider(c: Context) {
+  return c.json(await providerImports.reviewProvider(getRequestContext(c), await c.req.json()));
+}
+export async function importProvider(c: Context) {
+  return c.json(await providerImports.importProvider(getRequestContext(c), await c.req.json()));
+}
+export async function providerControls(c: Context) {
+  return c.json(await providerImports.providerControls(getRequestContext(c), await c.req.json()));
+}
+export async function changeProvider(c: Context) {
+  return c.json(await providerImports.changeProvider(getRequestContext(c), await c.req.json()));
+}
+export async function refreshProvider(c: Context) {
+  return c.json(await providerImports.refreshProvider(getRequestContext(c), await c.req.json()));
+}
+export async function unlinkProvider(c: Context) {
+  return c.json(await providerImports.unlinkProvider(getRequestContext(c), await c.req.json()));
+}
+
 export async function platformProjects(c: Context) {
   return c.json({
     projects: await platformImports.listPlatformProjects(

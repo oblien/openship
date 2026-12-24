@@ -139,6 +139,43 @@ describe("Better Auth active organization sessions", () => {
     expect(await repos.organization.findById(organizationId)).toBeTruthy();
   });
 
+  it("requires managed backups to be disconnected before the organization loses its credentials", async () => {
+    const credentialId = "backup-" + organizationId;
+    await db.insert(schema.credential).values({
+      id: credentialId, organizationId, name: "Backup", secretsEnc: "fixture", provider: "cloudflare",
+    });
+    await db.insert(schema.backupDestination).values({
+      id: "storage-" + organizationId, organizationId, name: "R2", kind: "s3_compatible",
+      managedProvider: "cloudflare", managedCredentialId: credentialId, bucket: "fixture", region: "auto",
+    });
+    const response = await post("delete", owner, { organizationId });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "ORG_MANAGED_BACKUPS_ACTIVE" });
+    expect(await repos.credential.findById(organizationId, credentialId)).toBeTruthy();
+  });
+
+  it.each(["aws", "cloudflare"] as const)("retains %s ownership through partial deployment and teardown", async (provider) => {
+    const credentialId = "cred-" + organizationId;
+    const groupId = "app-" + organizationId;
+    await db.insert(schema.credential).values({
+      id: credentialId, organizationId, name: "Hosting", secretsEnc: "fixture",
+      provider: provider === "aws" ? "aws-compute" : provider,
+    });
+    await db.insert(schema.projectGroup).values({ id: groupId, organizationId, name: "App", slug: "app" });
+    await db.insert(schema.project).values({
+      id: "proj-" + organizationId, organizationId, groupId, name: "App", slug: "app",
+      ...(provider === "aws"
+        ? { awsRelease: { credentialId, kind: "static" as const, region: "us-east-1" } }
+        : { cloudflareRelease: { credentialId, kind: "static" as const } }),
+    });
+    expect(await repos.project.hasHostedDestinations("org_" + owner)).toBe(false);
+    const response = await post("delete", owner, { organizationId });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "ORG_HOSTED_PROJECTS_ACTIVE" });
+    expect(await repos.credential.findById(organizationId, credentialId)).toBeTruthy();
+    expect(await repos.project.hasHostedDestinations(organizationId)).toBe(true);
+  });
+
   it("keeps the Cloud workspace deletion gate for an active workspace", async () => {
     await repos.cloudWorkspace.create({ organizationId, name: "Managed server" });
     const response = await post("delete", owner, { organizationId });

@@ -2,7 +2,8 @@ import { repos, seedOwner, installFakeRunner } from "../jobs/_harness";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { ENV_MASK } from "@repo/core";
-import { DockerRuntime } from "@repo/adapters";
+import { loadServiceDeployEnvironment } from "@repo/platform/engine/modules/deployments/compose/required-env-preflight";
+import { BuildLogger, DockerRuntime } from "@repo/adapters";
 import { OpenshipClient } from "@repo/sdk/client";
 import { decrypt, encrypt } from "@repo/platform/engine/lib/encryption";
 import * as deploymentRuntime from "@repo/platform/engine/lib/deployment-runtime";
@@ -72,6 +73,28 @@ describe("effective service environment through HTTP, SDK and real storage", () 
     );
   });
   afterEach(() => vi.restoreAllMocks());
+
+  it("filters shared variables before resolving Compose expressions for build, deployment, and runtime settings", async () => {
+    const env = { DB_PASSWORD: "db-at-runtime", COMPILE: "build-marker", SHARED_FLAG: "both-phases" };
+    const envPhases = { DB_PASSWORD: "runtime", COMPILE: "build" } as const;
+    await repos.project.bulkSetEnvVars(project.id, "production", [
+      { key: "COMPILE", value: encrypt(env.COMPILE), phase: "build" },
+      { key: "DB_PASSWORD", value: encrypt(env.DB_PASSWORD), phase: "runtime" },
+      { key: "SHARED_FLAG", value: encrypt(env.SHARED_FLAG) },
+    ]);
+    const dep = await seedDeployment(project, { meta: { envPhases } });
+    const layers = { projectId: project.id, service, dep, projectEnv: env, frozenEnv: env, logger: new BuildLogger() };
+    const build = await loadServiceDeployEnvironment({ ...layers, phase: "build" });
+    const runtime = await loadServiceDeployEnvironment(layers);
+    expect(build.env).toMatchObject({ COMPILE: env.COMPILE, SHARED_FLAG: env.SHARED_FLAG });
+    expect(build.env).not.toHaveProperty("DB_PASSWORD");
+    expect(build.env.DATABASE_URL).not.toContain(env.DB_PASSWORD);
+    expect(runtime.env).toMatchObject({ DATABASE_URL: "postgres://db-at-runtime@db/app", SHARED_FLAG: env.SHARED_FLAG });
+    expect(runtime.env).not.toHaveProperty("COMPILE");
+    const saved = await client.services.getEnvironment(project.id, service.id);
+    expect(saved.variables.map(row => row.key)).toContain("DB_PASSWORD");
+    expect(saved.variables.map(row => row.key)).not.toContain("COMPILE");
+  });
 
   it("captures a synced service override without image defaults and rejects missing or unsaved live values", async () => {
     await repos.project.bulkSetEnvVars(project.id, "production", [

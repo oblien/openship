@@ -1,17 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
-
-// The function under test is pure; everything else this module reaches (DB, SSE,
-// notifications) is a side effect the assertion doesn't want.
-// `@repo/adapters` stays REAL — `isEdgeDownMessage` is the branch being pinned.
-vi.mock("@repo/db", () => ({ repos: {} }));
-vi.mock("@repo/platform/engine/lib/notification-dispatcher", () => ({ notification: {} }));
-vi.mock("../../lib/audit", () => ({ audit: {} }));
-vi.mock("@repo/platform/engine/modules/deployments/session-manager", () => ({}));
-vi.mock("@repo/platform/engine/modules/mail/webmail/webmail-install.service", () => ({
-  onWebmailDeployed: vi.fn(),
-}));
-
-import { routeIssuesWarning } from "@repo/platform/engine/modules/deployments/deployment-lifecycle";
+import { describe, expect, it } from "vitest";
+import { routeIssuesWarning, withoutOriginRouteWarning } from "@repo/platform/engine/lib/route-warnings";
+import { buildDomainFanoutRegistrations } from "@repo/platform/engine/modules/deployments/compose/composite-route";
 
 /**
  * Both pipelines fold routing failures into the same `edgeUnsynced` →
@@ -102,5 +91,26 @@ describe("routeIssuesWarning", () => {
   });
 });
 
-// The application seams moved with the shared engine.
-vi.mock("@repo/platform/engine/lib/audit-emitter", () => ({ audit: {} }));
+describe("origin handoff", () => {
+  it.each(["root", "path"])("retires the Compose %s warning and keeps other routes and TLS", kind => {
+    const hostname = "proxy.example.test";
+    const warnings: string[] = [];
+    buildDomainFanoutRegistrations({
+      routes: [{
+        hostname, isCustomDomain: true,
+        rootServiceId: kind === "root" ? "api" : undefined,
+        locations: [{ pathPrefix: "/docs", serviceId: "api", port: 3000 }],
+      }],
+      resolveTargetUrl: () => null,
+      onWarning: message => warnings.push(message),
+    });
+    expect(warnings).toHaveLength(1);
+    const other = "another.example.test: needs repair";
+    const tls = ["tls.example.test"];
+    const current = routeIssuesWarning([...warnings, other], tls);
+    for (const warning of [current, current.replace(" • ", "; ")]) {
+      expect(withoutOriginRouteWarning(warning, hostname)).toBe(routeIssuesWarning([other], tls));
+    }
+    expect(withoutOriginRouteWarning(routeIssuesWarning(warnings), hostname)).toBe("");
+  });
+});

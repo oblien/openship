@@ -1,0 +1,26 @@
+---
+title: "Migrer une file de tâches sans envoyer deux fois le reçu"
+description: "Simulez la bascule avec trois commandes de test."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Application et PostgreSQL dans un même projet"
+author: "OpenShip Team"
+---
+
+Une file vide peut masquer un envoi en cours. Notez les identifiants de commande et d’envoi.
+
+## Faire le test
+
+Gardez une tâche en attente, une en cours et programmez un nouvel essai. Vérifiez les tâches planifiées et les webhooks.
+
+```text
+order-41   ready       → worker B   → receipt-41
+order-42   worker A    → finish     → receipt-42
+order-43   retry 14:05 → worker B   → receipt-43
+```
+
+## Points à vérifier
+
+Avec une file persistante commune, suspendez la prise de nouvelles tâches sur le serveur source. Laissez finir les envois, puis démarrez un seul processus à destination. Vérifiez les trois reçus dans le journal d’envoi.
+
+[Guide OpenShip](/docs/guides/server-to-server-migration)

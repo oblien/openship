@@ -1,6 +1,7 @@
 "use client";
 
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import { useMemo, useState } from "react";
 import type { ExportHistoryCategory, TransferProject } from "@/lib/api/data-transfer";
 
@@ -11,13 +12,6 @@ export const ALL_HISTORY: ExportHistoryCategory[] = [
   "incidents",
   "migrations",
 ];
-export const HISTORY_LABELS: Record<ExportHistoryCategory, string> = {
-  analytics: "Analytics and resource usage",
-  activity: "Audit activity",
-  backups: "Backup and restore history",
-  incidents: "Service incidents",
-  migrations: "Migration history",
-};
 export const transferInputClass =
   "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground";
 export const transferButtonClass =
@@ -68,6 +62,8 @@ export function TransferProjectPicker({
   onChange: (ids: string[]) => void;
   disabled?: boolean;
 }) {
+  const { t } = useI18n();
+  const d = t.dataTransfer;
   const [search, setSearch] = useState("");
   const visible = useMemo(
     () =>
@@ -95,7 +91,10 @@ export function TransferProjectPicker({
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
         <span>
-          {selected.length} of {projects.length} environments selected
+          {interpolate(d.environmentsSelected, {
+            selected: String(selected.length),
+            total: String(projects.length),
+          })}
         </span>
         <span className="flex gap-3">
           <button
@@ -109,7 +108,7 @@ export function TransferProjectPicker({
               )
             }
           >
-            Select all{search ? " matches" : ""}
+            {search ? d.selectAllMatches : d.selectAll}
           </button>
           <button
             type="button"
@@ -121,14 +120,14 @@ export function TransferProjectPicker({
               )
             }
           >
-            Clear{search ? " matches" : ""}
+            {search ? d.clearMatches : d.clear}
           </button>
         </span>
       </div>
       <input
         type="search"
-        aria-label="Search projects"
-        placeholder="Search projects or environments"
+        aria-label={d.searchProjects}
+        placeholder={d.searchProjectsOrEnvironments}
         value={search}
         onChange={(event) => setSearch(event.target.value)}
         className={transferInputClass}
@@ -139,7 +138,7 @@ export function TransferProjectPicker({
             <label className="flex items-center gap-2 text-sm font-medium text-foreground">
               <input
                 type="checkbox"
-                aria-label={`All environments of ${group[0]!.name}`}
+                aria-label={interpolate(d.allEnvironmentsOf, { name: group[0]!.name })}
                 disabled={disabled}
                 checked={group.every((project) => selected.includes(project.id))}
                 onChange={(event) =>
@@ -167,11 +166,7 @@ export function TransferProjectPicker({
                   />
                   <span className="flex-1">{project.environmentName}</span>
                   <span>
-                    {project.workspaceId
-                      ? "Cloud"
-                      : project.serverId
-                        ? "Self-hosted"
-                        : "Local host"}
+                    {project.workspaceId ? d.cloud : project.serverId ? d.selfHosted : d.localHost}
                   </span>
                 </label>
               ))}
@@ -179,7 +174,7 @@ export function TransferProjectPicker({
           </div>
         ))}
         {!visible.length && (
-          <p className="p-3 text-xs text-muted-foreground">No matching projects.</p>
+          <p className="p-3 text-xs text-muted-foreground">{d.noMatchingProjects}</p>
         )}
       </div>
     </div>
@@ -193,6 +188,8 @@ export function TransferWarnings({
   warnings: string[];
   blockers?: string[];
 }) {
+  const { t } = useI18n();
+  const d = t.dataTransfer;
   return (
     <div className="space-y-3">
       {blockers.length > 0 && (
@@ -200,7 +197,7 @@ export function TransferWarnings({
           role="alert"
           className="rounded-lg border border-danger-border bg-danger-bg p-3 text-xs leading-relaxed text-danger"
         >
-          <p className="mb-2 font-semibold">Resolve before importing</p>
+          <p className="mb-2 font-semibold">{d.resolveBeforeImporting}</p>
           <ul className="list-disc space-y-1 ps-4">
             {blockers.map((warning) => (
               <li key={warning}>{warning}</li>
@@ -211,7 +208,7 @@ export function TransferWarnings({
       {warnings.length > 0 && (
         <details className="rounded-lg border border-warning-border bg-warning-bg p-3 text-xs leading-relaxed text-warning">
           <DisclosureSummary className="cursor-pointer font-medium">
-            What to check after transfer ({warnings.length})
+            {interpolate(d.checkAfterTransfer, { count: String(warnings.length) })}
           </DisclosureSummary>
           <ul className="mt-2 list-disc space-y-2 ps-4">
             {warnings.map((warning) => (

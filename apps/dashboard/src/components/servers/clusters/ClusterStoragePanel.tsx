@@ -1,5 +1,6 @@
 "use client";
 
+import { SkeletonBlock } from "@/components/ui/Skeleton";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -191,7 +192,7 @@ function NativeClusterStoragePanel({
                   ? "Keep files available to your applications across servers."
                   : storage
                     ? status[storage.status]
-                    : "Loading storage status…"}
+                    : !error && <SkeletonBlock className="mt-1 h-3 w-40 max-w-full" />}
               </p>
             </div>
           </div>
@@ -345,6 +346,7 @@ function NativeClusterStoragePanel({
                 <label className="block space-y-2 text-sm">
                   <span>Backup destination</span>
                   <BackupDestinationSelect
+                    requiresStaticKeys
                     value={config.backupDestinationId ?? ""}
                     disabled={locked}
                     onChange={(value) =>
@@ -514,6 +516,7 @@ function NativeClusterStoragePanel({
                 </DisclosureSummary>
                 <div className="mt-3 max-w-md space-y-3">
                   <BackupDestinationSelect
+                    requiresStaticKeys
                     value={backup}
                     onChange={setBackup}
                     disabled={locked}

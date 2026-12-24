@@ -238,6 +238,7 @@ const TABLES: ReadonlyArray<TableSpec> = [
     ["action_budget", schema.actionBudget],
     ["action_credit_purchase", schema.actionCreditPurchase],
     ["management_billing", schema.managementBilling],
+    ["provider_billing_report", schema.providerBillingReport],
   ].map(([sqlName, table]) => ({
     sqlName: sqlName as string,
     table: table as PgTable,
@@ -725,6 +726,16 @@ const TABLES: ReadonlyArray<TableSpec> = [
   },
 
   // DNS
+  // Hosted DNS cleanup needs the owning project and its original credential.
+  {
+    sqlName: "hosted_dns_record",
+    table: schema.hostedDnsRecord,
+    scopes: [
+      { in: "instance", via: "all-rows" },
+      { in: "organization", via: "organizationId" },
+    ],
+    hasOrganizationId: true,
+  },
   // Carried by an org transfer so the receiving instance keeps writing that org's
   // domain records instead of silently reverting them to manual. Paired with its
   // ENCRYPTED_COLUMNS spec below: catalogued without one, the restore-side null
@@ -986,6 +997,8 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   // creates claims from its own resolved target and live edge state.
   host_port_claim:
     "physical-target port reservations; never export, clone, or transfer across instances",
+  deployment_registry_cleanup:
+    "pending removal of images on the source Docker host; never replay cleanup on a transfer destination",
 
   // Caches / host-derived — the host, not the DB, is the source of truth.
   advisory_feed: "public feed cache and polling leases; re-fetch and verify on the destination",
@@ -1000,6 +1013,7 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   // History that is observability only — no config, no pending work, and prunable.
   job_run: "append-only tick log; job DEFINITIONS travel, executions do not",
   webhook_delivery: "inbound delivery feed + GitHub dedup claims, pruned by age",
+  compute_destination: "provider provisioning ownership and paid operations belong to the originating controller",
   oblien_webhook_event: "upstream webhook dedup ledger, cloud-side",
 
   // Judgement call worth revisiting: this is a pending-work QUEUE, not history —
@@ -1564,6 +1578,11 @@ export function assertDumpSelfContained(dump: DatabaseDump): void {
     // A crafted dump pointing destinationId at a VICTIM's backup_destination
     // (→ credential adoption on restore) or runId at a foreign run is rejected.
     destinationId: "backup_destination",
+    managedCredentialId: "credential",
+    credentialId: "credential",
+    awsCredentialId: "credential",
+    cloudflareCredentialId: "credential",
+    importCredentialId: "credential",
     policyId: "backup_policy",
     runId: "backup_run",
     forkServiceId: "service",
@@ -1630,6 +1649,16 @@ export function assertDumpSelfContained(dump: DatabaseDump): void {
     if (!rows) continue;
     for (const r of rows) {
       const row = r as Record<string, unknown>;
+      // Postgres derives credential IDs from the project configuration. Check
+      // the source JSON even when the dump omits the generated columns.
+      if (sqlName === "project") {
+        for (const key of ["awsRelease", "cloudflareRelease", "providerImport"]) {
+          const config = row[key] as { credentialId?: unknown } | null;
+          if (config == null) continue;
+          if (typeof config.credentialId !== "string" || !dumpedIds.credential?.has(config.credentialId))
+            throw new Error(`restore rejected: project.${key} references a credential not present in the dump.`);
+        }
+      }
       for (const [col, parent] of Object.entries(FK_PARENT)) {
         const v = row[col];
         if (v == null) continue;
@@ -1921,7 +1950,11 @@ export async function restoreSubgraphInTransaction(
           const set = Object.fromEntries(
             Object.entries(columns)
               .filter(
-                ([key]) => key !== "id" && !secretNames.has(key) && batch.some((row) => key in row),
+                // PostgreSQL derives generated columns from their source fields.
+                // Drizzle omits them on insert. The explicit conflict SET must too.
+                ([key, column]) =>
+                  key !== "id" && !column.generated && !secretNames.has(key) &&
+                  batch.some((row) => key in row),
               )
               .map(([key, column]) => [key, sql`excluded.${sql.identifier(column.name)}`]),
           );

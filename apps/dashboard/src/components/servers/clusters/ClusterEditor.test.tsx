@@ -15,6 +15,7 @@ import { managedOperationFixture } from "../../../../../../packages/contracts/te
 import { ClusterEditor } from "./ClusterEditor";
 import { ClusterDetail } from "./ClusterDetail";
 import { ServerInfrastructure } from "../ServerInfrastructure";
+vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: null }) }));
 
 const h = vi.hoisted(() => ({
   replace: vi.fn(),
@@ -201,10 +202,11 @@ describe("compute cluster responsibilities", () => {
     expect(host.textContent).toContain(c.managePermissionRequired);
     expect(h.networks).not.toHaveBeenCalled();
     expect(h.pools).not.toHaveBeenCalled();
-    h.capabilities.mockClear();
+    h.capabilities.mockClear().mockResolvedValue({ ...clusterCapabilitiesFixture(), available: false, serverIds: [] });
     await render(<ClusterEditor />, true);
     expect(host.textContent).toContain(c.selfHostedOnly);
-    expect(h.capabilities).not.toHaveBeenCalled();
+    expect(h.capabilities).toHaveBeenCalledOnce();
+    expect(h.networks).not.toHaveBeenCalled();
   });
   it("shows server associations without offering inaccessible fleet pages", async () => {
     await render(<ServerInfrastructure serverId="server-a" />);

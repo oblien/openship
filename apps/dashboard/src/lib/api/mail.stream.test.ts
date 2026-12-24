@@ -31,6 +31,19 @@ async function start() {
 describe("mailApi.streamSetup — setup never started", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it.each([
+    [{ senderId: "verified", serviceId: "managed-mail-selected" }, "relay"],
+    ["smtp", "relay"],
+    [undefined, undefined],
+  ] as const)("keeps relay selection separate from engine credentials on resume (%j)", async (relay, mode) => {
+    respond(409, { error: "preflight" });
+    await expect(mailApi.streamSetup("srv_1", "example.com", 7, { relay }, () => {})).rejects.toThrow();
+    const request = JSON.parse(String(vi.mocked(fetch).mock.calls[0]![1]!.body));
+    expect(request.outboundDelivery).toBe(mode);
+    expect(request.managedRelay).toEqual(typeof relay === "object" ? relay : undefined);
+    expect(request.config).toBeUndefined();
+  });
+
   it("surfaces the preflight's sentence and its code", async () => {
     respond(502, {
       error:

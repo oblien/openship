@@ -1,0 +1,23 @@
+---
+title: "Comment OpenShip protège un déploiement en production"
+description: "Suivez une boutique de la première connexion SSH au prochain correctif de sécurité."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Bouclier OpenShip entouré d’un ordinateur, d’une clé, d’un serveur et d’une base de données"
+featured: true
+author: "OpenShip Team"
+---
+
+Les clients doivent pouvoir acheter. La personne qui analyse un échec de paiement doit consulter les journaux d’un projet. Vous pouvez garder la base de données privée.
+
+## Choisir où administrer la boutique
+
+[OpenShip Desktop se connecte en SSH](/blog/openship-desktop-ssh-security) et héberge le tableau de bord sur votre poste. La boutique reste accessible une fois Desktop fermé. Les contrôles en arrière-plan exigent que l’application reste ouverte. Pour une surveillance continue, utilisez une installation toujours active. Avant de créer des serveurs, examinez les [droits cloud](/blog/cloud-deployment-permissions).
+
+## Limiter chaque accès
+
+Invitez le technicien avec un rôle restreint et donnez-lui la lecture du projet. Vérifiez les [droits de l’équipe](/docs/security/permissions) et accordez à l’assistant une [connexion MCP en lecture seule](/blog/mcp-agent-permissions). Dirigez le domaine vers la boutique et gardez PostgreSQL sur le [réseau Docker du projet](/blog/docker-project-isolation).
+
+## Vérifier le résultat
+
+Si l’avis concerne un service, examinez [son image et sa version active](/blog/security-advisories). Pour un paquet Ubuntu, consultez le [correctif du serveur](/blog/ubuntu-security-patches). Relancez le contrôle et passez une commande de test.

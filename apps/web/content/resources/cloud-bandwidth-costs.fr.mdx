@@ -1,0 +1,31 @@
+---
+title: "D’où viennent ces 720 Go de trafic sortant ?"
+description: "Calculez le poids d’une visite pour repérer le poste dominant."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Répartition géographique de visites fictives dans OpenShip"
+author: "OpenShip Team"
+---
+
+Avec 300 000 visites, 720 Go représentent 2,4 Mo par visite.
+
+## Faire le test
+
+La photo pèse 75 % du total. À 0,4 Mo par photo, le trafic tombe à 300 Go pour un téléchargement par visite.
+
+```text
+               MB × 300,000      GB
+photo         1.8               540
+JS + CSS      0.4               120
+HTML + API    0.2                60
+                               ────
+                                720
+
+(0.4 + 0.4 + 0.2) × 300,000 = 300 GB
+```
+
+## Points à vérifier
+
+Vérifiez si la facture mesure la sortie du serveur ou la livraison du CDN. Une réponse en cache peut rester facturée.
+
+[Guide OpenShip](/docs/cloud/hosting-options)

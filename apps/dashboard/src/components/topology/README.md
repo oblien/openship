@@ -27,6 +27,11 @@ routes, and shared project connections. `/scale` redirects to the project list.
 There is no second provisioning engine, deployment queue, or migration model.
 The canvas does not call mutation APIs when a node is moved or selected.
 
+The download button exports the full diagram as a PNG in the current theme.
+It captures the rendered nodes, connections and labels, including those outside
+the visible area. The export stays in the browser and preserves the current zoom
+and saved layout. Check hostnames and service names before sharing the image.
+
 Import discovery defaults to Cards and offers `TopologyCanvas`, projected from the scan by
 `migration/discovery-model.ts`. Each Compose group is independent, keyed by
 container identity. Connections show only detected startup dependencies, and
@@ -106,6 +111,16 @@ actions. Runtime polling keeps host errors visible instead of converting an
 unreachable host into zero running services. Canvas positions alone are saved
 locally, keyed by project and view. Service configuration and secrets are never
 stored with the layout.
+
+## Public delivery
+
+The canvas reads the active release through the project delivery operation. AWS reports the distribution, origin hostnames and cache behaviors. Each route label comes from a matching behavior. A private build bucket is only drawn when CloudFront actually routes requests to it. Direct Lambda releases have a single endpoint. Connected DNS accounts contribute a Cloudflare edge only for a matching proxied hostname or an applied tunnel. Refresh reads these resources again. A failed provider read appears on the canvas and can be retried.
+
+ECS projects use the same delivery operation for both public and private resources.
+Public paths run through the distribution and load balancer. The graph also shows
+private Fargate tasks, scheduled and one-off tasks, storage and managed databases.
+AWS nodes are read-only. The Services tab lists the saved plan, while the
+Monitoring and Logs tabs read ECS usage and task output from CloudWatch.
 
 ## Verification
 

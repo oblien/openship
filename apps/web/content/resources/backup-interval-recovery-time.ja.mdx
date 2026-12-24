@@ -1,0 +1,31 @@
+---
+title: "1 時間ごとのバックアップで失う可能性のあるデータ量"
+description: "前回の処理が成功していても 1 時間以上の注文が失われる場合があります。"
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "注文のバックアップ設定と14日間の保持期間"
+author: "OpenShip Team"
+---
+
+10:11 の障害発生時、10:00 のバックアップは未完了です。復元できるのは 09:00 時点です。
+
+## 試してみる
+
+データの空白は 71 分、障害発生からサービス復旧までは 34 分です。
+
+```text
+09:00 ── 09:12   ✓
+10:00 ── 10:11   ×
+         10:11 ── 10:45   ✓
+
+10:11 − 09:00 = 71 min
+10:45 − 10:11 = 34 min
+```
+
+## 確認のポイント
+
+許容損失が 30 分なら、間隔 15 分、処理 12 分で余裕は 3 分です。復元可能な最新時点を監視してください。
+
+[OpenShip ガイド](/docs/cloud/postgres-restore-drill)
+
+参考 · [AWS · Recovery objectives](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp01.html)

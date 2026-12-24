@@ -1,0 +1,31 @@
+---
+title: "De onde vieram 720 GB de tráfego na nuvem?"
+description: "Estime o consumo por visita antes de mudar de plano."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Mapa de visitas de exemplo por país no OpenShip"
+author: "OpenShip Team"
+---
+
+Com 300 mil visitas, 720 GB equivalem a 2,4 MB por visita.
+
+## Faça o teste
+
+A foto representa 75% do total. Se for baixada uma vez por visita, reduzi-la para 0,4 MB leva o total a 300 GB.
+
+```text
+               MB × 300,000      GB
+photo         1.8               540
+JS + CSS      0.4               120
+HTML + API    0.2                60
+                               ────
+                                720
+
+(0.4 + 0.4 + 0.2) × 300,000 = 300 GB
+```
+
+## O que verificar
+
+Veja se a cobrança mede a saída da origem ou a entrega pela CDN. Uma resposta em cache ainda pode gerar custo.
+
+[Guia da OpenShip](/docs/cloud/hosting-options)

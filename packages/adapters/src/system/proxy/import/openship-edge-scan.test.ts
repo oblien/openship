@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { scanForeignOpenResty, scanOpenshipEdge } from "./nginx";
+import { scanForeignOpenResty, scanOpenshipEdge, scanRunningOpenshipEdge } from "./nginx";
 import {
   OPENRESTY_DEFAULT_PATHS,
   edgeChallengeVhostConf,
@@ -33,6 +33,46 @@ function containerEdgeHost(): CommandExecutor {
     }),
   } as unknown as CommandExecutor;
 }
+
+describe("scanRunningOpenshipEdge", () => {
+  it("reads the selected container's resolved config without consulting legacy host files", async () => {
+    const live = VHOST.replace("443 ssl", "80")
+      .replace(/  ssl_certificate[^\n]*\n/g, "")
+      .replace("127.0.0.1:8080", "172.19.0.8:8080");
+    const exec = vi.fn(async (cmd: string) => cmd.startsWith("docker exec") ? live : VHOST);
+
+    const result = await scanRunningOpenshipEdge({ exec }, "serving-edge");
+
+    expect(result.sites).toMatchObject([
+      { serverNames: ["app.example.com"], target: { kind: "proxy", url: "http://172.19.0.8:8080" } },
+    ]);
+    expect(exec).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/^docker exec 'serving-edge'.*openresty -T/),
+      { timeout: 10_000 },
+    );
+  });
+
+  it.each([
+    "location /api { proxy_pass http://172.19.0.8:8080; }",
+    "location = / { proxy_pass http://172.19.0.8:8080; }",
+    "location / { proxy_pass http://backends; }",
+    "location / { proxy_pass http://172.19.0.8:8080; } location /api { proxy_pass http://172.19.0.9:8080; }",
+    "location / { proxy_pass http://172.19.0.8:8080; } location ~ /api { proxy_pass http://backends; }",
+  ])("skips a vhost without an unambiguous direct root upstream: %s", async (locations) => {
+    const config = `upstream backends { server 172.19.0.8:8080; server 172.19.0.9:8080; }
+      server { listen 80; server_name app.example.com; ${locations} }`;
+    const exec = async () => config;
+    const { sites } = await scanRunningOpenshipEdge({ exec }, "openship-edge");
+    expect(sites).toEqual([]);
+  });
+
+  it("reports an inconclusive container read without falling back to host configuration", async () => {
+    const exec = vi.fn(async () => "");
+    await expect(scanRunningOpenshipEdge({ exec }, "serving-edge"))
+      .rejects.toThrow("active OpenResty config dump was empty");
+    expect(exec).toHaveBeenCalledOnce();
+  });
+});
 
 describe("scanOpenshipEdge", () => {
   it("reads vhosts from the host when they're there, without touching Docker", async () => {

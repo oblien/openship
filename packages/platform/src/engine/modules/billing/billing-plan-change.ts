@@ -59,7 +59,10 @@ export async function previewSubscriptionChange(ctx: ExecutionContext, input: Pa
       throw new AppError("This server already has the selected plan", 409, "BILLING_PLAN_UNCHANGED");
     const request = {
       offer, billingInterval: subscription!.billingInterval,
-      metadata: { ...subscriptionMetadata(input.planTierId, ctx.organizationId, owner.namespace, customLimits), openship_workspace: owner.id },
+      metadata: {
+        ...subscriptionMetadata(input.planTierId, ctx.organizationId, owner.namespace, customLimits, subscription!),
+        openship_workspace: owner.id,
+      },
       idempotencyKey: requestKey("preview", ctx.organizationId, owner.id, input.idempotencyKey),
     };
     const resize = await previewResources(ctx, current, request);

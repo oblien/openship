@@ -1,51 +1,22 @@
+import { BrowserCapture } from "@/components/browser-capture";
+import { StructuredData } from "@/components/marketing/structured-data";
+import { SITE_URL } from "@/lib/sitemap-builder";
 import { loadCatalog } from "@/i18n/catalogs";
 import { clientMessages } from "@/i18n/client-messages";
 import type { Metadata, Viewport } from "next";
-import Script from "next/script";
 import { hasLocale, NextIntlClientProvider } from "next-intl";
 import { getTranslations } from "next-intl/server";
 import { routing, localizedHref } from "@/i18n/routing";
 import "../../globals.css";
 
-const SITE_URL = "https://openship.io";
 const SITE_NAME = "OpenShip";
-const TITLE_DEFAULT = "OpenShip - Open Source, Self-Hostable Deployment Platform";
 const TITLE_TEMPLATE = "%s - OpenShip";
-const DESCRIPTION =
-  "Deploy anything, own everything. Self-hostable, AI-powered deployment platform with free SSL, unlimited domains, instant rollbacks, and CLI/MCP support. Open source and free to self-host, forever.";
 
 const baseMetadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  title: {
-    default: TITLE_DEFAULT,
-    template: TITLE_TEMPLATE,
-  },
-  description: DESCRIPTION,
   applicationName: SITE_NAME,
   generator: "Next.js",
   category: "technology",
-  keywords: [
-    "deployment platform",
-    "self-hosted",
-    "open source",
-    "AI deployments",
-    "Vercel alternative",
-    "Heroku alternative",
-    "Netlify alternative",
-    "PaaS",
-    "free SSL",
-    "unlimited domains",
-    "CLI deploy",
-    "MCP server",
-    "instant rollback",
-    "git push deploy",
-    "docker deploy",
-    "self host",
-    "VPS deploy",
-    "Apache 2.0",
-    "open source PaaS",
-    "developer tools",
-  ],
   authors: [{ name: SITE_NAME, url: SITE_URL }],
   creator: SITE_NAME,
   publisher: "Oblien LLC",
@@ -69,17 +40,10 @@ const baseMetadata: Metadata = {
   manifest: "/site.webmanifest",
   openGraph: {
     type: "website",
-    locale: "en_US",
-    url: SITE_URL,
     siteName: SITE_NAME,
-    title: TITLE_DEFAULT,
-    description: DESCRIPTION,
   },
   twitter: {
     card: "summary_large_image",
-    title: "OpenShip - Deploy Anything. Own Everything.",
-    description:
-      "Open source, self-hostable deployment platform with AI-powered builds and instant rollbacks.",
     creator: "@openship",
     site: "@openship",
   },
@@ -124,12 +88,12 @@ export const viewport: Viewport = {
 
 const organizationLd = {
   "@context": "https://schema.org",
+  "@id": `${SITE_URL}/#organization`,
   "@type": "Organization",
   name: SITE_NAME,
   legalName: "Oblien LLC",
   url: SITE_URL,
   logo: `${SITE_URL}/android-chrome-512x512.png`,
-  description: DESCRIPTION,
   foundingDate: "2024",
   sameAs: [
     "https://github.com/oblien/openship",
@@ -148,11 +112,11 @@ const organizationLd = {
 
 const websiteLd = {
   "@context": "https://schema.org",
+  "@id": `${SITE_URL}/#website`,
   "@type": "WebSite",
   name: SITE_NAME,
   url: SITE_URL,
-  publisher: { "@type": "Organization", name: SITE_NAME, url: SITE_URL },
-  inLanguage: "en-US",
+  publisher: { "@id": organizationLd["@id"] },
 };
 
 export function generateStaticParams() {
@@ -200,29 +164,14 @@ export default async function RootLayout({
         <link rel="icon" href="/favicon.ico" sizes="any" />
         <link rel="preconnect" href="https://cdn.oblien.com" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://cdn.oblien.com" />
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationLd) }}
-        />
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify({ ...websiteLd, inLanguage: locale }) }}
-        />
+        <StructuredData data={{ ...organizationLd, description: messages.Metadata.description }} />
+        <StructuredData data={{ ...websiteLd, inLanguage: locale }} />
       </head>
       <body className="min-h-screen antialiased">
         <NextIntlClientProvider locale={locale} messages={clientMessages(messages)} timeZone="UTC">
           {children}
         </NextIntlClientProvider>
-        <Script id="google-tag-manager-init" strategy="afterInteractive">{`
-          window.dataLayer = window.dataLayer || [];
-          function gtag() { window.dataLayer.push(arguments); }
-          gtag('js', new Date());
-        `}</Script>
-        <Script
-          async
-          src="https://www.googletagmanager.com/gtm.js?id=GTM-N5SBDZKV"
-          strategy="afterInteractive"
-        />
+        <BrowserCapture />
       </body>
     </html>
   );

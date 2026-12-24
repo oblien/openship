@@ -1,16 +1,20 @@
+import { BreadcrumbData, StructuredData } from "@/components/marketing/structured-data";
 import { localizedMetadata } from "@/i18n/metadata";
-
 import type { Metadata, ResolvingMetadata } from "next";
+import { getLocale } from "next-intl/server";
+import { getCopy } from "@/i18n/copy-server";
+import { localizedHref } from "@/i18n/routing";
+import { SITE_URL } from "@/lib/sitemap-builder";
 import { inheritSocialImages } from "@/lib/social-metadata";
 import { Navbar } from "@/components/landing";
 import HomeContent from "./_components/home/HomeContent";
 
 const TITLE = "OpenShip Mail";
 const DESCRIPTION =
-  "Keep your team’s mail on your server and let OpenShip handle delivery. For a fully hosted inbox, choose OpenShip Cloud.";
+  "Send email from your app with the OpenShip Sending API, host mailboxes on OpenShip Cloud, shared or on a dedicated VM, or run mail on your own server.";
 
 const metadata: Metadata = {
-  title: "Mail",
+  title: { absolute: "OpenShip Mail: Sending API and hosted mailboxes" },
   description: DESCRIPTION,
   alternates: { canonical: "/email" },
   keywords: [
@@ -18,7 +22,8 @@ const metadata: Metadata = {
     "transactional email",
     "open source SMTP",
     "team email",
-    "unlimited mailboxes",
+    "Resend alternative",
+    "email sending API",
     "custom domain email",
     "self host mail server",
     "Mailgun alternative",
@@ -48,15 +53,13 @@ export async function generateMetadata(
 const serviceLd = {
   "@context": "https://schema.org",
   "@type": "Service",
-  name: "OpenShip Mail",
+  name: TITLE,
   serviceType: "Email Hosting",
   provider: {
     "@type": "Organization",
     name: "OpenShip",
-    url: "https://openship.io",
+    url: SITE_URL,
   },
-  description: DESCRIPTION,
-  url: "https://openship.io/email",
   areaServed: "Worldwide",
   audience: {
     "@type": "Audience",
@@ -64,25 +67,18 @@ const serviceLd = {
   },
 };
 
-const breadcrumbLd = {
-  "@context": "https://schema.org",
-  "@type": "BreadcrumbList",
-  itemListElement: [
-    { "@type": "ListItem", position: 1, name: "Home", item: "https://openship.io" },
-    { "@type": "ListItem", position: 2, name: "Mail", item: "https://openship.io/email" },
-  ],
-};
-
-export default function MailLandingPage() {
+export default async function MailLandingPage() {
+  const [locale, copy] = await Promise.all([getLocale(), getCopy()]);
+  const url = SITE_URL + localizedHref("/email", locale);
   return (
     <>
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(serviceLd) }}
-      />
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbLd) }}
+      <StructuredData data={{ ...serviceLd, url, description: copy(DESCRIPTION) }} />
+      <BreadcrumbData
+        locale={locale}
+        items={[
+          [copy("Home"), "/"],
+          [copy("Mail"), "/email"],
+        ]}
       />
       <Navbar />
       <HomeContent />

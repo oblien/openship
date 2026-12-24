@@ -6,11 +6,33 @@ import {
   integer,
   index,
   uniqueIndex,
+  foreignKey,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { project } from "./project";
+import { credential } from "./credential";
 import { service } from "./service";
 import { webhookSource } from "./webhook-source";
+
+// A hosted alias can outlive the deployment that created it. Retain the exact
+// provider identity independently of release history and the current zone list.
+export const hostedDnsRecord = pgTable("hosted_dns_record", {
+  organizationId: text("organization_id").notNull(),
+  projectId: text("project_id").notNull(),
+  hostname: text("hostname").notNull(),
+  target: text("target").notNull(),
+  credentialId: text("credential_id").notNull(),
+  provider: text("provider").notNull(),
+  zoneId: text("zone_id").notNull(),
+  zoneName: text("zone_name").notNull(),
+  recordId: text("record_id").notNull(),
+}, t => [
+  primaryKey({ columns: [t.organizationId, t.projectId, t.hostname, t.credentialId, t.zoneId] }),
+  foreignKey({ columns: [t.projectId, t.organizationId], foreignColumns: [project.id, project.organizationId], name: "hosted_dns_record_project_fk" }).onDelete("cascade"),
+  foreignKey({ columns: [t.organizationId, t.credentialId], foreignColumns: [credential.organizationId, credential.id], name: "hosted_dns_record_credential_fk" }),
+  index("hosted_dns_record_credential_idx").on(t.organizationId, t.credentialId),
+]);
 
 // ─── Domains ─────────────────────────────────────────────────────────────────
 
@@ -88,6 +110,8 @@ export const domain = pgTable(
      * outside Openship.
      */
     externalIngress: boolean("external_ingress").notNull().default(false),
+    /** The operator owns the origin vhost. External TLS alone still needs our route. */
+    operatorManagedOrigin: boolean("operator_managed_origin").notNull().default(false),
 
     /**
      * Origin TLS from an operator-supplied certificate (bring-your-own /

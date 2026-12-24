@@ -103,6 +103,15 @@ describe("resolveProjectWebhookState", () => {
     h.sharedLookups = 0;
   });
 
+  it("reports a stale domain hook as inactive when the controller is on another host", async () => {
+    h.strategy = "domain";
+    const { resolveProjectWebhookState } = await load();
+    const state = await resolveProjectWebhookState("org_1", {
+      ...gitProject, webhookDomain: "hooks.example.test", domainWebhookAvailable: false,
+    });
+    expect(state).toMatchObject({ strategy: "none", webhookActive: false });
+  });
+
   it("reports an active delivery path for an enabled repo-strategy project", async () => {
     const { resolveProjectWebhookState } = await load();
 

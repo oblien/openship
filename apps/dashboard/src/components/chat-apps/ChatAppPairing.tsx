@@ -1,4 +1,5 @@
 "use client";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { AssistantAuthorization } from "@repo/contracts";
@@ -9,6 +10,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/button";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 export function ChatAppPairing() {
+  const { t } = useI18n();
   const query = useSearchParams(),
     router = useRouter(),
     action = useScopedMutation();
@@ -65,7 +67,7 @@ export function ChatAppPairing() {
         onKeyDown={focus.onKeyDown}
         role="dialog"
         aria-modal="true"
-        aria-label="Link your chat account"
+        aria-label={t.chatApps.linkYourChatAccount}
         tabIndex={-1}
         className={
           consent && !action.error
@@ -75,20 +77,21 @@ export function ChatAppPairing() {
       >
         {action.error ? (
           <>
-            <h2 className="text-xl font-medium">Couldn’t link your account</h2>
+            <h2 className="text-xl font-medium">{t.chatApps.couldnTLinkYourAccount}</h2>
             <p role="alert" className="mt-3 text-sm text-destructive">
               {action.error}
             </p>
             <Button onClick={close} className="mt-6">
-              Close
+              {t.chatApps.close}
             </Button>
           </>
         ) : verified ? (
           <>
-            <h2 className="text-xl font-medium">One last step in {verified.connectionName}</h2>
+            <h2 className="text-xl font-medium">
+              {interpolate(t.chatApps.oneLastStepInNamed, { name: verified.connectionName })}
+            </h2>
             <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-              Send this command in the same conversation, from the chat account you’re connecting.
-              It expires in 5 minutes.
+              {t.chatApps.sendVerificationCommand}
             </p>
             <code className="mt-5 block break-all rounded-xl bg-background p-4 text-sm">
               /openship verify {verified.verification}
@@ -101,10 +104,10 @@ export function ChatAppPairing() {
                     .then(() => setCopied(true));
                 }}
               >
-                {copied ? "Copied" : "Copy command"}
+                {copied ? t.chatApps.copied : t.chatApps.copyCommand}
               </Button>
               <Button variant="ghost" onClick={close}>
-                Done
+                {t.chatApps.done}
               </Button>
             </div>
           </>
@@ -129,7 +132,7 @@ export function ChatAppPairing() {
                   url.searchParams.get("state") !== consent.state ||
                   !url.searchParams.get("code")
                 )
-                  throw new Error("Invalid authorization response.");
+                  throw new Error(t.chatApps.invalidAuthorizationResponse);
                 return chatAppsApi.complete(consent.state, url.searchParams.get("code")!);
               });
               // The consent form unmounts on success, before it can report its idle state.
@@ -142,7 +145,7 @@ export function ChatAppPairing() {
             }}
           />
         ) : (
-          <p className="text-sm text-muted-foreground">Preparing your permissions…</p>
+          <p className="text-sm text-muted-foreground">{t.chatApps.preparingYourPermissions}</p>
         )}
       </div>
     </Modal>

@@ -1,6 +1,6 @@
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { createHash, randomUUID } from "node:crypto";
-import { AppError, safeErrorMessage } from "@repo/core";
+import { AppError, mapConcurrent, safeErrorMessage } from "@repo/core";
 import { repos, type CloudWorkspace, type CloudWorkspaceOperation } from "@repo/db";
 import { cloudWorkspaceStatus, deleteCloudWorkspace } from "@repo/adapters";
 import type {
@@ -25,6 +25,7 @@ import {
 import { getNamespaceClient } from "../../lib/openship-cloud";
 import { getOblienClient } from "../../lib/oblien-client";
 import {
+  assertCloudCanDeploy,
   assertCloudCanSpend,
   syncOblienEntitlement,
   withCloudBillingLock,
@@ -34,7 +35,7 @@ import {
   measureCloudWorkspace,
   unavailableWorkspaceUsage,
 } from "../../lib/cloud-workspace-host";
-import { withCloudWorkspaceActivity, reconcileSettledCloudActivity, recoverOrphanedCloudTerminal } from "../../lib/cloud-workspace-lock";
+import { withCloudWorkspaceActivity, reconcileSettledCloudActivity, recoverOrphanedCloudActivity } from "../../lib/cloud-workspace-lock";
 import { createProvisionLock } from "../../lib/provision-lock";
 import { trackBackgroundWork } from "../../lib/background-work";
 import { withProjectRuntimeLock } from "../../lib/project-runtime-lock";
@@ -304,7 +305,7 @@ export async function ensure(ctx: ExecutionContext, id: string) {
   if (!env.CLOUD_MODE) return linkedSummaryOperation(ctx, id, "/ensure");
   requireSaas();
   const row = await requireCloudWorkspace(ctx.organizationId, id);
-  await assertCloudCanSpend(ctx.organizationId, id);
+  await assertCloudCanDeploy(ctx.organizationId, id);
   const requested = await repos.cloudWorkspace.requestOperation(
     id,
     ctx.organizationId,
@@ -791,10 +792,22 @@ export async function retry(ctx: ExecutionContext, id: string) {
   return summary(updated);
 }
 
+const ACTIVITY_RECOVERY_PAGE_SIZE = 50;
+let activityRecoveryAfterId: string | undefined;
+
+async function recoverCloudActivities() {
+  let rows = await repos.cloudWorkspace.listRecoverableLocalActivities(ACTIVITY_RECOVERY_PAGE_SIZE, activityRecoveryAfterId);
+  if (rows.length === 0 && activityRecoveryAfterId !== undefined)
+    rows = await repos.cloudWorkspace.listRecoverableLocalActivities(ACTIVITY_RECOVERY_PAGE_SIZE);
+  // Advance even when a controller is still live or the provider is unavailable.
+  // Revisit skipped claims after wrapping, without delaying this sweep indefinitely.
+  activityRecoveryAfterId = rows.length === ACTIVITY_RECOVERY_PAGE_SIZE ? rows.at(-1)?.id : undefined;
+  await mapConcurrent(rows, 4, row => recoverOrphanedCloudActivity(row).catch(error =>
+    errorDiagnostics.warn("platform/engine/modules/cloud-workspaces/cloud-workspace.service", `[cloud-activity-recovery] ${row.id}: ${safeErrorMessage(error)}`, error)));
+}
+
 export async function runCloudWorkspaceRecovery() {
-  for (const row of await repos.cloudWorkspace.listLocalTerminalActivities())
-    await recoverOrphanedCloudTerminal(row).catch(error =>
-      errorDiagnostics.warn("platform/engine/modules/cloud-workspaces/cloud-workspace.service", `[cloud-terminal-recovery] ${row.id}: ${safeErrorMessage(error)}`, error));
+  await recoverCloudActivities();
   if (env.CLOUD_MODE) {
     const { reconcileWorkspaceSubscriptionChange } = await import("../billing/billing-plan-change");
     for (const row of await repos.cloudWorkspace.listPendingSubscriptionChanges())

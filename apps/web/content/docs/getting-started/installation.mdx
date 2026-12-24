@@ -20,7 +20,8 @@ For self-hosted web or command-line access, install the CLI:
 
 The install scripts use a suitable system Node or download a checksum-verified Node runtime for OpenShip.
 Package-manager installations require **Node.js 22 or newer**. The CLI's Node fallback can be accepted
-non-interactively with `OPENSHIP_VENDOR_NODE=1`.
+non-interactively with `OPENSHIP_VENDOR_NODE=1`. Use Node.js 24.7 or newer when running the API
+or native SDK against a [server that requires ML-KEM](/docs/troubleshooting/servers-ssh#no-matching-key-exchange-algorithm).
 
 <Details title="Pin a release or fix your PATH">
 
@@ -37,7 +38,11 @@ After changing Node versions with nvm, fnm, or Volta, reinstall global npm packa
 
 ## Run Openship
 
-On the machine that will host the control plane, start the guided setup:
+On macOS and Linux, the shell installer opens the CLI automatically in an interactive
+terminal. In CI or with redirected output, the installer exits after installation.
+To skip launching the CLI in a terminal, run `curl -fsSL https://get.openship.io | OPENSHIP_NO_LAUNCH=1 sh`.
+
+To open the CLI again or start guided setup after a package-manager install, run
 
 ```bash
 openship

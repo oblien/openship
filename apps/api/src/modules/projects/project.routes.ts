@@ -25,6 +25,8 @@ import {
   RouteRuleInputSchema,
   RouteProtectionInputSchema,
   ConnectProjectDomainInputSchema,
+  ProjectHostingPaths,
+  ProjectRoutingSchemas,
   SourceScanOptionsSchema,
   UpdateCloneTokenSchema,
   ProjectClusterSchemas,
@@ -242,6 +244,20 @@ r.post(
   }),
   folder.stageFiles,
 );
+const staticUploadAccess = {
+  collection: true,
+  freshSession: true,
+  authorizationHandledByOperation: true,
+  mcpExcluded: "Publish a built folder through the dashboard or HTTP API using a verified Cloud account with project and server access.",
+} as const;
+r.get("/folder/static", { ...staticUploadAccess, tag: "project:read" }, folder.getStaticUpload);
+r.post("/folder/static/session", {
+  ...staticUploadAccess, tag: "project:write", rateLimit: "static-ticket",
+}, bodyLimit({ maxSize: 1024 * 1024 }), folder.openStatic);
+r.post("/folder/static/publish", {
+  ...staticUploadAccess, tag: "project:write", rateLimit: "static-publish",
+}, bodyLimit({ maxSize: 8192 }), folder.deployStatic);
+
 r.post(
   "/folder/session",
   {
@@ -316,6 +332,7 @@ r.get(
   "/home",
   {
     tag: "project:list",
+    filteredProjectList: true,
     mcp: {
       description:
         "Read the combined local and connected-Cloud project overview, including project groups and hosting location. Individual operations still enforce each project’s scope.",
@@ -342,6 +359,7 @@ r.get(
   "/",
   {
     tag: "project:list",
+    filteredProjectList: true,
     mcp: { description: "List projects in the org." },
     query: ListProjectsSchema,
   },
@@ -389,7 +407,7 @@ r.delete(
     tag: "project:admin",
     mcp: {
       description:
-        "Delete this project and its owned deployment resources. Inspect deletion-preview first. Volumes are preserved unless query.wipeVolumes is explicitly true; force-orphan and record-only options can leave remote resources behind.",
+        "Delete this project and its owned deployment resources. Inspect deletion-preview first. Volumes are preserved unless query.wipeVolumes is explicitly true; force-orphan and record-only options can leave remote resources behind. Set deleteDnsRecords to true to remove Openship-managed routing and verification records for custom domains. Record-only deletion preserves DNS.",
     },
     query: RemoveProjectSchema,
   },
@@ -585,6 +603,15 @@ r.post("/:id/env/migrate-commands", {
 // project:env_var:* tags required a :envVarId param these routes don't have,
 // so the permission middleware 400'd before the handler. Secret VALUES stay
 // protected by masking in listEnvVars, not by the route tag.
+r.get("/:id/env/external-secrets", {
+  tag: "project:read", query: ProjectControlSchemas.externalSecretOptions.input,
+  mcp: { description: "List secret stores granted to this project environment." },
+}, ctrl.externalSecretOptions);
+r.put("/:id/env/external-secrets", {
+  tag: "project:write", body: ProjectControlSchemas.linkExternalSecret.input, auditHandledByOperation: true,
+  mcp: { description: "Link or unlink a versioned runtime secret. The value stays in the external secret store." },
+}, ctrl.linkExternalSecret);
+
 r.get(
   "/:id/env",
   {
@@ -831,7 +858,6 @@ r.get(
   "/:id/cluster",
   {
     tag: "project:read",
-    localOnly: true,
     mcp: {
       description:
         "Read the project’s selected cluster, desired replicas, activeDeploymentId, updatedAt and observed pod readiness. Use those exact IDs/timestamps as scaling preconditions. error means runtime observation failed; saved desired replicas are not proof of running replicas.",
@@ -843,7 +869,6 @@ r.get(
   "/:id/cluster/volumes",
   {
     tag: "project:read",
-    localOnly: true,
     mcp: {
       description:
         "List the project's shared volumes, current attachment health and backups. Observe this status after a mutation.",
@@ -855,7 +880,6 @@ r.get(
   "/:id/cluster/volumes/backups",
   {
     tag: "project:read",
-    localOnly: true,
     mcp: {
       description:
         "List project file backups, including archives whose source volume was deleted. Restore a completed archive into a new volume.",
@@ -867,7 +891,6 @@ r.patch(
   "/:id/cluster/volumes/backups",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectVolumeSchemas.scheduleClusterVolumeBackups.input,
     mcp: {
@@ -881,7 +904,6 @@ r.delete(
   "/:id/cluster/volumes/backups",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectVolumeSchemas.removeClusterVolumeBackup.input,
     mcp: {
@@ -895,7 +917,6 @@ r.get(
   "/:id/cluster/volumes/stream",
   {
     tag: "project:read",
-    localOnly: true,
     mcpExcluded: "SSE transport for live volume status. Use the JSON list tool over MCP.",
   },
   ctrl.clusterVolumeStream,
@@ -904,7 +925,6 @@ r.post(
   "/:id/cluster/volumes",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectVolumeSchemas.createClusterVolume.input,
     mcp: {
@@ -918,7 +938,6 @@ r.patch(
   "/:id/cluster/volumes",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectVolumeSchemas.resizeClusterVolume.input,
     mcp: {
@@ -932,7 +951,6 @@ r.post(
   "/:id/cluster/volumes/backup",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectVolumeSchemas.backupClusterVolume.input,
     mcp: {
@@ -946,7 +964,6 @@ r.delete(
   "/:id/cluster/volumes",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectVolumeSchemas.removeClusterVolume.input,
     mcp: {
@@ -960,7 +977,6 @@ r.get(
   "/:id/cluster/databases",
   {
     tag: "project:read",
-    localOnly: true,
     mcp: {
       description:
         "List this project’s managed cluster databases with saved lifecycle progress and connections. Database replication has a separate lifecycle from stateless application replicas.",
@@ -972,7 +988,6 @@ r.get(
   "/:id/cluster/databases/imports",
   {
     tag: "project:read",
-    localOnly: true,
     mcp: {
       description:
         "List completed PostgreSQL and Redis backups eligible for import into a new database on a server cluster. Requires source-project administrator access; returns reviewed backup identities, never archive paths or credentials.",
@@ -984,7 +999,6 @@ r.get(
   "/:id/cluster/databases/stream",
   {
     tag: "project:read",
-    localOnly: true,
     mcpExcluded:
       "SSE transport for live progress. Use the resource’s JSON status/log tools over MCP, or an authenticated HTTP client for streaming.",
   },
@@ -995,7 +1009,6 @@ r.post(
   {
     tag: "project:read",
     readOnly: true,
-    localOnly: true,
     body: ProjectDatabaseSchemas.getClusterDatabase.input,
     mcp: {
       description:
@@ -1008,7 +1021,6 @@ r.post(
   "/:id/cluster/databases",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectDatabaseSchemas.createClusterDatabase.input,
     mcp: {
@@ -1022,7 +1034,6 @@ r.patch(
   "/:id/cluster/databases",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectDatabaseSchemas.updateClusterDatabase.input,
     mcp: {
@@ -1036,7 +1047,6 @@ r.post(
   "/:id/cluster/databases/retry",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectDatabaseSchemas.retryClusterDatabase.input,
     mcp: {
@@ -1050,7 +1060,6 @@ r.post(
   "/:id/cluster/databases/backup",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectDatabaseSchemas.backupClusterDatabase.input,
     mcp: {
@@ -1064,7 +1073,6 @@ r.delete(
   "/:id/cluster/databases",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectDatabaseSchemas.removeClusterDatabase.input,
     mcp: {
@@ -1078,7 +1086,6 @@ r.post(
   "/:id/cluster/databases/connect",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectDatabaseSchemas.connectClusterDatabase.input,
     mcp: {
@@ -1092,7 +1099,6 @@ r.patch(
   "/:id/cluster",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectClusterSchemas.setClusterTarget.input,
     mcp: {
@@ -1106,7 +1112,6 @@ r.post(
   "/:id/cluster/scale",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectClusterSchemas.scaleClusterWorkload.input,
     mcp: {
@@ -1183,6 +1188,92 @@ r.post(
       "Browser deployment-session handoff. MCP starts deployments through /api/deployments/build/access.",
   },
   ctrl.deploymentSession,
+);
+
+r.post(
+  "/:id" + ProjectHostingPaths.routes,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.updateHostingRoutes.input,
+    mcp: { description: "Update HTTPS service routes on the active deployment without rebuilding. Confirm changes to public access and supply the current revision when withdrawing access." },
+  },
+  routeRules.updateHostingRoutes,
+);
+r.get(
+  "/:id" + ProjectHostingPaths.topology,
+  {
+    tag: "project:read",
+    mcp: { description: "Inspect the active deployment’s delivery services and public traffic routes." },
+  },
+  routeRules.getDeliveryTopology,
+);
+r.get(
+  "/:id" + ProjectHostingPaths.domains,
+  {
+    tag: "project:read",
+    mcp: { description: "List the active deployment’s hostnames, verification progress and current revision." },
+  },
+  routeRules.getHostingDomains,
+);
+r.post(
+  "/:id" + ProjectHostingPaths.domains,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.attachHostingDomain.input,
+    mcp: { description: "Attach a hostname through the active hosting provider using the revision from getHostingDomains." },
+  },
+  routeRules.attachHostingDomain,
+);
+r.post(
+  "/:id" + ProjectHostingPaths.primary,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.setHostingPrimaryDomain.input,
+    mcp: { description: "Set an active hostname as the primary project URL." },
+  },
+  routeRules.setHostingPrimaryDomain,
+);
+r.post(
+  "/:id" + ProjectHostingPaths.detach,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.detachHostingDomain.input,
+    mcp: { description: "Detach a custom hostname or disable the default address where the active provider supports it." },
+  },
+  routeRules.detachHostingDomain,
+);
+r.post(
+  "/:id" + ProjectHostingPaths.verify,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.retryHostingDomainVerification.input,
+    mcp: { description: "Retry verification for a previously requested hostname." },
+  },
+  routeRules.retryHostingDomainVerification,
+);
+r.get(
+  "/:id" + ProjectHostingPaths.dns,
+  {
+    tag: "project:read",
+    query: ProjectRoutingSchemas.getHostingDomainDns.input,
+    mcp: { description: "Check DNS for an attached hostname and list available actions." },
+  },
+  routeRules.getHostingDomainDns,
+);
+r.post(
+  "/:id" + ProjectHostingPaths.dns,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.configureHostingDomainDns.input,
+    mcp: { description: "Create the missing DNS record for an attached hostname in its connected zone." },
+  },
+  routeRules.configureHostingDomainDns,
 );
 
 /* ─── Custom domain ────────────────────────────────────────────────────── */

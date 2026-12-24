@@ -29,6 +29,7 @@
  *   discord   POST to Discord webhook URL with a markdown-aware embed
  *   msteams   POST Adaptive Card to a Teams Workflows / legacy connector webhook URL
  *   telegram  POST sendMessage through a BotFather bot to a chat/group/topic
+ *   x         POST /2/tweets as the X account connected through OAuth 2.0 (PKCE)
  */
 
 import {
@@ -56,7 +57,7 @@ export const notificationChannel = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
 
-    /** "email" | "webhook" | "in_app" | "slack" | "discord" | "msteams" | "telegram".
+    /** "email" | "webhook" | "in_app" | "slack" | "discord" | "msteams" | "telegram" | "x".
      *  Stored as text so we can add new channel kinds without a schema
      *  migration. The dispatcher's channel registry decides which kinds
      *  are dispatchable. */
@@ -75,6 +76,9 @@ export const notificationChannel = pgTable(
      *   discord → { webhookUrl: string (encrypted) }
      *   msteams → { webhookUrl: string (encrypted) }
      *   telegram → { botToken: string (encrypted), chatId: string, messageThreadId?: string }
+     *   x        → { accessToken, refreshToken (both encrypted), expiresAt: ISO string,
+     *                accountId, username } once connected; while the OAuth round
+     *                trip is open also { pendingAuth: { stateHash, verifier (encrypted), expiresAt } }
      */
     config: jsonb("config").notNull().default({}),
 

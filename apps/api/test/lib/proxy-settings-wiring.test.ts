@@ -272,7 +272,7 @@ describe("compiled vercel.json rules — every project vhost writer carries them
   });
 
   it("carries them on the single-app / static deploy path, and reports what it refused", () => {
-    const pipeline = source("../../../../packages/platform/src/engine/modules/deployments/build-pipeline.ts");
+    const pipeline = source("../../../../packages/platform/src/engine/modules/deployments/runtime-release/deploy.ts");
     expect(pipeline).toContain("compileProjectRoutingFields(project.routingConfig");
     // This is the one path with no topology-aware pass behind it, so a refused rule is
     // genuinely not live and the deploy log has to say so.
@@ -326,7 +326,6 @@ describe("compiled vercel.json rules — the live reconcile writers carry them t
     for (const rel of [
       "modules/domains/project-route.service.ts",
       "modules/domains/routing-apply.service.ts",
-      "modules/projects/project-git.operations.ts",
       "modules/services/service.service.ts",
     ]) {
       expect(found, `${rel} no longer matches the live-writer scan`).toContain(rel);
@@ -334,7 +333,8 @@ describe("compiled vercel.json rules — the live reconcile writers carry them t
   });
 
   it("compiles the project's rules in each of them", () => {
-    expect(liveWriters.length).toBeGreaterThanOrEqual(4);
+    // Webhook edits must delegate to the live planners above.
+    expect(liveWriters.map(([rel]) => rel)).not.toContain("modules/projects/project-git.operations.ts");
     for (const [rel, src] of liveWriters) {
       expect(src, `${rel} rewrites a project vhost without its vercel.json rules`).toContain(
         "compileProjectRoutingFields(",

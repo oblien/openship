@@ -31,6 +31,7 @@ import { dirname, join, relative, resolve } from "node:path";
 
 import {
   LocalExecutor,
+  recordComponentImage,
   DEFAULT_DOCKER_SOCKET_PATH,
   EDGE_CONTAINER_MOUNTS,
   EDGE_HOST_STATE_DIR,
@@ -55,9 +56,12 @@ import {
 import {
   COMPOSE_DIR,
   COMPOSE_ENV_FILE as ENV_FILE,
+  BUILD_FILE,
+  fromOurComposeFile,
   COMPOSE_FILE,
   readComposeEnvFile,
 } from "./compose-env";
+import { RELEASE_SERVICES, recoverInterruptedUpdate, withUpdateRecovery, type Rollback } from "./compose-recovery";
 import { OS_DIR } from "./paths";
 import {
   DEFAULT_API_PORT,
@@ -179,8 +183,12 @@ export function renderComposeYaml(): string {
 declare const __CLI_VERSION__: string;
 
 const INSTALL_METHOD_FILE = join(OS_DIR, "install-method");
-/** From-source override: BUILDs api/dashboard/edge instead of pulling them. */
-const BUILD_FILE = join(COMPOSE_DIR, "docker-compose.build.yml");
+/**
+ * Operator-owned override, never written by the CLI. `docker-compose.yml` is
+ * regenerated on every run, so anything an operator customises (extra volumes,
+ * env) can only live here. Layered last so it wins over the generated files.
+ */
+const USER_OVERRIDE_FILE = join(COMPOSE_DIR, "docker-compose.override.yml");
 /** The `.env` this run replaced. See writeEnvFile — recovery for #488. */
 const ENV_BACKUP_FILE = join(COMPOSE_DIR, ".env.bak");
 const ENV_TMP_FILE = join(COMPOSE_DIR, ".env.tmp");
@@ -199,7 +207,7 @@ const BUILT_SERVICES = [
  * read only credentials, which `keepSecret` never rotates, and recreating them
  * for an unrelated config change is downtime for nothing.
  */
-const ENV_CONSUMING_SERVICES = ["api", "dashboard", "edge"] as const;
+const ENV_CONSUMING_SERVICES = RELEASE_SERVICES;
 
 export type InstallMethod = "compose" | "bare";
 
@@ -626,10 +634,10 @@ ${edgeVolumeYaml("      ")}
     depends_on:
       api: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/',{redirect:'manual'}).then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
-      interval: 5s
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/login',{redirect:'manual'}).then(async r=>{await r.arrayBuffer();process.exit(r.status===200?0:1)}).catch(()=>process.exit(1))"]
+      interval: 15s
       timeout: 5s
-      retries: 24
+      retries: 8
       start_period: 20s
 
   edge:
@@ -962,8 +970,7 @@ export type HostChannelTarget = {
 export type HostChannelCandidate = {
   user: string;
   authKeysPath: string;
-  /** PREDICTED elevation. The dial measures the truth and may downgrade it to `none`
-   *  (see provisionHostSshChannel) — this is what we expect before asking. */
+  /** Predicted elevation until the SSH session supplies a verdict. */
   elevation: "login" | "sudo" | "none";
   /**
    * Why this account is in the list. Load-bearing for two reasons: `pin` must never fall
@@ -1511,20 +1518,12 @@ function provisionHostSshChannel(
       // Settled. `unknown` lands here too: an install with no `ssh` client can't be
       // verified either way, and failing it over a missing binary would be the opposite
       // mistake — so it is trusted, exactly as it was before there was a check at all.
-      const elevation: HostChannelCandidate["elevation"] =
-        candidate.user === "root"
-          ? "login"
-          : auth.state === "ok" && auth.elevation === "refused"
-            ? // MEASURED, over the session shape the api will use. This is the arm
-              // `hasPasswordlessSudo` used to get wrong from a cached ticket, which is what
-              // suppressed the warning below on boxes that genuinely could not reach root.
-              "none"
-            : candidate.elevation;
+      const measured = auth.state === "ok" ? auth.elevation : "unknown";
 
       // Only now, with something proven to work, is it safe to take the others back. Each
       // one's dial was refused this run, so revoking it cannot remove working access.
       for (const loser of losers) revokeKeyAt(loser.authKeysPath);
-      if (elevation === "sudo") {
+      if (candidate.elevation === "sudo" && measured === "ok") {
         // Switching AWAY from root must not leave the old root key live — including a root
         // line an OLDER CLI wrote, which is not in `losers` because this run never tried
         // it. Gated on the MEASURED verdict, never the local probe: `revokeRootKeyViaSudo`
@@ -1532,7 +1531,7 @@ function provisionHostSshChannel(
         // used to strip a working root grant and leave no route to root at all.
         revokeRootKeyViaSudo();
       }
-      if (elevation === "none") {
+      if (candidate.user !== "root" && measured === "refused") {
         // #489's failure mode, now also reached by a non-root login whose sudo genuinely
         // doesn't work: host ops on root-owned paths (mail state under /root/.openship, the
         // edge, the recovery manifest) WILL fail. Keep the channel — non-root host ops
@@ -1542,6 +1541,11 @@ function provisionHostSshChannel(
             `    \`${candidate.user}\`, and \`sudo -n\` was refused over that session. Mail and edge\n` +
             "    host operations will fail. Grant that account passwordless sudo, or re-run\n" +
             "    `openship up` as root, to fix. Continuing with a limited host channel.",
+        );
+      }
+      if (measured === "unknown" && candidate.elevation === "none") {
+        reportCliMessage("warn",
+          `  Could not verify sudo over SSH for \`${candidate.user}\`. Mail and edge host operations may fail.`,
         );
       }
       if (candidate.source === "sudo-user") {
@@ -2216,11 +2220,6 @@ function psSweepRaw(): string | null {
 /** Every container on the box, or [] when docker can't be asked. */
 function psSweep(): PsRow[] {
   return parsePsSweep(psSweepRaw() ?? "");
-}
-
-/** Was this container created from the compose file we generate? */
-function fromOurComposeFile(row: { configFiles: string }): boolean {
-  return row.configFiles.split(",").some((f) => f.trim() === COMPOSE_FILE);
 }
 
 /**
@@ -3297,10 +3296,19 @@ function dbVolumeExists(project: string): boolean {
   );
 }
 
-/** Run `docker compose <args>` in the compose dir, inheriting stdio. */
-function compose(args: string[], opts?: { quiet?: boolean; withBuildOverride?: boolean }): number {
+/** The `-f` flags for a compose run: generated file, optional build override,
+ *  then the operator's own override when one exists. */
+export function composeFileFlags(opts?: { withBuildOverride?: boolean }): string[] {
   const files = ["-f", COMPOSE_FILE];
   if (opts?.withBuildOverride) files.push("-f", BUILD_FILE);
+  if (existsSync(USER_OVERRIDE_FILE)) files.push("-f", USER_OVERRIDE_FILE);
+  return files;
+}
+
+/** Run `docker compose <args>` in the compose dir, inheriting stdio. */
+function compose(args: string[], opts?: { quiet?: boolean; withBuildOverride?: boolean; recoveryFile?: string }): number {
+  const files = composeFileFlags(opts);
+  if (opts?.recoveryFile) files.push("-f", opts.recoveryFile);
   const r = spawnSync("docker", ["compose", ...files, ...args], {
     cwd: COMPOSE_DIR,
     stdio: opts?.quiet ? "ignore" : "inherit",
@@ -3475,6 +3483,7 @@ function isRootlessDocker(): boolean {
  */
 export async function composeUp(
   opts: ComposeUpOpts,
+  beforeReplace?: () => boolean,
 ): Promise<{ ok: boolean; apiPort: string; dashPort: string; refused?: boolean }> {
   // #486 gate for callers that DON'T prefetch (openship update → composeUpdate). The
   // prefetch path already checked and set alreadyFetched, so it's skipped there. Runs
@@ -3523,8 +3532,11 @@ export async function composeUp(
   // the host and outlives the container. Compose never carried anything, so it never
   // ran this; the file was created by some earlier path and then poisoned every
   // `openship up` after it. Sanitize what we're about to mount, every start.
-  const up = (extra: { withBuildOverride?: boolean } = {}) =>
-    compose(
+  const up = (extra: { withBuildOverride?: boolean } = {}) => {
+    // Pulling new dependency tags must not replace running Postgres or Redis.
+    // A stopped install still needs Compose to start its dependencies.
+    const storageRunning = beforeReplace?.();
+    return compose(
       shouldRecreate
         ? [
             "up",
@@ -3532,11 +3544,13 @@ export async function composeUp(
             "--force-recreate",
             // An explicit update is not applied until the replacements are ready.
             ...(opts.forceRecreate ? ["--wait", "--wait-timeout", "180"] : []),
+            ...(storageRunning ? ["--no-deps"] : []),
             ...ENV_CONSUMING_SERVICES,
           ]
         : ["up", "-d"],
       extra,
     );
+  };
 
   // A previous stack under a different project name would still hold :80/:443
   // (host-networked edge) and 4000/3001, leaving the new edge in a bind() crash
@@ -3678,6 +3692,15 @@ export function composeUninstall(opts: { removeImages?: boolean } = {}): {
   return { ok, removedImages };
 }
 
+const rollbackCompose: Rollback = (recoveryFile, withBuildOverride, services) => compose(
+  ["up", "-d", "--no-build", "--pull", "never", "--no-deps", "--wait", "--wait-timeout", "180", ...services],
+  { recoveryFile, withBuildOverride },
+) === 0;
+
+export function recoverComposeUpdate() {
+  return recoverInterruptedUpdate(composeProjectName(readEnvFile()), rollbackCompose);
+}
+
 /**
  * `openship update` (compose): the WHOLE update, so nothing has to be run after it.
  *
@@ -3697,8 +3720,30 @@ export async function composeUpdate(
   version?: string,
 ): Promise<{ applied: boolean; refused: boolean }> {
   if (!existsSync(COMPOSE_FILE)) return { applied: false, refused: false };
-  const r = await composeUp({ forceRecreate: true, ...(version ? { version } : {}) });
-  return { applied: r.ok, refused: !!r.refused };
+  const project = composeProjectName(readEnvFile());
+  const result = await withUpdateRecovery(
+    project,
+    async (beforeReplace) => {
+      await recordComposeComponentImages(project);
+      return composeUp({ forceRecreate: true, ...(version ? { version } : {}) }, beforeReplace);
+    },
+    rollbackCompose,
+  );
+  if (result.ok) await recordComposeComponentImages(project);
+  return { applied: result.ok, refused: !!result.refused };
+}
+
+/** Only the release components in this Compose project can create retirement receipts. */
+async function recordComposeComponentImages(project: string): Promise<void> {
+  const result = spawnSync("docker", ["ps", "--filter", `label=com.docker.compose.project=${project}`,
+    "--format", '{{.ID}} {{.Label "com.docker.compose.service"}}'], { encoding: "utf8", timeout: 5_000 });
+  if (result.status !== 0 || !result.stdout) return;
+  const executor = new LocalExecutor();
+  for (const line of result.stdout.trim().split("\n")) {
+    const [id, service] = line.split(" ");
+    if (id && /^[a-f0-9]{12,64}$/.test(id) && (service === "api" || service === "dashboard" || service === "edge"))
+      await recordComponentImage(executor, service, id);
+  }
 }
 
 export function composePs(): number {

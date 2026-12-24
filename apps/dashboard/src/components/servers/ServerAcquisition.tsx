@@ -25,7 +25,7 @@ export function ServerAcquisitionAction({ value, onChange }: {
   const purchase = useOptionalCloudPurchase();
   const target = value === "managed" ? "connected" : "managed";
   return (
-    <Button type="button" variant="secondary" disabled={purchase?.busy} onClick={() => onChange(target)}>
+    <Button type="button" variant="secondary" className="h-auto min-h-10 whitespace-normal py-2" disabled={purchase?.busy} onClick={() => onChange(target)}>
       <Icon name={target === "managed" ? "cloud" : "server"} className="size-4" />
       {t.servers.acquire[target].label}
       <Icon name="arrow-right" className="size-4 rtl:rotate-180" />

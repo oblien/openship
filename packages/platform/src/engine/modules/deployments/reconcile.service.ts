@@ -141,6 +141,7 @@ async function reconcileDeploymentUnlocked(deploymentId: string): Promise<Reconc
     }
 
     const missing: string[] = [];
+    const observed: Array<{ rowId: string; status: "success" | "missing" | "failure" }> = [];
     let up = 0;
     for (const t of targets) {
       let state: "running" | "missing" | "down";
@@ -149,9 +150,13 @@ async function reconcileDeploymentUnlocked(deploymentId: string): Promise<Reconc
         state = info.status === "running" ? "running" : info.status === "missing" ? "missing" : "down";
       } catch (err) {
         observeCaughtError(err, "platform/engine/modules/deployments/reconcile.service");
-        // A connection error mid-inspect means the host went away again — abort
-        // the whole reconcile and retry later rather than recording half-truths.
-        if (isConnectionLoss(err)) return "unreachable";
+        // A temporary daemon error gives no evidence about the container.
+        // Docker reports confirmed absence as a "missing" result above.
+        const code = (err as { statusCode?: unknown } | null)?.statusCode;
+        if (isConnectionLoss(err) || code === 408 || code === 429 ||
+            (typeof code === "number" && code >= 500 && code < 600)) {
+          return "unreachable";
+        }
         state = "down";
       }
 
@@ -159,14 +164,20 @@ async function reconcileDeploymentUnlocked(deploymentId: string): Promise<Reconc
       if (state === "missing") missing.push(t.name ?? t.containerId.slice(0, 12));
 
       if (t.isService) {
-        await repos.serviceDeployment
-          .update(t.rowId, {
-            status: state === "running" ? "success" : state === "missing" ? "missing" : "failure",
-          })
-          .catch((diagnosticFailure) => {
-            observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/reconcile.service");
-          });
+        observed.push({
+          rowId: t.rowId,
+          status: state === "running" ? "success" : state === "missing" ? "missing" : "failure",
+        });
       }
+    }
+
+    // Only publish service outcomes after the whole inspection completes.
+    for (const { rowId, status } of observed) {
+      await repos.serviceDeployment
+        .update(rowId, { status })
+        .catch((diagnosticFailure) => {
+          observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/reconcile.service");
+        });
     }
 
     const total = targets.length + failedNoContainer;

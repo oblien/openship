@@ -16,6 +16,9 @@ export interface GitProviderDefinition {
   /** Optional unauthenticated, fixed-origin raw file endpoint for deploy-link branding. */
   publicFiles?: { baseUrl: string; defaultRef: string };
   capabilities: {
+    /** Workspace token connections may select an HTTPS origin other than webBaseUrl. */
+    customOrigins?: boolean;
+    buildCheckout?: GitBuildCheckout["method"];
     webhooks: boolean;
     checks: boolean;
     pullRequests: boolean;
@@ -23,6 +26,11 @@ export interface GitProviderDefinition {
     workflows: boolean;
   };
 }
+
+/** Transient, authorized source for one build. URLs and credentials are never deployment metadata. */
+export type GitBuildCheckout =
+  | { method: "archive"; url: string }
+  | { method: "git"; url: string; commit: string; auth?: { username: string; token: string } };
 
 /** A namespace is a full path, not necessarily a single account name. */
 export interface GitRepositoryRef {
@@ -49,6 +57,7 @@ export const GITHUB_PROVIDER = {
   },
   publicFiles: { baseUrl: "https://raw.githubusercontent.com", defaultRef: "HEAD" },
   capabilities: {
+    buildCheckout: "archive",
     webhooks: true,
     checks: true,
     pullRequests: true,
@@ -56,6 +65,16 @@ export const GITHUB_PROVIDER = {
     workflows: true,
   },
 } as const satisfies GitProviderDefinition;
+
+const pushDeployCapabilities = {
+  buildCheckout: "git",
+  customOrigins: true,
+  webhooks: true,
+  checks: false,
+  pullRequests: false,
+  sourceChanges: false,
+  workflows: false,
+} as const;
 
 export const GITLAB_PROVIDER = {
   id: "gitlab",
@@ -67,11 +86,29 @@ export const GITLAB_PROVIDER = {
   namespaceLabel: "group",
   namespacePattern: "^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$",
   grantTypes: { root: "gitlab", namespace: "gitlab_namespace", repository: "gitlab_repository" },
-  capabilities: { webhooks: true, checks: false, pullRequests: false, sourceChanges: false, workflows: false },
+  capabilities: pushDeployCapabilities,
+} as const satisfies GitProviderDefinition;
+
+export const GITEA_PROVIDER = {
+  id: "gitea",
+  capabilities: pushDeployCapabilities,
+  name: "Gitea",
+  icon: "git-branch",
+  webBaseUrl: "https://gitea.com",
+  commitPath: "commit",
+  commitsPath: "commits/branch",
+  namespaceLabel: "org",
+  namespacePattern: "^[A-Za-z0-9_][A-Za-z0-9_.-]*$",
+  grantTypes: { root: "gitea", namespace: "gitea_namespace", repository: "gitea_repository" },
 } as const satisfies GitProviderDefinition;
 
 export const DEFAULT_GIT_PROVIDER: string = GITHUB_PROVIDER.id;
-export const GIT_PROVIDERS = Object.freeze([GITHUB_PROVIDER, GITLAB_PROVIDER] as const);
+export const PUBLIC_GIT_PROVIDERS = Object.freeze([GITHUB_PROVIDER, GITLAB_PROVIDER] as const);
+export const GIT_PROVIDERS = Object.freeze([
+  GITHUB_PROVIDER,
+  GITLAB_PROVIDER,
+  GITEA_PROVIDER,
+] as const);
 
 /** The original Git settings URL opens the default provider. */
 export function gitProviderSettingsHref(provider: string) {
@@ -79,6 +116,7 @@ export function gitProviderSettingsHref(provider: string) {
 }
 
 export type RegisteredGitProvider = (typeof GIT_PROVIDERS)[number];
+export type InstanceGitProvider = Extract<RegisteredGitProvider, { capabilities: { customOrigins: true } }>;
 
 export function gitProviderForRoot(type: string) {
   return GIT_PROVIDERS.find(({ grantTypes }) => grantTypes.root === type);
@@ -109,7 +147,58 @@ export function gitProviderDefinition(
   return GIT_PROVIDERS.find((provider) => provider.id === (id ?? DEFAULT_GIT_PROVIDER));
 }
 
-/** Default origin only; configured enterprise origins are resolved by the adapter. */
+function isGitNamespace(provider: GitProviderDefinition, namespace: string) {
+  return typeof namespace === "string" && new RegExp(provider.namespacePattern).test(namespace);
+}
+
+export function isGitRepositoryPath(provider: GitProviderDefinition, namespace: string, name: string) {
+  return (
+    isGitNamespace(provider, namespace) &&
+    typeof name === "string" && /^[\w.-]+$/.test(name) && name !== "." && name !== ".."
+  );
+}
+
+/** Token connections accept HTTPS origins, including a non-default port. */
+export function normalizeGitInstanceUrl(input: string): string | null {
+  if (!/^https:\/\/[^/?#@\\\s]+\/?$/i.test(input.trim())) return null;
+  try {
+    return new URL(input.trim()).origin;
+  } catch {
+    // diagnostics-ignore: incomplete or invalid form input.
+    return null;
+  }
+}
+
+/** Preserve existing repository, grant and delivery identities on the public host.
+ * An @ prefix cannot collide with an upstream GitLab or Gitea namespace. */
+export function gitInstanceNamespace(provider: GitProviderDefinition, origin: string, namespace: string) {
+  return origin === provider.webBaseUrl ? namespace : `@${new URL(origin).host}/${namespace}`;
+}
+
+export function gitInstanceLocation(provider: GitProviderDefinition, owner: string) {
+  const separator = owner.indexOf("/");
+  // Preview Gitea projects stored host/owner before instance namespaces
+  // acquired the @ prefix. Only Gitea forbids nested namespaces here.
+  if (provider.id === GITEA_PROVIDER.id && separator > 0 && !owner.startsWith("@")) {
+    const host = owner.slice(0, separator);
+    const namespace = owner.slice(separator + 1);
+    const origin = normalizeGitInstanceUrl("https://" + host);
+    if (!origin || origin !== "https://" + host || host.includes(":") || !host.includes(".") ||
+        PUBLIC_GIT_PROVIDERS.some(p => p.webBaseUrl === origin) || !isGitNamespace(provider, namespace))
+      return null;
+    return { origin, namespace };
+  }
+  if (!owner.startsWith("@"))
+    return { origin: provider.webBaseUrl, namespace: owner };
+  if (separator < 2 || !provider.capabilities.customOrigins) return null;
+  const origin = normalizeGitInstanceUrl("https://" + owner.slice(1, separator));
+  const namespace = owner.slice(separator + 1);
+  if (!origin || !isGitNamespace(provider, namespace)) return null;
+  if (gitInstanceNamespace(provider, origin, namespace) !== owner) return null;
+  return { origin, namespace };
+}
+
+/** GitHub App installations resolve their Enterprise origin in the GitHub adapter. */
 export function gitRepositoryUrl(
   provider: string | null | undefined,
   owner?: string | null,
@@ -117,7 +206,9 @@ export function gitRepositoryUrl(
 ): string | undefined {
   const definition = gitProviderDefinition(provider);
   if (!definition || !owner || !repo) return undefined;
-  return `${definition.webBaseUrl}/${owner.split("/").map(encodeURIComponent).join("/")}/${encodeURIComponent(repo)}.git`;
+  const location = gitInstanceLocation(definition, owner);
+  if (!location) return undefined;
+  return `${location.origin}/${location.namespace.split("/").map(encodeURIComponent).join("/")}/${encodeURIComponent(repo)}.git`;
 }
 
 /** Public UI links use provider metadata; unknown providers never link to GitHub. */
@@ -155,22 +246,14 @@ export function parseGitRepositoryUrl(value: string): GitRepositoryLocation | nu
       url.hash
     )
       return null;
-    const provider = GIT_PROVIDERS.find(
+    const provider = PUBLIC_GIT_PROVIDERS.find(
       (item) => new URL(item.webBaseUrl).hostname === url.hostname.replace(/^www\./, ""),
     );
     if (!provider) return null;
     const parts = url.pathname.replace(/\/+$/, "").slice(1).split("/");
     const repo = parts.pop()?.replace(/\.git$/, ""),
       owner = parts.join("/");
-    if (
-      !repo ||
-      repo === "." ||
-      repo === ".." ||
-      !/^[a-zA-Z0-9_.-]+$/.test(repo) ||
-      !new RegExp(provider.namespacePattern).test(owner) ||
-      parts.some((part) => !part || part === "." || part === "..")
-    )
-      return null;
+    if (!repo || !isGitRepositoryPath(provider, owner, repo)) return null;
     return { provider: provider.id, owner, repo, url: `${provider.webBaseUrl}/${owner}/${repo}` };
   } catch {
     // diagnostics-ignore: malformed external repository input is expected.
@@ -185,6 +268,24 @@ export function parseGitRepositoryReference(
   const definition = gitProviderDefinition(provider);
   if (!definition) return null;
   const input = value.trim();
+  if (definition.capabilities.customOrigins) {
+    if (input.length > 2000) return null;
+    const remote = /^(https:\/\/[^/?#@\\\s]+)\/(.+)$/i.exec(input);
+    const origin = remote ? normalizeGitInstanceUrl(remote[1]!) : definition.webBaseUrl;
+    if (!origin) return null;
+    const parts = (remote?.[2] ?? input).replace(/\/$/, "").split("/");
+    const repo = parts.pop()?.replace(/\.git$/, "");
+    const owner = remote
+      ? gitInstanceNamespace(definition, origin, parts.join("/"))
+      : parts.join("/");
+    const location = gitInstanceLocation(definition, owner);
+    if (!repo || !location || !isGitRepositoryPath(definition, location.namespace, repo)) return null;
+    const hostname = new URL(location.origin).hostname.replace(/^www\./, "");
+    if (PUBLIC_GIT_PROVIDERS.some(p => p.id !== provider && new URL(p.webBaseUrl).hostname === hostname))
+      return null;
+    const url = gitRepositoryLink(provider, owner, repo);
+    return url ? { provider, owner, repo, url } : null;
+  }
   const parsed = parseGitRepositoryUrl(input.includes(":") ? input : `${definition.webBaseUrl}/${input}`);
   return parsed?.provider === definition.id ? parsed : null;
 }

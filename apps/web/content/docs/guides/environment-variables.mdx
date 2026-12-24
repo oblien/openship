@@ -39,15 +39,19 @@ shortcut opens its service editor. Check each row's source before editing an inh
 
 ### Add a variable
 
+In the project environment, choose **Build & runtime**, **Build only**, or **Runtime only**.
+New environments open on **Build & runtime**. Adding rows, pasting text, and dropping a
+`.env` file all use the selected tab.
+
 Press **Add variable**. You get a row with two boxes: the **KEY** on the left (the name, like `DATABASE_URL`)
 and the **value** on the right. Type both.
 
 Add as many rows as you need. To remove one, press the trash icon at the end of its row.
 
 **Add variable** is also in the top toolbar and inserts a row at the top of a long list.
-Choose **Edit as text** to edit a `.env` draft with `KEY=value` entries, comments and quoted
-multiline values. **Apply changes** returns the validated draft to the normal editor; use its
-usual **Save** or deployment action afterward. Removing an entry removes that variable.
+Choose **Edit as text** to switch this card to a `.env` textarea for the selected scope. It accepts
+`KEY=value` entries, comments and quoted multiline values. **Edit as rows** switches back.
+After an edit, choose **Apply changes** to return to the rows, then save or deploy as usual. Removing an entry removes that variable.
 
 Saved values remain masked as `••••••••`. Leave that placeholder on its original key to
 keep the stored value, or enter a replacement, including an empty value. Opening text editing
@@ -101,6 +105,15 @@ never re-typed it, so it's never re-sent.
   immediately — see [Apply without a full rebuild](#apply-without-a-full-rebuild) below. Otherwise
   the new values take effect the next time you deploy.
 </Callout>
+
+## Link a runtime variable to OpenBao or Infisical
+
+1. In **Settings → Connections**, add **OpenBao** or **Infisical**. Give its machine identity read access to the secret paths these workloads may use. For OpenBao, enter an AppRole role ID, secret ID, and KV v2 mount. For Infisical, enter the Universal Auth client ID and secret, project ID, and environment slug.
+2. Grant the connection to the specific OpenShip project and environment. Editors of that project can select secrets the machine identity can read. Use separate identities when two projects need different access. OpenShip Cloud requires a publicly reachable HTTPS origin. Self-hosted and desktop installations can use a private HTTPS origin reachable from the controller.
+3. In the project or service **Environment** editor, choose **Link external secret**. For example, link the app variable `DATABASE_URL` to the `url` field of the OpenBao secret at `payments/database`. For Infisical, enter the folder path and secret name.
+4. Redeploy the workload. A fresh deployment reads the current version. Rotation takes effect on the next deployment. A retry of a retained build or a rollback requests the version recorded for that release. If access was revoked or that version was deleted, deployment stops before replacing the running workload.
+
+The application receives the resolved value in its runtime environment. The build and dashboard use the reference only. Keep historical versions at the provider for as long as you need to roll back. Revoking a grant stops future reads. Replace or stop already-running workloads to remove a previously injected value.
 
 ## Build logs and Docker secrets
 

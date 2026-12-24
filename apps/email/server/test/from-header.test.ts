@@ -15,6 +15,29 @@ describe("Webmail From display name", () => {
     imapHost: "imap.sender.test", imapPort: 993, smtpHost: "smtp.sender.test", smtpPort: 587,
   };
 
+  it.each([
+    ["support@openship.io", "OpenShip Support"],
+    ["noreply@openship.io", "OpenShip"],
+    ["support@customer.test", ""],
+  ])("uses the mailbox default for %s in settings, compose, and the delivered header", async (email, name) => {
+    const session = { ...mailbox, email };
+    const settings = settingsRouter.createCaller(buildContext(session));
+    expect((await settings.get()).settings.senderDisplayName).toBe(name);
+    expect((await settings.save({ language: "fr" })).settings.senderDisplayName).toBe(name);
+    expect(mailboxSender(session).name).toBe(name);
+    const input = { to: ["reader@example.org"], subject: "Hello", text: "Hello" };
+    const { from, message } = await prepareMessage(session, input);
+    const parsed = await simpleParser(await composeRfc822({ ...message, from }));
+    expect(parsed.from?.value[0]).toEqual({ address: email, name });
+
+    expect(mailboxSender({ ...session, name: "Signed-in name" }).name).toBe("Signed-in name");
+    await settings.save({ senderDisplayName: "Chosen name" });
+    expect(mailboxSender(session).name).toBe("Chosen name");
+    expect((await prepareMessage(session, { ...input, fromName: "One reply" })).from).toBe(`"One reply" <${email}>`);
+    await settings.save({ senderDisplayName: "" });
+    expect((await prepareMessage(session, input)).from).toBe(email);
+  });
+
   it("uses the signed-in mailbox preference in the composer and in the outgoing MIME", async () => {
     const caller = settingsRouter.createCaller(buildContext(mailbox));
     const name = 'Zoë "Z" from Support';

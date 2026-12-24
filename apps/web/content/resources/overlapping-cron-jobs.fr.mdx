@@ -1,0 +1,41 @@
+---
+title: "Quand une tâche de cinq minutes en prend sept"
+description: "Éviter les exécutions simultanées avec PostgreSQL."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "Tâche de mise à jour des totaux toutes les cinq minutes"
+author: "OpenShip Team"
+---
+
+Un recalcul de statistiques peut attendre le prochain passage. Pour des factures distinctes, préférez une file.
+
+## Faire le test
+
+Ouvrez deux sessions sur la même base et laissez la transaction A ouverte pendant le test de B.
+
+```sql
+-- A
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+ROLLBACK;
+
+-- A
+COMMIT;
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+COMMIT;
+```
+
+## Points à vérifier
+
+B renvoie false. Terminez les transactions puis réessayez. Seule la connexion ayant obtenu le verrou effectue le travail.
+
+[Guide OpenShip](/docs/guides/jobs)
+
+Référence · [PostgreSQL · Advisory locks](https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS)

@@ -1,5 +1,6 @@
 "use client";
 
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 import React, { useState } from "react";
 import Link from "next/link";
@@ -7,6 +8,7 @@ import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { useI18n } from "@/components/i18n-provider";
 import { BuildCacheMigration } from "@/components/project-settings/DeploymentAutomation";
 import { projectApplication } from "@/lib/project-application";
+import { projectConfigurationHref } from "@/utils/repoSlug";
 import { EnvVarsEditor } from "./EnvVarsEditor";
 import { ResourceSettings } from "./ResourceSettings";
 
@@ -61,6 +63,8 @@ export const BuildSettings = () => {
   const { projectData, servicesData, id } = useProjectSettings();
   const { t } = useI18n();
   const application = projectApplication(projectData, servicesData.services);
+  const showComposeConfiguration = !application && !projectData.isApp &&
+    !servicesData.services.some(service => service.kind === "monorepo");
 
   if (projectData.framework === "webmail") {
     return (
@@ -83,10 +87,27 @@ export const BuildSettings = () => {
           description={t.projects.services.applicationHint}
           actions={
             <Link
-              href={`/projects/${id}/services/application/settings`}
+              href={projectEnvironmentHref(id, "services", "application", "settings")}
               className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground hover:underline underline-offset-4"
             >
               {t.projectDetail.services.detail.tabs.settings}
+              <UiIcon name="arrow-right" className="size-3.5 rtl:rotate-180" />
+            </Link>
+          }
+        />
+      )}
+      {showComposeConfiguration && (
+        <SectionCard
+          icon="sliders"
+          iconTone="orange"
+          title={t.projectSettings.build.runtime.title}
+          description={t.projectSettings.build.composeConfiguration.description}
+          actions={
+            <Link
+              href={projectConfigurationHref(id)}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground hover:underline underline-offset-4"
+            >
+              {t.importProject.composeDeployment.editConfiguration}
               <UiIcon name="arrow-right" className="size-3.5 rtl:rotate-180" />
             </Link>
           }
@@ -116,7 +137,7 @@ export function ProjectEnvironmentSettings() {
         description={t.projectSettings.build.env.description}
         actions={opensApplication ? (
           <Link
-            href={`/projects/${id}/services/application/env`}
+            href={projectEnvironmentHref(id, "services", "application", "env")}
             className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground hover:underline underline-offset-4"
           >
             {t.projectDetail.services.detail.tabs.env}

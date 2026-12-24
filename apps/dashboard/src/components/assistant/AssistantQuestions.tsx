@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { assistantApi } from "@/lib/api/assistant";
 import { useScopedMutation } from "@/hooks/use-scoped-resource";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 
 export function AssistantQuestions({
   snapshot,
@@ -21,6 +22,8 @@ export function AssistantQuestions({
   active: boolean;
   onAnswered(): void;
 }) {
+  const { t } = useI18n();
+  const c = t.assistant.questions;
   const requests = pendingAssistantQuestions(snapshot.messages, snapshot.activity.runId, active);
   const [opened, setOpened] = useState(false),
     [selected, setSelected] = useState<string | null>(null);
@@ -38,14 +41,14 @@ export function AssistantQuestions({
   return (
     <section
       className="mb-3 overflow-hidden rounded-2xl bg-card/80 backdrop-blur-xl"
-      aria-label="Agent questions"
+      aria-label={c.agentQuestions}
       data-assistant-questions-open={opened}
     >
       <Button
         type="button"
         variant="ghost"
         className="h-auto w-full justify-start gap-3 rounded-2xl px-4 py-3 text-start text-foreground"
-        aria-label={opened ? "Hide agent questions" : "Show agent questions"}
+        aria-label={opened ? c.hideQuestions : c.showQuestions}
         aria-expanded={opened}
         aria-controls={panelId}
         disabled={action.busy}
@@ -54,16 +57,16 @@ export function AssistantQuestions({
         <Icon name="help-circle" className="text-muted-foreground" />
         <span role="status" className="min-w-0 flex-1 whitespace-normal text-sm font-normal">
           {requests.length === 1
-            ? "Waiting for your answer"
-            : `${requests.length} requests need your answer`}
+            ? c.waiting
+            : interpolate(c.requestsNeedAnswer, { count: requests.length })}
         </span>
-        <span className="text-xs text-muted-foreground">{opened ? "Hide" : "Answer"}</span>
+        <span className="text-xs text-muted-foreground">{opened ? c.hide : c.answer}</span>
         <Icon name={opened ? "chevron-down" : "chevron-up"} className="text-muted-foreground" />
       </Button>
       <form
         id={panelId}
         hidden={!opened}
-        aria-label="Answer agent questions"
+        aria-label={c.answerQuestions}
         aria-busy={action.busy}
         onSubmit={(event) => {
           event.preventDefault();
@@ -97,12 +100,12 @@ export function AssistantQuestions({
                     action.setError(null);
                   }}
                 >
-                  Question {i + 1}
+                  {interpolate(c.questionNumber, { number: i + 1 })}
                 </Button>
               ))}
             </div>
           )}
-          <h2 className="text-sm font-medium">{interaction.title || "A question for you"}</h2>
+          <h2 className="text-sm font-medium">{interaction.title || c.questionForYou}</h2>
           {interaction.questions?.map((question) => {
             const value = answers[question.id] ?? {};
             const update = (value: QuestionAnswer) => {
@@ -126,7 +129,7 @@ export function AssistantQuestions({
                   }
                 >
                   {question.title}
-                  {question.optional ? " (optional)" : ""}
+                  {question.optional ? c.optional : ""}
                 </legend>
                 {question.options?.map((option) => (
                   <label
@@ -161,10 +164,10 @@ export function AssistantQuestions({
                   <Input
                     variant="filled"
                     type={question.isSecret ? "password" : "text"}
-                    aria-label={`Answer: ${question.title}`}
+                    aria-label={interpolate(c.answerTitle, { title: question.title })}
                     value={value.text ?? ""}
                     onChange={(event) => update({ ...value, text: event.target.value })}
-                    placeholder="Your answer or more context"
+                    placeholder={c.answerPlaceholder}
                     maxLength={8000}
                   />
                 )}
@@ -179,7 +182,7 @@ export function AssistantQuestions({
             </p>
           )}
           <Button type="submit" size="sm" disabled={!ready || action.busy}>
-            {action.busy ? "Sending…" : "Send answer"}
+            {action.busy ? c.sending : c.sendAnswer}
           </Button>
         </div>
       </form>

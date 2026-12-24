@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { ConnectionNotice } from "@/components/shared/ConnectionNotice";
 import { EdgePagesEditor, emptyEdgePages } from "./EdgePagesEditor";
+import { SkeletonBlock, SkeletonRegion } from "@/components/ui/Skeleton";
 import { EdgePagesSkeleton } from "./EdgePagesSkeleton";
 
 type Props =
@@ -140,9 +141,7 @@ function Panel({ serverId, projectId, hostnames, onSaved }: Props) {
       ) : (
         <>
           {loading && (
-            <p role="status" className="text-sm text-muted-foreground">
-              {w.loading}
-            </p>
+            <SkeletonRegion label={w.loading}><SkeletonBlock className="h-3 w-24" /></SkeletonRegion>
           )}
           {error && !loaded && (
             <ConnectionNotice

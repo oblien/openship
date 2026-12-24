@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Icon } from "@repo/ui/icons";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/components/i18n-provider";
 
 /** Copy reply or code text using the dashboard's shared clipboard fallback. */
 export function AssistantCopyButton({
@@ -19,13 +20,19 @@ export function AssistantCopyButton({
   disabled?: boolean;
   className?: string;
 }) {
+  const { t } = useI18n();
   const [status, setStatus] = useState<"idle" | "copied" | "error">("idle");
   useEffect(() => {
     if (status === "idle") return;
     const timer = setTimeout(() => setStatus("idle"), 2000);
     return () => clearTimeout(timer);
   }, [status]);
-  const text = status === "copied" ? "Copied" : status === "error" ? "Couldn’t copy" : label;
+  const text =
+    status === "copied"
+      ? t.assistant.copyButton.copied
+      : status === "error"
+        ? t.assistant.copyButton.failed
+        : label;
   return (
     <button
       type="button"

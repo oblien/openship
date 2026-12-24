@@ -132,6 +132,11 @@ export function supportsRuntimeImageOverride(config: RuntimeImageTarget): boolea
     config.buildKind !== "static" && config.workloadType !== "static";
 }
 
+/** Runtime packages can be installed only in a final image built by a generated recipe. */
+export function supportsRuntimeInstallCommand(config: RuntimeImageTarget & { framework?: string | null }): boolean {
+  return config.framework !== "docker" && supportsRuntimeImageOverride(config);
+}
+
 /** No explicit selection is silently ignored on an unsupported execution path. */
 export function assertRuntimeVersionTarget(config: RuntimeImageTarget & {
   runtimeVersion?: unknown;

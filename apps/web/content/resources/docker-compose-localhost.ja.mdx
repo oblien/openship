@@ -1,0 +1,39 @@
+---
+title: "Docker Compose で localhost が使えない理由"
+description: "ホストとコンテナからの Redis 接続を比較します。"
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "ポート6379の cache から PONG を受け取るクライアント"
+author: "OpenShip Team"
+---
+
+API コンテナ内の localhost はそのコンテナ自身です。Redis のサービス名を使います。
+
+## 試してみる
+
+空のディレクトリに `compose.yaml` を保存し、Redis の起動を待ちます。
+
+```yaml
+services:
+  cache:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:16379:6379"
+  client:
+    image: redis:7-alpine
+    command: ["redis-cli", "-h", "cache", "-p", "6379", "ping"]
+```
+
+```sh
+docker compose up -d cache
+docker compose run --rm client
+docker compose down
+```
+
+## 確認のポイント
+
+`PONG` が返れば成功です。内部では `redis://cache:6379`、ホストからはポート 16379 を使います。
+
+[OpenShip ガイド](/docs/guides/compose-multi-service)
+
+参考 · [Docker · Compose networking](https://docs.docker.com/compose/how-tos/networking/)

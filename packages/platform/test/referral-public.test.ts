@@ -80,6 +80,31 @@ it("verifies v2 public terms and requires the configured provider namespace", as
   });
 });
 
+it("rejects unexpected reseller terms and never exposes private fields", async () => {
+  h.env.CLOUD_MODE = true;
+  h.env.REFERRALS_ENABLED = true;
+  const scope = { namespace: "openship" };
+  for (const invalid of [
+    { ...offer, productId: "workspace_vm" },
+    { ...offer, productId: "other" },
+    { ...offer, discountBps: -1 },
+    { ...offer, wallet: 1000 },
+  ]) {
+    h.provider.mockResolvedValueOnce({ success: true, scope, offer: invalid });
+    await expect(readReferralOffer(code)).rejects.toMatchObject({
+      code: "AFFILIATE_PROVIDER_RESPONSE_INVALID",
+    });
+  }
+  h.provider.mockResolvedValueOnce({
+    success: true,
+    scope,
+    offer: { ...offer, code: "AF-9876543210" },
+  });
+  await expect(readReferralOffer(code)).rejects.toMatchObject({
+    code: "AFFILIATE_PROVIDER_SCOPE_MISMATCH",
+  });
+});
+
 it("preserves existing participant ownership across the Referral rename", () => {
   expect(referralParticipantKey("alice")).toBe("9128fa57b97e7d6776411ffefba433b4e312abb60f221daedf2afec80a92d240");
 });

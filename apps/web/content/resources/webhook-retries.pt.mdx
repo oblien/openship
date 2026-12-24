@@ -1,0 +1,35 @@
+---
+title: "Como repetir um webhook sem processar o evento duas vezes"
+description: "Simule duas entregas no PostgreSQL."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "PostgreSQL salva evt_17 uma só vez"
+author: "OpenShip Team"
+---
+
+A resposta pode se perder depois da gravação. Verifique a assinatura e confirme a entrega após persistir o evento.
+
+## Faça o teste
+
+A tabela temporária recebe duas entregas iguais. A chave combina provedor, conta e evento.
+
+```sql
+CREATE TEMP TABLE inbox (
+  provider text, account text, event_id text,
+  PRIMARY KEY (provider, account, event_id)
+);
+INSERT INTO inbox VALUES
+  ('demo', 'shop-a', 'evt_17'),
+  ('demo', 'shop-a', 'evt_17')
+ON CONFLICT DO NOTHING
+RETURNING account, event_id;
+SELECT count(*) FROM inbox;
+```
+
+## O que verificar
+
+Resta uma linha. Retorne erro se a gravação falhar. Guarde os dados necessários e proteja a ação final contra repetições.
+
+[Guia da OpenShip](/docs/guides/logs-monitoring)
+
+Referência · [Stripe webhooks](https://docs.stripe.com/webhooks) · [GitHub webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)

@@ -1,0 +1,41 @@
+---
+title: "Aynı zaman damgasına sahip PostgreSQL kayıtlarını sayfalama"
+description: "Zaman ve kimlikten oluşan imleci deneyin."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "İki sayfada 14 ile 11 arasındaki siparişler eksiksiz"
+author: "OpenShip Team"
+---
+
+Yalnızca zaman kullanılırsa aynı saniyedeki siparişler atlanabilir. Sıralamaya benzersiz kimliği ekleyin.
+
+## Deneyin
+
+İlk üç kaydın zamanı aynı. İlk sayfa 14 ve 13 döndürür. Son satırın zamanını ve kimliğini aktarın.
+
+```sql
+CREATE TEMP TABLE orders_demo (
+  id integer PRIMARY KEY,
+  placed_at timestamptz NOT NULL
+);
+INSERT INTO orders_demo VALUES
+  (14, '2026-01-05 09:00:00+00'),
+  (13, '2026-01-05 09:00:00+00'),
+  (12, '2026-01-05 09:00:00+00'),
+  (11, '2026-01-05 08:59:59+00');
+
+SELECT id, placed_at FROM orders_demo
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+
+SELECT id, placed_at FROM orders_demo
+WHERE (placed_at, id) < ('2026-01-05 09:00:00+00', 13)
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+```
+
+## Neyi kontrol etmeli?
+
+Sonra 12 ve 11 gelir. Kimliği karşılaştırmazsanız 12 kaybolur. Zaman hassasiyetini koruyup her istekte erişimi doğrulayın.
+
+[OpenShip rehberi](/docs/guides/database-migrations)
+
+Kaynak · [PostgreSQL LIMIT](https://www.postgresql.org/docs/current/queries-limit.html) · [Row comparisons](https://www.postgresql.org/docs/current/functions-comparisons.html)

@@ -1,0 +1,32 @@
+---
+title: "How many workers will clear a growing queue?"
+description: "Use the arrival rate, backlog and a deadline to estimate capacity before adding replicas."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Three application replicas connected to shared database clusters in OpenShip"
+author: "OpenShip Team"
+---
+
+Your image queue has 18,000 pending jobs. Each worker finishes four jobs per second and ten new jobs arrive every second. Three workers keep up with arrivals, but clearing the backlog at that pace takes two and a half hours.
+
+## Count only spare capacity
+
+With a one-hour deadline, divide 18,000 by 3,600 to find the extra throughput needed. Add five jobs per second to the ten already arriving, then divide by four and round up. Four workers are the first whole number that meets the target in this simplified model.
+
+```text
+3 × 4 − 10 = 2/s    18,000 ÷ 2 = 150 min
+4 × 4 − 10 = 6/s    18,000 ÷ 6 =  50 min
+5 × 4 − 10 = 10/s   18,000 ÷ 10 = 30 min
+```
+
+## Check the bottleneck with a trial
+
+Add one worker for a measured interval. After ten minutes at four workers, the expected backlog is 14,400 jobs. If the queue is still growing, compare completed jobs rather than attempted jobs. Retries inflate activity without reducing the backlog.
+
+## The fifth worker can be a bad bargain
+
+Suppose the image service permits 16 uploads per second for the entire account. Four workers already use that allowance. A fifth shares the same ceiling and can add retries. Measure the oldest unfinished job as well as total depth. A small group of large uploads can wait for hours while the queue count falls.
+
+Set a scale-down condition before the trial. Leave enough capacity for normal arrivals and let busy workers finish their current jobs. For a recurring surge, repeat the estimate using peak arrivals and throughput from a busy period.
+
+[Review scaling options and requirements](/docs/guides/mcp-clusters-and-scaling)

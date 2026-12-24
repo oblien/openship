@@ -3,7 +3,6 @@ import {
   ArchiveX,
   Folders,
   Lightning,
-  Mail,
   Printer,
   Reply,
   Star,
@@ -25,7 +24,7 @@ import { focusedIndexAtom } from '@/hooks/use-mail-navigation';
 import { type ThreadDestination } from '@/lib/thread-actions';
 import { handleUnsubscribe } from '@/lib/email-utils.client';
 import { useThread, useThreads } from '@/hooks/use-threads';
-import { EmptyStateIcon } from '../icons/empty-state-svg';
+import { EmptyReader } from './empty-reader';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import type { ParsedMessage, Attachment } from '@/types';
 import { useAnimations } from '@/hooks/use-animations';
@@ -172,7 +171,6 @@ export function ThreadDisplay() {
   const [focusedIndex, setFocusedIndex] = useAtom(focusedIndexAtom);
   const trpc = useTRPC();
   const { mutateAsync: toggleImportant } = useMutation(trpc.mail.toggleImportant.mutationOptions());
-  const [, setIsComposeOpen] = useQueryState('isComposeOpen');
 
   // Get optimistic state for this thread
   const optimisticState = useOptimisticThreadState(id ?? '');
@@ -351,30 +349,7 @@ export function ThreadDisplay() {
         )}
       >
         {!id ? (
-          <div className="flex h-full items-center justify-center">
-            <div className="flex flex-col items-center justify-center gap-2 text-center">
-              <EmptyStateIcon width={200} height={200} />
-              <div className="mt-4">
-                <p className="text-lg">It's empty here</p>
-                <p className="text-md text-muted-foreground dark:text-white/50">
-                  Choose an email to view details
-                </p>
-                <div className="mt-4 flex justify-center">
-                  <button
-                    onClick={() => setIsComposeOpen('true')}
-                    className="inline-flex h-7 items-center justify-center gap-0.5 overflow-hidden rounded-lg border bg-white px-2 dark:border-none dark:bg-[#313131] hover:bg-gray-100 dark:hover:bg-[#404040] transition-colors cursor-pointer"
-                  >
-                    <Mail className="mr-1 h-3.5 w-3.5 fill-[#959595]" />
-                    <div className="flex items-center justify-center gap-2.5 px-0.5">
-                      <div className="dark:text-base-gray-950 justify-start text-sm leading-none">
-                        Send email
-                      </div>
-                    </div>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
+          <EmptyReader />
         ) : !emailData || isLoading ? (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <ScrollArea className="h-full flex-1" type="auto">

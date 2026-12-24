@@ -2,7 +2,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 
-const h = vi.hoisted(() => ({ token: vi.fn(), namespace: vi.fn(), pages: vi.fn() }));
+const h = vi.hoisted(() => ({ token: vi.fn(), namespace: vi.fn(), pages: vi.fn(), entitlement: vi.fn() }));
+vi.mock("@repo/platform/engine/modules/billing/billing-oblien-quota", async original => ({
+  ...(await original<typeof import("@repo/platform/engine/modules/billing/billing-oblien-quota")>()),
+  syncOblienEntitlement: h.entitlement,
+}));
 vi.mock("@repo/platform/engine/config/env", async (original) => {
   const actual = await original<typeof import("@repo/platform/engine/config/env")>();
   return { ...actual, env: { ...actual.env, CLOUD_MODE: true } };
@@ -18,6 +22,8 @@ vi.mock("@repo/platform/engine/lib/cloud-tenant-admin", () => ({
 
 import { db, repos, schema, seedOwner, installFakeRunner, type SeededOwner } from "./jobs/_harness";
 import { eq } from "@repo/db";
+import { env } from "@repo/platform/engine/config/env";
+import { seedProject } from "../helpers/seed";
 import { cloudSaasRoutes } from "../../src/modules/cloud/cloud-saas.routes";
 import { handleApiError } from "../../src/middleware/error-handler";
 import { shutdownRateLimit } from "../../src/lib/rate-limit";
@@ -43,6 +49,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   vi.resetAllMocks();
+  env.OPENSHIP_STATIC_UPLOADS_ENABLED = false;
   actor = await seedOwner();
   const workspace = await repos.cloudWorkspace.create({
     organizationId: actor.orgId,
@@ -101,6 +108,18 @@ async function grantServer(id = serverId, permission = "admin") {
 }
 
 describe("Cloud relays cannot substitute Cloud feature access for host administration", () => {
+  it("checks a linked resource against the signed-in Cloud account and its current grants", async () => {
+    const input = { resourceType: "server", resourceId: serverId };
+    expect((await post("resource-access", input)).status).toBe(404);
+    await grantServer(serverId, "read");
+    const allowed = await post("resource-access", input);
+    expect(allowed.status, await allowed.clone().text()).toBe(204);
+    expect(await allowed.text()).toBe("");
+    expect((await post("resource-access", { ...input, resourceId: "missing" })).status).toBe(404);
+    expect((await post("resource-access", { ...input, resourceType: "unknown" })).status).toBe(400);
+    expect(h.token).not.toHaveBeenCalled();
+  });
+
   it.each([undefined, "read", "write"])(
     "denies raw provider tokens without server admin (%s)",
     async (permission) => {
@@ -118,6 +137,37 @@ describe("Cloud relays cannot substitute Cloud feature access for host administr
     expect(h.token).toHaveBeenCalledWith(actor.orgId, workspaceId);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toMatchObject({ data: { token: "provider-secret" } });
+  });
+
+  it("never delegates a free upload workspace's bearer to a linked server administrator", async () => {
+    env.OPENSHIP_STATIC_UPLOADS_ENABLED = true;
+    await grantServer();
+    await db.update(schema.cloudWorkspace).set({ planTierId: "pro" }).where(eq(schema.cloudWorkspace.id, workspaceId));
+    expect((await post("token")).status).toBe(403);
+    expect(h.entitlement).not.toHaveBeenCalled();
+    await repos.cloudWorkspace.setNamespace(workspaceId, actor.orgId, "os-w-free");
+    h.entitlement.mockResolvedValue({ tier: "free" });
+    expect((await post("token")).status).toBe(403);
+    expect(h.entitlement).toHaveBeenCalledWith(actor.orgId, { workspaceId, syncResourceLimits: false });
+    await seedProject(actor.orgId, { workspaceId, serverId, staticPublisherKey: "bound" });
+    env.OPENSHIP_STATIC_UPLOADS_ENABLED = false;
+    expect((await post("token")).status).toBe(403);
+    expect(h.token).not.toHaveBeenCalled();
+  });
+
+  it("requires site administration too when delegating a paid namespace with an uploaded Page", async () => {
+    await grantServer();
+    await repos.cloudWorkspace.setNamespace(workspaceId, actor.orgId, "os-w-paid");
+    h.entitlement.mockResolvedValue({ tier: "pro" });
+    const site = await seedProject(actor.orgId, { workspaceId, serverId, staticPublisherKey: "bound" });
+    expect((await post("token")).status).toBe(404);
+    expect(h.token).not.toHaveBeenCalled();
+    await db.insert(schema.resourceGrant).values({
+      id: randomUUID(), organizationId: actor.orgId, userId: actor.userId,
+      resourceType: "project", resourceId: site.id, permissionsJson: '["admin"]',
+    });
+    expect((await post("token")).status).toBe(200);
+    expect(h.token).toHaveBeenCalledWith(actor.orgId, workspaceId);
   });
 
   it.each(["owner", "admin"])(

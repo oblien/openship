@@ -1,0 +1,27 @@
+---
+title: "لماذا اختفى مفتاح Redis قبل انتهاء صلاحيته؟"
+description: "ميّز بين انتهاء المهلة وإخلاء الذاكرة."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "يسجل Redis إخلاء 1476 مفتاحًا دون انتهاء صلاحية أي مفتاح"
+author: "OpenShip Team"
+---
+
+قد يحذف Redis مفتاحًا مبكرًا لتوفير مساحة. قارن العدادات على العقدة نفسها خلال دقيقة وتأكد من عدم إعادة التشغيل.
+
+## جرّب المثال
+
+في ذاكرة اختبار بسعة 2 ميغابايت وسياسة `allkeys-lru` سجلنا 1476 عمليات إخلاء دون أي انتهاء صلاحية.
+
+```sh
+redis-cli INFO stats | grep -E '^(evicted_keys|expired_keys|keyspace_hits|keyspace_misses):'
+redis-cli INFO memory | grep -E '^(used_memory|maxmemory|maxmemory_policy):'
+```
+
+## ما الذي يجب فحصه؟
+
+إذا زادت الإصابات 900 والإخفاقات 100 فنسبة النجاح 90٪. عند 98٪ كان سيحدث 20 إخفاقًا فقط. افصل بيانات الجلسات والمهام التي لا تتحمل الفقد عن التخزين المؤقت.
+
+[دليل OpenShip](/docs/guides/logs-monitoring)
+
+للمراجعة · [Redis eviction policies](https://redis.io/docs/latest/develop/reference/eviction/)

@@ -59,7 +59,9 @@
     "installationPicker": {
       "title": "GitHubへのアクセスを選択",
       "description": "このワークスペースで使用する既存のAppインストールを選択してください。",
-      "sharedHint": "他のOpenShip接続はそのまま維持されます。",
+      "allRepositories": "すべてのリポジトリ",
+      "selectedRepositories": "選択したリポジトリ",
+      "sharedHint": "このワークスペースは、このインストールに許可されたすべてのリポジトリを利用できます。接続の前に GitHub でアクセス範囲を確認してください。",
       "connect": "このアカウントを使用",
       "connected": "接続済み",
       "installAnother": "別のGitHubアカウントにインストール",
@@ -78,21 +80,35 @@
     }
   },
   "folderUpload": {
+    "hosting": {
+      "hint": "無料の静的サイト 1 件 · 25 MB · .opsh.io アドレス · カード不要",
+      "public": "リンクを知っている人は誰でも閲覧できます。公開用ファイルのみを選んでください。",
+      "publish": "無料で公開",
+      "replace": "サイトを置き換える",
+      "confirmReplace": "公開中のファイルをすべて置き換えますか？リンクは変わりません。",
+      "advanced": "デプロイウィザード",
+      "live": "無料サイトを公開しました",
+      "pending": "アドレスを予約しました。もう一度アップロードして公開を完了してください。",
+      "openProject": "プロジェクトを開く",
+      "publishing": "サイトを公開中…",
+      "tooLarge": "無料サイトの上限は 25 MB です。小さいフォルダを選ぶか、デプロイを続けてください。",
+      "tooMany": "無料サイトの上限は 1,000 ファイルです。小さいフォルダを選ぶか、デプロイを続けてください。",
+      "unsupported": "無料ホスティングではこのパスを公開できません。公開用にビルドしたフォルダーを選択してください。"
+    },
     "emptyFolder": "そのフォルダは空のようです（またはすべて無視されました）。プロジェクトフォルダを選択してください。",
     "uploadError": "フォルダのアップロードに失敗しました",
-    "stackTitle": "何をデプロイしますか？",
-    "stackDesc": "フォルダのスタックを選択してください。これによりビルド環境が設定されます。次にアップロードします。",
-    "backToStack": "スタック選択に戻る",
-    "uploadTitle": "{stack} フォルダをアップロード",
     "uploadSubtitle": "ブラウザ内でパッケージ化されます — node_modules、.git、ビルド出力はスキップされます",
     "dropTitle": "プロジェクトフォルダをドロップするか、クリックして参照してください",
-    "dropSubtitle": "フォルダ全体がアップロードされ、{stack} アプリとしてビルドされます",
+    "dropSubtitle": "OpenShip がプロジェクト設定を自動検出します。デプロイ前に確認できます。",
     "filesSingular": "{count} 件のファイル",
     "filesPlural": "{count} 件のファイル",
     "clearSelection": "選択をクリア",
     "packing": "フォルダをパッケージ化中…",
     "uploading": "アップロード中…",
-    "continue": "続行"
+    "continue": "アップロードしてスキャン",
+    "reading": "フォルダを読み込み中…",
+    "singleFolder": "プロジェクトフォルダを 1 つずつドロップしてください。",
+    "readError": "フォルダを読み込めませんでした。クリックして選択してください。"
   },
   "localProjects": {
     "title": "ローカルプロジェクト",
@@ -146,9 +162,9 @@
       "stars": "スター"
     },
     "addAccount": "{provider} アカウントを追加",
-    "installTitle": "GitHub App をインストール",
-    "installDesc": "アカウントまたは組織に GitHub App をインストールして、リポジトリへのアクセスを許可してください。",
-    "installButton": "GitHub App をインストール",
+    "installTitle": "このワークスペースに表示できるリポジトリがありません",
+    "installDesc": "インストール済みの GitHub App を接続するか、新たにインストールしてください。接続済みの場合は、チーム設定でリポジトリへのアクセス権を付与するようワークスペースの所有者に依頼してください。",
+    "installButton": "GitHub App を接続",
     "noMatching": "一致するリポジトリがありません",
     "noRepos": "リポジトリが見つかりません",
     "noMatchingDesc": "別の検索語を試すか、フィルターを調整してください",
@@ -171,6 +187,10 @@
     }
   },
   "sidebar": {
+    "selfHosted": "セルフホスト",
+    "customGit": "カスタム Git",
+    "importClone": "クローンしたフォルダーをインポート",
+    "giteaSetup": "HTTPS アドレスとアクセストークンを使って Gitea サーバーを接続します。",
     "overview": "概要",
     "total": "合計",
     "public": "公開",

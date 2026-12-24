@@ -5,6 +5,8 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "exports": {
+    "./cloudflare-worker": "./src/providers/cloudflare/worker-id.ts",
+    "./bounded-response": "./src/bounded-response.ts",
     "./locale": {
       "types": "./src/locale.ts",
       "import": "./src/locale.ts"
@@ -21,6 +23,9 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./notifications": "./src/notifications/index.ts",
+    "./outbound-target": "./src/network/outbound-target.ts",
+    "./safe-fetch": "./src/network/safe-fetch.ts",
     "./managed-mail": "./src/mail-server/managed-mail.ts",
     "./ports": {
       "types": "./src/ports.ts",
@@ -34,9 +39,15 @@
   "//typesVersions": "Electron main (apps/desktop) emits CommonJS, so it is stuck on classic moduleResolution, which predates `exports` maps and cannot see the ./ports subpath. This is how that resolver finds it; modern consumers use `exports` above.",
   "typesVersions": {
     "*": {
+      "cloudflare-worker": [
+        "./src/providers/cloudflare/worker-id.ts"
+      ],
       "diagnostics": ["./src/diagnostics/index.ts"],
       "diagnostics/node": ["./src/diagnostics/node.ts"],
       "managed-mail": ["./src/mail-server/managed-mail.ts"],
+      "notifications": ["./src/notifications/index.ts"],
+      "outbound-target": ["./src/network/outbound-target.ts"],
+      "safe-fetch": ["./src/network/safe-fetch.ts"],
       "ports": [
         "./src/ports.ts"
       ],
@@ -54,6 +65,7 @@
     "clean": "rm -rf dist .turbo node_modules"
   },
   "dependencies": {
+    "ipaddr.js": "^2.4.0",
     "semver": "7.7.4",
     "zod": "^4.6.7"
   },

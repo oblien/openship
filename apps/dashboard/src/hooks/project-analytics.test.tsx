@@ -10,10 +10,10 @@ import { invalidateProjectCaches, mapAnalyticsData, useAnalyticsOverview, usePro
 const h = vi.hoisted(() => ({ get: vi.fn(), info: vi.fn(), services: vi.fn(), router: { replace: vi.fn() } }));
 vi.mock("@/lib/api", () => ({
   api: { get: h.get }, projectsApi: { getInfo: h.info, getCommitStatus: async () => ({ data: { supported: false } }) }, servicesApi: { list: h.services },
-  endpoints: { analytics: { overview: "/analytics/overview", usageHistory: "/analytics/usage/history" } },
+  endpoints: { analytics: { overview: "/analytics/overview", geo: "/analytics/geo", usageHistory: "/analytics/usage/history" } },
   ApiError: class extends Error {},
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => h.router }));
+vi.mock("next/navigation", () => ({ usePathname: () => null, useRouter: () => h.router }));
 vi.mock("@/context/PlatformContext", () => ({ usePlatform: () => ({ isServerHost: true }) }));
 vi.mock("@/app/(dashboard)/projects/[id]/components/ConnectionCard", () => ({ ConnectionCard: () => null }));
 vi.mock("@/app/(dashboard)/projects/[id]/components/ConnectedServicesCard", () => ({ ConnectedServicesCard: () => null }));
@@ -116,6 +116,92 @@ describe("project analytics requests and recovery (#396)", () => {
     h.info.mockResolvedValue({ success: true, data: { project: project(id, []) } });
     await renderProject();
     expect(h.get).not.toHaveBeenCalled();
+  });
+
+  it.each(["node", "static"])("shows one CloudFront series for a %s release even without domain rows", async (kind) => {
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    h.info.mockResolvedValue({ success: true, data: { project: {
+      ...project(id, []), deployTarget: "aws", awsRelease: { kind },
+      providerUrl: "https://release.cloudfront.net",
+      // Managed aliases live in the publication receipt, outside the server domain table.
+      access: kind === "node" ? {
+        kind: "custom", host: "shop.example.com", url: "https://shop.example.com",
+        urls: ["https://shop.example.com", "https://release.cloudfront.net"], isLocal: false,
+      } : undefined,
+    } } });
+    h.get.mockImplementation(async (path) => path === "/analytics/geo" ? {
+      data: { source: "cloudflare", visits: 640, approximate: true },
+    } : { data: {
+      summary: {
+        totalRequests: 987, pageRequests: null, uniqueVisitors: null,
+        bandwidthIn: 1024, bandwidthOut: 2 * 1024 * 1024, avgResponseTimeMs: null, lastUpdated: null,
+      },
+      periods: [{ from: "2026-09-24T23:00:00Z", to: "2026-09-25T00:00:00Z", requests: 987 }],
+    } });
+    await renderProject();
+    if (kind === "node") expect(settings.access.host).toBe("shop.example.com");
+    expect(container.querySelector('[aria-label="CloudFront requests"]')?.textContent).toContain("987");
+    expect(container.textContent).toContain("All domains · Last 24 hours");
+    expect(container.textContent).toContain("2.0 MB");
+    expect(container.textContent).toContain("1.0 KB in");
+    expect(container.textContent).not.toContain("No traffic data yet");
+    expect(container.textContent).not.toMatch(/Page requests|Server Requests|Unique IPs|Avg Response/);
+
+    await act(async () => settings.setProjectData(p => ({
+      ...p, domains: [{ domain: "shop.example.com", primary: true }, { domain: "www.example.com" }],
+    })));
+    expect(h.get).toHaveBeenCalledTimes(kind === "node" ? 2 : 1);
+    expect(h.get).toHaveBeenCalledWith("/analytics/overview", {
+      params: { projectId: id }, timeout: 60_000,
+    });
+    const visits = container.querySelector('[aria-label="Visits"]');
+    if (kind === "node") {
+      expect(h.get).toHaveBeenCalledWith("/analytics/geo", { params: { projectId: id, domain: "shop.example.com" } });
+      expect(visits?.textContent).toContain("640");
+      expect(visits?.textContent).toContain("shop.example.com · 7 days, including today (UTC) · approximate");
+    } else expect(visits).toBeNull();
+    expect(container.textContent).toContain("987");
+  });
+
+  it("scopes Worker visits and bandwidth to its primary Cloudflare hostname", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    const host = "app.example.com";
+    const url = "https://" + host;
+    h.info.mockResolvedValue({ success: true, data: { project: {
+      ...project(id, []), deployTarget: "cloudflare", cloudflareRelease: { kind: "static" },
+      providerUrl: "https://app.account.workers.dev",
+      access: { kind: "custom", host, url, urls: [url], isLocal: false },
+    } } });
+    h.get.mockImplementation(async path => path === "/analytics/geo"
+      ? { data: { source: "cloudflare", visits: 96, approximate: true } }
+      : response(510));
+    await renderProject();
+    expect(h.get).toHaveBeenCalledWith("/analytics/overview", {
+      params: { projectId: id, domain: host }, timeout: 60_000,
+    });
+    expect(h.get).toHaveBeenCalledWith("/analytics/geo", { params: { projectId: id, domain: host } });
+    expect(container.querySelector('[aria-label="Cloudflare requests"]')?.textContent).toContain("510");
+    expect(container.querySelector('[aria-label="Visits"]')?.textContent).toContain("96");
+    expect(container.textContent).toContain("100 B");
+    expect(container.textContent).not.toMatch(/Server Requests|CloudFront|Unique IPs|Avg Response/);
+  });
+
+  it("waits for AWS publication and distinguishes a successful empty read from a failure", async () => {
+    h.info.mockResolvedValue({ success: true, data: { project: {
+      ...project(id, []), deployTarget: "aws", activeDeploymentId: null,
+    } } });
+    h.get.mockResolvedValue(response(0));
+    await renderProject();
+    expect(h.get).not.toHaveBeenCalled();
+    await act(async () => settings.setProjectData(p => ({ ...p, activeDeploymentId: "published" })));
+    expect(h.get).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain("No traffic data yet");
+    expect(container.querySelector('[aria-label="Bandwidth Out"]')?.textContent).toContain("0 B");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("keeps Overview project-wide when a different domain is selected for links", async () => {
@@ -277,4 +363,24 @@ it("preserves full hourly intervals across midnight and sorts them chronological
   expect(result?.trafficByHour).toEqual([periods[1], periods[0]].map(({ from, to, requests }) => ({ from, to, requests })));
   expect(result?.summary.timeRangeHours).toBe(2);
   expect(result?.summary.avgRequestsPerHour).toBe(6);
+});
+
+it("refreshes a running route change across tabs, then reuses the completed project", async () => {
+  vi.useFakeTimers();
+  const running = {
+    ...project(id),
+    lifecycleOperation: { kind: "routing", status: "running", checkedAt: new Date().toISOString() },
+  };
+  h.info.mockResolvedValueOnce({ success: true, data: { project: running } });
+  h.info.mockResolvedValue({ success: true, data: { project: { ...project(id), providerUrl: "https://app.example.com" } } });
+  await renderProject();
+  expect(settings.projectData.lifecycleOperation?.status).toBe("running");
+  await act(async () => vi.advanceTimersByTimeAsync(4_100));
+  expect(settings.projectData.providerUrl).toBe("https://app.example.com");
+  await act(async () => vi.advanceTimersByTimeAsync(12_000));
+  expect(h.info).toHaveBeenCalledTimes(2);
+  await act(async () => root.render(null));
+  await renderProject();
+  expect(settings.projectData.providerUrl).toBe("https://app.example.com");
+  expect(h.info).toHaveBeenCalledTimes(2);
 });

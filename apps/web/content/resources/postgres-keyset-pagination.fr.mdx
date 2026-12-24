@@ -1,0 +1,41 @@
+---
+title: "Paginer dans PostgreSQL avec des horodatages identiques"
+description: "Essayez un curseur combinant heure et identifiant."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Commandes 14 à 11 réparties sur deux pages sans omission"
+author: "OpenShip Team"
+---
+
+L’heure seule peut écarter des commandes de la même seconde. Ajoutez un identifiant unique au tri.
+
+## Faire le test
+
+Les trois premières ont la même heure. La première page donne 14 et 13. Reprenez l’heure et l’identifiant de la dernière ligne.
+
+```sql
+CREATE TEMP TABLE orders_demo (
+  id integer PRIMARY KEY,
+  placed_at timestamptz NOT NULL
+);
+INSERT INTO orders_demo VALUES
+  (14, '2026-01-05 09:00:00+00'),
+  (13, '2026-01-05 09:00:00+00'),
+  (12, '2026-01-05 09:00:00+00'),
+  (11, '2026-01-05 08:59:59+00');
+
+SELECT id, placed_at FROM orders_demo
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+
+SELECT id, placed_at FROM orders_demo
+WHERE (placed_at, id) < ('2026-01-05 09:00:00+00', 13)
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+```
+
+## Points à vérifier
+
+La suite donne 12 et 11. Sans comparaison des identifiants, 12 disparaît. Gardez la précision et contrôlez les droits à chaque requête.
+
+[Guide OpenShip](/docs/guides/database-migrations)
+
+Référence · [PostgreSQL LIMIT](https://www.postgresql.org/docs/current/queries-limit.html) · [Row comparisons](https://www.postgresql.org/docs/current/functions-comparisons.html)

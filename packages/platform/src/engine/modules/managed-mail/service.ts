@@ -56,6 +56,7 @@ export type MailEngine = Omit<ConfiguredEngine, "webmailUrl"> & {
   ensureInstallerAccess?: () => Promise<void>;
   customerProjectId?: string;
   customerDomain?: string;
+  customerIpv6?: string;
   dedicatedServiceId?: string;
 };
 function configError() {
@@ -380,7 +381,7 @@ export async function mailServiceSummary(
         ? "account"
         : undefined,
     subscriptionPlan: billed
-      ? { plan: billed.plan, product: billed.sendingOnly ? "sending" : "mailboxes" }
+      ? { plan: billed.plan, product: billed.sendingOnly ? "sending" : "mailboxes", renewalGrace: billed.renewalGrace }
       : undefined,
     defaultProduct,
     accountPlans,
@@ -389,6 +390,7 @@ export async function mailServiceSummary(
       ? {
           domains: mailboxPlan?.domains ?? plan.domains,
           recipients,
+          recipientsPerMinute: plan.recipientsPerMinute,
           ...(mailboxPlan
             ? managedMailboxCapacity(mailboxPlan, mailboxGrant?.dedicated, service)
             : { storageMB: 0, mailboxes: 0 }),
@@ -407,6 +409,7 @@ export async function mailServiceSummary(
     dedicatedEnrollmentEnabled: dedicatedMailEnrollmentEnabled(org),
     sendingConfigured: row && independentSendingService(row) ? row.sendingEnabled : !!account?.sendingEnabled,
     sendingAllowance: recipients,
+    sendingDomainLimit: plan?.domains,
     dedicated: !!mailboxGrant?.dedicated,
     hostingAvailable:
       !!service ||
@@ -420,6 +423,7 @@ export async function mailServiceSummary(
               ? { placement: "dedicated", mailboxStorageMB: reservation.fundedVm.storageGB * 1024 } : null),
             domains: PRICING.mail.plans[reservation.plan].domains,
             recipients: PRICING.mail.plans[reservation.plan].recipients,
+            recipientsPerMinute: PRICING.mail.plans[reservation.plan].recipientsPerMinute,
           },
         }
       : undefined,

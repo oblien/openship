@@ -4,8 +4,6 @@ import type { MigrationSourceKind } from "@repo/core";
 import railwayReview from "../../public/migrations/railway-review.webp";
 import vercelReview from "../../public/migrations/vercel-review.webp";
 
-export const PLATFORM_MIGRATION_GUIDE = "/docs/guides/migrate-from-railway-vercel";
-
 type MigrationSource = {
   slug: string;
   importSource: MigrationSourceKind;
@@ -31,7 +29,7 @@ export const MIGRATION_SOURCES: MigrationSource[] = [
     name: "Railway",
     logos: ["railway"],
     headline: "Your Railway project.",
-    guide: PLATFORM_MIGRATION_GUIDE,
+    guide: "/docs/cloud/railway-volumes",
     summary: "Bring your project environment, connected services and persistent data together.",
     description:
       "Move your Railway project to OpenShip Cloud or your own infrastructure. Review its services, copy persistent volumes, and verify the new deployment before switching your domains.",
@@ -120,7 +118,7 @@ export const MIGRATION_SOURCES: MigrationSource[] = [
     name: "Vercel",
     logos: ["vercel"],
     headline: "Your Vercel project.",
-    guide: PLATFORM_MIGRATION_GUIDE,
+    guide: "/docs/cloud/vercel-postgres",
     summary: "Bring your application source, environment settings and connected PostgreSQL.",
     description:
       "Bring your Vercel application to OpenShip Cloud or your own infrastructure. Import its GitHub source and settings, review its dependencies, and choose where its data lives.",

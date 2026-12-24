@@ -52,6 +52,23 @@ describe("openship server list", () => {
   });
 });
 
+it.each(["direct", "cloudflare"])("tests an SSH connection over %s without registering a server", async (transport) => {
+  setJsonMode(true);
+  fetchStub = stubFetch(() => ({ json: { ok: true, message: "Connected" } }));
+  const { code } = await runCommand(serverCommand, [
+    "test-connection", "--host", "server.example.test", "--user", "deploy",
+    "--port", "2222", "--auth-method", "agent", "--ssh-transport", transport,
+  ]);
+  expect(code).toBe(0);
+  expect(fetchStub.calls).toHaveLength(1);
+  expect(fetchStub.calls[0]).toMatchObject({
+    method: "POST",
+    url: "http://api.test/api/system/test-connection",
+    body: { sshHost: "server.example.test", sshUser: "deploy", sshPort: 2222, sshAuthMethod: "agent", sshTransport: transport },
+  });
+  expect(fetchStub.calls[0].body).not.toHaveProperty("oblienCredentialId");
+});
+
 it("adds an SSH server using a key from the caller's machine, keeping local paths out of the remote request", async () => {
   const directory = mkdtempSync(join(tmpdir(), "openship-ssh-input-"));
   try {

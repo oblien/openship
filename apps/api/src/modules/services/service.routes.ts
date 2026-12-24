@@ -71,7 +71,7 @@ r.post(
     collection: true,
     body: SyncServicesBody,
     mcp: {
-      description: "Sync the complete service list from the project's docker-compose file into the service table. Overwrites Compose-owned configuration and removes services absent from the supplied list, including associated saved configuration. Read existing services first and supply the full intended list.",
+      description: "Import the complete service list from the project's Compose file, or save explicit service configuration changes. A source import replaces the Compose baseline and retires omitted services. Settings changes retain the source baseline and retire only the supplied service IDs.",
       destructive: true,
     },
   },

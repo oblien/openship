@@ -125,41 +125,42 @@ function attrs(record: any): Record<string, unknown> {
 }
 
 describe("Cloud-only BytesMap telemetry configuration", () => {
-  it("ignores configuration outside Cloud, including an explicitly connected desktop", () => {
-    for (const mode of [
-      { CLOUD_MODE: false, DEPLOY_MODE: "docker" },
-      { CLOUD_MODE: true, DEPLOY_MODE: "desktop" },
-      { CLOUD_MODE: true, OPENSHIP_BYTESMAP_ENABLED: false },
-    ]) {
-      const input = {
-        OPENSHIP_BYTESMAP_ENABLED: true,
-        ...mode,
-        OPENSHIP_BYTESMAP_SAMPLE_RATE: "invalid-but-disabled",
-        get OPENSHIP_BYTESMAP_TOKEN(): string {
-          throw new Error("local credentials must not be read");
-        },
-      };
-      expect(resolveBytesMapTelemetry(input)).toBeNull();
-    }
+  const base = {
+    CLOUD_MODE: true,
+    DEPLOY_MODE: "cloud",
+    OPENSHIP_BYTESMAP_ENABLED: true,
+    OPENSHIP_BYTESMAP_ENDPOINT: config.endpoint,
+    OPENSHIP_BYTESMAP_DATASET: dataset,
+    OPENSHIP_BYTESMAP_TOKEN: token,
+  };
+
+  it("requires the hosted API target, Cloud deployment mode and explicit opt-in", () => {
+    expect(resolveBytesMapTelemetry(base, "cloud-saas")).toEqual({
+      ...config,
+      environment: "production",
+    });
+    const disabled = {
+      ...base,
+      OPENSHIP_BYTESMAP_SAMPLE_RATE: "invalid-but-disabled",
+      get OPENSHIP_BYTESMAP_TOKEN(): string {
+        throw new Error("local credentials must not be read");
+      },
+    };
+    for (const target of ["local", "local-saas"] as const)
+      expect(resolveBytesMapTelemetry(disabled, target)).toBeNull();
+    const local = { ...base, OPENSHIP_BYTESMAP_ENVIRONMENT: "local-saas" };
+    expect(resolveBytesMapTelemetry(local, "local-saas")?.environment).toBe("local-saas");
+    expect(resolveBytesMapTelemetry(local, "local")).toBeNull();
+    expect(resolveBytesMapTelemetry({ ...local, DEPLOY_MODE: "desktop" }, "local-saas")).toBeNull();
+    for (const mode of ["desktop", "docker", "bare", undefined])
+      expect(resolveBytesMapTelemetry({ ...base, DEPLOY_MODE: mode }, "cloud-saas")).toBeNull();
+    expect(resolveBytesMapTelemetry({ ...base, CLOUD_MODE: false }, "cloud-saas")).toBeNull();
     expect(
-      resolveBytesMapTelemetry({
-        CLOUD_MODE: true,
-        OPENSHIP_BYTESMAP_ENABLED: true,
-        OPENSHIP_BYTESMAP_ENDPOINT: config.endpoint,
-        OPENSHIP_BYTESMAP_DATASET: dataset,
-        OPENSHIP_BYTESMAP_TOKEN: token,
-      }),
-    ).toMatchObject({ ...config, environment: "production" });
+      resolveBytesMapTelemetry({ ...base, OPENSHIP_BYTESMAP_ENABLED: false }, "cloud-saas"),
+    ).toBeNull();
   });
 
   it("refuses plaintext, URL credentials/paths/queries, malformed dataset IDs and invalid sampling", () => {
-    const base = {
-      CLOUD_MODE: true,
-      OPENSHIP_BYTESMAP_ENABLED: true,
-      OPENSHIP_BYTESMAP_ENDPOINT: config.endpoint,
-      OPENSHIP_BYTESMAP_DATASET: dataset,
-      OPENSHIP_BYTESMAP_TOKEN: token,
-    };
     for (const endpoint of [
       "http://localhost:4317",
       "https://key:secret@example.test",
@@ -168,14 +169,17 @@ describe("Cloud-only BytesMap telemetry configuration", () => {
       "https://example.test#fragment",
     ])
       expect(() =>
-        resolveBytesMapTelemetry({ ...base, OPENSHIP_BYTESMAP_ENDPOINT: endpoint }),
+        resolveBytesMapTelemetry({ ...base, OPENSHIP_BYTESMAP_ENDPOINT: endpoint }, "cloud-saas"),
       ).toThrow();
     for (const rate of [-0.1, 1.1, Infinity, NaN, "invalid", ""])
       expect(() =>
-        resolveBytesMapTelemetry({ ...base, OPENSHIP_BYTESMAP_SAMPLE_RATE: rate }),
+        resolveBytesMapTelemetry({ ...base, OPENSHIP_BYTESMAP_SAMPLE_RATE: rate }, "cloud-saas"),
       ).toThrow();
     expect(() =>
-      resolveBytesMapTelemetry({ ...base, OPENSHIP_BYTESMAP_DATASET: "other-tenant" }),
+      resolveBytesMapTelemetry(
+        { ...base, OPENSHIP_BYTESMAP_DATASET: "other-tenant" },
+        "cloud-saas",
+      ),
     ).toThrow();
   });
 });
@@ -254,21 +258,18 @@ describe("BytesMap SDK traces, logs and operational events", () => {
     const children = spans().filter((span) => span.name === "deployments.start");
     expect(roots).toHaveLength(2);
     expect(children).toHaveLength(2);
-    const rootA = roots.find((span) => attrs(span).workspace_id === "org-a")!;
-    expect(rootA.traceId).toBe("a".repeat(32));
+    const rootA = roots.find((span) => span.traceId === "a".repeat(32))!;
+    expect(rootA).toBeDefined();
     expect(rootA.parentSpanId).toBe("b".repeat(16));
     expect(rootA.status.code).toBe(2);
     for (const child of children) {
       const root = roots.find((root) => root.traceId === child.traceId)!;
       expect(child.parentSpanId).toBe(root.spanId);
-      expect(attrs(child).workspace_id).toBe(attrs(root).workspace_id);
+      expect(attrs(child).workspace_id).toBeUndefined();
     }
     const facts = logs().filter((log) => attrs(log).event_name === "deployment.created");
     expect(facts).toHaveLength(2);
-    expect(facts.map((log) => attrs(log).observation_id).sort()).toEqual([
-      "audit-user-a",
-      "audit-user-b",
-    ]);
+    expect(facts.every((log) => !attrs(log).observation_id)).toBe(true);
     const errors = logs().filter((log) => attrs(log).event_name === "openship.error");
     // The existing operation and HTTP boundaries observe one failure. Each observation exports once.
     expect(observations).toHaveLength(2);
@@ -277,11 +278,16 @@ describe("BytesMap SDK traces, logs and operational events", () => {
       observations.map((event) => event.eventId).sort(),
     );
     expect(spans().flatMap((span) => span.events ?? [])).toEqual([]);
-    expect(
-      errors.every((log) => log.traceId === rootA.traceId && attrs(log).workspace_id === "org-a"),
-    ).toBe(true);
+    expect(errors.every((log) => log.traceId === rootA.traceId && !attrs(log).workspace_id)).toBe(
+      true,
+    );
     const serialized = JSON.stringify(exports.map((item) => item.body));
     for (const privateValue of [
+      "org-a",
+      "org-b",
+      "user-a",
+      "user-b",
+      "provider failed",
       "private-query-value",
       "private-email-value",
       "private-request-value",
@@ -291,13 +297,54 @@ describe("BytesMap SDK traces, logs and operational events", () => {
       token,
     ])
       expect(serialized).not.toContain(privateValue);
-    expect(serialized).toContain("[REDACTED CREDENTIAL]");
+    expect(serialized).not.toContain("diagnostic");
     expect(
       exports.every(
         (item) => item.headers.authorization === `Bearer ${token}` && item.dataset === dataset,
       ),
     ).toBe(true);
     expect(currentErrorContext()).toEqual({});
+  });
+
+  it("keeps browser reports, tenant identifiers and free text in the local error sink", async () => {
+    reportError(new Error("browser report"), {
+      source: "dashboard",
+      kind: "client",
+      untrusted: true,
+    });
+    reportError(new Error("untrusted report"), { untrusted: true });
+    reportError(
+      Object.assign(new Error("private application output"), { code: "DATABASE_TIMEOUT" }),
+      {
+        source: "api",
+        component: "database",
+        requestId: "request-a",
+        userId: "internal-user",
+        organizationId: "private-tenant",
+        projectId: "private-project",
+        deploymentId: "private-deploy",
+        serverId: "private-server",
+        providerRequestId: "private-provider",
+        providerCode: "private_value",
+        summary: "private summary",
+      },
+    );
+    reportError(new Error("private desktop"), { source: "desktop" });
+    reportError(new Error("private client"), { kind: "client" });
+    await errorReporter.flush();
+    await telemetry.flush();
+    expect(observations).toHaveLength(5);
+    expect(observations[2].error.message).toBe("private application output");
+    expect(logs()).toHaveLength(1);
+    expect(attrs(logs()[0])).toMatchObject({
+      event_name: "openship.error",
+      request_id: "request-a",
+      error_code: "DATABASE_TIMEOUT",
+      error_id: observations[2].errorId,
+    });
+    expect(JSON.stringify(logs())).not.toMatch(
+      /private|internal-user|browser report|untrusted report/,
+    );
   });
 
   it("exports no audit fact when recording is disabled or the audit write fails", async () => {
@@ -354,10 +401,7 @@ describe("BytesMap SDK traces, logs and operational events", () => {
         return context.json({ result: "recorded" }, status);
       });
 
-      const responses = await Promise.all([
-        app.request("/reported"),
-        app.request("/lifecycle"),
-      ]);
+      const responses = await Promise.all([app.request("/reported"), app.request("/lifecycle")]);
       expect(responses.map((response) => response.status)).toEqual([status, status]);
       await drainErrorResponses();
       await errorReporter.flush();
@@ -369,6 +413,10 @@ describe("BytesMap SDK traces, logs and operational events", () => {
         expect(Number(attrs(root).http_status_code)).toBe(status);
         expect(root.status?.code ?? 0).toBe(status >= 500 ? 2 : 0);
       }
+      const handled = observations.find(
+        (item) => item.error.message === "Handled downstream failure",
+      );
+      expect(handled).toBeDefined();
       for (const [event, route] of [
         ["openship.error", "/reported"],
         ["deployment.failed", "/lifecycle"],
@@ -376,7 +424,7 @@ describe("BytesMap SDK traces, logs and operational events", () => {
         const matching = logs().filter(
           (log) =>
             attrs(log).event_name === event &&
-            (event !== "openship.error" || log.body.stringValue === "Handled downstream failure"),
+            (event !== "openship.error" || attrs(log).observation_id === handled!.eventId),
         );
         expect(matching).toHaveLength(1);
         expect(matching[0].severityText).toBe("ERROR");
@@ -386,9 +434,7 @@ describe("BytesMap SDK traces, logs and operational events", () => {
       }
       const errors = logs().filter((log) => attrs(log).event_name === "openship.error");
       expect(errors).toHaveLength(status >= 400 ? 3 : 1);
-      expect(new Set(errors.map((log) => attrs(log).observation_id)).size).toBe(
-        errors.length,
-      );
+      expect(new Set(errors.map((log) => attrs(log).observation_id)).size).toBe(errors.length);
     },
   );
 

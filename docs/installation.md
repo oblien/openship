@@ -74,13 +74,32 @@ Self-host the pull-based stack — Postgres, Redis, API, dashboard, and the Open
 
 ```bash
 git clone https://github.com/oblien/openship.git && cd openship
-cp .env.example .env
+cp -n .env.example .env
+# Set BETTER_AUTH_SECRET and INTERNAL_TOKEN in .env before the first start.
 docker compose --env-file .env -f docker/docker-compose.yml up -d
 ```
 
 Linux only (the edge needs host networking); pin `OPENSHIP_VERSION` in `.env` for reproducible upgrades, and build from source instead with `-f docker/docker-compose.build.yml … up -d --build`.
 
 > The repo-root `docker-compose.yml` is a different file — the SaaS / from-source control plane (builds from source, ships the marketing site, no edge or Docker socket). It does not self-host your apps.
+
+### Installation secrets
+
+`openship up` and Desktop generate and save a private key for each new installation.
+For a manual installation, run `openssl rand -hex 32` separately for `BETTER_AUTH_SECRET` and
+`INTERNAL_TOKEN`. Save both in `.env` and keep a secure backup. All API replicas using
+the same database need the same `BETTER_AUTH_SECRET`.
+
+**Upgrading an existing installation** — Keep your original key. Changing it in place
+prevents OpenShip from reading stored credentials and environment variables.
+If the key is missing, restore it from your backup before starting the API.
+
+**Moving off the old development placeholder** — If a local database used the example
+key, back it up before upgrading. Use the previous version in an isolated environment
+to export the instance with a passphrase under **Settings → Data transfer**.
+Import the encrypted export into a fresh installation with its own private key.
+Verify the restored data before retiring the original database. Rotate any credentials
+that may have been exposed. An empty development database can start with a new key.
 
 ### Postgres won't start (`could not write to file … Operation not permitted`)
 

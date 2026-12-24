@@ -60,7 +60,7 @@ vi.mock("@repo/platform/engine/lib/deployment-runtime", async (original) => ({
   disposePlatform: h.dispose,
 }));
 vi.mock("@repo/platform/engine/lib/ssh-manager", () => ({
-  sshManager: { probeReachable: async () => true },
+  sshManager: { diagnoseReachability: async () => ({ reachable: true, code: "ok" }) },
 }));
 vi.mock("@repo/platform/engine/modules/dns/dns-credential.service", () => ({
   resolveDnsManager: async () => ({

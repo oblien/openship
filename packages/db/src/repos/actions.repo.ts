@@ -23,6 +23,7 @@ import {
   actionProject,
   actionRunnerSession,
 } from "../schema/actions";
+import { backupDestination } from "../schema/backup";
 import { organization } from "../schema/organization";
 import { createActionProjectRepo } from "./action-project.repo";
 import { withProjectWorkAdmission } from "./project-work-admission";
@@ -222,10 +223,41 @@ export function createActionsRepo(db: Database) {
       ]),
       org,
       async (tx) => {
+        // The FK only checks existence. Hold the destination through commit so
+        // a concurrent soft delete either sees the workflow or wins this lock.
+        const locked = new Set<string>();
+        const lockStorage = async (workflows: Iterable<NewWorkflow>) => {
+          const ids = new Set<string>();
+          for (const { storageDestinationId: id } of workflows)
+            if (id != null && !locked.has(id)) ids.add(id);
+          if (!ids.size) return;
+          const active = await tx
+            .select({ id: backupDestination.id })
+            .from(backupDestination)
+            .where(
+              and(
+                eq(backupDestination.organizationId, org),
+                inArray(backupDestination.id, [...ids]),
+                isNull(backupDestination.deletedAt),
+              ),
+            )
+            .orderBy(backupDestination.id)
+            .for("share");
+          if (active.length !== ids.size)
+            throw new AppError(
+              "Actions storage destination is no longer available. Choose another destination.",
+              409,
+              "ACTIONS_STORAGE_UNAVAILABLE",
+            );
+          for (const { id } of active) locked.add(id);
+        };
+        await lockStorage(entries.map((entry) => entry.value));
         const rows = new Map<string, ActionWorkflow>();
         // Stable row order also serializes concurrent imports and normal edits.
         for (const entry of [...entries].sort((a, b) => a.value.id.localeCompare(b.value.id)))
           rows.set(entry.value.id, await writeWorkflow(tx, entry));
+        // Partial updates and create-only imports can retain an existing binding.
+        await lockStorage(rows.values());
         return entries.map((entry) => rows.get(entry.value.id)!);
       },
     );

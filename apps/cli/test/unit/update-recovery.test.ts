@@ -3,14 +3,13 @@ import { Command } from "commander";
 
 const h = vi.hoisted(() => ({
   source: vi.fn(), install: vi.fn(), method: vi.fn(), latest: vi.fn(),
-  compose: vi.fn(), spawn: vi.fn(), payload: vi.fn(), shortSha: vi.fn(), remoteSha: vi.fn(),
+  recover: vi.fn(), compose: vi.fn(), spawn: vi.fn(), payload: vi.fn(), repair: vi.fn(), shortSha: vi.fn(), remoteSha: vi.fn(),
 }));
 vi.mock("node:child_process", () => ({ spawnSync: h.spawn }));
-vi.mock("../../src/lib/compose", () => ({ readInstallMethod: h.method, composeUpdate: h.compose }));
+vi.mock("../../src/lib/compose", () => ({ readInstallMethod: h.method, composeUpdate: h.compose, recoverComposeUpdate: h.recover }));
 vi.mock("../../src/lib/github-releases", () => ({ resolveLatestTag: h.latest }));
 vi.mock("../../src/lib/cli-install", () => ({ readCliInstall: h.install, writeCliInstall: vi.fn() }));
-vi.mock("../../src/lib/cli-payload", () => ({ ensureCliPayload: h.payload }));
-vi.mock("../../src/lib/node-runtime", () => ({ ensureNodeRuntime: vi.fn(async () => ({ source: "system" })), writeLauncher: vi.fn() }));
+vi.mock("../../src/lib/cli-activation", () => ({ installCliRelease: h.payload, repairCliRuntime: h.repair }));
 vi.mock("../../src/lib/source-install", () => ({ readSourceInstall: h.source, remoteSha: h.remoteSha, rebuildFromSource: vi.fn(async () => "new-sha") }));
 vi.mock("../../src/lib/from-source", () => ({ shortSha: h.shortSha }));
 vi.mock("../../src/lib/service", () => ({ restart: vi.fn(), selfInvocation: () => ({ runtime: "node", args: ["cli.js"] }) }));
@@ -21,6 +20,7 @@ beforeEach(() => {
   vi.resetModules();
   vi.stubGlobal("__CLI_VERSION__", "0.9.11");
   vi.stubEnv("OPENSHIP_UPDATE_REEXEC", "");
+  vi.stubEnv("OPENSHIP_UPDATE_WORKER", "1");
   process.exitCode = 0;
   h.source.mockReturnValue(null);
   h.install.mockReturnValue(null);
@@ -79,5 +79,50 @@ describe.each(["tarball", "npm", "source"])("%s update child failure", method =>
     expect(h.spawn).toHaveBeenCalledWith("node", ["cli.js", "--json", "update", "--apply-only"], expect.any(Object));
     expect(process.exitCode).toBe(1);
     expect(h.compose).not.toHaveBeenCalled();
+  });
+});
+
+describe("offline recovery", () => {
+  it("does not apply or restart after staging fails", async () => {
+    distribution("tarball");
+    h.latest.mockResolvedValue("v0.9.12");
+    h.payload.mockRejectedValueOnce(new Error("Node download offline"));
+    await update();
+    expect(process.exitCode).toBe(1);
+    expect(h.spawn).not.toHaveBeenCalled();
+    expect(h.compose).not.toHaveBeenCalled();
+  });
+
+  it("repairs an old updater's handoff before restarting the service", async () => {
+    distribution("tarball");
+    vi.stubEnv("OPENSHIP_UPDATE_WORKER", "");
+    h.method.mockReturnValue("bare");
+    const { restart } = await import("../../src/lib/service");
+    vi.mocked(restart).mockReturnValue({ restarted: true } as ReturnType<typeof restart>);
+    await update(["--apply-only"]);
+    expect(h.repair).toHaveBeenCalledBefore(vi.mocked(restart));
+    expect(h.latest).not.toHaveBeenCalled();
+  });
+
+  it("does not mutate the runtime from a check or an offline recovery", async () => {
+    distribution("tarball");
+    await update(["--check"]);
+    await update(["--recover"]);
+    expect(h.repair).not.toHaveBeenCalled();
+  });
+
+  it("does not resolve a release, download a payload or apply a new version", async () => {
+    h.recover.mockResolvedValue(true);
+    await update(["--recover"]);
+    expect(h.recover).toHaveBeenCalledOnce();
+    expect(h.latest).not.toHaveBeenCalled();
+    expect(h.payload).not.toHaveBeenCalled();
+    expect(h.compose).not.toHaveBeenCalled();
+  });
+
+  it("refuses a bare installation without touching its service", async () => {
+    h.method.mockReturnValue("bare");
+    await expect(update(["--recover"])).rejects.toThrow("existing Compose installation");
+    expect(h.recover).not.toHaveBeenCalled();
   });
 });

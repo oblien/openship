@@ -1,0 +1,31 @@
+---
+title: "Por que www falha se o domínio principal funciona?"
+description: "Confira o certificado e o destino de cada nome."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Domínio principal, porta de destino e estado SSL"
+author: "OpenShip Team"
+---
+
+O navegador precisa se conectar a www antes de seguir o redirecionamento. Falhas de DNS ou certificado impedem a conexão.
+
+## Faça o teste
+
+Use uma página pública sua. A primeira chamada mostra os cabeçalhos e a segunda segue até cinco redirecionamentos.
+
+```sh
+for host in example.com www.example.com; do
+  url="https://$host/docs/start?ref=check"
+  curl -sS -o /dev/null -D - "$url"
+  curl -sSL --max-redirs 5 -o /dev/null \
+    -w '%{http_code} %{num_redirects} %{url_effective}\n' "$url"
+done
+```
+
+## O que verificar
+
+Confira DNS, certificado e, em caso de 404, a associação do domínio. Procure ciclos e confirme se o caminho e os parâmetros chegaram intactos.
+
+[Guia da OpenShip](/docs/cloud/dns-cutover)
+
+Referência · [curl](https://curl.se/docs/manpage.html#--location)

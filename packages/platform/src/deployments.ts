@@ -5,7 +5,7 @@ import {
   type Deployment,
   type DeploymentOperations,
 } from "@repo/contracts";
-import type { Authorization } from "./authorization";
+import { deploymentPermission, type Authorization } from "./authorization";
 import type { ExecutionContext } from "./context";
 import { createDeploymentResourceOperations, type DeploymentResourceDependencies } from "./deployment-resources";
 import { createBuildOperations, type BuildDependencies } from "./builds";
@@ -75,12 +75,7 @@ export function createDeploymentOperations(deps: DeploymentDependencies): Platfo
       options: DeploymentExecutionOptions = {},
     ): Promise<OperationResult<CreateDeploymentResult>> {
       const input = parseCreateDeploymentInput(value);
-      const authorized = await deps.authorization.authorize(ctx, {
-        resourceType: "project",
-        resourceId: input.projectId,
-        action: "write",
-        capability: "deployments:trigger",
-      });
+      const authorized = await deps.authorization.authorize(ctx, deploymentPermission(input.projectId));
       // The existing engine validates registered-server ownership and runtime
       // admission using this resolved organization, along with source access,
       // billing, preflight, and build locks.

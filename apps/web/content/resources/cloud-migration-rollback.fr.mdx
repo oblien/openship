@@ -1,0 +1,30 @@
+---
+title: "Quand peut-on annuler une migration cloud sans perdre de données ?"
+description: "Suivez une commande pendant le transfert d’une base de données pour comprendre le risque d’un retour au DNS précédent et préparer la bascule."
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "Vérification de l’import Vercel et PostgreSQL"
+author: "OpenShip Team"
+---
+
+Le retour en arrière reste simple tant que la destination est en lecture seule. Dès la première écriture, renvoyer les visiteurs vers l’ancienne base peut masquer une transaction réelle.
+
+## La commande qui disparaît
+
+Une boutique suspend les paiements à 10 h et copie sa base. Des deux côtés, la dernière commande porte le numéro 814. À 10 h 20, le nouveau site reçoit la commande 815. Trois minutes plus tard, les clients signalent un problème de connexion.
+
+Rétablir immédiatement l’ancien enregistrement DNS renvoie certains clients vers une base qui ignore la commande 815. La carte a peut-être déjà été débitée. Relancer le paiement ou l’envoi du reçu risque de doubler l’opération.
+
+## Que faut-il noter avant la bascule ?
+
+- La dernière commande traitée et l’identifiant de l’événement de paiement.
+- Les applications et les tâches qui peuvent encore écrire, y compris les tâches planifiées.
+- La personne habilitée à suspendre les paiements et la méthode de comparaison des bases.
+
+Le dernier numéro ne révèle pas les modifications des anciennes commandes. Vérifiez aussi les remboursements, les changements d’état et les files d’attente.
+
+## Choisir comment rétablir le service
+
+Après une [copie des volumes Railway](/docs/cloud/railway-volumes), gardez la source à l’arrêt. Si la destination a accepté des écritures, suspendez-les et réconciliez les données avant de rouvrir l’ancienne boutique. Corriger la connexion sur le nouveau site peut aller plus vite.
+
+Si vous [conservez PostgreSQL en quittant Vercel](/docs/cloud/vercel-postgres), vérifiez la compatibilité de l’ancien code avec le schéma actuel. Confiez les paiements à un seul groupe de processus puis [vérifiez le trafic](/docs/cloud/dns-cutover) depuis plusieurs réseaux.

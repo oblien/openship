@@ -1,0 +1,26 @@
+---
+title: "Wie viele Worker braucht eine volle Warteschlange?"
+description: "Berechnen Sie die Kapazität für eine feste Frist."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Drei App-Replikate mit gemeinsamen Datenbankclustern"
+author: "OpenShip Team"
+---
+
+18.000 Aufträge warten. Pro Sekunde kommen zehn hinzu, jeder Worker erledigt vier.
+
+## Ausprobieren
+
+Für eine Stunde müssen fünf zusätzliche Aufträge pro Sekunde fertig werden. Vier Worker schaffen das bei konstanter Leistung.
+
+```text
+3 × 4 − 10 = 2/s    18,000 ÷ 2 = 150 min
+4 × 4 − 10 = 6/s    18,000 ÷ 6 =  50 min
+5 × 4 − 10 = 10/s   18,000 ÷ 10 = 30 min
+```
+
+## Worauf es ankommt
+
+Nach zehn Minuten sollten 14.400 übrig sein. Prüfen Sie bei Abweichungen Wiederholungen und Datenbanklimits.
+
+[OpenShip-Anleitung](/docs/guides/mcp-clusters-and-scaling)

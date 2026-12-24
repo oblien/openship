@@ -1,0 +1,42 @@
+---
+title: "Docker işçiyi çok erken mi durduruyor?"
+description: "Geçici bir Node.js konteyneriyle süreyi deneyin."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Tam kapanışta 0, kesintide 137 çıkış kodu"
+author: "OpenShip Team"
+---
+
+Durdurma sinyali gelse bile süre bittiğinde Docker işlemi zorla sonlandırabilir. Son yazma kaybolabilir.
+
+## Deneyin
+
+Kapanış 1,2 saniye sürer. Durdurmadan önce `ready` çıktısını bekleyin.
+
+```sh
+(
+cid=$(docker run -d node:22-alpine node -e '
+  const tick = setInterval(() => {}, 1000)
+  process.once("SIGTERM", () => {
+    console.log("draining")
+    clearInterval(tick)
+    setTimeout(() => console.log("finished"), 1200)
+  })
+  console.log("ready")
+') || exit 1
+sleep 1
+docker logs "$cid" | grep ready || exit 1
+docker stop -t 5 "$cid"
+docker logs "$cid"
+docker inspect -f '{{.State.ExitCode}}' "$cid"
+docker rm "$cid"
+)
+```
+
+## Neyi kontrol etmeli?
+
+Beş saniyede `finished` ve 0 çıkış kodunu gördük. `-t 1` ile son ileti gelmedi ve kod 137 oldu. Başka nedenler de olabildiği için günlükleri inceleyin.
+
+[OpenShip rehberi](/docs/guides/compose-multi-service)
+
+Kaynak · [Docker stop](https://docs.docker.com/reference/cli/docker/container/stop/) · [Compose stop_grace_period](https://docs.docker.com/reference/compose-file/services/#stop_grace_period)

@@ -16,7 +16,7 @@ import {
   type StoredPublicEndpoint,
 } from "./public-endpoints";
 import { acmeIssueLockKey, domainDnsProvisionOptions, LOCAL_ACME_SCOPE, persistSslResult, resolveSslPatch, sslIssueLockKey } from "./domain-ssl";
-import { normalizeRedirect, resolveRouteRedirect } from "./domain-redirect";
+import { normalizeRedirect, resolveRouteRedirect, type RedirectDomainIndex } from "./domain-redirect";
 import { createProvisionLock } from "./provision-lock";
 import { generateToken } from "./domain-token";
 import { routableWithoutOwnership } from "./domain-claims";
@@ -237,6 +237,8 @@ export function buildProjectRouteDomains(opts: {
   runtimeName: string;
   /** Cloud certificates belong to the provider, independently of the runtime. */
   certificateManagement?: SslProvider["certificateManagement"];
+  /** Port allocation still needs the operator's upstream even without a vhost. */
+  includeOperatorManaged?: boolean;
   usesManagedRouting: boolean;
   /**
    * #345: a static (file-served) deploy has NO port to proxy to — it serves the
@@ -295,6 +297,7 @@ export function buildProjectRouteDomains(opts: {
 
     const managed = resolveManagedHostname(normalized);
     const domainRow = domainByHostname.get(normalized);
+    if (!opts.includeOperatorManaged && domainRow?.operatorManagedOrigin) return;
     const isVerified = managed.isManaged
       ? true
       : route.verified ?? domainRow?.verified ?? false;
@@ -494,12 +497,13 @@ export function resolveServiceRouteEndpoints(opts: {
   return endpoints;
 }
 
-export function buildServiceRouteDomains(opts: {
+interface ServiceRouteContext {
   project: Project;
-  service: Service;
   runtimeName: string;
   /** Cloud certificates belong to the provider, independently of the runtime. */
   certificateManagement?: SslProvider["certificateManagement"];
+  /** Port allocation still needs the operator's upstream even without a vhost. */
+  includeOperatorManaged?: boolean;
   usesManagedRouting: boolean;
   /** The project's domain rows keyed by hostname. Drives per-host SSL gating —
    *  same as the single-app path in add(): an external-ingress row serves plain
@@ -508,7 +512,15 @@ export function buildServiceRouteDomains(opts: {
    *  the edit/delete reconcile path, which registers routes but provisions no
    *  SSL — the SSL step runs on the deploy path, which always supplies it. */
   domainByHostname?: Map<string, Domain>;
-}): PlannedRouteDomain[] {
+}
+
+export function planEnabledServiceRoutes(services: readonly Service[], context: ServiceRouteContext) {
+  return services.filter((service) => service.enabled).flatMap((service) =>
+    buildServiceRouteDomains({ ...context, service }).map((route) => ({ service, route })),
+  );
+}
+
+export function buildServiceRouteDomains(opts: ServiceRouteContext & { service: Service }): PlannedRouteDomain[] {
   const { project, service, runtimeName, usesManagedRouting } = opts;
   if (!service.exposed) return [];
 
@@ -539,6 +551,7 @@ export function buildServiceRouteDomains(opts: {
 
     const managed = resolveManagedHostname(hostname);
     const domainRow = opts.domainByHostname?.get(normalized);
+    if (!opts.includeOperatorManaged && domainRow?.operatorManagedOrigin) continue;
     const external = !!domainRow?.externalIngress;
     const manualSsl = !!domainRow?.manualSsl;
     // Only certbot a custom domain that has passed DNS verification — mirrors
@@ -663,15 +676,7 @@ export function serviceDomainRowsToEnsure(service: Service): Array<{
  * null). Callers that only touch the primary domain keep using this; the deploy
  * loop and edit reconcile use buildServiceRouteDomains for the full set.
  */
-export function buildServiceRouteDomain(opts: {
-  project: Project;
-  service: Service;
-  runtimeName: string;
-  /** Cloud certificates belong to the provider, independently of the runtime. */
-  certificateManagement?: SslProvider["certificateManagement"];
-  usesManagedRouting: boolean;
-  domainByHostname?: Map<string, Domain>;
-}): PlannedRouteDomain | null {
+export function buildServiceRouteDomain(opts: ServiceRouteContext & { service: Service }): PlannedRouteDomain | null {
   return buildServiceRouteDomains(opts)[0] ?? null;
 }
 
@@ -1161,13 +1166,13 @@ export async function auditRoutedDomainTls(opts: {
   return pending;
 }
 
-export function toRoutedDomainInputs(domains: PlannedRouteDomain[]): RoutedDomainInput[] {
-  // A redirect is only registered when its target is one of the hostnames being
-  // routed right now — see resolveRouteRedirect for why a stale target must fall
-  // back to serving rather than sending every visitor to a dead host.
+export function toRoutedDomainInputs(
+  domains: PlannedRouteDomain[],
+  domainByHostname?: RedirectDomainIndex,
+): RoutedDomainInput[] {
   const live = domains.map((domain) => domain.hostname);
   return domains.map((domain) => {
-    const redirect = resolveRouteRedirect(domain, live);
+    const redirect = resolveRouteRedirect(domain, live, domainByHostname);
     return {
       hostname: domain.hostname,
       tls: domain.tls,

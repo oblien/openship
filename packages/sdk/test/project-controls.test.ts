@@ -54,6 +54,30 @@ const cases: Array<{
   envelope?: string;
 }> = [
   {
+    name: "retryHostingDomainVerification",
+    method: "POST",
+    path: "/hosting/domains/verify",
+    input: { hostname: "app.example.org" },
+    output: { queued: true },
+  },
+  {
+    name: "externalSecretOptions",
+    method: "GET",
+    path: "/env/external-secrets?environment=production",
+    input: { environment: "production" },
+    output: { stores: [] },
+    envelope: "data",
+  },
+  {
+    name: "linkExternalSecret",
+    method: "PUT",
+    path: "/env/external-secrets",
+    input: { environment: "production", key: "TOKEN", previousId: null,
+      reference: { connectionId: "cred", path: "backend", field: "token" } },
+    output: { success: true },
+    envelope: "data",
+  },
+  {
     name: "remove",
     method: "DELETE",
     path: "",
@@ -408,6 +432,17 @@ const cases: Array<{
 ];
 
 describe("remote project controls", () => {
+  it("accepts custom domains in deletion previews and sends cleanup only on request", async () => {
+    const customDomains = ["api.example.com"];
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ preview: { ...preview, customDomains } }))
+      .mockResolvedValueOnce(Response.json({ ok: true, message: "Deleted", steps: [], unlinked: [] }));
+    const client = new OpenshipClient({ baseUrl: "https://ship.test", fetch: fetcher });
+    expect(await client.projects.deletionPreview("project/a")).toEqual({ ...preview, customDomains });
+    await client.projects.remove("project/a", { deleteDnsRecords: true });
+    expect(JSON.parse(fetcher.mock.calls[1]![1].body)).toEqual({ deleteDnsRecords: true });
+  });
+
   it("retains cleanup details in the shared error family and distinguishes partial success", async () => {
     const body = {
       error: "Cleanup needs a retry",

@@ -1,0 +1,35 @@
+---
+title: "لماذا تختفي الملفات المرفوعة بعد إعادة النشر؟"
+description: "اختبر مسار التخزين بحاويتين ووحدة مؤقتة."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "بقي ملف ‎/data واختفى ملف ‎/tmp عند استبدال الحاوية"
+author: "OpenShip Team"
+---
+
+وحدة التخزين عند `/data` لن تحفظ الملفات المكتوبة خارجه.
+
+## جرّب المثال
+
+شغّل الأوامر في طرفية واحدة على جهاز تطوير. تنشئ وحدة جديدة وتحذفها بعد الاختبار.
+
+```sh
+vol=$(docker volume create) &&
+docker run --rm -v "$vol:/data" alpine:3.21 sh -c '
+  echo saved > /data/photo
+  echo transient > /tmp/photo
+' &&
+docker run --rm -v "$vol:/data:ro" alpine:3.21 sh -c '
+  cat /data/photo
+  test -f /tmp/photo || echo missing
+' &&
+docker volume rm "$vol"
+```
+
+## ما الذي يجب فحصه؟
+
+تظهر `saved` ثم `missing`. طابق مجلد الرفع مع نقطة التركيب وانسخ الملفات القديمة قبل أي تغيير.
+
+[دليل OpenShip](/docs/guides/persistent-storage)
+
+للمراجعة · [Docker · Volumes](https://docs.docker.com/engine/storage/volumes/)

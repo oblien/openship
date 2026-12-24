@@ -59,7 +59,9 @@
     "installationPicker": {
       "title": "Elige el acceso a GitHub",
       "description": "Selecciona una instalación existente de la App para este espacio de trabajo.",
-      "sharedHint": "Tus otras conexiones de OpenShip se conservan.",
+      "allRepositories": "Todos los repositorios",
+      "selectedRepositories": "Repositorios seleccionados",
+      "sharedHint": "Este espacio de trabajo podrá usar todos los repositorios autorizados para esta instalación. Revisa el acceso en GitHub antes de conectarla.",
       "connect": "Usar esta cuenta",
       "connected": "Ya conectada",
       "installAnother": "Instalar en otra cuenta de GitHub",
@@ -78,21 +80,35 @@
     }
   },
   "folderUpload": {
+    "hosting": {
+      "hint": "Un sitio estático gratis · 25 MB · Dirección .opsh.io · Sin tarjeta",
+      "public": "Cualquiera con el enlace puede ver estos archivos. Publica solo archivos públicos.",
+      "publish": "Publicar gratis",
+      "replace": "Reemplazar sitio",
+      "confirmReplace": "¿Reemplazar todos los archivos publicados? El enlace seguirá siendo el mismo.",
+      "advanced": "Asistente de despliegue",
+      "live": "Tu sitio gratuito está en línea",
+      "pending": "Dirección reservada. Vuelve a subir la carpeta para terminar de publicar.",
+      "openProject": "Abrir proyecto",
+      "publishing": "Publicando sitio…",
+      "tooLarge": "El límite gratuito es de 25 MB. Elige una carpeta más pequeña o continúa con el despliegue.",
+      "tooMany": "El límite gratuito es de 1000 archivos. Elige una carpeta más pequeña o continúa con el despliegue.",
+      "unsupported": "El alojamiento gratuito no admite esta ruta. Selecciona la carpeta del sitio listo para publicar."
+    },
     "emptyFolder": "Esa carpeta parece vacía (o todo quedó ignorado). Elige una carpeta de proyecto.",
     "uploadError": "No se pudo subir la carpeta",
-    "stackTitle": "¿Qué vas a desplegar?",
-    "stackDesc": "Elige el stack para tu carpeta: esto define el entorno de compilación. La subirás a continuación.",
-    "backToStack": "Volver a la selección de stack",
-    "uploadTitle": "Sube tu carpeta de {stack}",
     "uploadSubtitle": "Empaquetada en tu navegador: se omiten node_modules, .git y la salida de compilación",
     "dropTitle": "Suelta tu carpeta de proyecto o haz clic para explorar",
-    "dropSubtitle": "Se sube toda la carpeta y se compila como una app de {stack}",
+    "dropSubtitle": "OpenShip detecta la configuración del proyecto. Revísala antes de desplegar.",
     "filesSingular": "{count} archivo",
     "filesPlural": "{count} archivos",
     "clearSelection": "Borrar selección",
     "packing": "Empaquetando la carpeta…",
     "uploading": "Subiendo…",
-    "continue": "Continuar"
+    "continue": "Subir y analizar",
+    "reading": "Leyendo la carpeta…",
+    "singleFolder": "Suelta una sola carpeta de proyecto a la vez.",
+    "readError": "No se pudo leer la carpeta. Intenta seleccionarla desde el explorador."
   },
   "localProjects": {
     "title": "Proyectos locales",
@@ -146,9 +162,9 @@
       "stars": "Estrellas"
     },
     "addAccount": "Añadir cuenta de {provider}",
-    "installTitle": "Instala la GitHub App",
-    "installDesc": "Instala la GitHub App en tu cuenta u organización para conceder acceso a tus repositorios.",
-    "installButton": "Instalar GitHub App",
+    "installTitle": "No hay repositorios visibles en este espacio de trabajo",
+    "installDesc": "Conecta una instalación existente de la aplicación de GitHub o instálala. Si ya está conectada, pide al propietario que te dé acceso al repositorio en los ajustes del equipo.",
+    "installButton": "Conectar aplicación de GitHub",
     "noMatching": "No hay repositorios que coincidan",
     "noRepos": "No se encontraron repositorios",
     "noMatchingDesc": "Prueba con otro término de búsqueda o ajusta tus filtros",
@@ -171,6 +187,10 @@
     }
   },
   "sidebar": {
+    "selfHosted": "Autohospedado",
+    "customGit": "Git personalizado",
+    "importClone": "Importar una carpeta clonada",
+    "giteaSetup": "Conecta tu servidor Gitea con su dirección HTTPS y un token de acceso.",
     "overview": "Resumen",
     "total": "Total",
     "public": "Públicos",

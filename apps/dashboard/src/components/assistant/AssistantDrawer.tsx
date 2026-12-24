@@ -14,6 +14,7 @@ import {
 import { AssistantAgents } from "./AssistantAgents";
 import { AgentEditor } from "./AgentEditor";
 import { AutomationEditorPanel } from "./AutomationEditorData";
+import { useI18n } from "@/components/i18n-provider";
 
 export function AssistantDrawerLayout({ children }: { children: ReactNode }) {
   const scope = useResourceScope();
@@ -56,6 +57,8 @@ function AssistantPanel({
   onClose(): void;
   onChanged(): void;
 }) {
+  const { t } = useI18n();
+  const c = t.assistant.drawer;
   const current = assistantDrawerViews(search);
   // Retain the outgoing content only for the close animation.
   const [retained, setRetained] = useState(search);
@@ -66,19 +69,19 @@ function AssistantPanel({
   return (
     <Drawer
       isOpen={current.length > 0}
-      closeLabel={automation ? "Close automation" : "Close agents"}
+      closeLabel={automation ? c.closeAutomation : c.closeAgents}
       contentKey={view ? viewKey(view) : undefined}
       onClose={onClose}
       label={
         automation
           ? view.id
-            ? "Edit automation"
-            : "Create automation"
+            ? c.editAutomation
+            : c.createAutomation
           : view?.editing
             ? view.id
-              ? "Edit agent"
-              : "Create agent"
-            : "Agents"
+              ? c.editAgent
+              : c.createAgent
+            : c.agents
       }
       width={automation ? "880px" : view?.editing ? "100%" : view?.id ? "620px" : "560px"}
     >

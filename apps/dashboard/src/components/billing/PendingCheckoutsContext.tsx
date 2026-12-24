@@ -16,7 +16,7 @@ import { useSession } from "@/lib/auth-client";
 import { billingApi } from "@/lib/api/billing";
 import { getApiErrorMessage } from "@/lib/api/client";
 import { managementApi } from "@/lib/api/management";
-import { subscriptionNeedsPayment } from "@/lib/billing-presentation";
+import { hasCheckoutStatus, managementNeedsPayment } from "@/lib/billing-presentation";
 import { usePlatform } from "@/context/PlatformContext";
 import { useCloud } from "@/context/CloudContext";
 import { useI18n } from "@/components/i18n-provider";
@@ -113,9 +113,7 @@ function PendingCheckoutsState({
     if (includeManagement) {
       // Keep compute recovery usable if this account cannot read Manage billing.
       void managementApi.get().then(state => {
-        if (mounted.current && revision.current === request) setManagementPending(Boolean(
-          state.pendingCheckout || state.change?.paymentUrl || subscriptionNeedsPayment(state.subscription?.status),
-        ));
+        if (mounted.current && revision.current === request) setManagementPending(managementNeedsPayment(state));
       }).catch(error => {
         reportCaughtError(error, "dashboard/components/billing/PendingCheckoutsContext");
       });
@@ -162,6 +160,8 @@ function PendingCheckoutsState({
     },
     [clearParent],
   );
+  const pending = enabled ? items.filter((item) => !closed.has(item.id)) : [];
+  const attention = pending.filter(hasCheckoutStatus);
   return (
     <PendingCheckoutsContext.Provider
       value={{
@@ -171,8 +171,8 @@ function PendingCheckoutsState({
         error: enabled ? error : null,
         refresh,
         markCleared,
-        count: enabled ? items.filter((item) => !closed.has(item.id)).length : 0,
-        attentionCount: enabled ? new Set(items.filter(item => !closed.has(item.id)).map(item => item.server.id)).size + Number(managementPending) : 0,
+        count: pending.length,
+        attentionCount: new Set(attention.map(item => item.server.id)).size + Number(enabled && managementPending),
       }}
     >
       {children}
