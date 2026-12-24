@@ -1919,13 +1919,6 @@
       "when": 1795223453003,
       "tag": "0273_server_usage",
       "breakpoints": true
-    },
-    {
-      "idx": 274,
-      "version": "7",
-      "when": 1795223453004,
-      "tag": "0274_workload_replicas",
-      "breakpoints": true
     }
   ]
 }

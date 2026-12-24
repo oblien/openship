@@ -1613,16 +1613,13 @@ button. Show status once beside the resource name. Put lifecycle and deployment
 actions first in Overview; keep IDs, ports and addresses in a collapsed Runtime
 details section at the bottom. Use quiet filled action buttons, not a bordered
 card for a single status word.
-Keep the server name, editable count and review action together. Show readiness totals
-in a disclosure, with instance rows inside and runtime warnings visible when collapsed.
-Refresh status from the section header. Single-server Docker applications and
-services use the same count input and deployment review as cluster scaling. The
-count belongs to the selected workload; label environment-wide cluster defaults
-explicitly when opened from a service. Explain the fixed count, Docker restart
-policy and the limits of placing every instance on one server. Review copy must
-describe the possible interruption during single-server replacement. Identify
-Duplicate as a separate project with independent data,
-not synchronized replication. CPU, memory, swap and moving the environment belong in a collapsed
+Keep instance counts in the cluster scaling panel. Show observed readiness and
+let users refresh status from the section header. A single VPS can use an existing
+Swarm manager. Link to Servers to connect it. Selecting a manager only updates
+the draft until the user reviews placement. Explain that a single host shares
+capacity and availability across all its instances. Show the environment-wide
+count for stateless services and flag services pinned to local data.
+Duplicate creates a separate project with independent data. CPU, memory, swap and moving the environment belong in a collapsed
 Advanced section. Use short scope hints and the shared swap switch; retain resource
 validation, pending-change review and destination capability checks.
 Duplicate opens an 880px dialog with service selection on the left, destination

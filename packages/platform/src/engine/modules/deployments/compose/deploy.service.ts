@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { activeServiceSecrets, type RuntimeSecrets } from "../../external-secrets/runtime";
+import { serviceRuntimeCommand } from "../../services/service-runtime-command";
 /**
  * Compose deploy service - deploys multi-service projects.
  *
@@ -24,9 +25,6 @@ import { resolveInheritedResources, resolveRuntimeResources } from "../../../lib
 import { posix as pathPosix } from "node:path";
 import {
   SYSTEM,
-  assertWorkloadReplicas,
-  serviceReplicaWorkload,
-  assertWorkloadReplicaTopology,
   mapConcurrent,
   runDependencyTasks,
   parseComposeDurationNs,
@@ -70,7 +68,6 @@ import {
   BuildLogger,
   DockerRuntime,
   CloudDockerRuntime,
-  isDockerReplicaRef,
   CloudInfraProvider,
   containerInfoFromDockerSummary,
   ensureEdge,
@@ -101,8 +98,6 @@ import { decryptEnvMap, encrypt } from "../../../lib/encryption";
 import { isLoopbackHost, resolveServerHost } from "../../../lib/server-target";
 import { resolveEdgeTargetHost } from "../../../lib/edge-target";
 import { containerIdForService } from "../../services/service-container";
-import { isMaterializedAppRow } from "../../services/materialized-app-row";
-import { serviceRuntimeCommand } from "../../services/service-runtime-command";
 import { isConnectionLoss } from "../../../lib/remote-state";
 import {
   appConfigHostPath,
@@ -710,13 +705,6 @@ export function isPreparedLocalImage(
   return preparedRefs?.get(service.id) === ref;
 }
 
-function serviceReplicaCount(project: Project, dep: Deployment, service: Service): number | undefined {
-  const frozen = dep.meta as DeploymentConfigSnapshot | null;
-  if (isMaterializedAppRow(project, service)) return frozen?.clusterId ? undefined : frozen?.replicas ?? 1;
-  const recorded = frozen?.composeServices?.find(item => item.name === service.name);
-  return recorded ? recorded.replicas : service.replicas ?? undefined;
-}
-
 export function createServiceRuntimeConfig(opts: {
   project: Project;
   dep: Deployment;
@@ -745,7 +733,6 @@ export function createServiceRuntimeConfig(opts: {
     projectId: project.id,
     slug: project.slug,
     serviceName: service.name,
-    replicas: serviceReplicaCount(project, dep, service),
     image,
     ports: (service.ports as string[]) ?? [],
     environment,
@@ -801,7 +788,6 @@ function createServiceDeployConfig(opts: {
     deploymentId: dep.id,
     projectId: project.id,
     buildSessionId: buildSessionId ?? dep.id,
-    replicas: serviceReplicaCount(project, dep, service),
     imageRef: image,
     environment: dep.environment,
     port: resolveServicePublicPort(service) ?? 0,
@@ -1159,25 +1145,13 @@ async function deployComposeServicesCore(
     assertExactServiceTargets(services, [...opts.targetServiceIds]);
   }
   const enabled = services.filter((s) => s.enabled);
-  assertWorkloadReplicaTopology(enabled.map(service => ({
-    ...service,
-    replicas: serviceReplicaCount(project, dep, service),
-  })));
   // Validate the cohort before pulling images or replacing any service. Stored
   // aliases also arrive through retained snapshots, not only validated writes.
   for (const service of enabled) {
     // A selected dependent may share a carried provider, so validate every provider too.
     validateComposeNamespaces(service.advanced);
     if (!opts?.strictScope || !opts.targetServiceIds || opts.targetServiceIds.has(service.id)) {
-      const replicas = serviceReplicaCount(project, dep, service) ?? 1;
-      const volumes = appRowVolumes(project, service);
-      if (replicas !== 1) {
-        const workload = serviceReplicaWorkload(service, securitySnapshot ?? {}, project.appTemplateId === "openship");
-        assertWorkloadReplicas(replicas, { ...workload, volumes });
-        if (!securitySnapshot?.clusterId && !runtime.supports("replicas"))
-          throw new Error("Multiple service instances require a single-server Docker runtime.");
-      }
-      assertDeployVolumePolicy(volumes, runtime);
+      assertDeployVolumePolicy(appRowVolumes(project, service), runtime);
       parseContainerHosts(service.advanced?.extraHosts);
       validateComposeGpuConfig(service.advanced);
       parseComposeShmSize(service.advanced?.shmSize);
@@ -3528,24 +3502,24 @@ async function deployComposeServicesCore(
         }
         const serviceLogger = createServicePipelineLogger(logger, svc.name, svc.id);
         const routeDomains = toRoutedDomainInputs(proxyRoutes, domainByHostname);
-        const replicaCutover = runtime instanceof DockerRuntime && runtime.supports("replicas") &&
-          ((serviceRuntimeConfig.replicas ?? 1) > 1 || (previous?.containerId && isDockerReplicaRef(previous.containerId)));
         const deployEnv: DeployEnvironment = {
           onRuntimeReady: (containerId) => {
             containerIdByServiceName.set(svc.name, containerId);
             runtimeReadyReleased = true;
             runtimeReady();
           },
-          preflight: async () => {
-            await runtime.prepareServiceWorkload?.(serviceRuntimeConfig);
-            if (runtime instanceof DockerRuntime) await runtime.prepareServiceVolumes(serviceRuntimeConfig);
-          },
-          ...(runtime.supports("retainedServiceCutover") || replicaCutover ? {
+          ...(runtime.prepareServiceWorkload ? {
+            preflight: () => runtime.prepareServiceWorkload!(serviceRuntimeConfig),
+          } : {}),
+          ...(runtime.supports("retainedServiceCutover") ? {
             canOverlap: false,
             deactivateRetaining: (id: string) => runtime.stop(id),
             reactivatePrevious: (id: string) => runtime.start(id),
             retireRetainedPrevious: (id: string) => runtime.destroy(id),
             stopActivated: (id: string) => runtime.stop(id),
+          } : {}),
+          ...(runtime instanceof DockerRuntime ? {
+            preflight: () => runtime.prepareServiceVolumes(serviceRuntimeConfig),
           } : {}),
           activate: async (_cfg, onLog) => {
             opts?.onArtifactActivationStart?.(svc.id);

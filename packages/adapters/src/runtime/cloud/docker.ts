@@ -71,9 +71,9 @@ function notFound(error: unknown): boolean {
  * stays explicit: container IDs identify containers; workspaceId identifies the
  * shared host. Inherited retention/rollback never stop or delete that host. */
 export class CloudDockerRuntime extends DockerRuntime {
-  // Role containers and single-server replicas are excluded from managed Cloud.
+  // Managed cloud refuses role containers for now; every other Docker capability is kept.
   override readonly capabilities: ReadonlySet<RuntimeCapability> = new Set(
-    DockerRuntime.CAPABILITIES.filter(cap => cap !== "roles" && cap !== "replicas"),
+    DockerRuntime.CAPABILITIES.filter(cap => cap !== "roles"),
   );
   readonly workspaceId: string;
   readonly projectId: string;

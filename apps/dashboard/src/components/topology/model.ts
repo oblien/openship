@@ -29,7 +29,6 @@ export interface TopologyProject {
   awsRelease?: unknown;
   cloudflareRelease?: unknown;
   deployTarget?: import("@repo/core").DeployTarget;
-  runtimeMode?: string | null;
   clusterId?: string | null;
   clusterConfig?: ClusterWorkloadConfig | null;
   serverName?: string | null;

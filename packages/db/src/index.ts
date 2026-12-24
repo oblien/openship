@@ -146,7 +146,7 @@ export {
   type NewDeployment,
   type BuildSession,
   type NewBuildSession,
-  type DeploymentResourceChanges, type DeploymentRoleChanges, type DeploymentReplicaChanges,
+  type DeploymentResourceChanges, type DeploymentRoleChanges,
   type Domain,
   type NewDomain,
   type DnsCredential,

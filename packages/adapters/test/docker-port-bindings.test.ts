@@ -13,18 +13,6 @@ import { parsePortBindings } from "../src/runtime/docker";
  * "0.0.0.0") may reach the public network.
  */
 describe("parsePortBindings — default bind interface", () => {
-  it("adds a missing routed port once on loopback and preserves existing bindings", () => {
-    const { portBindings } = parsePortBindings(
-      ["127.0.0.1:8000:80", "5353:53/udp"],
-      [80, 53, 53, undefined],
-    );
-    expect(portBindings).toEqual({
-      "80/tcp": [{ HostIp: "127.0.0.1", HostPort: "8000" }],
-      "53/udp": [{ HostIp: "127.0.0.1", HostPort: "5353" }],
-      "53/tcp": [{ HostIp: "127.0.0.1", HostPort: "" }],
-    });
-  });
-
   it("binds a container-only spec ('3000') to loopback with a random host port", () => {
     const { exposedPorts, portBindings } = parsePortBindings(["3000"]);
     expect(exposedPorts).toEqual({ "3000/tcp": {} });

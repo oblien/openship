@@ -44,10 +44,10 @@ export interface ReadinessProbeVerdict {
 /**
  * Dial a just-deployed workload and say whether it answered.
  *
- * Optional probes can report an unavailable diagnostic. For a replica group,
- * every member must be reachable independently of the gateway.
+ * Never throws: a probe is a diagnostic, and every way it can fail to reach a verdict
+ * comes back as `skipped` rather than as an exception or a false failure.
  */
-interface ReadinessProbeArgs {
+export async function probeDeployedReadiness(args: {
   runtime: RuntimeAdapter;
   containerId: string;
   /** The workload's own port — what a wrong-port failure should name. */
@@ -58,43 +58,7 @@ interface ReadinessProbeArgs {
   log: (message: string, level?: "info" | "warn") => void;
   /** "the app", or a service name — whatever the message should call this workload. */
   subject?: string;
-}
-
-export async function probeDeployedReadiness(
-  args: ReadinessProbeArgs,
-): Promise<ReadinessProbeVerdict> {
-  let targets: string[];
-  try {
-    targets = (await args.runtime.readinessTargets?.(args.containerId)) ?? [args.containerId];
-  } catch (error) {
-    observeCaughtError(error, "platform/engine/modules/deployments/readiness-probe");
-    return { failure: `Application instances could not be verified: ${safeErrorMessage(error)}` };
-  }
-  if (targets.length === 1 && targets[0] === args.containerId) return probeOne(args);
-  for (let offset = 0; offset < targets.length; offset += 4) {
-    const verdicts = await Promise.all(
-      targets
-        .slice(offset, offset + 4)
-        .map((containerId, index) =>
-          probeOne({
-            ...args,
-            probe: { ...args.probe, required: true },
-            containerId,
-            subject: `${args.subject ?? "the app"} instance ${offset + index + 1}`,
-          }),
-        ),
-    );
-    const failed = verdicts.find((verdict) => verdict.failure || verdict.skipped);
-    if (failed)
-      return {
-        ...failed,
-        failure: failed.failure ?? failed.skipped ?? "An instance could not be verified.",
-      };
-  }
-  return { failure: targets.length ? null : "No application instances were found." };
-}
-
-async function probeOne(args: ReadinessProbeArgs): Promise<ReadinessProbeVerdict> {
+}): Promise<ReadinessProbeVerdict> {
   const { runtime, containerId, primaryPort, probe, targetExecutor, log } = args;
   const subject = args.subject ?? "the app";
 
@@ -105,8 +69,7 @@ async function probeOne(args: ReadinessProbeArgs): Promise<ReadinessProbeVerdict
     probePort: probe.port,
     requireContainerAddress: probe.required,
   });
-  if (!address)
-    return { failure: `Cannot verify a running container address for ${subject}'s required health check.` };
+  if (!address) return { failure: "Cannot verify the new container's address for the required health check." };
   const { host, port } = address;
   // Name the address actually dialed. Reporting `primaryPort` here sent operators to look
   // at the app's own port (3000) when the probe had really been talking to the published
@@ -126,13 +89,11 @@ async function probeOne(args: ReadinessProbeArgs): Promise<ReadinessProbeVerdict
 
   let result: Awaited<ReturnType<typeof waitForReadyFromExecutor>>;
   try {
-    result = await withDeploymentProgress({ log }, `${subject} to answer at ${target}`, async () =>
-      targetExecutor
-        ? await waitForReadyFromExecutor(targetExecutor, host, port, opts)
-        : await sshManager.withHostExecutor((executor) =>
-            waitForReadyFromExecutor(executor, host, port, opts),
-          ),
-    );
+    result = await withDeploymentProgress({ log }, `${subject} to answer at ${target}`, async () => targetExecutor
+      ? await waitForReadyFromExecutor(targetExecutor, host, port, opts)
+      : await sshManager.withHostExecutor((executor) =>
+          waitForReadyFromExecutor(executor, host, port, opts),
+        ));
   } catch (error) {
     observeCaughtError(error, "platform/engine/modules/deployments/readiness-probe");
     // Reaching the machine that should dial is itself a "couldn't ask", not a verdict on
@@ -157,7 +118,10 @@ async function probeOne(args: ReadinessProbeArgs): Promise<ReadinessProbeVerdict
   }
 
   // Name the execution point for transports that probe on the host.
-  const viaNote = result.via === "exec" ? " (probed with `curl` on the deployment host)" : "";
+  const viaNote =
+    result.via === "exec"
+      ? " (probed with `curl` on the deployment host)"
+      : "";
 
   if (!result.ready) {
     return {

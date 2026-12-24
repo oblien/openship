@@ -267,8 +267,6 @@ export type ComposeAdvancedPatch = {
 };
 
 export type ComposeAdvanced = {
-  /** Container-only ports from Compose expose. Never publishes a host port. */
-  expose?: string[];
   /** Named Dockerfile stage selected by the service’s Compose build declaration. */
   buildTarget?: string | null;
   /** Authored stage expression used to detect source edits independently of environment changes. */

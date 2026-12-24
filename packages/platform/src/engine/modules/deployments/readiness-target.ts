@@ -20,7 +20,6 @@ export async function resolveReadinessTarget(
 
   try {
     const info = await options.runtime.getContainerInfo(options.containerId);
-    if (options.requireContainerAddress && info?.status !== "running") return null;
     // `readiness.port` names a workload/container port. The primary container
     // port is published on the host port, even when it was explicitly selected.
     if (info?.hostPort && containerPort === options.primaryPort) {

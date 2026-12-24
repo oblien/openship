@@ -457,7 +457,6 @@ export const project = pgTable(
     serverId: text("server_id").references(() => servers.id, { onDelete: "set null" }),
     /** Kubernetes deployment binding; independent from the Edge/build host. */
     clusterId: text("cluster_id").references(() => computeCluster.id, { onDelete: "restrict" }),
-    replicas: integer("replicas").notNull().default(1),
     clusterConfig: jsonb("cluster_config").$type<ClusterWorkloadConfig | null>(),
 
     /**
@@ -536,7 +535,6 @@ export const project = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (table) => [
-    check("project_replicas_bounds", sql`${table.replicas} BETWEEN 1 AND 100`),
     uniqueIndex("uq_project_static_publisher_active").on(table.organizationId)
       .where(sql`${table.staticPublisherKey} IS NOT NULL AND ${table.deletedAt} IS NULL`),
     uniqueIndex("project_owner_unique").on(table.id, table.organizationId),

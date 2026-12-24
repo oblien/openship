@@ -10,7 +10,6 @@ import {
   UNKNOWN_CAPACITY,
   formatCpuCores,
   formatMemoryMb,
-  isSingleServerReplicaTarget,
   resolveWorkload,
   validateAgainstCapacity,
   type ProjectResources,
@@ -21,10 +20,8 @@ import { Switch } from "@/components/ui/Switch";
 import { getApiErrorMessage, projectsApi } from "@/lib/api";
 import type { Service } from "@/lib/api/services";
 import type { TopologyProject } from "./model";
-import { TopologyWorkloadScaling } from "./TopologyWorkloadScaling";
 import { TopologyClusterScaling } from "./TopologyClusterScaling";
 import type { ProjectCluster } from "@repo/contracts";
-import { usePlatform } from "@/context/PlatformContext";
 
 export function TopologyScaling({
   project,
@@ -49,7 +46,6 @@ export function TopologyScaling({
   ) => void;
   onPlacement: (intent: "copy" | "move", service?: Service) => void;
 }) {
-  const { selfHosted } = usePlatform();
   const [view, setView] = useState<ProjectResources | null>(null);
   const [cpu, setCpu] = useState("");
   const [memory, setMemory] = useState("");
@@ -96,8 +92,8 @@ export function TopologyScaling({
     <div className="space-y-5">
       {service && !databaseService && project.deployTarget === "cluster" && (
         <p className="text-sm leading-relaxed text-muted-foreground">
-          These settings control the environment's default instance count. Explicit Compose service
-          counts take precedence on Docker Swarm.
+          The instance count applies to the environment. On Swarm, each stateless service
+          gets that many instances.
         </p>
       )}
       {databaseService && (
@@ -111,47 +107,13 @@ export function TopologyScaling({
         </section>
       )}
       {!databaseService && !staticApplication && project.appTemplateId !== "openship" && (
-        <>
-          {isSingleServerReplicaTarget(project.deployTarget, project.runtimeMode) && (
-            <TopologyWorkloadScaling
-              key={`${project.id}:${service?.id ?? "app"}`}
-              project={project}
-              service={service}
-              disabled={disabled || placementDisabled}
-              resources={view ? { ...view.production, ...service?.advanced?.resources } : undefined}
-            />
-          )}
-          {project.deployTarget === "cluster" ? (
-            <TopologyClusterScaling
-              project={project}
-              resources={view?.production}
-              disabled={disabled || placementDisabled}
-              onDeploy={onDeploy}
-              onClusterState={onClusterState}
-            />
-          ) : (
-            selfHosted &&
-            project.deployTarget !== "cloud" && (
-              <details className="rounded-xl bg-muted/30">
-                <DisclosureSummary className="rounded-xl p-3">
-                  <span className="block text-sm font-medium">Run across servers</span>
-                  <span className="block text-xs text-muted-foreground">
-                    Place replicas on a cluster.
-                  </span>
-                </DisclosureSummary>
-                <div className="px-3 pb-3">
-                  <TopologyClusterScaling
-                    project={project}
-                    resources={view?.production}
-                    disabled={disabled || placementDisabled}
-                    onDeploy={onDeploy}
-                    onClusterState={onClusterState}
-                  />
-                </div>
-              </details>
-            )
-          )}
-        </>
+        <TopologyClusterScaling
+          project={project}
+          resources={service || project.projectType === "services" ? undefined : view?.production}
+          disabled={disabled || placementDisabled}
+          onDeploy={onDeploy}
+          onClusterState={onClusterState}
+        />
       )}
       {project.deployTarget !== "cluster" && (
         <section className="space-y-3" aria-label="Clone">

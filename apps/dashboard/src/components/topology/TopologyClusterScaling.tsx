@@ -13,8 +13,8 @@ import Link from "next/link";
 import type { ComputeCluster, ProjectCluster } from "@repo/contracts";
 import {
   clusterWorkloadNeedsOperator,
-  formatCpuCores,
-  formatMemoryMb,
+  isProviderManagedRelease,
+  isValidClusterReplicaCount,
   resolveWorkload,
   type ProjectResources,
 } from "@repo/core";
@@ -22,7 +22,12 @@ import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { useClusterAccess } from "@/hooks/use-cluster-access";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
-import { ReplicaCountInput, ReplicaScaleReview } from "./ReplicaControls";
+import {
+  ReplicaCountInput,
+  ReplicaScaleReview,
+  ReplicaLimits,
+  type ReplicaReview,
+} from "./ReplicaControls";
 import { useResourceScope } from "@/hooks/use-scoped-resource";
 import { TopologyScalingSetup } from "./TopologyScalingSetup";
 import { CustomSelect } from "@/components/ui/CustomSelect";
@@ -45,9 +50,14 @@ type Props = {
 };
 
 export function TopologyClusterScaling(props: Props) {
-  const { eligible } = useClusterAccess();
+  const { eligible, isEligible } = useClusterAccess();
   const scope = useResourceScope();
-  if (!eligible || props.project.deployTarget === "cloud") return null;
+  if (
+    !eligible ||
+    props.project.deployTarget === "cloud" ||
+    isProviderManagedRelease(props.project)
+  )
+    return null;
   if (
     clusterWorkloadNeedsOperator(props.project.framework) ||
     clusterWorkloadNeedsOperator(props.project.appTemplateId)
@@ -65,10 +75,17 @@ export function TopologyClusterScaling(props: Props) {
       </section>
     );
   }
-  return <ClusterScaling key={`${scope}:${props.project.id}`} {...props} />;
+  return <ClusterScaling key={`${scope}:${props.project.id}`} {...props} isEligible={isEligible} />;
 }
 
-function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState }: Props) {
+function ClusterScaling({
+  project,
+  disabled,
+  resources,
+  onDeploy,
+  onClusterState,
+  isEligible,
+}: Props & { isEligible: (id: string) => boolean }) {
   const router = useRouter();
   const { t } = useI18n();
   const text = t.projects.quickScale;
@@ -85,12 +102,7 @@ function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [setup, setSetup] = useState<ComputeCluster | null>(null);
-  const [review, setReview] = useState<{
-    from: number;
-    to: number;
-    deploymentId: string;
-    updatedAt: string;
-  } | null>(null);
+  const [review, setReview] = useState<ReplicaReview | null>(null);
   const pending = useRef(false);
   useEffect(() => {
     let current = true;
@@ -129,13 +141,15 @@ function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState
   }, [project.id, project.activeDeploymentId, revision, onClusterState]);
 
   const count = Number(instances);
-  const validCount = Number.isInteger(count) && count >= 1 && count <= 100;
-  const selected = clusters.find((cluster) => cluster.id === clusterId);
-  const database =
-    clusterWorkloadNeedsOperator(project.framework) ||
-    clusterWorkloadNeedsOperator(project.appTemplateId);
-  const databaseNeedsOperator = database && selected?.scaling?.provider !== "swarm";
+  const validCount = isValidClusterReplicaCount(count);
+  const restrictions = view?.targetRestrictions;
+  const targets = clusters.filter(
+    (cluster) =>
+      cluster.id === view?.clusterId || !restrictions?.[cluster.scaling?.provider ?? "k3s"],
+  );
+  const selected = targets.find((cluster) => cluster.id === clusterId);
   const selectedState = clusterScalingState(selected);
+  const isSwarm = selected?.scaling?.provider === "swarm";
   // Project operators may scale an existing release without access to the fleet catalog.
   // A successful workload observation already passed the backend's runtime readiness check.
   const observedCurrentTarget =
@@ -164,7 +178,6 @@ function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState
     (count !== view?.config?.replicas ||
       (activeReplicas !== undefined && activeReplicas > 0 && activeReplicas !== count));
   const blocked =
-    databaseNeedsOperator ||
     busy ||
     disabled ||
     loading ||
@@ -179,6 +192,18 @@ function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState
   const activeCluster = clusters.find((cluster) => cluster.id === view?.activeClusterId);
   const destinationPending = !!view?.activeClusterId && view.activeClusterId !== view.clusterId;
   const currentServerId = view?.serverId !== undefined ? view.serverId : project.serverId;
+  const managers = targets.filter(
+    (target) =>
+      currentServerId &&
+      target.scaling?.provider === "swarm" &&
+      target.serverIds.includes(currentServerId),
+  );
+  const currentSwarm = managers.length === 1 ? managers[0] : undefined;
+  const chooseTarget = (id: string) => {
+    setClusterId(id);
+    setAcknowledged(id === view?.clusterId);
+    setReview(null);
+  };
   const observed = view?.status ? clusterInstances(view.status) : [];
   const allReady =
     !!view?.status && view.status.desired > 0 && view.status.ready >= view.status.desired;
@@ -231,9 +256,7 @@ function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState
               }
             : {}),
           expectedUpdatedAt: view.updatedAt,
-          ...(selected?.scaling?.provider === "swarm"
-            ? { acknowledgePlacement: true as const }
-            : { stateless: true as const }),
+          ...(isSwarm ? { acknowledgePlacement: true as const } : { stateless: true as const }),
         });
         updateTarget(next);
       }
@@ -261,7 +284,7 @@ function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState
     <section className="space-y-4">
       <div className="flex items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 text-sm font-medium">
-          <UiIcon name="layers" className="size-4 text-info" /> Run across servers
+          <UiIcon name="layers" className="size-4 text-info" /> Application instances
         </h3>
         <Button
           size="icon"
@@ -278,11 +301,9 @@ function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState
         </Button>
       </div>
       <p className="text-xs leading-relaxed text-muted-foreground">
-        {databaseNeedsOperator
-          ? "Database scaling requires the database operator on Kubernetes. A new database on Swarm uses one instance pinned to its data on the connected manager."
-          : resolveWorkload(project.options?.workloadType, project.options?.hasServer) === "web"
-            ? "Run multiple instances of this application. Traffic goes to healthy instances automatically."
-            : "Run multiple instances of this worker. Each instance processes work independently."}
+        {resolveWorkload(project.options?.workloadType, project.options?.hasServer) === "web"
+          ? "Run multiple instances of this application. Traffic goes to healthy instances automatically."
+          : "Run multiple instances of this worker. Each instance processes work independently."}
       </p>
       {!view && loading && (
         <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -384,11 +405,17 @@ function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState
                   label: currentServerId ? "Current server" : "This installation's server",
                   icon: <UiIcon name="server" className="size-4" />,
                 },
-                ...clusters.map((cluster) => ({
+                ...targets.map((cluster) => ({
                   value: cluster.id,
                   label: cluster.name,
                   icon: <UiIcon name="layers" className="size-4 text-info" />,
-                  description: `${cluster.scaling?.provider === "swarm" ? "Docker Swarm" : `${cluster.serverIds.length} servers`} · ${t.servers.runtime.status[clusterScalingState(cluster)]}`,
+                  description: [
+                    cluster.scaling?.provider === "swarm" ? "Docker Swarm" : "Kubernetes",
+                    cluster === currentSwarm && "Current server",
+                    t.servers.runtime.status[clusterScalingState(cluster)],
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
                 })),
                 ...(view.clusterId && !clusters.some((cluster) => cluster.id === view.clusterId)
                   ? [
@@ -400,17 +427,53 @@ function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState
                     ]
                   : []),
               ]}
-              footerAction={{
-                label: "Create server cluster",
-                icon: <UiIcon name="plus" className="size-4" />,
-                onClick: () => router.push("/servers/clusters/new"),
-              }}
-              onChange={(value) => {
-                setClusterId(value);
-                setAcknowledged(value === view.clusterId);
-              }}
+              footerAction={
+                restrictions?.k3s
+                  ? undefined
+                  : {
+                      label: "Create server cluster",
+                      icon: <UiIcon name="plus" className="size-4" />,
+                      onClick: () => router.push("/servers/clusters/new"),
+                    }
+              }
+              onChange={chooseTarget}
             />
           </label>
+          {!clusterId && !view.clusterId && !catalogError && !loading && (
+            <div className="space-y-2 text-xs leading-relaxed text-muted-foreground">
+              {restrictions?.swarm ? (
+                <p>{restrictions.swarm}</p>
+              ) : currentServerId && isEligible(currentServerId) && managers.length <= 1 ? (
+                <>
+                  <p>
+                    A single-node Swarm can run multiple instances on this server. They share its
+                    capacity and go offline together if the server fails.
+                  </p>
+                  {currentSwarm ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={disabled || busy}
+                      onClick={() => chooseTarget(currentSwarm.id)}
+                    >
+                      <UiIcon name="cluster" className="size-4" />
+                      Use {currentSwarm.name}
+                    </Button>
+                  ) : (
+                    <Link
+                      href={`/servers/${encodeURIComponent(currentServerId)}`}
+                      className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
+                    >
+                      Connect an existing Swarm manager
+                      <UiIcon name="arrow-right" className="size-3.5" />
+                    </Link>
+                  )}
+                </>
+              ) : restrictions?.k3s ? (
+                <p>{restrictions.k3s}</p>
+              ) : null}
+            </div>
+          )}
           {!!clusterId && !ready && !catalogError && (
             <div className="space-y-2 rounded-xl bg-muted/40 p-3">
               {selected ? (
@@ -437,7 +500,7 @@ function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState
               )}
             </div>
           )}
-          {!!clusterId && ready && !databaseNeedsOperator && (
+          {!!clusterId && ready && (
             <>
               <ReplicaCountInput
                 value={instances}
@@ -454,36 +517,24 @@ function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState
                       {activeReplicas ?? view.config?.replicas} → {count} instances
                     </p>
                   )}
-                  <p>Instances are placed automatically on available servers.</p>
                   <p>
-                    The count stays fixed until you change it. Failed instances are replaced
-                    automatically.
+                    The cluster maintains the instance count you choose and replaces failed
+                    instances.
                   </p>
-                  {selected?.serverIds.length === 1 && (
+                  {selected?.serverIds.length === 1 && !isSwarm && (
                     <p>
                       All instances share one server. To keep serving during a server outage, use
                       multiple servers.
                     </p>
                   )}
-                  {selected?.scaling?.provider === "swarm" && (
+                  {isSwarm && (
                     <p>
-                      This count applies to each stateless service. Services with local volumes keep
-                      one instance on their data server.
+                      Swarm runs this many instances of each stateless service across eligible
+                      nodes. On one VPS, all instances share the same host. Services with local
+                      volumes stay at one instance on the manager.
                     </p>
                   )}
-                  {resources && resources.cpuCores > 0 && resources.memoryMb > 0 && (
-                    <p>
-                      Per instance: {formatCpuCores(resources.cpuCores)} ·{" "}
-                      {formatMemoryMb(resources.memoryMb)}.
-                      {count > 1 && (
-                        <>
-                          {" "}
-                          Total limits: {formatCpuCores(resources.cpuCores * count)} ·{" "}
-                          {formatMemoryMb(resources.memoryMb * count)}.
-                        </>
-                      )}
-                    </p>
-                  )}
+                  <ReplicaLimits resources={resources} count={count} />
                 </div>
               )}
               {imageRequired && (
@@ -519,7 +570,7 @@ function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState
                     disabled={busy || disabled || loading}
                   />
                   <span>
-                    {selected?.scaling?.provider === "swarm"
+                    {isSwarm
                       ? "Stateless services can run across nodes. Services with named volumes stay on the connected manager with one instance."
                       : "Each instance can run independently. Important data is stored outside the application instance."}
                   </span>
@@ -554,7 +605,7 @@ function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState
               {settingsChanged && !needsInstanceRelease && (
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   {clusterId
-                    ? "Saves these settings, then opens deployment review. Your running application stays in place until deployment succeeds."
+                    ? "Saves these settings, then opens deployment review."
                     : "Changes the next deployment destination. Existing cluster instances stay active until you deploy."}
                 </p>
               )}
@@ -566,9 +617,11 @@ function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState
               )}
             </div>
           )}
-          {!!clusterId && ready && !databaseNeedsOperator && (
+          {!!clusterId && ready && (
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Keep capacity for the current and new instances during deployment.
+              {isSwarm
+                ? "Swarm stops the previous release before starting the new one. Expect a brief interruption."
+                : "Keep capacity for the current and new instances during deployment."}
             </p>
           )}
           {(view.activeClusterId || view.internalHost) && (
@@ -578,7 +631,11 @@ function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState
               </DisclosureSummary>
               <div className="mt-3 space-y-3 text-muted-foreground">
                 <p>
-                  {selected?.scaling?.provider === "swarm" ? "Docker Swarm" : "Kubernetes (K3s)"}{" "}
+                  {isSwarm
+                    ? "Docker Swarm"
+                    : selected?.scaling?.provider === "k3s"
+                      ? "Kubernetes (K3s)"
+                      : "The cluster"}{" "}
                   manages instance placement and recovery. OpenShip Edge currently sends incoming
                   traffic through one cluster server.
                 </p>
@@ -619,10 +676,11 @@ function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState
         <TopologyScalingSetup
           cluster={setup}
           onClose={() => setSetup(null)}
-          onReady={() => {
+          onReady={(fresh) => {
             setSetup(null);
-            setLoading(true);
-            setRevision((value) => value + 1);
+            setClusters((current) =>
+              current.map((cluster) => (cluster.id === fresh.id ? fresh : cluster)),
+            );
           }}
         />
       )}
@@ -643,14 +701,19 @@ function ClusterScaling({ project, disabled, resources, onDeploy, onClusterState
           onApply={() => void apply()}
         />
       )}
-      {!clusters.length && view && !catalogError && !loading && (
-        <Link
-          href="/servers/clusters/new"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
-        >
-          <UiIcon name="plus" className="size-3.5" /> Create server cluster
-        </Link>
-      )}
+      {!targets.length &&
+        view &&
+        !view.unavailableReason &&
+        !restrictions?.k3s &&
+        !catalogError &&
+        !loading && (
+          <Link
+            href="/servers/clusters/new"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+          >
+            <UiIcon name="plus" className="size-3.5" /> Create server cluster
+          </Link>
+        )}
     </section>
   );
 }

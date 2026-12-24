@@ -155,13 +155,6 @@ export interface DeploymentRoleChanges {
   roles: import("@repo/core").StackRole[];
 }
 
-export interface DeploymentReplicaChanges {
-  expectedActiveDeploymentId: string;
-  expectedProjectUpdatedAt: Date;
-  replicas: number;
-  service?: { id: string; name: string; expectedUpdatedAt: Date };
-}
-
 export interface DeploymentResourceChanges {
   expectedActiveDeploymentId: string;
   expectedProjectUpdatedAt: Date;
@@ -833,7 +826,6 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
           resourceChanges?: DeploymentResourceChanges;
           actionLeaseOwner?: string;
           roleChanges?: DeploymentRoleChanges;
-          replicaChanges?: DeploymentReplicaChanges;
           previewAdmission?: { id: string; token: string };
         };
       },
@@ -842,9 +834,8 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       // deployment id so the still-running containers (labelled `openship.deployment=<id>`)
       // stay attached and the Services-tab live query matches them.
       const { id: providedId, queuedBuild, ...rest } = data;
-      const { expectedActiveDeploymentId, resourceChanges, actionLeaseOwner, roleChanges, replicaChanges, previewAdmission } =
+      const { expectedActiveDeploymentId, resourceChanges, actionLeaseOwner, roleChanges, previewAdmission } =
         queuedBuild ?? {};
-      const configurationChanges = roleChanges ?? replicaChanges;
       const id = providedId ?? generateId("dep");
       return withProjectWorkAdmission(db, rest.projectId, rest.organizationId, async (tx) => {
         const [pending] = await tx
@@ -873,7 +864,7 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
         // withProjectWorkAdmission holds the project row through insertion. A
         // release that finished during planning must invalidate its old diff.
         const needsTarget = rest.trigger === "webhook" || rest.actionRequestId ||
-          configurationChanges || resourceChanges || expectedActiveDeploymentId !== undefined;
+          roleChanges || resourceChanges || expectedActiveDeploymentId !== undefined;
         const [target] = needsTarget
           ? await tx.select().from(project).where(eq(project.id, rest.projectId))
           : [];
@@ -946,27 +937,12 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
           await settleAutomaticDeploymentDeliveries(tx, inserted.organizationId, inserted.projectId,
             retired.map(row => row.id), "skipped", inserted.id);
         }
-        if (inserted && configurationChanges) {
-          const change = configurationChanges;
-          if (!target || target.activeDeploymentId !== change.expectedActiveDeploymentId ||
-              target.updatedAt.getTime() !== change.expectedProjectUpdatedAt.getTime()) {
-            if ("roles" in change)
-              throw new AppError("The active release or project changed. Reload the role settings.", 409, "ROLE_CONFIGURATION_CHANGED");
-            throw new AppError("The workload changed. Review its instance count again.", 409, "WORKLOAD_SCALING_CONFLICT");
+        if (inserted && roleChanges) {
+          if (target?.activeDeploymentId !== roleChanges.expectedActiveDeploymentId ||
+              target.updatedAt.getTime() !== roleChanges.expectedProjectUpdatedAt.getTime()) {
+            throw new AppError("The active release or project changed. Reload the role settings.", 409, "ROLE_CONFIGURATION_CHANGED");
           }
-          if ("service" in change && change.service) {
-            // Lock and compare in JS: database timestamps may have submillisecond precision.
-            const requested = change.service;
-            const [row] = await tx.select().from(service).where(and(
-              eq(service.id, requested.id), eq(service.projectId, target.id),
-            )).for("update");
-            if (!row?.enabled || row.name !== requested.name || row.updatedAt.getTime() !== requested.expectedUpdatedAt.getTime())
-              throw new AppError("The service changed. Review its instance count again.", 409, "WORKLOAD_SCALING_CONFLICT");
-            await tx.update(service).set({ replicas: change.replicas, updatedAt: new Date() }).where(eq(service.id, row.id));
-          } else {
-            const fields = "roles" in change ? { roles: change.roles } : { replicas: change.replicas };
-            await tx.update(project).set({ ...fields, updatedAt: new Date() }).where(eq(project.id, target.id));
-          }
+          await tx.update(project).set({ roles: roleChanges.roles, updatedAt: new Date() }).where(eq(project.id, rest.projectId));
         }
         if (inserted && resourceChanges) {
           if (target?.activeDeploymentId !== resourceChanges.expectedActiveDeploymentId ||
@@ -1865,6 +1841,15 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
         )
         .orderBy(asc(deployment.createdAt));
       return rows.map((row) => codec.openDeployment(row)!);
+    },
+
+    /** Include failed or cancelled attempts without opening release configuration. */
+    async hasProjectDeployments(projectId: string): Promise<boolean> {
+      const row = await db.query.deployment.findFirst({
+        columns: { id: true },
+        where: eq(deployment.projectId, projectId),
+      });
+      return !!row;
     },
 
     /** Find the most recent deployment for a project (any status) */

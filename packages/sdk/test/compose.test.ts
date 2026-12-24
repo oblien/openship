@@ -1,14 +1,6 @@
 import { expect, it } from "vitest";
 import { normalizeComposeServices } from "../src/compose";
 
-it("preserves replica counts and private ports through normalized Compose sync", () => {
-  const [service] = normalizeComposeServices({ services: { api: { image: "app:stable", scale: 3, deploy: { replicas: 3 }, expose: [8080] } } }, "/tmp");
-  expect(service?.replicas).toBe(3);
-  expect(service?.advanced?.expose).toEqual(["8080/tcp"]);
-  expect(service?.ports ?? []).toEqual([]);
-  expect(() => normalizeComposeServices({ services: { api: { image: "app:stable", scale: 2, deploy: { replicas: 3 } } } }, "/tmp")).toThrow(/agree/);
-});
-
 // `docker compose config` normalizes every healthcheck to the explicit array
 // form (`["CMD-SHELL", ...]`) and every depends_on entry to `{condition, ...}`.
 // The sync mapper used to drop both — a synced stack deployed without its

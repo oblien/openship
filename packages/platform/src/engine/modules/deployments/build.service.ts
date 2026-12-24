@@ -29,7 +29,6 @@ import {
   type Project,
   type Service,
   type DeploymentResourceChanges,
-  type DeploymentReplicaChanges,
   type AutomaticBuildCancellation,
 } from "@repo/db";
 import {
@@ -264,7 +263,6 @@ export interface HostingDomainSetup {
 
 /** Config snapshot stored in deployment.meta - self-contained build+deploy config. */
 export interface DeploymentConfigSnapshot {
-  replicas?: number;
   /** Frozen source identity for history and provider-specific links. */
   gitProvider?: string;
   gitOwner?: string;
@@ -645,7 +643,6 @@ export function buildConfigSnapshot(project: Project, branch?: string): Deployme
     ...(project.cloudflareRelease && { cloudflareRelease: project.cloudflareRelease }),
     deployTarget: managedReleaseTarget(project) ?? (project.workspaceId ? "cloud" : project.clusterId ? "cluster" : undefined),
     ...(project.workspaceId ? { managedWorkspaceId: project.workspaceId } : {}),
-    replicas: project.replicas ?? 1,
     ...(project.clusterId ? { clusterId: project.clusterId, clusterProjectId: project.id, clusterConfig: project.clusterConfig ?? { replicas: 1 } } : {}),
     // Runtime isolation mode persisted on the project (editable in the Runtime
     // tab). So a redeploy/webhook deploy respects the saved choice instead of
@@ -1570,7 +1567,6 @@ async function createQueuedDeploymentUnlocked(opts: {
   previewAdmission?: { id: string; token: string };
   /** Internal, reviewed resource edit committed with deployment admission. */
   roleChanges?: import("@repo/db").DeploymentRoleChanges;
-  replicaChanges?: DeploymentReplicaChanges;
   resourceChanges?: DeploymentResourceChanges;
   projectId: string;
   /** Org that owns this deployment. Pass project.organizationId — the
@@ -1803,7 +1799,6 @@ async function createQueuedDeploymentUnlocked(opts: {
         previewAdmission: opts.previewAdmission,
         resourceChanges: opts.resourceChanges,
         roleChanges: opts.roleChanges,
-        replicaChanges: opts.replicaChanges,
       },
       changedPaths: opts.changedPaths ?? null,
       changedPathsTruncated: opts.changedPathsTruncated ?? false,
@@ -3155,7 +3150,6 @@ export interface DeploymentTriggerInput {
     refresh?: boolean;
     /** Internal reviewed resource edit, never accepted from an HTTP deployment body. */
     resourceChanges?: DeploymentResourceChanges;
-    replicaChanges?: DeploymentReplicaChanges;
     /** Internal consent-bound instruction; never accepted from public deployment inputs. */
     securityApproval?: SecurityUpdateApproval;
     /**
@@ -3444,21 +3438,11 @@ async function triggerDeploymentNow(ctx: RequestContext, project: Project, data:
     );
   }
 
-  // An exact service refresh and an application refresh can use different pipelines.
-  const scaling = data.replicaChanges;
-  if (scaling && data.serviceIds?.length) snapshot.targetServiceIds = data.serviceIds;
-  const serviceMode = await resolveServicePipelineMode(project, snapshot);
+  const serviceMode = await resolveServicePipelineMode(
+    project,
+    snapshot,
+  );
   const { useServicePipeline, servicePreflightServices } = serviceMode;
-  if (scaling) {
-    if (scaling.service) {
-      const { name } = scaling.service;
-      const target = servicePreflightServices.find(service => service.name === name);
-      if (!target) throw new AppError("The selected service changed. Review its instance count again.", 409, "WORKLOAD_SCALING_CONFLICT");
-      target.replicas = scaling.replicas;
-    } else {
-      snapshot.replicas = scaling.replicas;
-    }
-  }
   await assertBuildRuntimeAccess(ctx, snapshot, useServicePipeline || !!serviceMode.primaryApp);
   freezeResolvedServicePipeline(snapshot, serviceMode);
   // A legacy snapshot can look fully pinned until admission discovers a source
@@ -3620,10 +3604,7 @@ async function triggerDeploymentNow(ctx: RequestContext, project: Project, data:
     // → forceAll (explicit environment refresh) → env-changed services
     // (surgical, leaves a running DB alone) → all enabled.
     let target: string[];
-    if (scaling && !useServicePipeline && !scaling.service) {
-      // A primary app can have independent infrastructure. Keep it on the app pipeline.
-      target = [];
-    } else if (data.serviceIds && data.serviceIds.length > 0) {
+    if (data.serviceIds && data.serviceIds.length > 0) {
       target = data.serviceIds.filter((id) => enabledIds.includes(id));
     } else if (data.forceAll) {
       // An explicit environment-wide refresh also reapplies non-env settings
@@ -3688,7 +3669,6 @@ async function triggerDeploymentNow(ctx: RequestContext, project: Project, data:
     refreshServiceIds,
     strictServiceScope: data.strictServiceScope,
     resourceChanges: data.resourceChanges,
-    replicaChanges: data.replicaChanges,
     // Store the exact comparison used for routing in the original admission.
     // A deduplicated push must never rewrite a previous deployment's history.
     changedPaths: resolvedChangedPaths ?? data.changedPaths ?? null,
