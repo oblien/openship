@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
+import { MAX_DEPLOY_SERVICE_TARGETS } from "@repo/core";
 import { repos } from "@repo/db";
 import { mintPatToken } from "@repo/platform/engine/lib/pat";
 import { migrationRoutes } from "../../src/modules/migration/migration.routes";
@@ -515,15 +516,16 @@ describeDockerE2E("Compose migration through a remote SSH server", () => {
     expect(await ask(names[3])).toContain("unselected-outside");
   });
 
-  it("rejects an explicit empty or blank service list before starting a copy", async () => {
-    for (const names of [[], [" "], ["frontend", ""]]) {
+  it("rejects invalid service lists instead of widening or truncating the copy", async () => {
+    const overLimit = Array.from({ length: MAX_DEPLOY_SERVICE_TARGETS + 1 }, (_, i) => `app-${i}`);
+    for (const names of [[], [" "], ["frontend", ""], ["frontend", "frontend"], overLimit]) {
       expect((await requestCopy(names, "Invalid scope")).status).toBe(400);
     }
   });
 
   it("checks the entire explicit scope before copying any services", async () => {
     const response = await requestCopy(
-      [...Array<string>(100).fill("frontend"), "missing-service"],
+      ["frontend", "missing-service"],
       "Invalid scope",
     );
     const body = (await response.json()) as { migrationId: string };

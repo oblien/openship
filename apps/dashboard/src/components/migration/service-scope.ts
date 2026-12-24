@@ -1,3 +1,5 @@
+import { MAX_DEPLOY_SERVICE_TARGETS } from "@repo/core";
+
 /** null means the whole project; an empty explicit selection means nothing. */
 export type MigrationServiceScope = Set<string> | null;
 
@@ -17,7 +19,12 @@ export function validMigrationServiceScope(
   allNames: readonly string[] | null,
 ): boolean {
   if (scope === null) return true;
-  return allNames !== null && scope.size > 0 && [...scope].every((name) => allNames.includes(name));
+  return (
+    allNames !== null &&
+    scope.size > 0 &&
+    scope.size <= MAX_DEPLOY_SERVICE_TARGETS &&
+    [...scope].every((name) => allNames.includes(name))
+  );
 }
 
 /** Include transitive dependencies once, including unresolved names so the form can block them. */
