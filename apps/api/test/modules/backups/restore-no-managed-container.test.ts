@@ -49,6 +49,7 @@ interface Tr {
 }
 
 const h = vi.hoisted(() => ({
+  controlPlane: false,
   /** Fake daemon: container id → inspect payload. Absent = 404. */
   containers: new Map<string, { Running: boolean; Mounts: unknown[] }>(),
   /** `service.volumes` on the DB row. */
@@ -147,6 +148,7 @@ vi.mock("@repo/db", () => ({
         organizationId: "org_1",
         name: "shop",
         slug: "shop",
+        appTemplateId: h.controlPlane ? "openship" : null,
         activeDeploymentId: h.activeDeploymentId,
       }),
       listEnvVars: async () => [],
@@ -387,6 +389,7 @@ const preparedMeta = () =>
   >;
 
 beforeEach(() => {
+  h.controlPlane = false;
   h.containers.clear();
   h.volumes = [];
   h.serviceIds = ["svc_1"];
@@ -455,6 +458,17 @@ describe("the unrunnable shapes fail in prepare, in seconds", () => {
     expect(message).toContain("Could not enumerate restore targets");
     expect(message).toContain("ECONNREFUSED");
     expect(message).not.toContain("no volumes recorded");
+  });
+
+  it("refuses a saved custom command when restoring the control plane", async () => {
+    h.controlPlane = true;
+    h.artifacts = [{
+      name: "custom.zst", key: "org_1/bkr_1/custom.zst", sha256: null,
+      sizeBytes: ARCHIVE.byteLength, payloadKind: "custom_command", metadata: { restoreCommand: "unused" },
+    }];
+    const last = await prepare();
+    expect(last.status).toBe("failed");
+    expect(last.patch?.errorMessage).toMatch(/control plane/i);
   });
 
   it("refuses a dump that has to be piped into a container that isn't there", async () => {

@@ -11,7 +11,7 @@
  * the `service_deployment` rows that bind them to the adopt deployment. From
  * there the normal machinery takes over — the live-state read resolves each
  * container by identity (compose labels / tracked id — see
- * modules/services/live-state.ts), so status, logs and terminal work exactly as
+ * modules/services/live-state.ts), so status and logs work exactly as
  * they do for any deployed compose project.
  *
  * Idempotent and best-effort: it runs on self-register AND on every boot

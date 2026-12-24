@@ -69,7 +69,7 @@ import { isControlPlaneProject } from "../../lib/resource-access";
 import { withProjectRuntimeLock } from "../../lib/project-runtime-lock";
 import { serviceHandleFor, withContainerEnv } from "./service-handle";
 import { resolveSourceExecutor } from "./source-platform";
-import { projectBackupVolumes, resolveProjectBackupSource } from "./project-source";
+import { assertBackupCommandAccess, projectBackupVolumes, resolveProjectBackupSource } from "./project-source";
 import type { prepareMailBackup } from "../mail/backup-lifecycle";
 import crypto from "node:crypto";
 import { detectDbImage, incrementalBackupStorage, payloadSpec, safeErrorMessage, ValidationError } from "@repo/core";
@@ -203,6 +203,7 @@ export class BackupOrchestrator {
     // a destination has a NULL organizationId. Mail-server policies have
     // no project, so they always fall through to the destination's org.
     const policyProject = policy.projectId ? await repos.project.findById(policy.projectId) : null;
+    if (policyProject) assertBackupCommandAccess(policyProject, policy);
     const organizationId = policyProject?.organizationId ?? destination.organizationId ?? null;
     // One call to enqueue is one logical backup attempt. Project-default
     // policies fan out below, so every child needs a durable identity that
@@ -499,6 +500,7 @@ export class BackupOrchestrator {
           );
         }
 
+        assertBackupCommandAccess(project, policy);
         controlPlane = isControlPlaneProject(project);
         serviceHandle = app?.handle ?? await this.buildServiceHandle(serviceRow!);
 

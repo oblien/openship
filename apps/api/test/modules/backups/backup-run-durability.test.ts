@@ -155,6 +155,7 @@ describe("backupRun.transition — status must not ride a payload that can fail"
 // ─── Layer 2: the orchestrator ───────────────────────────────────────────────
 
 const h = vi.hoisted(() => ({
+  controlPlane: false,
   recoveryFailure: false,
   run: null as Record<string, unknown> | null,
   policy: null as Record<string, unknown> | null,
@@ -215,9 +216,10 @@ vi.mock("@repo/db", () => ({
       },
     },
     project: {
-      findById: async () => ({ id: "proj_1", organizationId: "org_1" }),
+      findById: async () => ({ id: "proj_1", organizationId: "org_1", appTemplateId: h.controlPlane ? "openship" : null }),
     },
     service: {
+      findById: async () => ({ id: "svc_1", projectId: "proj_1" }),
       listByProject: async () => h.services,
     },
     mailServer: { get: async () => ({ id: "mail_1", domain: "mail.example.com" }) },
@@ -345,6 +347,7 @@ function wireRun(): PgFake {
 }
 
 beforeEach(() => {
+  h.controlPlane = false;
   h.recoveryFailure = false;
   h.executionRow = null;
   h.policy = {
@@ -525,6 +528,17 @@ describe("a terminal status is final — one owner per verdict", () => {
 });
 
 describe("BackupOrchestrator.execute — hook output cannot fail the backup", () => {
+  it("refuses a stored self-app hook at execution before opening a service", async () => {
+    const pg = wireRun();
+    h.controlPlane = true;
+    const source = { sourceKind: "service", projectId: "proj_1", serviceId: "svc_1", mailServerId: null };
+    h.run = { ...h.run, ...source };
+    h.policy = { ...h.policy, ...source, payloadKind: "auto", preHook: "unused" };
+    await new BackupOrchestrator().execute("bkr_live");
+    expect(pg.row.status).toBe("failed");
+    expect(pg.row.errorMessage).toMatch(/control plane/i);
+  });
+
   it("records source recovery failures before the terminal verdict and still acknowledges execution", async () => {
     const pg = wireRun();
     h.recoveryFailure = true;
