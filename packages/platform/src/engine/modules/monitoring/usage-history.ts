@@ -66,8 +66,27 @@ function granularityFor(fromMinute: number, toMinute: number): number {
   return steps * RESOURCE_BUCKET_MINUTES;
 }
 
-function floorTo(minute: number, width: number): number {
+export function floorTo(minute: number, width: number): number {
   return Math.floor(minute / width) * width;
+}
+
+/** Align service and server charts to the same inclusive range of complete buckets. */
+export function usageHistoryWindow(opts: { from?: string; to?: string }, cloudWatch = false) {
+  const toMs = opts.to ? new Date(opts.to).getTime() : Date.now();
+  const fromMs = opts.from ? new Date(opts.from).getTime() : toMs - 86_400_000;
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return null;
+
+  const from = Math.floor(fromMs / 60_000);
+  const to = Math.floor(toMs / 60_000);
+  let width = granularityFor(from, to);
+  // Older CloudWatch series must use an hourly period or a multiple of it.
+  if (cloudWatch && Date.now() - fromMs >= 63 * 86_400_000) width = Math.ceil(width / 60) * 60;
+  const fromMinute = floorTo(from, width);
+  const toMinute = floorTo(to, width);
+  const throughMinute = toMinute + width - 1;
+  // The database stores signed 32-bit epoch minutes.
+  if (fromMinute < -2_147_483_648 || throughMinute > 2_147_483_647) return null;
+  return { fromMinute, toMinute, throughMinute, width, toMs };
 }
 
 // ─── Read ────────────────────────────────────────────────────────────────────
@@ -82,9 +101,6 @@ export async function getProjectUsageHistory(
     throw new NotFoundError("Project", projectId);
   }
 
-  const toMs = opts.to ? new Date(opts.to).getTime() : Date.now();
-  const fromMs = opts.from ? new Date(opts.from).getTime() : toMs - 24 * 60 * 60 * 1000;
-
   const services = await repos.service.listByProject(projectId);
   const selectable = services.map((s) => ({ serviceKey: s.id, name: s.name }));
 
@@ -94,12 +110,9 @@ export async function getProjectUsageHistory(
     granularityMinutes: RESOURCE_BUCKET_MINUTES,
     serviceKey: opts.serviceKey ?? null,
   };
-  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return empty;
-
-  let width = granularityFor(
-    Math.floor(fromMs / 60_000),
-    Math.floor(toMs / 60_000),
-  );
+  const window = usageHistoryWindow(opts, project.awsRelease?.kind === "compose");
+  if (!window) return empty;
+  const { fromMinute, toMinute, width, toMs } = window;
   let monitor: Awaited<ReturnType<typeof composeMonitor>>;
   if (project.awsRelease?.kind === "compose") {
     const { findActiveDeployment } = await import("../../lib/active-deployment");
@@ -107,11 +120,7 @@ export async function getProjectUsageHistory(
     if (!active) return empty;
     monitor = await composeMonitor(project, active);
     if (!monitor) return empty;
-    // Older CloudWatch series must use an hourly period or a multiple of it.
-    if (Date.now() - fromMs >= 63 * 86_400_000) width = Math.ceil(width / 60) * 60;
   }
-  const fromMinute = floorTo(Math.floor(fromMs / 60_000), width);
-  const toMinute = floorTo(Math.floor(toMs / 60_000), width);
 
   // A serviceKey the caller doesn't own must not silently return another project's
   // data. Validated against this project's own services (plus the single-app
@@ -150,9 +159,7 @@ export async function getProjectUsageHistory(
     projectId,
     serviceKey,
     fromMinute,
-    // Through the END of the last bucket, not its start — otherwise the final bucket
-    // only ever contains the one sample that landed exactly on its boundary.
-    toMinute: toMinute + width - 1,
+    toMinute: window.throughMinute,
   });
 
   // ── Difference the cumulative network counters, PER SERIES ────────────────

@@ -5,7 +5,7 @@ description: Generated tool descriptions, API mappings, availability, and intent
 
 This catalog is generated from the route metadata used by MCP discovery. Run `tools/list` against your instance for its current input schemas and the tools available to your credential. See [MCP setup](/docs/mcp), [protocol and arguments](/docs/api/mcp), and the [cluster/scaling workflow](/docs/guides/mcp-clusters-and-scaling).
 
-The current API has **622 unique tools**. Permission tags below describe the route's initial authority; shared operations also enforce workspace, resource, source-access and instance-admin requirements. Self-hosted tools are unavailable on the hosted Cloud controller.
+The current API has **623 unique tools**. Permission tags below describe the route's initial authority; shared operations also enforce workspace, resource, source-access and instance-admin requirements. Self-hosted tools are unavailable on the hosted Cloud controller.
 
 ## Tools
 
@@ -684,6 +684,7 @@ The current API has **622 unique tools**. Permission tags below describe the rou
 | `get_system_servers_by_id_swarm`<br />`GET /api/system/servers/:id/swarm` | Inspect Docker Swarm membership on an eligible connected server. Set details=true to read stacks, service replica counts, ports, mounts and nodes from a manager. Requires server administration because inventory spans the cluster. Read-only: does not join nodes, adopt stacks or change services. Workers require a manager connection for inventory. No environment values, join tokens or credentials are returned. | `server:admin` |
 | `get_system_servers_by_id_tunnels`<br />`GET /api/system/servers/:id/tunnels` | List saved SSH port-forwarding tunnels for this server and their current state. Tunnels run from this Openship controller, not from the MCP client. | `server:read`<br />Self-hosted |
 | `get_system_servers_by_id_usage`<br />`GET /api/system/servers/:id/usage` | Read measured CPU, memory and disk usage plus accessible projects on this server. Purchased disk is capacity, not bytes used. Unavailable measurements are null. This never provisions or resumes a server. | `server:read` |
+| `get_system_servers_by_id_usage_history`<br />`GET /api/system/servers/:id/usage/history` | Read stored CPU, memory, load, disk, network and disk I/O history for a connected server, with each readable project's share, the unexplained remainder and the top processes per interval. Optional from and to are ISO timestamps; the default is the last 24 hours. Intervals with no sample have hasData false. Samples are kept for 30 days. | `server:read` |
 | `get_system_servers_destinations`<br />`GET /api/system/servers/destinations` | Read accessible deployment servers and their capabilities. Use serverId to place a project on a connected or managed Cloud server. | `server:list` |
 | `get_system_servers_managed_available`<br />`GET /api/system/servers/managed/available` | List managed servers available through this installation's connected Cloud account. Does not create a server or copy projects. Use connectManaged to add a selected server to this organization. | `server:admin` |
 | `get_system_servers_purchase_providers`<br />`GET /api/system/servers/purchase-providers` | List server providers and regions available for purchase by this organization. | `server:read` |

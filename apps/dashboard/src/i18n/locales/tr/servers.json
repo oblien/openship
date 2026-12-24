@@ -575,6 +575,33 @@
     "hostChannelAuthBody": "OpenShip burada bir kapsayıcıda çalışır ve SSH üzerinden {target} adresindeki ana makineye ulaşır. Ana makine yanıt verdi ve ardından anahtarı reddetti, bu nedenle ana makine düzeyindeki işlemler çalışamaz. Ya anahtar artık o hesap için yetkilendirilmemiştir ya da sshd o hesabın oturum açmasına hiç izin vermiyordur. Bu sunucuda saklanan SSH kimlik bilgileri bu bağlantı için kullanılmaz — kanalın kendi anahtarı vardır.",
     "hostChannelReauthorizeFix": "Kanal anahtarını yeniden yetkilendirmek için bunu ana makinede çalıştırın, ardından tekrar deneyin:"
   },
+  "usageHistory": {
+    "title": "Kullanım geçmişi",
+    "ranges": {
+      "day": "24 saat",
+      "week": "7 gün",
+      "month": "30 gün"
+    },
+    "cpu": "Projeye göre CPU",
+    "memory": "Projeye göre bellek",
+    "load": "Ortalama yük",
+    "disk": "Kullanılan disk",
+    "network": "Ağ",
+    "diskIo": "Disk G/Ç",
+    "received": "Alınan",
+    "sent": "Gönderilen",
+    "read": "Okuma",
+    "written": "Yazma",
+    "otherProjects": "Diğer projeler",
+    "system": "Sistem ve diğer",
+    "processes": "{time} anındaki en yoğun işlemler",
+    "pickHint": "Başka bir an seçmek için bir grafiğe tıklayın",
+    "processesEmpty": "Bu an için işlem ayrıntısı kaydedilmedi.",
+    "process": "İşlem",
+    "pid": "PID",
+    "emptyTitle": "Henüz kullanım geçmişi yok",
+    "empty": "Bu sunucu beş dakikada bir ölçülür. İlk noktalar bağlandıktan kısa süre sonra görünür."
+  },
   "overview": {
     "cpu": "CPU",
     "memory": "Bellek",

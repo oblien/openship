@@ -563,6 +563,33 @@
     "hostChannelAuthBody": "OpenShip se ejecuta en un contenedor aquí y se comunica con el host por SSH en {target}. El host respondió y luego rechazó la clave, por lo que las operaciones a nivel de host no se pueden ejecutar. O bien la clave ya no está autorizada para esa cuenta, o bien sshd no permite que esa cuenta inicie sesión. Las credenciales SSH guardadas en este servidor no se utilizan para esta conexión — el canal tiene su propia clave.",
     "hostChannelReauthorizeFix": "Ejecuta esto en el host para volver a autorizar la clave del canal y reintenta:"
   },
+  "usageHistory": {
+    "title": "Historial de uso",
+    "ranges": {
+      "day": "24 horas",
+      "week": "7 días",
+      "month": "30 días"
+    },
+    "cpu": "CPU por proyecto",
+    "memory": "Memoria por proyecto",
+    "load": "Carga media",
+    "disk": "Disco usado",
+    "network": "Red",
+    "diskIo": "E/S de disco",
+    "received": "Recibido",
+    "sent": "Enviado",
+    "read": "Lectura",
+    "written": "Escritura",
+    "otherProjects": "Otros proyectos",
+    "system": "Sistema y otros",
+    "processes": "Procesos más activos a las {time}",
+    "pickHint": "Haz clic en un gráfico para elegir otro momento",
+    "processesEmpty": "No se registró el detalle de procesos para este momento.",
+    "process": "Proceso",
+    "pid": "PID",
+    "emptyTitle": "Aún no hay historial de uso",
+    "empty": "Este servidor se mide cada cinco minutos. Los primeros puntos aparecen poco después de conectarlo."
+  },
   "overview": {
     "cpu": "CPU",
     "memory": "Memoria",

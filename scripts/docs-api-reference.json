@@ -3090,6 +3090,12 @@
       "description": "Link an existing Cloud server to this organization after verifying its administrator and account identity; return the local serverId for deployments.",
       "route": "POST /api/system/servers/managed/connect"
     },
+    "servers.usageHistory": {
+      "page": "servers",
+      "section": "Server lifecycle",
+      "description": "Read connected server usage history with readable projects and top processes.",
+      "route": "GET /api/system/servers/:id/usage/history"
+    },
     "servers.usage": {
       "page": "servers",
       "section": "Managed servers",

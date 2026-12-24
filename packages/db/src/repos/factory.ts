@@ -217,6 +217,11 @@ export {
   type NewResourceUsage,
 } from "./resource-usage.repo";
 export {
+  createServerUsageRepo,
+  type ServerUsageRow,
+  type NewServerUsage,
+} from "./server-usage.repo";
+export {
   createTerminalSessionRepo,
   type TerminalSession,
   type NewTerminalSession,
@@ -377,6 +382,7 @@ import { createMailServerRepo } from "./mail-server.repo";
 import { createMailInboundRepo } from "./mail-inbound.repo";
 import { createAnalyticsRepo } from "./analytics.repo";
 import { createResourceUsageRepo } from "./resource-usage.repo";
+import { createServerUsageRepo } from "./server-usage.repo";
 import { createTerminalSessionRepo } from "./terminal-session.repo";
 import { createServiceTerminalSessionRepo } from "./service-terminal-session.repo";
 import { createCloudHandoffCodeRepo } from "./cloud-handoff-code.repo";
@@ -475,6 +481,7 @@ export function createRepositories(db: Database, encryption: ConfigurationEncryp
     mailInbound: createMailInboundRepo(db),
     analytics: createAnalyticsRepo(db),
     resourceUsage: createResourceUsageRepo(db),
+    serverUsage: createServerUsageRepo(db),
     terminalSession: createTerminalSessionRepo(db),
     serviceTerminalSession: createServiceTerminalSessionRepo(db),
     cloudHandoffCode: createCloudHandoffCodeRepo(db),

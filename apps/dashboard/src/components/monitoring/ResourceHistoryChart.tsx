@@ -31,7 +31,7 @@ import {
   YAxis,
 } from "recharts";
 import { useI18n } from "@/components/i18n-provider";
-import { formatMb } from "./format";
+import { formatMb, usageTimeFormat } from "./format";
 import {
   CHART_CURSOR,
   CHART_TOOLTIP_LABEL_STYLE,
@@ -73,14 +73,7 @@ export const ResourceHistoryChart: React.FC<Props> = ({
   const m = t.projects.monitoring;
 
   const timeFmt = useMemo(
-    () =>
-      new Intl.DateTimeFormat(locale, {
-        hour: "2-digit",
-        minute: "2-digit",
-        // A window wide enough to have coarse buckets spans days, so the day matters
-        // more than the minute.
-        ...(granularityMinutes >= 60 ? { month: "short", day: "numeric" } : {}),
-      }),
+    () => usageTimeFormat(locale, granularityMinutes),
     [locale, granularityMinutes],
   );
 

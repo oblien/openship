@@ -66,7 +66,12 @@ before claiming readiness. Reads never create or resume a server.
 
 `servers.usage(id)` returns measured host usage and accessible projects. Missing
 measurements are `null`; purchased disk capacity is never substituted for bytes
-used. `servers.previewResize(id)` returns the current and purchased sizes, affected
+used. `servers.usageHistory(id, { from, to })` returns the stored samples for a
+connected server (last 24 hours by default, kept for 30 days): CPU, memory, load,
+disk, network and disk I/O per interval, each readable project's share, the
+remainder no project explains, and the busiest processes. CPU figures are a share
+of the whole server. Intervals without a sample have `hasData: false`.
+`servers.previewResize(id)` returns the current and purchased sizes, affected
 projects and a revision. After approval, send that revision with
 `confirmRestart: true` and an idempotency key to `servers.resize`.
 
@@ -678,6 +683,7 @@ shared storage before removing the cluster runtime.
 | Execute an authorized command on the server. | `servers.exec(id, input)` | `POST /api/system/servers/:id/exec`<br />`server:admin` |
 | Run a server health check. | `servers.check(id, input?)` | `POST /api/system/check`<br />`server:admin` |
 | Scan ports on an authorized server. | `servers.scanPorts(id)` | `POST /api/system/servers/:id/ports/scan`<br />`server:read` |
+| Read connected server usage history with readable projects and top processes. | `servers.usageHistory(id, input?)` | `GET /api/system/servers/:id/usage/history`<br />`server:read` |
 
 ### Private networks
 

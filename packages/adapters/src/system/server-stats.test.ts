@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SERVER_STATS_COMMAND } from "./server-stats";
+import { SERVER_USAGE_DETAIL_COMMAND } from "./server-usage-detail";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -98,6 +99,27 @@ describe("server monitor host command", () => {
       memTotal: 17179869184,
       memAvail: 4294967296,
       uptime: "3600.5",
+    });
+  });
+  it("reads the Linux process interval and excludes recycled PIDs, virtual links and disk partitions", () => {
+    const { command, env } = fixtures("Linux");
+    command("getconf", 'case "$1" in _NPROCESSORS_ONLN) echo 4 ;; CLK_TCK) echo 100 ;; PAGESIZE) echo 4096 ;; esac');
+    command("cat", `case "$1" in
+      /proc/net/dev) echo header; echo header
+        echo "eth0: 120 0 0 0 0 0 0 0 450"
+        echo "veth1: 120 0 0 0 0 0 0 0 450" ;;
+      /proc/diskstats) echo "8 0 sda 0 0 10 0 0 0 20"; echo "8 1 sda1 0 0 10 0 0 0 20" ;;
+      /proc/*/stat)
+        if [ -f "$STATS_FIXTURE/sample" ]; then ticks=125; started=20
+        else ticks=100; started=10; touch "$STATS_FIXTURE/sample"; fi
+        echo "17 (web (job)) S 0 0 0 0 0 0 0 0 0 0 $ticks 0 0 0 0 0 0 0 5 0 256"
+        echo "18 (short) S 0 0 0 0 0 0 0 0 0 0 $ticks 0 0 0 0 0 0 0 $started 0 256" ;;
+      *) exit 1 ;;
+    esac`);
+    const raw = execFileSync("/bin/sh", ["-c", SERVER_USAGE_DETAIL_COMMAND], { env, encoding: "utf8", timeout: 12000 });
+    expect(JSON.parse(raw)).toEqual({
+      cores: 4, netRx: 120, netTx: 450, diskRead: 5120, diskWrite: 10240,
+      top: [{ pid: 17, name: "web__job_", cpu: 25, memMb: 1 }],
     });
   });
   it("fails a broken macOS probe instead of emitting invented zero statistics", () => {

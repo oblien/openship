@@ -563,6 +563,33 @@
     "hostChannelAuthBody": "OpenShip 在此处的容器中运行，并通过 SSH 在 {target} 连接主机。主机响应后拒绝了密钥，因此主机级操作无法运行。这可能是因为密钥不再获得该账户的授权，或者 sshd 完全不允许该账户登录。此服务器上存储的 SSH 凭据不用于此连接 — 该通道拥有自己的独立密钥。",
     "hostChannelReauthorizeFix": "在主机上运行此命令以重新授权通道密钥，然后重试："
   },
+  "usageHistory": {
+    "title": "使用历史",
+    "ranges": {
+      "day": "24 小时",
+      "week": "7 天",
+      "month": "30 天"
+    },
+    "cpu": "各项目 CPU",
+    "memory": "各项目内存",
+    "load": "平均负载",
+    "disk": "磁盘已用",
+    "network": "网络",
+    "diskIo": "磁盘 I/O",
+    "received": "接收",
+    "sent": "发送",
+    "read": "读取",
+    "written": "写入",
+    "otherProjects": "其他项目",
+    "system": "系统及其他",
+    "processes": "{time} 最繁忙的进程",
+    "pickHint": "点击图表可选择其他时刻",
+    "processesEmpty": "该时刻未记录进程详情。",
+    "process": "进程",
+    "pid": "PID",
+    "emptyTitle": "暂无使用历史",
+    "empty": "此服务器每五分钟采样一次，连接后不久即会出现首批数据。"
+  },
   "overview": {
     "cpu": "CPU",
     "memory": "内存",

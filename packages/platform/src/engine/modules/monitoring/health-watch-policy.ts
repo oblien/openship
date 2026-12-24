@@ -3,6 +3,9 @@ import { nativeJobsEnabled } from "../../native/execution-policy";
 
 export const HEALTH_WATCH_JOB = "services:health-watch";
 
+/** Servers swept concurrently. Each holds one SSH bridge while it works. */
+export const SERVER_CONCURRENCY = 4;
+
 /** A deliberately stopped host (or one still starting) is not a Docker outage. */
 export function isManagedServerIdle(error: unknown): boolean {
   return ["CLOUD_WORKSPACE_STOPPED", "CLOUD_WORKSPACE_STARTING"].includes(
