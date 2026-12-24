@@ -94,6 +94,13 @@ export const oblienEntitlementSchema = z.object({
   billingMode: z.enum(["monthly", "payg", "service"]).optional(),
   computeCovered: z.boolean().optional(),
   serviceCovered: z.boolean().optional(),
+  servicePaidThrough: date.optional(),
+  renewalGrace: z.object({
+    version: z.literal(1), namespace, eligible: z.boolean(),
+    state: z.enum(["scheduled", "grace", "expired", "ineligible"]),
+    phase: z.enum(["processing", "retrying"]).nullable(),
+    startsAt: date, deadline: date,
+  }).optional(),
   capacity: oblienNamespaceCapacitySchema.nullable().optional(),
   // Preserve signed legacy usage; the provider's limit includes purchased credits.
   quota: z.object({

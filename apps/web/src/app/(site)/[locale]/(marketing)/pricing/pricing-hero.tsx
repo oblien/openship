@@ -13,7 +13,7 @@ export function PricingHero({ pricing }: { pricing: CloudPricing }) {
       title: copy("Compute"),
       description: copy("Get a managed server with CPU, RAM and storage. Deploy straight from Git."),
       amount: cloudFrom(pricing),
-      badge: copy("Fixed renewal rate"),
+      badge: copy("Same price at renewal"),
     },
     {
       id: "manage",

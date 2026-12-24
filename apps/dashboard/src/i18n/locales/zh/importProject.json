@@ -565,5 +565,9 @@
     "refused": "已拒绝",
     "unrecognized": "无法识别",
     "hint": "下次部署前，请检查指定的配置文件并更新不受支持的设置。"
+  },
+  "composeUnsupported": {
+    "title": "部分 Compose 选项不会生效",
+    "description": "这些服务仍会部署，但不包含下列选项。请确认你的应用不依赖它们。"
   }
 }

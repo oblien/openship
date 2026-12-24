@@ -6,6 +6,7 @@ import { useCheckoutNavigation } from "@/components/billing/useCheckoutNavigatio
 import { Icon } from "@repo/ui/icons";
 import { FeatureIllustration } from "@repo/ui/illustrations";
 import { MailTierCard } from "@/components/billing/EmailPlans";
+import { BillingPlansSkeleton } from "../../billing/_components/BillingTabSkeleton";
 import { PricingCardRow } from "@/components/billing/PricingCard";
 import { useCloudPlans } from "@/components/billing/useCloudBilling";
 import { interpolate, useI18n } from "@/components/i18n-provider";
@@ -117,7 +118,7 @@ export function SetupSendingPlans({ atLimit, onSelect, onClose }: {
         </div>
       );
     }
-    if (catalog.loading) return <p role="status">{c.loadingPlans}</p>;
+    if (catalog.loading && !mail) return <BillingPlansSkeleton label={c.loadingPlans} />;
     if (catalog.error || !tiers.length) {
       return <p role="alert">{t.billing.plansRoute.loadError} <Button variant="link" onClick={catalog.retry}>{t.actions.retry}</Button></p>;
     }
@@ -134,7 +135,7 @@ export function SetupSendingPlans({ atLimit, onSelect, onClose }: {
         {data?.checkoutEnabled === false && <p role="status">{t.billing.checkoutUnavailable.checkoutTitle}</p>}
         <PricingCardRow count={tiers.length}>
           {tiers.map(({ tier, plan }) => (
-            <MailTierCard key={tier.id} tier={tier} mode="sending">
+            <MailTierCard key={tier.id} tier={tier} mode="sending" catalog={mail}>
               <Button className="w-full" variant={tier.popular ? "default" : "secondary"}
                 disabled={disabled} onClick={() => choose(plan)}>
                 {interpolate(c.choosePlan, { plan: tier.name })}

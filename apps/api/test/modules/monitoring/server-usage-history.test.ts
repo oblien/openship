@@ -33,9 +33,9 @@ vi.mock("@repo/db", () => ({
       ),
     },
     resourceUsage: {
-      querySamplesForProjects: vi.fn(async (q: { projectIds: string[] }) => {
+      querySamplesForProjects: vi.fn(async (q: { serverId: string; projectIds: string[] }) => {
         h.queried = q.projectIds;
-        return h.usage.filter((r) => q.projectIds.includes(r.projectId as string));
+        return h.usage.filter((r) => r.serverId === q.serverId && q.projectIds.includes(r.projectId as string));
       }),
     },
   },
@@ -60,7 +60,7 @@ const host = (minute: number, over: Record<string, unknown> = {}) => ({
   diskReadBytes: 0, diskWriteBytes: 0, topProcesses: [], ...over,
 });
 const app = (minute: number, projectId: string, cpuPercent: number, memoryMb: number, serviceKey = "__app__") =>
-  ({ minute, projectId, serviceKey, cpuPercent, memoryMb });
+  ({ minute, projectId, serverId: "s1", serviceKey, cpuPercent, memoryMb });
 
 beforeEach(() => {
   h.server = { id: "s1" };
@@ -74,6 +74,24 @@ describe("getServerUsageHistory", () => {
   it("rejects a server outside the caller's organization", async () => {
     h.server = null;
     await expect(getServerUsageHistory(ctx, "s1", range)).rejects.toThrow();
+  });
+
+  it.each([{ workspaceId: "managed" }, { purpose: "migration_source" }])("excludes ineligible hosts %o", async (server) => {
+    h.server = { id: "s1", ...server };
+    await expect(getServerUsageHistory(ctx, "s1", range)).rejects.toThrow();
+  });
+
+  it("does not attribute an earlier server's samples to the new host", async () => {
+    h.host = [host(BASE)];
+    h.usage = [{ ...app(BASE, "p1", 100, 1000), serverId: "s2" }];
+    const { buckets } = await getServerUsageHistory(ctx, "s1", range);
+    expect(buckets[0]?.projects).toEqual([]);
+  });
+
+  it("does not report a lifetime counter when host detail recovers", async () => {
+    h.host = [host(BASE, { cpuCores: 0 }), host(BASE + 5, { networkRxBytes: 1000000 })];
+    const { buckets } = await getServerUsageHistory(ctx, "s1", range);
+    expect(buckets[1]?.networkRxBytes).toBe(0);
   });
 
   it("converts per-core project CPU to a share of the server and reports the remainder", async () => {

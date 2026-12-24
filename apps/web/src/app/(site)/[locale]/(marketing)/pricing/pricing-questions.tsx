@@ -9,7 +9,7 @@ type Faqs = ReturnType<typeof pricingFaqs>;
 export function PlanFaqLink({ plan }: { plan: Exclude<keyof Faqs, "general"> }) {
   const copy = useCopy();
   const links = {
-    compute: [copy("Compute FAQ"), copy("VMs, privacy and billing")],
+    compute: [copy("Compute FAQ"), copy("Renewals, VMs and privacy")],
     manage: [copy("Manage FAQ"), copy("VPS setup, traffic and SSH")],
     mail: [copy("Mail FAQ"), copy("Mailboxes, the Sending API and newsletters")],
   };

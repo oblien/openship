@@ -683,6 +683,7 @@ shared storage before removing the cluster runtime.
 | Execute an authorized command on the server. | `servers.exec(id, input)` | `POST /api/system/servers/:id/exec`<br />`server:admin` |
 | Run a server health check. | `servers.check(id, input?)` | `POST /api/system/check`<br />`server:admin` |
 | Scan ports on an authorized server. | `servers.scanPorts(id)` | `POST /api/system/servers/:id/ports/scan`<br />`server:read` |
+| Read connected server usage history with readable projects and top processes. | `servers.usageHistory(id, input?)` | `GET /api/system/servers/:id/usage/history`<br />`server:read` |
 
 ### Private networks
 
@@ -822,7 +823,6 @@ shared storage before removing the cluster runtime.
 | List servers available through the connected Cloud account without creating resources or copying projects. | `servers.availableManaged()` | `GET /api/system/servers/managed/available`<br />`server:admin` |
 | Link an existing Cloud server to this organization after verifying its administrator and account identity; return the local serverId for deployments. | `servers.connectManaged(input)` | `POST /api/system/servers/managed/connect`<br />`server:admin` |
 | Measure host usage and accessible project disk data separately from provisioned capacity. | `servers.usage(id)` | `GET /api/system/servers/:id/usage`<br />`server:read` |
-| Read stored usage history for a connected server with each project's share and the top processes. | `servers.usageHistory(id, input?)` | `GET /api/system/servers/:id/usage/history`<br />`server:read` |
 | Queue idempotent provisioning or resume of the subscribed Docker host. | `servers.ensure(id)` | `POST /api/system/servers/:id/ensure`<br />`server:write` |
 | Retry a failed server operation using its saved provider identity and recovery checkpoint. | `servers.retry(id)` | `POST /api/system/servers/:id/retry`<br />`server:admin` |
 | Preview purchased capacity and projects that may restart, without changing the host. | `servers.previewResize(id)` | `GET /api/system/servers/:id/resize`<br />`server:read` |

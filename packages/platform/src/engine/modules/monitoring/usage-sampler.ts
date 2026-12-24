@@ -226,6 +226,7 @@ export async function runUsageSampleSweep(): Promise<UsageSampleSummary> {
         try {
           const u = await rt.getUsage(t.containerId);
           rows.push({
+            serverId,
             projectId: t.projectId,
             serviceKey: t.serviceKey,
             minute,

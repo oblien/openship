@@ -22,9 +22,9 @@ This implements the product split agreed in #1396. The shared pricing catalog is
 ## Release order
 
 1. Release the provider's generic `billingMode: service` subscription support.
-   The reseller catalog must advertise `reseller.serviceOffers: true`. Its paid
-   entitlement must report `serviceCovered` only for a verified settled cycle;
-   service subscriptions must grant zero compute quota and no VM capacity.
+   The reseller catalog must advertise `reseller.serviceOffers: true`. Check the
+   service entitlement fields in Oblien SDK 5.9.0 before deploying. Service
+   subscriptions grant zero compute quota and no VM capacity.
 2. Apply Openship migration `0199_management_billing.sql` using the normal
    migration runner, then release the API, dashboard and public website together.
    No new secret or environment variable is needed. Existing `BILLING_ENABLED`
@@ -58,9 +58,17 @@ expiration releases it. Inventory changes and allowance changes share the server
 inventory lock, so concurrent connections cannot oversubscribe the allowance.
 
 Signed billing events invalidate the shared database entitlement cache. The
-bounded background reconciliation also covers missed events. Access is refreshed
-at most once per minute, and the paid period is checked on every operation.
-Provider failures are not interpreted as a canceled subscription.
+bounded background reconciliation also covers missed events. Server actions
+check the access deadline on every read and refresh at that boundary even
+when the cached result is less than a minute old.
+
+Manage and recurring Mail plans use `billing.entitlement(namespace)`. Oblien
+verifies payment and sets `serviceCovered`. The last settled period ends at
+`servicePaidThrough`. While collection is processing or retrying, a verified
+`renewalGrace` keeps the existing allowance until its exclusive deadline.
+The provider sets that deadline. An invoice can already show the next period.
+Plan changes wait for settlement. Mail keeps its UTC calendar usage window
+and grace alone cannot lift an existing sending hold.
 
 When qualifying Cloud coverage starts, the base Manage fee ends at renewal. Extra-server
 charges and paid Priority support keep their saved terms. When Cloud coverage ends, an already-paid

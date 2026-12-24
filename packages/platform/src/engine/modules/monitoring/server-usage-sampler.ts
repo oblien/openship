@@ -34,7 +34,7 @@ export async function runServerUsageSampleSweep(): Promise<ServerUsageSampleSumm
   const startedAt = Date.now();
   const summary: ServerUsageSampleSummary = { servers: 0, samples: 0, unreachable: 0 };
   const servers = (await repos.server.list()).filter(
-    (server) => server.organizationId && !server.workspaceId && (!env.CLOUD_MODE || !server.isLocal),
+    (server) => server.organizationId && !server.workspaceId && server.purpose !== "migration_source" && (!env.CLOUD_MODE || !server.isLocal),
   );
   const minute = bucketMinuteFor(Date.now());
   const rows: NewServerUsage[] = [];

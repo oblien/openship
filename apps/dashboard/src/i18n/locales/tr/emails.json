@@ -184,6 +184,9 @@
       "receiving": "Gelen iletileri posta kutularınıza yönlendirir.",
       "signing": "Giden e-postaların kimliğini doğrulayan bir TXT veya CNAME kaydıdır."
     },
+    "mailboxOwnerHint": "Çalışma alanı sahibi posta kutularını etkinleştirebilir. Posta kutusu olmadan da API üzerinden e-posta gönderebilirsiniz.",
+    "setupAccessTitle": "Çalışma alanı sahibinden e-postayı ayarlamasını isteyin",
+    "setupAccessDescription": "Planınıza e-posta dahildir. Çalışma alanı sahibi gönderici alan adını bağlayabilir, API anahtarları oluşturabilir ve posta kutularını etkinleştirebilir.",
     "domainSetupHint": "E-posta göndermek istediğiniz alan adını girin. Ardından DNS sağlayıcınızda bir TXT kaydı ekleyerek alan adının size ait olduğunu doğrulayın.",
     "manageSending": "Gönderimi yönet",
     "mailboxSetupHint": "Alan adınızda e-posta almak için posta kutularınızı etkinleştirin.",
@@ -203,7 +206,7 @@
     "createKey": "API anahtarı oluştur",
     "recipients24h": "Alıcılar · son 24 saat",
     "dailyRemaining": "Kalan günlük kota",
-    "planRate": "Plan sınırı",
+    "planRate": "Gönderim hızı",
     "minuteRate": "{amount} alıcı/dk",
     "workspaceRate": "Çalışma alanı sınırı",
     "newsletterRate": "Bülten sınırı",

@@ -1,4 +1,4 @@
-import { enablePlanAccounting, hasDirectSendingKeys, publicReceipt, sendingLock, submitForPlan } from "./sending-quota";
+import { enablePlanAccounting, hasDirectSendingKeys, publicReceipt, sendingLock, submitForPlan, workspaceSendingAllowance } from "./sending-quota";
 import { mailMarketingPolicy, type SendingPolicy } from "./sending-policy";
 import { ensureMarketingWebhook } from "./marketing-subscription";
 import { env } from "../../config/env";
@@ -9,7 +9,7 @@ import { createMailSendToken } from "../tokens/token.service";
 import { dedicatedSendingOwner, sendingEntitlement, sendingOwner, type SendingOwner } from "./sending-owner";
 import { repos, withAdvisoryLock } from "@repo/db";
 import { ensureReservedMailOrder, orderLock } from "./dedicated";
-import { mailEntitlementLimits, ensureMailAccount, mailEntitlement, sendingNamespace } from "./billing";
+import { mailEntitlementLimits, ensureMailAccount, sendingNamespace } from "./billing";
 import { AppError, isValidCustomHostname } from "@repo/core";
 import { diagnostics } from "@repo/core/diagnostics";
 import { OblienError, type Oblien } from "@repo/adapters";
@@ -32,10 +32,8 @@ export async function reconcileSending(org: string) {
 
 async function syncPolicy(org: string) {
   const account = await repos.managedMail.account(org);
-  const owners = account?.sendingBaseline ? await repos.managedMail.sendingServices(org) : [];
-  const grants = await Promise.all([mailEntitlement(org), ...owners.map(row => sendingEntitlement(dedicatedSendingOwner(org, row)))]);
-  const active = grants.filter(grant => grant != null);
-  if (!active.length) {
+  const allowance = await workspaceSendingAllowance(org, !!account?.sendingBaseline);
+  if (!allowance) {
     if (account?.sendingEnabled) {
       const tenants = getOblienClient().mail.tenants;
       const tenant = await tenants.get(account.namespace);
@@ -47,20 +45,7 @@ async function syncPolicy(org: string) {
     }
     return null;
   }
-  const grant = { recipients: 0, dailyRecipients: 0, domains: 0, until: active[0]!.until };
-  const funded = new Set<string | null>();
-  const now = new Date();
-  for (const [index, entitlement] of grants.entries()) {
-    if (!entitlement) continue;
-    const limits = mailEntitlementLimits(entitlement);
-    const serviceId = index ? owners[index - 1]!.id : undefined;
-    funded.add(serviceId ?? null);
-    grant.recipients += limits.recipients + await repos.managedMail.packAllowance(org, serviceId, now);
-    grant.dailyRecipients += limits.dailyRecipients;
-    grant.domains += limits.domains;
-    // Each plan is checked on submission. The provider tenant remains available through the last funded plan.
-    if (entitlement.until > grant.until) grant.until = entitlement.until;
-  }
+  const { policy, funded, canResumeBilling } = allowance;
   const namespace = sendingNamespace(org);
   const mailAccount = await ensureMailAccount(org);
   const client = getOblienClient();
@@ -73,33 +58,22 @@ async function syncPolicy(org: string) {
       throw new AppError("Unexpected mail namespace.", 502);
   }
   let current = await mail.tenants.getPolicy(namespace);
-  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
-  const periodEnd = new Date(Math.min(next.getTime(), grant.until.getTime()));
-  const policy = {
-    period: grant.recipients,
-    daily: grant.dailyRecipients,
-    burst: 10,
-    domains: grant.domains,
-    // Only domain-scoped OpenShip credentials go through plan accounting.
-    keys: 0,
-    periodStart: start.toISOString(),
-    periodEnd: periodEnd.toISOString(),
-  };
   if (
     current.period !== policy.period ||
     current.daily !== policy.daily ||
     current.burst !== policy.burst ||
     current.domains !== policy.domains ||
     current.keys !== policy.keys ||
-    Date.parse(current.periodStart ?? "") !== start.getTime() ||
-    Date.parse(current.periodEnd ?? "") !== periodEnd.getTime()
+    Date.parse(current.periodStart ?? "") !== Date.parse(policy.periodStart) ||
+    Date.parse(current.periodEnd ?? "") !== Date.parse(policy.periodEnd)
   )
     current = await mail.tenants.updatePolicy(namespace, {
       ...policy, revision: current.revision,
       ...(current.marketing && { marketing: current.marketing }),
     });
-  if (tenant.holds.includes("billing") && tenant.reason === "Openship Mail subscription expired")
+  // Temporary renewal access alone must never remove a hold.
+  if (canResumeBilling &&
+      tenant.holds.includes("billing") && tenant.reason === "Openship Mail subscription expired")
     await mail.tenants.resume(namespace, {
       hold: "billing",
       reason: "Openship Mail subscription active",
@@ -359,10 +333,11 @@ async function senderAssignments(org: string) {
   return new Map(bindings.map(row => [row.providerId, row.serviceId]));
 }
 
-export async function listMailApiKeys(owner: SendingOwner) {
+export async function listMailApiKeys(owner: SendingOwner, issuerId: string | undefined) {
   const assigned = await senderAssignments(owner.org);
   const [keys, legacy] = await Promise.all([
-    repos.personalAccessToken.listMailSendKeys(owner.org), customerProviderKeys(owner, assigned),
+    repos.personalAccessToken.listMailSendKeys(owner.org, issuerId),
+    issuerId === undefined ? customerProviderKeys(owner, assigned) : [],
   ]);
   const scoped = keys.filter(key => (assigned.get(key.domainId) ?? null) === (owner.serviceId ?? null));
   return { data: [...scoped, ...legacy.map(({ id, domainId, name, prefix, createdAt, lastUsedAt }) => ({
@@ -370,13 +345,13 @@ export async function listMailApiKeys(owner: SendingOwner) {
   }))] };
 }
 
-export async function revokeMailApiKey(owner: SendingOwner, id: string) {
+export async function revokeMailApiKey(owner: SendingOwner, id: string, issuerId: string | undefined) {
   if (id.startsWith("pat_")) {
-    const key = (await repos.personalAccessToken.listMailSendKeys(owner.org)).find(item => item.id === id);
+    const key = (await repos.personalAccessToken.listMailSendKeys(owner.org, issuerId)).find(item => item.id === id);
     if (key) assertOwner(owner, (await repos.managedMail.senderById(owner.org, key.domainId))?.serviceId);
-    if (key && await repos.personalAccessToken.revokeMailSendKeys(owner.org, { id }))
+    if (key && await repos.personalAccessToken.revokeMailSendKeys(owner.org, { id }, issuerId))
       return { revoked: true };
-  } else if ((await customerProviderKeys(owner, await senderAssignments(owner.org))).some(key => key.id === id)) {
+  } else if (issuerId === undefined && (await customerProviderKeys(owner, await senderAssignments(owner.org))).some(key => key.id === id)) {
     await getOblienClient().mail.keys.revoke(owner.namespace, id);
     return { revoked: true };
   }

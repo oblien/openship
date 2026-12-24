@@ -8,6 +8,7 @@ const post = async <K extends keyof BillingOperations>(path: string, body?: unkn
 };
 export const managementApi = {
   get: async () => (await api.get<{ data: Result<"getManagement"> }>("/billing/manage")).data,
+  startTrial: () => post<"startManagementTrial">("trial"),
   purchase: (input: Parameters<BillingOperations["purchaseManagement"]>[0]) =>
     post<"purchaseManagement">("checkout", input),
   confirm: (quoteId: string) => post<"confirmManagementChange">("change", { quoteId }),

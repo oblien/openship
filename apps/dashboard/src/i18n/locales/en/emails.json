@@ -174,6 +174,9 @@
       "receiving": "Routes incoming mail to your mailboxes.",
       "signing": "A TXT or CNAME record that authenticates outgoing mail."
     },
+    "mailboxOwnerHint": "Your workspace owner can activate mailboxes. You can send email through the API without a mailbox.",
+    "setupAccessTitle": "Ask your workspace owner to set up mail",
+    "setupAccessDescription": "Your plan includes email. The workspace owner can connect a sender domain, create API keys and activate mailboxes.",
     "domainSetupHint": "Enter the domain you want to send email from. You’ll verify ownership with a TXT record at your DNS provider.",
     "manageSending": "Manage sending",
     "mailboxSetupHint": "Activate your inboxes to start receiving mail on your domain.",
@@ -193,7 +196,7 @@
     "createKey": "Create API key",
     "recipients24h": "Recipients · last 24h",
     "dailyRemaining": "Daily allowance left",
-    "planRate": "Plan limit",
+    "planRate": "Sending rate",
     "minuteRate": "{amount} recipients/min",
     "workspaceRate": "Workspace limit",
     "newsletterRate": "Newsletter limit",

@@ -5,7 +5,7 @@ description: Generated tool descriptions, API mappings, availability, and intent
 
 This catalog is generated from the route metadata used by MCP discovery. Run `tools/list` against your instance for its current input schemas and the tools available to your credential. See [MCP setup](/docs/mcp), [protocol and arguments](/docs/api/mcp), and the [cluster/scaling workflow](/docs/guides/mcp-clusters-and-scaling).
 
-The current API has **622 unique tools**. Permission tags below describe the route's initial authority; shared operations also enforce workspace, resource, source-access and instance-admin requirements. Self-hosted tools are unavailable on the hosted Cloud controller.
+The current API has **623 unique tools**. Permission tags below describe the route's initial authority; shared operations also enforce workspace, resource, source-access and instance-admin requirements. Self-hosted tools are unavailable on the hosted Cloud controller.
 
 ## Tools
 
@@ -684,6 +684,7 @@ The current API has **622 unique tools**. Permission tags below describe the rou
 | `get_system_servers_by_id_swarm`<br />`GET /api/system/servers/:id/swarm` | Inspect Docker Swarm membership on an eligible connected server. Set details=true to read stacks, service replica counts, ports, mounts and nodes from a manager. Requires server administration because inventory spans the cluster. Read-only: does not join nodes, adopt stacks or change services. Workers require a manager connection for inventory. No environment values, join tokens or credentials are returned. | `server:admin` |
 | `get_system_servers_by_id_tunnels`<br />`GET /api/system/servers/:id/tunnels` | List saved SSH port-forwarding tunnels for this server and their current state. Tunnels run from this Openship controller, not from the MCP client. | `server:read`<br />Self-hosted |
 | `get_system_servers_by_id_usage`<br />`GET /api/system/servers/:id/usage` | Read measured CPU, memory and disk usage plus accessible projects on this server. Purchased disk is capacity, not bytes used. Unavailable measurements are null. This never provisions or resumes a server. | `server:read` |
+| `get_system_servers_by_id_usage_history`<br />`GET /api/system/servers/:id/usage/history` | Read stored CPU, memory, load, disk, network and disk I/O history for a connected server, with each readable project's share, the unexplained remainder and the top processes per interval. Optional from and to are ISO timestamps; the default is the last 24 hours. Intervals with no sample have hasData false. Samples are kept for 30 days. | `server:read` |
 | `get_system_servers_destinations`<br />`GET /api/system/servers/destinations` | Read accessible deployment servers and their capabilities. Use serverId to place a project on a connected or managed Cloud server. | `server:list` |
 | `get_system_servers_managed_available`<br />`GET /api/system/servers/managed/available` | List managed servers available through this installation's connected Cloud account. Does not create a server or copy projects. Use connectManaged to add a selected server to this organization. | `server:admin` |
 | `get_system_servers_purchase_providers`<br />`GET /api/system/servers/purchase-providers` | List server providers and regions available for purchase by this organization. | `server:read` |
@@ -885,6 +886,7 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `POST /api/billing/manage/checkout/resume` | Management billing changes require user confirmation. |
 | `POST /api/billing/manage/portal` | Paid management subscriptions are authorized in Billing → Your infrastructure. |
 | `POST /api/billing/manage/resume` | Paid management subscriptions are authorized in Billing → Your infrastructure. |
+| `POST /api/billing/manage/trial` | Starting the one-time Manage trial requires the workspace owner. |
 | `POST /api/billing/namespace-link` | Single-use browser handoff for the signed-in workspace billing administrator. |
 | `POST /api/billing/namespace-purchase` | Server-to-server purchase for one namespace, authorized by a short-lived partner-issued order ticket. |
 | `POST /api/billing/oblien-webhook` | Oblien webhook — verified via X-Webhook-Signature, not user session |
@@ -1136,6 +1138,9 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `POST /api/projects/:id/services/:serviceId/env-reveal` | Explicit dashboard secret reveal. MCP reads masked effective environment and saves named overrides without retrieving plaintext. |
 | `GET /api/projects/:id/services/:serviceId/logs/stream` | SSE transport for live progress. Use the resource’s JSON status/log tools over MCP, or an authenticated HTTP client for streaming. |
 | `POST /api/projects/folder/scan/:sessionId/env-reveal` | Explicit dashboard secret reveal. MCP passes uploadSessionId to project ensure so real values stay server-side. |
+| `GET /api/projects/folder/static` | Publish a built folder through the dashboard or HTTP API using a verified Cloud account with project and server access. |
+| `POST /api/projects/folder/static/publish` | Publish a built folder through the dashboard or HTTP API using a verified Cloud account with project and server access. |
+| `POST /api/projects/folder/static/session` | Publish a built folder through the dashboard or HTTP API using a verified Cloud account with project and server access. |
 | `POST /api/projects/folder/upload/:sessionId` | Binary tarball upload; use the authenticated upload URL from folder/session outside JSON-RPC. |
 | `GET /api/referral-program` | Personal referral earnings and cash payout requests are managed in the Referral page. |
 | `POST /api/referral-program/enroll` | Personal referral earnings and cash payout requests are managed in the Referral page. |

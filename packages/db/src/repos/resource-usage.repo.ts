@@ -58,16 +58,23 @@ export function createResourceUsageRepo(db: Database) {
 
     /** Every sample of several projects in a window, for the per-server breakdown. */
     async querySamplesForProjects(opts: {
+      serverId: string;
       projectIds: string[];
       fromMinute: number;
       toMinute: number;
-    }): Promise<ResourceUsageRow[]> {
+    }) {
       if (opts.projectIds.length === 0) return [];
       return db
-        .select()
+        .select({
+          projectId: resourceUsage.projectId,
+          minute: resourceUsage.minute,
+          cpuPercent: resourceUsage.cpuPercent,
+          memoryMb: resourceUsage.memoryMb,
+        })
         .from(resourceUsage)
         .where(
           and(
+            eq(resourceUsage.serverId, opts.serverId),
             inArray(resourceUsage.projectId, opts.projectIds),
             gte(resourceUsage.minute, opts.fromMinute),
             lte(resourceUsage.minute, opts.toMinute),

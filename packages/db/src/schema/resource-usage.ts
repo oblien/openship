@@ -62,6 +62,7 @@ export const resourceUsage = pgTable(
       .primaryKey()
       .$defaultFn(() => crypto.randomUUID()),
 
+    serverId: text("server_id"),
     projectId: text("project_id")
       .notNull()
       .references(() => project.id, { onDelete: "cascade" }),

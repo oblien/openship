@@ -1,20 +1,33 @@
 import { createHash, randomUUID } from "node:crypto";
-import { SUPPORT_EMAIL } from "@repo/core";
+import { MANAGEMENT_TRIAL_NOTICE_DAYS, SUPPORT_EMAIL } from "@repo/core";
 import { z } from "zod";
 import type {
   CloudCustomerEmailRepo,
   CustomerEmail,
   CustomerPaymentEmail,
-  CustomerCancellationEmail,
 } from "@repo/db/repos";
 import type { OblienSubscription } from "../../lib/oblien-billing-api";
 import type { SendMailOptions } from "../../lib/mail";
-import { signupWelcome, purchaseWelcome, invoiceEmail, cancellationEmail } from "./templates";
+import {
+  signupWelcome,
+  purchaseWelcome,
+  invoiceEmail,
+  cancellationEmail,
+  manageTrialReminder,
+} from "./templates";
 import { subscriptionCancellation } from "./cancellation";
 
 export const customerEmailId = (key: string) => createHash("sha256").update(key).digest("hex");
+// Most recent deadline first. A delayed worker should send only the latest due reminder.
+export function managementTrialReminders(organizationId: string, endsAt: Date) {
+  return [1, MANAGEMENT_TRIAL_NOTICE_DAYS].map((days) => ({
+    id: customerEmailId(`manage-trial:${organizationId}:${days}`),
+    nextAttemptAt: new Date(endsAt.getTime() - days * 86_400_000),
+  }));
+}
+
 export function customerBillingPath(
-  payment: CustomerPaymentEmail | CustomerCancellationEmail,
+  payment: Pick<CustomerPaymentEmail, "scope" | "serviceId" | "workspaceId">,
   organizationId: string,
   tab: "payment" | "overview" = "payment",
 ) {
@@ -81,6 +94,25 @@ export class CustomerEmailService {
           ),
         ),
       };
+    if (row.kind === "manage_trial") {
+      const endsAt = await this.options.repo.managementTrialEnd(row.organizationId, row.userId);
+      const now = this.now();
+      if (!endsAt || endsAt <= now) return null;
+      const reminders = managementTrialReminders(row.organizationId, endsAt);
+      const due = reminders.find((reminder) => reminder.nextAttemptAt <= now);
+      if (due?.id !== row.id) return null;
+      return {
+        ...base,
+        sender: "support",
+        replyTo: SUPPORT_EMAIL,
+        ...manageTrialReminder(
+          recipient.name,
+          endsAt,
+          this.url(customerBillingPath({ scope: "management" }, row.organizationId)),
+          due === reminders[0],
+        ),
+      };
+    }
     if (row.kind === "cancellation") {
       if (!row.cancellation || !this.options.readSubscription)
         throw new Error("Cancellation email verification is unavailable");

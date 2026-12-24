@@ -1896,7 +1896,21 @@
       "idx": 270,
       "version": "7",
       "when": 1795223453000,
-      "tag": "0270_server_usage",
+      "tag": "0270_project_static_publisher",
+      "breakpoints": true
+    },
+    {
+      "idx": 271,
+      "version": "7",
+      "when": 1795223453001,
+      "tag": "0271_management_trial",
+      "breakpoints": true
+    },
+    {
+      "idx": 272,
+      "version": "7",
+      "when": 1795223453002,
+      "tag": "0272_server_usage",
       "breakpoints": true
     }
   ]

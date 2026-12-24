@@ -1,7 +1,7 @@
 import { isDedicatedMailNamespace } from "../managed-mail/dedicated-contract";
 import { includedComputeMail } from "@repo/core";
 import { assertOblienEntitlementMatchesSubscription, type OblienEntitlement } from "../../lib/oblien-billing-api";
-import { includesManageBasic, subscriptionPlan } from "./billing-catalog";
+import { includesComputeBenefit, subscriptionPlan } from "./billing-catalog";
 import { repos } from "@repo/db";
 import { getOblienBillingApi } from "../../lib/oblien-client";
 
@@ -75,7 +75,7 @@ export async function includedManageCoverage(org: string): Promise<Date | null> 
     if (entitlement.tierId !== "capacity") return until;
     if (!entitlement.computeCovered) return null;
     const { subscription } = await computeTerms(org, namespace, entitlement);
-    return includesManageBasic(subscription) ? until : null;
+    return includesComputeBenefit(subscription, "openship_manage_basic") ? until : null;
   });
   return ends.reduce<Date | null>((latest, end) => !latest || end > latest ? end : latest, null);
 }
@@ -84,7 +84,8 @@ export async function includedManageCoverage(org: string): Promise<Date | null> 
 export async function computeMailCoverage(org: string) {
   const benefits = await activeComputeBenefits(org, async (namespace, entitlement, until) => {
     if (entitlement.billingMode === "monthly" && !entitlement.computeCovered) return null;
-    const { tier } = await computeTerms(org, namespace, entitlement);
+    const { tier, subscription } = await computeTerms(org, namespace, entitlement);
+    if (!includesComputeBenefit(subscription, "openship_compute_mail")) return null;
     const allowance = includedComputeMail(tier);
     return allowance ? { allowance, until } : null;
   });

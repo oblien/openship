@@ -16,6 +16,7 @@ import { confirmPortScanReachability } from "../../lib/port-reachability";
 import { formatDuration, systemDebug } from "../../lib/system-debug";
 import { sshManager, buildSshConfig, isTransportFailure } from "../../lib/ssh-manager";
 import { assertOperatorSshAccess } from "../../lib/operator-ssh-access";
+import { isOrganizationAdmin } from "../../lib/organization-authorization";
 import { sshKeyPathProblem } from "../../lib/ssh-key-path";
 import { pinnedEdgeImage, withPinnedEdgeImage } from "../../lib/edge-image";
 import { deliverManagedImage } from "../../lib/deliver-managed-image";
@@ -146,8 +147,7 @@ export async function testConnection(ctx: ExecutionContext, body: SshServerInput
   // simply require the caller be an org admin+ to mitigate SSRF / port-scan
   // oracles by unprivileged members. Private IPs are NOT blocked because
   // admins may legitimately test internal hosts.
-  const m = await repos.member.find(ctx.organizationId, ctx.userId);
-  if (!m || (m.role !== "owner" && m.role !== "admin")) {
+  if (!await isOrganizationAdmin(ctx)) {
     return failSystem({ error: "Insufficient permissions" }, 403);
   }
 

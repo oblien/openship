@@ -151,6 +151,13 @@ function allowance(
   };
 }
 
+async function settledMailPlan(org: string) {
+  const paid = await paidEmailPlan(org);
+  if (!paid || paid.renewalGrace)
+    throw new AppError("Finish the current renewal before changing your mail plan.", 409);
+  return paid;
+}
+
 export async function previewMailChange(
   org: string,
   target: string,
@@ -186,8 +193,8 @@ export async function previewMailChange(
       );
       offer = dedicatedOffer({ ...owner.row, order: nextOrder });
     } else {
-      const paid = await paidEmailPlan(org);
-      if (!paid || input.storageGB !== undefined)
+      const paid = await settledMailPlan(org);
+      if (input.storageGB !== undefined)
         throw new AppError("Select an active mail subscription.", 409);
       currentPlan = paid.plan;
       currentProduct = paid.sendingOnly ? "sending" : "mailboxes";
@@ -232,12 +239,11 @@ export async function confirmMailChange(org: string, target: string, quoteId: st
       quoteId,
       async (intent) => {
         const metadata = intent.request.metadata as Record<string, unknown> | undefined;
-        if (
-          !owner.row &&
-          !env.OPENSHIP_MAIL_HOSTED_ENROLLMENT_ENABLED &&
-          metadata?.openship_mail_product === "mailboxes" &&
-          (await paidEmailPlan(org))?.sendingOnly !== false
-        ) assertHostedMailEnrollment();
+        if (!owner.row) {
+          const paid = await settledMailPlan(org);
+          if (!env.OPENSHIP_MAIL_HOSTED_ENROLLMENT_ENABLED &&
+              metadata?.openship_mail_product === "mailboxes" && paid.sendingOnly) assertHostedMailEnrollment();
+        }
         return resizePreview(owner, owner.change?.nextOrder);
       },
       (intent) => owner.save({ ...owner.change, ...intent }),
@@ -363,7 +369,10 @@ export async function reconcileMailChange(org: string, target: string) {
           },
         },
       });
-    } else if (!(await paidEmailPlan(org))) return;
+    } else {
+      const paid = await paidEmailPlan(org);
+      if (!paid || paid.renewalGrace) return;
+    }
     const sendingEnabled = !!(await repos.managedMail.account(org))?.sendingEnabled;
     if (sendingEnabled) await reconcileSending(org);
     await owner.save({ ...intent, completed: true });

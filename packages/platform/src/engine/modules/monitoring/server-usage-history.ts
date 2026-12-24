@@ -11,7 +11,7 @@
  * process list store per-CORE percent, so both are divided by the core count here.
  */
 
-import { repos, type ServerUsageRow } from "@repo/db";
+import { repos, RESOURCE_BUCKET_MINUTES, type ServerUsageRow } from "@repo/db";
 import { NotFoundError } from "@repo/core";
 import type { ServerUsageHistory } from "@repo/contracts";
 import type { ExecutionContext } from "../../../context";
@@ -35,10 +35,13 @@ export async function getServerUsageHistory(
   opts: { from?: string; to?: string } = {},
 ): Promise<ServerUsageHistory> {
   const server = await repos.server.getInOrganization(serverId, ctx.organizationId);
-  if (!server) throw new NotFoundError("Server", serverId);
+  if (!server || server.workspaceId || server.purpose === "migration_source") throw new NotFoundError("Server", serverId);
 
   const toMs = opts.to ? new Date(opts.to).getTime() : Date.now();
   const fromMs = opts.from ? new Date(opts.from).getTime() : toMs - 24 * 60 * 60 * 1000;
+
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs)
+    return { granularityMinutes: RESOURCE_BUCKET_MINUTES, projects: [], buckets: [] };
 
   // Only projects the caller may read are named. The rest stay inside "other".
   const projects: ServerUsageHistory["projects"] = [];
@@ -54,8 +57,6 @@ export async function getServerUsageHistory(
   }
 
   const width = granularityFor(Math.floor(fromMs / 60_000), Math.floor(toMs / 60_000));
-  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs)
-    return { granularityMinutes: width, projects, buckets: [] };
   const fromMinute = floorTo(Math.floor(fromMs / 60_000), width);
   const toMinute = floorTo(Math.floor(toMs / 60_000), width);
   // Through the END of the last bucket, as the project reader does.
@@ -63,7 +64,7 @@ export async function getServerUsageHistory(
 
   const [hostRows, projectRows] = await Promise.all([
     repos.serverUsage.querySamples({ serverId, ...window }),
-    repos.resourceUsage.querySamplesForProjects({ projectIds: projects.map((p) => p.id), ...window }),
+    repos.resourceUsage.querySamplesForProjects({ serverId, projectIds: projects.map((p) => p.id), ...window }),
   ]);
 
   // ── Host: average the gauges, difference and sum the counters ──────────────
@@ -74,7 +75,9 @@ export async function getServerUsageHistory(
     let acc = host.get(key);
     if (!acc) host.set(key, (acc = { rows: [], rx: 0, tx: 0, read: 0, write: 0 }));
     acc.rows.push(row);
-    if (previous) {
+    // Missing detail is stored as zero counters and zero cores. Never turn
+    // the next valid reading into all traffic since the last boot.
+    if (previous && previous.cpuCores > 0 && row.cpuCores > 0 && row.minute - previous.minute === RESOURCE_BUCKET_MINUTES) {
       // A counter that went backwards means the server rebooted, not negative traffic.
       acc.rx += Math.max(0, row.networkRxBytes - previous.networkRxBytes);
       acc.tx += Math.max(0, row.networkTxBytes - previous.networkTxBytes);

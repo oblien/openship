@@ -34,3 +34,7 @@ CREATE TABLE IF NOT EXISTS "server_usage" (
 
 CREATE UNIQUE INDEX IF NOT EXISTS "uq_server_usage_server_minute"
   ON "server_usage" ("server_id", "minute");
+--> statement-breakpoint
+-- A project's current server may differ from the one that recorded a sample.
+-- Older rows have unknown placement and remain available in project history.
+ALTER TABLE "resource_usage" ADD COLUMN "server_id" text;

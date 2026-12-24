@@ -3090,6 +3090,12 @@
       "description": "Link an existing Cloud server to this organization after verifying its administrator and account identity; return the local serverId for deployments.",
       "route": "POST /api/system/servers/managed/connect"
     },
+    "servers.usageHistory": {
+      "page": "servers",
+      "section": "Server lifecycle",
+      "description": "Read connected server usage history with readable projects and top processes.",
+      "route": "GET /api/system/servers/:id/usage/history"
+    },
     "servers.usage": {
       "page": "servers",
       "section": "Managed servers",
@@ -4112,8 +4118,14 @@
     "billing.getManagement": {
       "page": "billing",
       "section": "Hosted management",
-      "description": "Read hosted management pricing, paid access and the connected-server allowance.",
+      "description": "Read hosted management pricing, trial eligibility, access and the connected-server allowance.",
       "route": "GET /api/billing/manage"
+    },
+    "billing.startManagementTrial": {
+      "page": "billing",
+      "section": "Hosted management",
+      "description": "Start a one-month Manage Basic trial as the verified workspace owner. No card required.",
+      "route": "POST /api/billing/manage/trial"
     },
     "billing.purchaseManagement": {
       "page": "billing",
@@ -4751,6 +4763,18 @@
     "POST /api/projects/folder/files": {
       "page": "sources",
       "description": "Stage UTF-8 source files through JSON or MCP without Git (4 MB JSON limit)."
+    },
+    "GET /api/projects/folder/static": {
+      "page": "sources",
+      "description": "Check free upload availability and read the project, primary address and active deployment."
+    },
+    "POST /api/projects/folder/static/session": {
+      "page": "sources",
+      "description": "Reserve the project and get a private upload permit for a built site."
+    },
+    "POST /api/projects/folder/static/publish": {
+      "page": "sources",
+      "description": "Publish the completed upload with its signed session ID."
     },
     "POST /api/projects/folder/upload/:sessionId": {
       "page": "sources",

@@ -1,11 +1,9 @@
 /**
  * Grant-source indirection for scoped personal access tokens.
  *
- * A scoped PAT is a restricted principal whose grants live on the token
- * (personal_access_token_grant), not on the member. The permission resolver
- * and the GitHub gate read grants through a `GrantSource` so their matching
- * logic is identical whether the rows come from the member (`resource_grant`)
- * or the token (`pat_grant`). Only the row source changes.
+ * This adapter selects the credential's rows. The permission resolver and
+ * Git policy also enforce the issuing member's current authority. They keep
+ * the grant sets separate so neither can expand the other.
  */
 
 import { repos } from "@repo/db";
