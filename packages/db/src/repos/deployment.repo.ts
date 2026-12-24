@@ -1,3 +1,4 @@
+import { bindClusterProject } from "./cluster-runtime.repo";
 import type { RoleContainerRef, DeploymentVerification, HostedTarget } from "@repo/core";
 import {
   reportCaughtError as observeCaughtError,
@@ -1278,6 +1279,33 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
         .where(and(eq(deployment.id, id), ne(deployment.status, "cancelled")))
         .returning();
       return rows.length > 0;
+    },
+
+    /** One commit point for the reviewed destination, live pointer and release.
+     * A concurrent cancellation or changed project rolls back all three writes. */
+    async promoteDockerMigration(input: {
+      organizationId: string; projectId: string; id: string; containerId: string;
+      clusterId: string; runtimeId: string; config: import("@repo/core").ClusterWorkloadConfig;
+      serverId: string; previousId: string; expectedUpdatedAt: string;
+      release: Pick<NewDeployment, "meta" | "url" | "version" | "buildDurationMs">;
+    }) {
+      return db.transaction(async tx => {
+        await bindClusterProject(
+          tx, input.organizationId, input.projectId, input.clusterId, input.config, input.expectedUpdatedAt,
+          { ...input, deploymentId: input.id },
+        );
+        const [published] = await tx.update(deployment)
+          .set(codec.sealDeployment({
+            ...input.release, containerId: input.containerId, status: "ready", errorMessage: null, updatedAt: new Date(),
+          }))
+          .where(and(
+            eq(deployment.id, input.id), eq(deployment.projectId, input.projectId),
+            eq(deployment.organizationId, input.organizationId), eq(deployment.status, "deploying"),
+            sql`${deployment.meta} ->> 'clusterRuntimeId' = ${input.runtimeId}`,
+            sql`${deployment.meta} #>> '{dockerMigration,deploymentId}' = ${input.previousId}`,
+          )).returning();
+        if (!published) throw new AppError("The migration is no longer current.", 409, "CLUSTER_WORKLOAD_CONFLICT");
+      });
     },
 
     /** Routing changes keep the same release and encrypted service snapshot. */
