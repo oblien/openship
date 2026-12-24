@@ -1,4 +1,11 @@
-import { ProjectHostingPaths, type ProjectEdgePagesStatus, type RemoveProjectInput } from "@repo/contracts";
+import {
+  ProjectHostingPaths,
+  type ProjectEdgePagesStatus,
+  type ProjectWorkspaceMoveInput,
+  type ProjectWorkspaceMovePlan,
+  type ProjectWorkspaceMoveResult,
+  type RemoveProjectInput,
+} from "@repo/contracts";
 import type { ProjectEdgePages } from "@repo/core";
 import { api } from "./client";
 import type { PrepareComposeService, PrepareProjectResponse } from "./deploy";
@@ -546,6 +553,14 @@ export const projectsApi = {
 
   /** Clear CDN / proxy cache */
   clearCache: (id: string | number) => api.post<any>(endpoints.projects.clearCache(id)),
+
+  /** Dry run of moving this project and all its environments to another workspace. */
+  previewWorkspaceMove: (id: string | number, input: ProjectWorkspaceMoveInput) =>
+    api.post<ProjectWorkspaceMovePlan>(endpoints.projects.workspaceMovePreview(id), input),
+
+  /** Move this project and all its environments to another workspace on this instance. */
+  moveToWorkspace: (id: string | number, input: ProjectWorkspaceMoveInput) =>
+    api.post<ProjectWorkspaceMoveResult>(endpoints.projects.workspaceMove(id), input),
 
   /** Clear unused Docker build cache on this project's host. The cache is host-wide. */
   clearBuild: (id: string | number) =>

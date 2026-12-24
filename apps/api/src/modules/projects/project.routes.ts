@@ -1390,4 +1390,32 @@ r.post(
   transfer.transferToSelfHosted,
 );
 
+// Same-instance ownership change between workspaces. Workloads stay where they
+// run; the destination must already have each server registered for the same host.
+r.post(
+  "/:id/transfer/workspace/preview",
+  {
+    tag: "project:admin",
+    localOnly: true,
+    mcp: {
+      description:
+        "Preview moving this project and all its environments to another workspace on this instance. Returns blockers to fix first, warnings, and how each server maps to the destination workspace's server for the same host.",
+    },
+  },
+  transfer.previewWorkspaceMove,
+);
+r.post(
+  "/:id/transfer/workspace",
+  {
+    tag: "project:admin",
+    localOnly: true,
+    auditHandledByOperation: true,
+    mcp: {
+      description:
+        "Move this project and all its environments to another workspace on this instance. Requires owner or admin in both workspaces. Containers, volumes and databases stay on their servers; preview first and resolve every blocker.",
+    },
+  },
+  transfer.moveToWorkspace,
+);
+
 export const projectRoutes = r.hono;

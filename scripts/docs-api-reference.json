@@ -738,6 +738,18 @@
       "description": "Request a transfer from Cloud; fixed-scope Cloud mapping limits apply.",
       "route": "POST /api/projects/:id/transfer/to-self-hosted"
     },
+    "projects.previewWorkspaceMove": {
+      "page": "projects",
+      "section": "Workspace move",
+      "description": "Preview moving a project and all its environments to another workspace: blockers, warnings and server mapping.",
+      "route": "POST /api/projects/:id/transfer/workspace/preview"
+    },
+    "projects.moveToWorkspace": {
+      "page": "projects",
+      "section": "Workspace move",
+      "description": "Move a project and all its environments to another workspace on this instance; workloads stay on their servers.",
+      "route": "POST /api/projects/:id/transfer/workspace"
+    },
     "projects.getAppSettings": {
       "page": "apps",
       "section": "Connections, storage, and apps",
