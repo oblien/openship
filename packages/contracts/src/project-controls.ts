@@ -1,5 +1,6 @@
 import { EnvPhaseSchema } from "./environment-scope";
 import { Type, type Static } from "@sinclair/typebox";
+import { UpdateRevisionSchema } from "./deployments";
 import { GitHubDeploymentChecksSchema } from "./deployment-checks";
 import {
   CreateProjectEnvironmentBody,
@@ -307,6 +308,12 @@ export const ProjectDriftSchema = Type.Union([
     latestSha: nullableString,
     latestMessage: nullableString,
     deployedSha: nullableString,
+    changes: Type.Optional(Type.Object({
+      fileCount: Type.Integer(),
+      scope: Type.Union([Type.Literal("all"), Type.Literal("services"), Type.Literal("skip")]),
+      builds: Type.Array(Type.String()),
+      updateRevision: Type.Optional(UpdateRevisionSchema),
+    })),
   }),
   Type.Object({
     ...driftBase,

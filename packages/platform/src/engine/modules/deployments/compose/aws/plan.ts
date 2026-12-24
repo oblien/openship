@@ -19,12 +19,8 @@ import type { BuildLogger } from "@repo/adapters";
 import type { DeploymentConfigSnapshot } from "../../build.service";
 import { loadServiceDeployEnvironment } from "../required-env-preflight";
 import { deploymentExternalSecrets } from "../../../external-secrets/runtime";
-import {
-  composeBuildDirectory,
-  resolveComposeBuildArgs,
-  resolveComposeBuildContext,
-  resolveComposeImage,
-} from "../build.service";
+import { resolveComposeBuildArgs, resolveComposeImage } from "../build.service";
+import { composeBuildDirectory, resolveComposeBuildContext } from "../path";
 import { findActiveDeployment } from "../../../../lib/active-deployment";
 
 const invalid = (message: string): never => {

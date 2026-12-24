@@ -88,7 +88,7 @@ describe("replica configuration persistence", () => {
         expectedActiveDeploymentId: active!.id,
       };
       const admit = (target?: { id: string; name: string; expectedUpdatedAt: Date }) =>
-        repos.deployment.create(deploy, undefined, undefined, { ...request, service: target });
+        repos.deployment.create({ ...deploy, queuedBuild: { replicaChanges: { ...request, service: target } } });
       await expect(
         admit({ ...foreign, expectedUpdatedAt: foreign.updatedAt }),
       ).rejects.toMatchObject({ code: "WORKLOAD_SCALING_CONFLICT" });

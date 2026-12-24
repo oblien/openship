@@ -933,7 +933,10 @@ describe("triggerDeployment", () => {
     repos.project.findById.mockResolvedValue(baseProject({ gitOwner: "acme", gitRepo: "app", gitUrl: "https://github.com/acme/app", gitProvider: "github", localPath: null }));
     await triggerDeployment(ctx, { projectId: "project-1", trigger: "actions", branch: "main", commitSha: sha, actionRequestId: "receipt-1", actionLeaseOwner: "controller-1" });
     expect(resolveProjectInfo).toHaveBeenCalledWith(expect.objectContaining({ branch: sha }));
-    expect(repos.deployment.create).toHaveBeenCalledWith(expect.objectContaining({ branch: "main", commitSha: sha, actionRequestId: "receipt-1" }), undefined, "controller-1");
+    expect(repos.deployment.create).toHaveBeenCalledWith(expect.objectContaining({
+      branch: "main", commitSha: sha, actionRequestId: "receipt-1",
+      queuedBuild: expect.objectContaining({ actionLeaseOwner: "controller-1" }),
+    }));
     expect(kickoffBuild).toHaveBeenCalledOnce();
   });
 
@@ -1473,6 +1476,35 @@ describe("triggerDeployment", () => {
       expect(saved.meta.targetServiceIds).toEqual(targets);
       if (strict) expect(saved.meta.strictServiceScope).toBe(true);
     }
+  });
+
+  it.each([
+    { trigger: "manual", smartRoute: true, routed: true },
+    { trigger: "webhook", smartRoute: false, routed: true },
+    { trigger: "manual", smartRoute: false, routed: false },
+  ] as const)("preserves carry checks for routed targets only ($trigger, smart=$smartRoute)", async ({ trigger, smartRoute, routed }) => {
+    const targets = ["svc-web", "svc-db"];
+    repos.service.listByProject.mockResolvedValue(targets.map(id => ({ id, name: id, enabled: true, advanced: null })));
+    const paths = ["web/index.ts"];
+    resolveSmartRoute.mockResolvedValue({ forceAll: false, serviceIds: targets, changedPaths: smartRoute ? paths : undefined });
+    await triggerDeployment(ctx, {
+      projectId: "project-1", trigger, smartRoute,
+      ...(!smartRoute && { serviceIds: targets }),
+      ...(trigger === "webhook" && { routedFromDeploymentId: "dep-live", changedPaths: paths }),
+    });
+    const { meta, queuedBuild, changedPaths, changedPathsTruncated } = repos.deployment.create.mock.calls.at(-1)![0];
+    expect(queuedBuild.expectedActiveDeploymentId).toBe(trigger === "webhook" ? "dep-live" : smartRoute ? null : undefined);
+    expect(changedPaths).toEqual(routed ? paths : null);
+    expect(changedPathsTruncated).toBe(false);
+    expect(meta.targetServiceIds).toEqual(targets);
+    expect(meta.keepUnchangedTargets).toBe(routed ? true : undefined);
+  });
+
+  it("rejects a scoped update combined with a config refresh before reconciliation", async () => {
+    await expect(triggerDeployment(ctx, {
+      projectId: "project-1", smartRoute: true, refresh: true, updateRevision: "a".repeat(64),
+    })).rejects.toThrow("cannot be combined");
+    expect(repos.deployment.create).not.toHaveBeenCalled();
   });
 
   it.each(["webhook", "update"])("persists the exact service scope for an %s deployment", async (trigger) => {
@@ -2062,6 +2094,17 @@ describe("triggerDeployment", () => {
     );
   });
 
+  it("preserves the pinned commit message on a dashboard update without substituting new HEAD", async () => {
+    const full = "1eeaf7692a19ee6e7ecb64b9d1a5c3ee7c0ac2f5";
+    repos.project.findById.mockResolvedValue(
+      baseProject({ gitProvider: "github", gitOwner: "acme", gitRepo: "app", localPath: null }),
+    );
+    getCommitByRef.mockResolvedValue({ sha: full, message: "Improve homepage" });
+    await triggerDeployment(ctx, { projectId: "project-1", smartRoute: true, commitSha: full });
+    expect(repos.deployment.create.mock.calls.at(-1)![0]).toMatchObject({ commitSha: full, commitMessage: "Improve homepage" });
+    expect(getLatestCommit).not.toHaveBeenCalled();
+  });
+
   it("spends no lookup on a sha that is already canonical", async () => {
     const full = "1eeaf7692a19ee6e7ecb64b9d1a5c3ee7c0ac2f5";
     repos.project.findById.mockResolvedValue(
@@ -2269,7 +2312,8 @@ describe("triggerDeployment", () => {
         targetServiceIds: [row.id], refreshServiceIds: [row.id], strictServiceScope: true,
         composeServices: [expect.objectContaining({ name: "api", replicas: 4 }), sibling],
       } : { replicas: 4, refreshAppDeploymentId: "dep-live" }),
-    }), undefined, undefined, change);
+      queuedBuild: expect.objectContaining({ replicaChanges: change }),
+    }));
     if (!selected) expect(repos.deployment.create.mock.calls.at(-1)![0].meta.targetServiceIds).toBeUndefined();
     expect(repos.deployment.createBuildSession).not.toHaveBeenCalled();
   });

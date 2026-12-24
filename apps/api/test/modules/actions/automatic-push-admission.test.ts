@@ -1,7 +1,7 @@
 import "../jobs/_env";
 import { describe, expect, it, vi } from "vitest";
 import { AppError, generateId, type ExecutionAuthority } from "@repo/core";
-import { eq, type ActionDeploymentRequest } from "@repo/db";
+import { eq, sql, type ActionDeploymentRequest } from "@repo/db";
 import { db, schema, repos, seedOwner } from "../jobs/_harness";
 import { ActionDeploymentController } from "@repo/platform/engine/modules/actions/deployment-gate";
 import { resolveExecutionAuthority } from "@repo/platform/engine/lib/execution-authority";
@@ -71,19 +71,16 @@ async function fixture() {
   const deploy = vi.fn(async (request: ActionDeploymentRequest, lease: string) => {
     let accepted = await repos.actions.deploymentForActionRequest(owner.orgId, request.id);
     if (!accepted)
-      accepted = await repos.deployment.create(
-        {
-          projectId,
-          organizationId: owner.orgId,
-          branch: "main",
-          status: "queued",
-          trigger: "webhook",
-          commitSha: request.revision,
-          actionRequestId: request.id,
-        },
-        undefined,
-        lease,
-      );
+      accepted = await repos.deployment.create({
+        projectId,
+        organizationId: owner.orgId,
+        branch: "main",
+        status: "queued",
+        trigger: "webhook",
+        commitSha: request.revision,
+        actionRequestId: request.id,
+        queuedBuild: { actionLeaseOwner: lease },
+      });
     if (!accepted) throw new AppError("Deployment is running", 409, "DEPLOYMENT_IN_PROGRESS");
     if (state.failAfterInsert) {
       state.failAfterInsert = false;
@@ -149,6 +146,53 @@ async function fixture() {
 }
 
 describe("automatic pushes share durable deployment admission", () => {
+  it("admits one competing build and rejects plans from a superseded live release", async () => {
+    const f = await fixture();
+    const admit = (base: string | null) => repos.deployment.create({
+      projectId: f.projectId,
+      organizationId: f.owner.orgId,
+      branch: "main",
+      status: "queued",
+      trigger: "webhook",
+      commitSha: sha("b"),
+      queuedBuild: { expectedActiveDeploymentId: base },
+    });
+    const winners = (await Promise.all([admit(null), admit(null)])).filter(Boolean);
+    expect(winners).toHaveLength(1);
+    const winner = winners[0]!;
+    await repos.deployment.updateStatus(winner.id, "ready");
+    await repos.project.update(f.projectId, { activeDeploymentId: winner.id });
+    // The slot is free again. A late request for the previous base must still lose.
+    await expect(admit(null)).rejects.toMatchObject({ code: "UPDATE_SCOPE_CHANGED" });
+    expect((await repos.deployment.listByProject(f.projectId)).rows).toHaveLength(1);
+    const sessions = await db.select().from(schema.buildSession)
+      .where(eq(schema.buildSession.projectId, f.projectId));
+    expect(sessions).toMatchObject([{ deploymentId: winner.id, status: "queued" }]);
+  });
+
+  it("rolls back deployment creation if its build session cannot be queued", async () => {
+    const f = await fixture();
+    // Inject a failure for this test deployment only, inside the real transaction.
+    await db.execute(sql`ALTER TABLE build_session ADD CONSTRAINT reject_test_build
+      CHECK (deployment_id <> 'test-rejected-build') NOT VALID`);
+    try {
+      await expect(repos.deployment.create({
+        id: "test-rejected-build",
+        projectId: f.projectId,
+        organizationId: f.owner.orgId,
+        branch: "main",
+        status: "queued",
+        trigger: "webhook",
+        commitSha: sha("b"),
+        queuedBuild: { expectedActiveDeploymentId: null },
+      })).rejects.toThrow();
+    } finally {
+      await db.execute(sql`ALTER TABLE build_session DROP CONSTRAINT reject_test_build`);
+    }
+    expect((await repos.deployment.listByProject(f.projectId)).rows).toHaveLength(0);
+    expect(await f.create()).toBeDefined();
+  });
+
   it("does not carry Compose acceptance from a superseded push into a newer unapproved revision", async () => {
     const f = await fixture();
     const active = (await f.create())!;

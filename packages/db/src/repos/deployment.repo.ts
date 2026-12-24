@@ -824,16 +824,27 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
      * partial unique index. In either refusal case this returns `undefined`.
      */
     async create(
-      data: Omit<NewDeployment, "id"> & { id?: string },
-      resourceChanges?: DeploymentResourceChanges,
-      actionLeaseOwner?: string,
-      configurationChanges?: DeploymentRoleChanges | DeploymentReplicaChanges,
-      previewAdmission?: { id: string; token: string },
+      data: Omit<NewDeployment, "id"> & {
+        id?: string;
+        /** Queue the worker session in the same transaction. Imports and
+         * direct static uploads have no build worker. */
+        queuedBuild?: {
+          expectedActiveDeploymentId?: string | null;
+          resourceChanges?: DeploymentResourceChanges;
+          actionLeaseOwner?: string;
+          roleChanges?: DeploymentRoleChanges;
+          replicaChanges?: DeploymentReplicaChanges;
+          previewAdmission?: { id: string; token: string };
+        };
+      },
     ): Promise<Deployment | undefined> {
       // `id` is normally generated; re-import (live re-attach) passes the ORIGINAL
       // deployment id so the still-running containers (labelled `openship.deployment=<id>`)
       // stay attached and the Services-tab live query matches them.
-      const { id: providedId, ...rest } = data;
+      const { id: providedId, queuedBuild, ...rest } = data;
+      const { expectedActiveDeploymentId, resourceChanges, actionLeaseOwner, roleChanges, replicaChanges, previewAdmission } =
+        queuedBuild ?? {};
+      const configurationChanges = roleChanges ?? replicaChanges;
       const id = providedId ?? generateId("dep");
       return withProjectWorkAdmission(db, rest.projectId, rest.organizationId, async (tx) => {
         const [pending] = await tx
@@ -859,8 +870,19 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
           if (intent!.headSha === rest.commitSha && intent!.deploymentId)
             throw new AppError("This preview commit already has a deployment", 409);
         }
+        // withProjectWorkAdmission holds the project row through insertion. A
+        // release that finished during planning must invalidate its old diff.
+        const needsTarget = rest.trigger === "webhook" || rest.actionRequestId ||
+          configurationChanges || resourceChanges || expectedActiveDeploymentId !== undefined;
+        const [target] = needsTarget
+          ? await tx.select().from(project).where(eq(project.id, rest.projectId))
+          : [];
+        if (expectedActiveDeploymentId !== undefined && target?.activeDeploymentId !== expectedActiveDeploymentId)
+          throw new AppError(
+            "The active release changed. Refresh the deployment list and review the changes again.",
+            409, "UPDATE_SCOPE_CHANGED",
+          );
         if (rest.trigger === "webhook" && !rest.actionRequestId) {
-          const [target] = await tx.select().from(project).where(eq(project.id, rest.projectId));
           const [required] = await tx.select({ id: actionProject.workflowId }).from(actionProject)
             .where(and(eq(actionProject.projectId, rest.projectId), eq(actionProject.required, true))).limit(1);
           if (target?.autoDeploy && required)
@@ -871,7 +893,6 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
             eq(actionDeployment.id, rest.actionRequestId), eq(actionDeployment.projectId, rest.projectId),
             eq(actionDeployment.organizationId, rest.organizationId),
           )).for("update");
-          const [target] = await tx.select().from(project).where(eq(project.id, rest.projectId));
           await assertAutomaticApproval(tx, receipt, target, {
             owner: actionLeaseOwner, revision: rest.commitSha, branch: rest.branch,
           });
@@ -899,8 +920,12 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
           .values(codec.sealDeployment({ id, ...rest }))
           .onConflictDoNothing()
           .returning();
+        if (inserted && queuedBuild) {
+          await tx.insert(buildSession).values({
+            id: generateId("bld"), deploymentId: inserted.id, projectId: inserted.projectId, status: "queued",
+          });
+        }
         if (inserted && previewAdmission) {
-          await tx.insert(buildSession).values({ id: generateId("bs"), deploymentId: inserted.id, projectId: inserted.projectId, status: "queued" });
           await tx.update(pullRequestPreview).set({ headSha: inserted.commitSha, deploymentId: inserted.id, status: "deploying", error: null, updatedAt: new Date() })
             .where(eq(pullRequestPreview.id, previewAdmission.id));
         }
@@ -923,33 +948,29 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
         }
         if (inserted && configurationChanges) {
           const change = configurationChanges;
-          const [owner] = await tx.select().from(project).where(eq(project.id, rest.projectId));
-          if (!owner || owner.activeDeploymentId !== change.expectedActiveDeploymentId ||
-              owner.updatedAt.getTime() !== change.expectedProjectUpdatedAt.getTime()) {
+          if (!target || target.activeDeploymentId !== change.expectedActiveDeploymentId ||
+              target.updatedAt.getTime() !== change.expectedProjectUpdatedAt.getTime()) {
             if ("roles" in change)
               throw new AppError("The active release or project changed. Reload the role settings.", 409, "ROLE_CONFIGURATION_CHANGED");
             throw new AppError("The workload changed. Review its instance count again.", 409, "WORKLOAD_SCALING_CONFLICT");
           }
           if ("service" in change && change.service) {
             // Lock and compare in JS: database timestamps may have submillisecond precision.
-            const target = change.service;
+            const requested = change.service;
             const [row] = await tx.select().from(service).where(and(
-              eq(service.id, target.id), eq(service.projectId, owner.id),
+              eq(service.id, requested.id), eq(service.projectId, target.id),
             )).for("update");
-            if (!row?.enabled || row.name !== target.name || row.updatedAt.getTime() !== target.expectedUpdatedAt.getTime())
+            if (!row?.enabled || row.name !== requested.name || row.updatedAt.getTime() !== requested.expectedUpdatedAt.getTime())
               throw new AppError("The service changed. Review its instance count again.", 409, "WORKLOAD_SCALING_CONFLICT");
             await tx.update(service).set({ replicas: change.replicas, updatedAt: new Date() }).where(eq(service.id, row.id));
           } else {
             const fields = "roles" in change ? { roles: change.roles } : { replicas: change.replicas };
-            await tx.update(project).set({ ...fields, updatedAt: new Date() }).where(eq(project.id, owner.id));
+            await tx.update(project).set({ ...fields, updatedAt: new Date() }).where(eq(project.id, target.id));
           }
-          await tx.insert(buildSession).values({ id: generateId("bld"), deploymentId: id,
-            projectId: rest.projectId, status: "queued" });
         }
         if (inserted && resourceChanges) {
-          const [owner] = await tx.select().from(project).where(eq(project.id, rest.projectId));
-          if (owner?.activeDeploymentId !== resourceChanges.expectedActiveDeploymentId ||
-              owner.updatedAt.getTime() !== resourceChanges.expectedProjectUpdatedAt.getTime()) {
+          if (target?.activeDeploymentId !== resourceChanges.expectedActiveDeploymentId ||
+              target.updatedAt.getTime() !== resourceChanges.expectedProjectUpdatedAt.getTime()) {
             throw new AppError("The active deployment changed. Review the resource adjustment again.", 409, "CLOUD_CAPACITY_CHANGED");
           }
           // Advanced settings are encrypted as one JSON value. Open the locked
@@ -973,10 +994,6 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
               updatedAt: new Date(),
             })).where(eq(service.id, current.id));
           }
-          // The saved overrides, deployment intent and queue entry commit
-          // together. A failed admission cannot leave settings half-saved.
-          await tx.insert(buildSession).values({ id: generateId("bld"), deploymentId: id,
-            projectId: rest.projectId, status: "queued" });
         }
         return codec.openDeployment(inserted as Deployment | undefined);
       });
@@ -1848,23 +1865,6 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
         )
         .orderBy(asc(deployment.createdAt));
       return rows.map((row) => codec.openDeployment(row)!);
-    },
-
-    /**
-     * Persist the smart-deploy changed-files snapshot onto an existing
-     * deployment row. Called by the GitHub webhook after the deployment
-     * is created — the path set + truncation flag are forensic data,
-     * not deploy-gating, so they're written post-hoc.
-     */
-    async setChangedPaths(
-      id: string,
-      changedPaths: string[] | null,
-      changedPathsTruncated: boolean,
-    ) {
-      await db
-        .update(deployment)
-        .set({ changedPaths, changedPathsTruncated, updatedAt: new Date() })
-        .where(eq(deployment.id, id));
     },
 
     /** Find the most recent deployment for a project (any status) */
