@@ -230,7 +230,9 @@
         "invalidRetention": "Saisissez un entier supérieur à zéro, ou laissez le champ vide pour conserver toutes les sauvegardes."
       },
       "incrementalLabel": "Sauvegardes incrémentielles",
-      "incrementalHint": "Transférer uniquement les blocs modifiés. Chaque sauvegarde reste un point de restauration complet ; les exports de bases de données peuvent économiser moins d’espace."
+      "incrementalHint": "Transférer uniquement les blocs modifiés. Chaque sauvegarde reste un point de restauration complet ; les exports de bases de données peuvent économiser moins d’espace.",
+      "encryptionLabel": "Chiffrer les sauvegardes",
+      "encryptionHint": "Chiffrer les fichiers avant l’envoi. Leur restauration nécessite le BETTER_AUTH_SECRET de cette instance. Conservez-en une copie ailleurs."
     }
   },
   "cloud": {

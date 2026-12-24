@@ -81,6 +81,7 @@ export async function createPolicy(
     payloadConfig?: Record<string, unknown>;
     preHook?: string | null;
     postHook?: string | null;
+    encryptionAtRest?: boolean;
     enabled?: boolean;
   },
 ) {
@@ -126,6 +127,7 @@ export async function createPolicy(
     payloadConfig: data.payloadConfig ?? {},
     preHook: data.preHook ?? null,
     postHook: data.postHook ?? null,
+    encryptionAtRest: data.encryptionAtRest ?? false,
     createdBy: ctx.userId,
   });
 
@@ -157,6 +159,7 @@ export interface UpdatePolicyPatch {
   preHook?: string | null;
   postHook?: string | null;
   hookTimeoutSeconds?: number;
+  encryptionAtRest?: boolean;
   enabled?: boolean;
   destinationId?: string;
 }
@@ -217,6 +220,7 @@ export async function updatePolicy(
   if (patch.preHook !== undefined) dbPatch.preHook = patch.preHook;
   if (patch.postHook !== undefined) dbPatch.postHook = patch.postHook;
   if (patch.hookTimeoutSeconds !== undefined) dbPatch.hookTimeoutSeconds = patch.hookTimeoutSeconds;
+  if (patch.encryptionAtRest !== undefined) dbPatch.encryptionAtRest = patch.encryptionAtRest;
   if (patch.enabled !== undefined) dbPatch.enabled = patch.enabled;
   if (patch.destinationId !== undefined) dbPatch.destinationId = patch.destinationId;
 

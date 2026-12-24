@@ -43,10 +43,14 @@
  * traversal is defended by the strict regex in the destination validator.
  */
 
+import { ENCRYPTED_SUFFIX } from "./encryption";
+
 export interface KeyParts {
   projectSlug: string;
   serviceName: string;
   runId: string;
+  /** Mark this run's objects for encryption at the destination. */
+  encrypted?: boolean;
 }
 
 /** Reject any segment that contains a traversal token. We deliberately
@@ -87,7 +91,7 @@ export function runPrefix(parts: KeyParts): string {
 }
 
 export function artifactKey(parts: KeyParts, artifactName: string): string {
-  return joinKey([runPrefix(parts), artifactName]);
+  return joinKey([runPrefix(parts), artifactName]) + (parts.encrypted ? ENCRYPTED_SUFFIX : "");
 }
 
 export function manifestKey(parts: KeyParts): string {

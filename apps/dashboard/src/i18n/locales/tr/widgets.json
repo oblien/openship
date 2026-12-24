@@ -230,7 +230,9 @@
         "invalidRetention": "Sıfırdan büyük bir tam sayı girin veya tüm yedekleri saklamak için boş bırakın."
       },
       "incrementalLabel": "Artımlı yedekler",
-      "incrementalHint": "Yalnızca değişen blokları yükleyin. Her yedek tam bir geri yükleme noktası olarak kalır; veritabanı dışa aktarımları daha az alan tasarrufu sağlayabilir."
+      "incrementalHint": "Yalnızca değişen blokları yükleyin. Her yedek tam bir geri yükleme noktası olarak kalır; veritabanı dışa aktarımları daha az alan tasarrufu sağlayabilir.",
+      "encryptionLabel": "Yedekleri şifrele",
+      "encryptionHint": "Dosyaları yüklemeden önce şifreleyin. Geri yüklemek için bu kurulumun BETTER_AUTH_SECRET değeri gerekir. Bir kopyasını başka bir yerde saklayın."
     }
   },
   "cloud": {

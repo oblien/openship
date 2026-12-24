@@ -237,8 +237,27 @@ This implementation scans the entire source on every run. Reuse saves new upload
 retained storage, but verifying reused blocks reads them back, so it does not promise
 lower total network traffic. Changes that shift tar offsets or alter compressed dump
 output may reduce reuse. Snapshots support up to 131,072 blocks and a 32 MiB index.
-Incremental storage adds no application-level encryption at rest; configure encryption
-on the destination if required.
+
+### Encrypt backups
+
+Enable **Encrypt backups** under the policy's Advanced settings, or set
+`encryptionAtRest: true`. It is off by default. OpenShip then encrypts every archive,
+incremental block, index and manifest with AES-256-CTR before upload. The setting applies
+to new backups, and earlier ones keep restoring as they were stored. After a change, the
+next incremental backup uploads every block again. Object names and sizes stay visible.
+
+The key is derived from `BETTER_AUTH_SECRET`. Keep a copy of that value away from the
+server, because encrypted backups cannot be restored without it. Importing an encrypted
+backup into a cluster database is not supported.
+
+Restore checks the recorded SHA-256 of the decrypted data as usual. To open a downloaded
+`.openship-enc` file without OpenShip, use the same secret:
+
+```sh
+key=$(node -p 'Buffer.from(crypto.hkdfSync("sha256", process.env.BETTER_AUTH_SECRET, "", "openship-backup", 32)).toString("hex")')
+iv=$(head -c 16 "$file" | od -An -v -tx1 | tr -d ' \n')
+tail -c +17 "$file" | openssl enc -d -aes-256-ctr -K "$key" -iv "$iv" > "${file%.openship-enc}"
+```
 
 ## Restore behavior
 

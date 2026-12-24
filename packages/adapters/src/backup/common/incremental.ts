@@ -12,7 +12,8 @@ import {
   type StoredBackupArtifact,
 } from "@repo/core";
 import type { Artifact, BackupDestination, BackupUploadSession, HeadInfo } from "../types";
-import { artifactKey, runPrefix } from "./key-builder";
+import { ENCRYPTED_SUFFIX } from "./encryption";
+import { artifactKey, type KeyParts } from "./key-builder";
 
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
@@ -103,7 +104,7 @@ async function putBuffer(put: BackupDestination["put"], key: string, body: Buffe
  */
 export function uploadIncrementalArtifact(
   destination: BackupDestination,
-  baseKey: { projectSlug: string; serviceName: string; runId: string },
+  baseKey: KeyParts,
   artifact: Artifact,
   previous: StoredBackupArtifact[],
   uploadedKeys: string[],
@@ -121,7 +122,7 @@ export function uploadIncrementalArtifact(
 
 async function uploadIncrementalBlocks(
   { put, head, readBlock }: BackupUploadSession,
-  baseKey: { projectSlug: string; serviceName: string; runId: string },
+  baseKey: KeyParts,
   artifact: Artifact,
   previous: StoredBackupArtifact[],
   uploadedKeys: string[],
@@ -130,7 +131,9 @@ async function uploadIncrementalBlocks(
   const reusable = new Map<string, BackupChunk>();
   for (const old of previous) {
     for (const chunk of incrementalBackupStorage(old)?.chunks ?? [])
-      reusable.set(chunk.contentSha256, chunk);
+      // Turning encryption on must not leave a new snapshot pointing at readable blocks.
+      if (chunk.key.endsWith(ENCRYPTED_SUFFIX) === !!baseKey.encrypted)
+        reusable.set(chunk.contentSha256, chunk);
   }
   const verified = new Map<string, BackupChunk>();
   const chunks: BackupChunk[] = [];
@@ -164,7 +167,7 @@ async function uploadIncrementalBlocks(
     }
     if (!chunk) {
       const body = await compress(content);
-      const key = `${runPrefix(baseKey)}/blocks/${contentSha256}.gz`;
+      const key = artifactKey(baseKey, `blocks/${contentSha256}.gz`);
       uploadedKeys.push(key);
       const digest = await putBuffer(put, key, body);
       uploadedBytes += body.length;

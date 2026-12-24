@@ -648,6 +648,14 @@ describe("simple backup presets", () => {
     }));
   });
 
+  it("turns encryption on for an existing policy", async () => {
+    await open(false, { existing: policy({ encryptionAtRest: false }) });
+    await toggleAdvanced();
+    await act(async () => document.querySelector<HTMLInputElement>(`input[aria-label="${w.encryptionLabel}"]`)!.click());
+    await click(w.saveChanges);
+    expect(api.updatePolicy).toHaveBeenCalledWith("policy-1", expect.objectContaining({ encryptionAtRest: true }));
+  });
+
   it("can switch back to full backups without discarding unrelated settings", async () => {
     await open(false, { existing: policy({ payloadKind: "auto", payloadConfig: {
       incremental: true, compression: "gzip", exclude: ["cache"], verifyOnPrepare: true,

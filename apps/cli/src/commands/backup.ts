@@ -179,6 +179,7 @@ policyCmd
   .option("--payload-config <json>", "Payload config as a JSON object")
   .option("--pre-hook <cmd>", "Shell command run before the backup")
   .option("--post-hook <cmd>", "Shell command run after the backup")
+  .option("--encrypt", "Encrypt backups before upload")
   .option("--disabled", "Create the policy disabled")
   .action((opts) =>
     guard(async () => {
@@ -201,6 +202,7 @@ policyCmd
         payloadConfig,
         preHook: opts.preHook,
         postHook: opts.postHook,
+        encryptionAtRest: opts.encrypt,
         enabled: opts.disabled ? false : undefined,
       };
       const data = await getShipClient().backups.createPolicy(opts.project, body);

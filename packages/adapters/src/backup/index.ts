@@ -89,8 +89,9 @@ export {
 
 // Common helpers — re-exported for orchestrator use.
 export { setBackupCredentialSecret } from "./common/credentials";
+export { BACKUP_ENCRYPTION } from "./common/encryption";
 export { HashingPassthrough } from "./common/sha256-stream";
-export { artifactKey, manifestKey, runPrefix } from "./common/key-builder";
+export { artifactKey, manifestKey, runPrefix, type KeyParts } from "./common/key-builder";
 export { safePipelineFragment } from "./common/dump-pipeline";
 export { sanitizeProducerOpts } from "./common/producer-opts";
 export { buildManifest, validateManifest } from "./common/manifest";

@@ -76,6 +76,9 @@ its API and database to record progress and resume services. Use a database dump
 The pause applies to one container at a time. It does not pause other writers to a shared volume
 or flush application buffers. Automatic policies use this option only for volume copies.
 
+Turn on **Encrypt backups** to encrypt archives before upload. Restoring them needs the instance's
+`BETTER_AUTH_SECRET`, so keep a copy of it away from the server. In the CLI, use `--encrypt`.
+
 For a database, verify that the backup method captures consistent data. Use the appropriate database dump
 or application-aware procedure; copying live database files is not automatically a valid logical backup.
 Protect webhook URLs and hook credentials as secrets.

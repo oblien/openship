@@ -12,6 +12,7 @@ const policyFields = {
   enableWebhook: Type.Optional(Type.Boolean()), retainCount: optionalRetention, retainDays: optionalRetention,
   payloadKind: Type.Optional(Type.String({ minLength: 1 })), payloadConfig: Type.Optional(object),
   preHook: Type.Optional(nullableString), postHook: Type.Optional(nullableString), enabled: Type.Optional(Type.Boolean()),
+  encryptionAtRest: Type.Optional(Type.Boolean()),
 };
 export const CreateBackupPolicySchema = Type.Object({
   ...policyFields, serviceId: Type.Optional(nullableString), destinationId: Type.String({ minLength: 1 }),

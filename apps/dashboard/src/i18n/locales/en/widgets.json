@@ -230,7 +230,9 @@
         "invalidRetention": "Enter a whole number greater than zero, or leave blank to keep all backups."
       },
       "incrementalLabel": "Incremental backups",
-      "incrementalHint": "Upload only changed blocks. Each backup remains a complete restore point; database exports may save less space."
+      "incrementalHint": "Upload only changed blocks. Each backup remains a complete restore point; database exports may save less space.",
+      "encryptionLabel": "Encrypt backups",
+      "encryptionHint": "Encrypt files before upload. Restoring them needs this instance's BETTER_AUTH_SECRET, so keep a copy of it elsewhere."
     }
   },
   "cloud": {

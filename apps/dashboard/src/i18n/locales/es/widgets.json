@@ -230,7 +230,9 @@
         "invalidRetention": "Introduce un número entero mayor que cero o deja el campo vacío para conservar todas las copias."
       },
       "incrementalLabel": "Copias incrementales",
-      "incrementalHint": "Sube solo los bloques modificados. Cada copia sigue siendo un punto de restauración completo; las exportaciones de bases de datos pueden ahorrar menos espacio."
+      "incrementalHint": "Sube solo los bloques modificados. Cada copia sigue siendo un punto de restauración completo; las exportaciones de bases de datos pueden ahorrar menos espacio.",
+      "encryptionLabel": "Cifrar copias de seguridad",
+      "encryptionHint": "Cifra los archivos antes de subirlos. Para restaurarlos se necesita el BETTER_AUTH_SECRET de esta instancia. Guarda una copia en otro lugar."
     }
   },
   "cloud": {

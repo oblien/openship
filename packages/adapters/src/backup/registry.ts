@@ -8,6 +8,7 @@
  * adapters — they're values that funnel into orchestrator.runBackup().
  */
 
+import { withEncryption } from "./common/encryption";
 import type {
   BackupDestinationRow,
   BackupExecutor,
@@ -129,7 +130,7 @@ export function resolveDestination(row: BackupDestinationRow): BackupDestination
         `Registered: ${[...destinationFactories.keys()].join(", ") || "(none)"}`,
     );
   }
-  return factory(row);
+  return withEncryption(factory(row));
 }
 
 export function listRegisteredDestinations(): DestinationKind[] {
