@@ -18,7 +18,6 @@ const h = vi.hoisted(() => ({
   deniedUsers: new Set<string>(),
   seededUsers: [] as string[],
   durable: [] as Array<{ key: string; userId: string; organizationId: string; channelId: string; payload?: Record<string, unknown> }>,
-  recentFailures: [] as Array<{ createdAt: Date; payload: unknown }>,
   created: [] as Array<{ userId: string; channelId: string; channelKind: string; category: string }>,
   scoped: new Map<string, Array<{ id: string; userId: string; channelId: string }>>(),
   enabledSubs: [] as Array<{ id: string; userId: string; channelId: string }>,
@@ -61,7 +60,6 @@ vi.mock("@repo/db", () => ({
     },
     notificationDelivery: {
       createOnce: async (key: string, data: { userId: string; organizationId: string; channelId: string; payload?: Record<string, unknown> }) => { h.durable.push({ key, ...data }); },
-      listRecentApplicationFailureDeliveries: async () => h.recentFailures,
       create: async (row: { userId: string; channelId: string; channelKind: string; category: string }) => {
         h.created.push({ userId: row.userId, channelId: row.channelId, channelKind: row.channelKind, category: row.category });
         return row;
@@ -99,11 +97,17 @@ beforeEach(() => {
   h.members = [];
   h.verifiedByKinds = [];
   h.jobTriggers = [];
-  h.recentFailures = [];
 });
 
-import { scanServerGroupApplicationFailures, type ApplicationFailureSuppressionEntry } from "@repo/platform/engine/modules/monitoring/application-failures";
-import { applicationFailureCheck, loadRecentApplicationFailureState, notifyApplicationFailure } from "@repo/platform/engine/modules/notifications/application-failure";
+import { db } from "@repo/db";
+import { applicationFailureCheck, prepareApplicationFailure } from "@repo/platform/engine/modules/notifications/application-failure";
+
+async function notifyApplicationFailure(input: Parameters<typeof prepareApplicationFailure>[0]) {
+  const save = await prepareApplicationFailure(input);
+  if (!save.count) return false;
+  await db.transaction(save);
+  return true;
+}
 
 describe("notification dispatcher", () => {
   it("keeps application failure monitoring off until a subscription or workspace default enables it", async () => {
@@ -153,50 +157,7 @@ describe("notification dispatcher", () => {
     expect(h.durable[0].payload?.additionalFailures).toBeUndefined();
   });
 
-  it.each([
-    { scenario: "without restarts", restarts: [] },
-    { scenario: "with restarts", restarts: [14, 16, 74, 77, 314] },
-  ])("keeps the same reminder schedule for a sustained outage $scenario", async ({ restarts }) => {
-    h.channelsById.hook = ch("hook", "owner", "webhook");
-    h.scoped.set("application.failure:p1", [{ id: "s", userId: "owner", channelId: "hook" }]);
-    const start = Date.parse("2026-01-01T00:00:00Z");
-    const alerts: number[] = [];
-    let state = new Map<string, ApplicationFailureSuppressionEntry>();
-    for (let minute = 0; minute <= 555; minute++) {
-      if (restarts.includes(minute)) state = new Map();
-      const nowMs = start + minute * 60_000;
-      const timestamp = new Date(nowMs - 1_000).toISOString();
-      const before = h.durable.length;
-      const logs = ["checkout", "refund"].map(journey => ({
-        timestamp,
-        level: "error" as const,
-        message: JSON.stringify({ openship: "application.failure", level: "error", journey, code: "quota" }),
-      }));
-      await scanServerGroupApplicationFailures({
-        state,
-        nowMs,
-        loadRecent: loadRecentApplicationFailureState,
-        targets: [{
-          organizationId: "org",
-          projectId: "p1",
-          containerIds: ["web"],
-          deploymentId: minute < 10 ? "d1" : "d2",
-        }],
-        runtime: { getRuntimeLogs: async () => logs },
-      });
-      if (h.durable.length === before) continue;
-      expect(h.durable).toHaveLength(before + 1);
-      const payload = h.durable[before]!.payload;
-      expect(payload?.scannedAtMs).toBe(nowMs);
-      expect(payload?.additionalFailures).toHaveLength(1);
-      // Rehydrate the actual batched payload even when dispatch took several seconds.
-      h.recentFailures.unshift({ createdAt: new Date(nowMs + 6_000), payload });
-      alerts.push(minute);
-    }
-    expect(alerts).toEqual([0, 15, 75, 315, 555]);
-  });
-
-  it("canonicalizes idempotencyKey across deployments and swapped batch order, truncates >3 extras, and unpacks history", async () => {
+  it("canonicalizes idempotencyKey across deployments and swapped batch order, and truncates the message after three extras", async () => {
     h.channelsById.hook = ch("hook", "owner", "webhook");
     h.scoped.set("application.failure:p1", [{ id: "s", userId: "owner", channelId: "hook" }]);
     const now = Date.now();
@@ -240,25 +201,8 @@ describe("notification dispatcher", () => {
       "(+4 more in same scan: import retry_a (3), import retry_b (3), import retry_c (3), ...)",
     );
 
-    const createdAt = new Date(now + 6_000);
-    h.recentFailures = [
-      { createdAt, payload: h.durable[0].payload },
-      { createdAt, payload: null },
-      { createdAt, payload: { resourceId: "p1", level: "info", journey: "bad", code: "bad" } },
-      { createdAt: new Date("invalid"), payload: h.durable[0].payload },
-      { createdAt, payload: { resourceId: "p1", level: "error", journey: "ok", code: "e1", additionalFailures: [{ level: "bad" }] } },
-    ];
-    const unpacked = await loadRecentApplicationFailureState("org", now - 60_000);
-    // One scan timestamp for the whole batch. Old rows fall back to their creation time.
-    expect(unpacked.map(r => r.notifiedAtMs)).toEqual([now, now, now, now, now, createdAt.getTime()]);
-    expect(unpacked.map((r) => `${r.projectId}:${r.level}:${r.journey}:${r.code}`)).toEqual([
-      "p1:error:answer:stream_failed",
-      "p1:warn:import:retry_a",
-      "p1:warn:import:retry_b",
-      "p1:warn:import:retry_c",
-      "p1:warn:import:retry_d",
-      "p1:error:ok:e1",
-    ]);
+    expect(h.durable[0].payload?.additionalFailures).toHaveLength(4);
+    expect(h.durable[0].payload?.scannedAtMs).toBe(now);
   });
 
   it("keeps incidents distinct and allows a reminder on the next UTC day", () => {

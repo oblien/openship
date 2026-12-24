@@ -13,7 +13,8 @@
 
 import { createHash } from "node:crypto";
 import { user } from "../schema/auth";
-import { and, desc, eq, getTableColumns, gte, inArray, lte, or, sql } from "drizzle-orm";
+import { project } from "../schema/project";
+import { and, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { generateId } from "@repo/core";
 import type { Database } from "../client";
 import {
@@ -21,6 +22,7 @@ import {
   notificationSubscription,
   notificationDefault,
   notificationDelivery,
+  applicationFailureReminder,
 } from "../schema/notification";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -29,6 +31,7 @@ export type NotificationChannel = typeof notificationChannel.$inferSelect;
 export type NewNotificationChannel = typeof notificationChannel.$inferInsert;
 export type NotificationSubscription = typeof notificationSubscription.$inferSelect;
 export type NotificationDefault = typeof notificationDefault.$inferSelect;
+export type ApplicationFailureReminder = typeof applicationFailureReminder.$inferSelect;
 export type NotificationDelivery = typeof notificationDelivery.$inferSelect;
 export type NewNotificationDelivery = typeof notificationDelivery.$inferInsert;
 
@@ -556,27 +559,45 @@ export function createNotificationDeliveryRepo(db: Database) {
       return Number(value ?? 0);
     },
 
-    /** Recent application failure deliveries used to hydrate suppression after restarts. */
-    async listRecentApplicationFailureDeliveries(
-      organizationId: string,
-      since: Date,
-      limit = 500,
-    ): Promise<Pick<NotificationDelivery, "createdAt" | "payload">[]> {
-      return db
-        .selectDistinct({
-          createdAt: notificationDelivery.createdAt,
-          payload: notificationDelivery.payload,
-        })
-        .from(notificationDelivery)
-        .where(
-          and(
-            eq(notificationDelivery.organizationId, organizationId),
-            eq(notificationDelivery.category, "application.failure"),
-            gte(notificationDelivery.createdAt, since),
-          ),
-        )
-        .orderBy(desc(notificationDelivery.createdAt))
-        .limit(limit);
+    /** Read just the failure groups observed in this project during this scan. */
+    async listFailureReminders(organizationId: string, projectId: string, keys: string[], since: Date) {
+      if (!keys.length) return [];
+      const table = applicationFailureReminder;
+      return db.select().from(table).where(and(
+        eq(table.organizationId, organizationId),
+        eq(table.projectId, projectId),
+        inArray(table.failureKey, keys),
+        gt(table.lastEventAt, since),
+      ));
+    },
+
+    async saveFailureReminders(rows: ApplicationFailureReminder[]): Promise<void> {
+      const table = applicationFailureReminder;
+      // A scan can refresh many suppressed groups. Bound the parameter count per statement.
+      for (let i = 0; i < rows.length; i += 500) {
+        await db.insert(table).values(rows.slice(i, i + 500)).onConflictDoUpdate({
+          target: [table.organizationId, table.projectId, table.failureKey],
+          set: {
+            lastEventAt: sql`excluded.last_event_at`,
+            lastNotifiedAt: sql`excluded.last_notified_at`,
+            streak: sql`excluded.streak`,
+          },
+        });
+      }
+    },
+
+    async deleteExpiredFailureReminders(cutoff: Date): Promise<void> {
+      await db.delete(applicationFailureReminder).where(lte(applicationFailureReminder.lastEventAt, cutoff));
+    },
+
+    async deleteRetiredFailureReminders(projectIds: string[]): Promise<void> {
+      if (!projectIds.length) return;
+      // A project can have been re-enabled since the sweep took its snapshot.
+      const retired = db.select({ id: project.id }).from(project).where(and(
+        inArray(project.id, projectIds),
+        or(isNotNull(project.disabledAt), isNull(project.activeDeploymentId), isNotNull(project.deletedAt)),
+      ));
+      await db.delete(applicationFailureReminder).where(inArray(applicationFailureReminder.projectId, retired));
     },
   };
 }

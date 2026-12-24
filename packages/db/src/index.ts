@@ -233,6 +233,7 @@ export {
   type NotificationSubscription,
   type NotificationDefault,
   type NotificationDelivery,
+  type ApplicationFailureReminder,
   type ChannelKind,
   type DeliveryStatus,
   createUpdateStatusRepo,

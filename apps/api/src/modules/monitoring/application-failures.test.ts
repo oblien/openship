@@ -1,19 +1,18 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { db, repos, schema } from "@repo/db";
+import * as alerts from "@repo/platform/engine/modules/notifications/application-failure";
 import {
   collectApplicationFailures,
   isProductionApplicationTarget,
   parseApplicationFailureLine,
   parseLogTimestampMs,
-  pruneApplicationFailureState,
+  pruneApplicationFailureReminders,
   scanServerGroupApplicationFailures,
   type ApplicationFailureProjectTarget,
-  type ApplicationFailureSuppressionEntry,
 } from "@repo/platform/engine/modules/monitoring/application-failures";
-import type { RecentApplicationFailureRecord } from "@repo/platform/engine/modules/notifications/application-failure";
 
 const BASE_MS = Date.parse("2026-12-21T01:30:00.000Z");
 const WINDOW_MS = 5 * 60_000;
-const FIRST_REMINDER_MS = 15 * 60_000;
 const HOUR_MS = 60 * 60_000;
 const STREAK_RESET_MS = 8 * HOUR_MS;
 const isoAt = (offsetMs: number) => new Date(BASE_MS + offsetMs).toISOString();
@@ -193,7 +192,7 @@ describe("collectApplicationFailures", () => {
     ]);
   });
 
-  it("caps returned groups prioritizing errors over warns", () => {
+  it("prioritizes errors and keeps lower-ranked groups for suppression checks", () => {
     const entries = [
       { timestamp: isoAt(-10_000), message: failureLine({ level: "warn", code: "w_one" }) },
       { timestamp: isoAt(-9_000), message: failureLine({ level: "warn", code: "w_one" }) },
@@ -201,9 +200,10 @@ describe("collectApplicationFailures", () => {
       { timestamp: isoAt(-7_000), message: failureLine({ level: "error", code: "e_one" }) },
       { timestamp: isoAt(-6_000), message: failureLine({ level: "error", code: "e_two" }) },
     ];
-    expect(collectApplicationFailures(entries, BASE_MS, 2).map((g) => g.code)).toEqual([
+    expect(collectApplicationFailures(entries, BASE_MS).map((g) => g.code)).toEqual([
       "e_two",
       "e_one",
+      "w_one",
     ]);
   });
 });
@@ -238,13 +238,33 @@ describe("isProductionApplicationTarget", () => {
   });
 });
 
+const prepare = alerts.prepareApplicationFailure;
+const notify = vi.spyOn(alerts, "prepareApplicationFailure");
+const save = (count = 1) => Object.assign(async () => {}, { count });
+
+async function seedProjects(organizationId: string, ids: string[]) {
+  await db.insert(schema.organization).values({ id: organizationId, name: organizationId });
+  const apps = ids.map(id => ({ id, name: id, slug: id, organizationId }));
+  await db.insert(schema.projectGroup).values(apps);
+  await db.insert(schema.project).values(apps.map(app => ({ ...app, groupId: app.id })));
+}
+
 describe("scanServerGroupApplicationFailures", () => {
+  beforeAll(async () => {
+    await seedProjects("org1", ["proj1", "prod-on", "multi"]);
+    await seedProjects("org2", Array.from({ length: 32 }, (_, i) => "other-" + i));
+  });
+
+  beforeEach(async () => {
+    await db.delete(schema.applicationFailureReminder);
+    notify.mockReset().mockResolvedValue(save());
+  });
+
   it("skips non-production and non-opted-in projects without reading logs", async () => {
     const isEnabled = vi.fn(async (_org: string, projectId: string) => projectId === "prod-on");
     const getRuntimeLogs = vi.fn(async () => [
       { timestamp: isoAt(-1_000), level: "error" as const, message: failureLine() },
     ]);
-    const notify = vi.fn(async () => {});
 
     await scanServerGroupApplicationFailures({
       runtime: { getRuntimeLogs },
@@ -260,9 +280,7 @@ describe("scanServerGroupApplicationFailures", () => {
         target({ projectId: "prod-on", containerIds: ["c-on"] }),
       ],
       nowMs: BASE_MS,
-      state: new Map(),
       isEnabled,
-      notify,
     });
 
     expect(isEnabled.mock.calls.map(([, pid]) => pid).sort()).toEqual(["prod-off", "prod-on"]);
@@ -338,7 +356,6 @@ describe("scanServerGroupApplicationFailures", () => {
         },
       ];
     });
-    const notify = vi.fn(async () => {});
 
     await scanServerGroupApplicationFailures({
       runtime: { getRuntimeLogs },
@@ -347,9 +364,7 @@ describe("scanServerGroupApplicationFailures", () => {
         target({ projectId: "extra", containerIds: ["c4"] }),
       ],
       nowMs: BASE_MS,
-      state: new Map(),
       isEnabled: async () => true,
-      notify,
       maxContainers: 2,
       logTail: 2,
     });
@@ -369,423 +384,138 @@ describe("scanServerGroupApplicationFailures", () => {
     });
   });
 
-  it("tracks log activity across deployments without moving the reminder deadline", async () => {
-    const state = new Map<string, ApplicationFailureSuppressionEntry>();
-    const notify = vi.fn(async () => {});
-    const scan = (at: number, event: number, deploymentId = "dep1") =>
-      scanFailureAt(state, at, event, async () => [], notify, [target({ deploymentId })]);
-
-    // A late scan queues at the scan time, even when the line is four minutes old.
-    await scan(0, -4 * 60_000);
-    await scan(60_000, -4 * 60_000);
-    expect([...state.values()]).toEqual([
-      { lastNotifiedAtMs: BASE_MS, lastEventAtMs: BASE_MS - 4 * 60_000, streak: 1 },
-    ]);
-
-    await scan(12 * 60_000, 12 * 60_000, "dep2");
-    expect(notify).toHaveBeenCalledTimes(1);
-    expect([...state.values()]).toEqual([
-      { lastNotifiedAtMs: BASE_MS, lastEventAtMs: BASE_MS + 12 * 60_000, streak: 1 },
-    ]);
-    await scan(FIRST_REMINDER_MS, FIRST_REMINDER_MS, "dep2");
-    expect(notify).toHaveBeenCalledTimes(2);
-    expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ deploymentId: "dep2" }));
+  const scan = (
+    minute: number,
+    journeys = ["checkout"],
+    targets = [target()],
+    eventMinute = minute,
+  ) => scanServerGroupApplicationFailures({
+    nowMs: BASE_MS + minute * 60_000,
+    targets,
+    isEnabled: async () => true,
+    runtime: {
+      getRuntimeLogs: async () => journeys.map(journey => ({
+        timestamp: isoAt(eventMinute * 60_000),
+        level: "error" as const,
+        message: failureLine({ journey }),
+      })),
+    },
   });
 
-  it("resets the streak after eight hours without a match, measured from the last log", async () => {
-    const state = new Map<string, ApplicationFailureSuppressionEntry>();
-    const notify = vi.fn(async () => {});
-    const scan = (at: number) => scanFailureAt(state, at, at, async () => [], notify);
+  it("does not look up reminder state on a healthy tick", async () => {
+    const lookup = vi.spyOn(repos.notificationDelivery, "listFailureReminders");
+    try {
+      await scan(0, []);
+      expect(lookup).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+    }
+  });
 
+  it("keeps the queue cadence through deploys, restarts and late logs", async () => {
+    // Every scan reads the committed state, including activity between notifications.
+    for (const minute of [0, 1, 12, 14, 15, 16, 74, 75, 77, 314, 315, 554, 555]) {
+      await scan(minute, ["pay", "search"], [target({ deploymentId: minute < 10 ? "a" : "b" })],
+        minute === 0 ? -4 : minute);
+    }
+    expect(notify.mock.calls.map(([input]) => (input.scannedAtMs - BASE_MS) / 60_000))
+      .toEqual([0, 15, 75, 315, 555]);
+    expect(notify.mock.calls.every(([input]) => input.additionalFailures?.length === 1)).toBe(true);
+  });
+
+  it("measures eight quiet hours from the last matching log, including suppressed repeats", async () => {
     await scan(0);
-    await scan(10 * 60_000);
-    // Eight hours since the first alert, but less than eight hours since the last match.
-    await scan(STREAK_RESET_MS);
-    await scan(STREAK_RESET_MS + FIRST_REMINDER_MS);
+    await scan(10);
+    const [stored] = await db.select().from(schema.applicationFailureReminder);
+    expect(stored).toMatchObject({
+      lastNotifiedAt: new Date(BASE_MS),
+      lastEventAt: new Date(isoAt(10 * 60_000)),
+      streak: 1,
+    });
+    await scan(480);
+    await scan(495);
     expect(notify).toHaveBeenCalledTimes(2);
-    const afterReset = 2 * STREAK_RESET_MS + FIRST_REMINDER_MS;
-    await scan(afterReset);
-    await scan(afterReset + FIRST_REMINDER_MS);
+    await scan(975);
+    await scan(990);
     expect(notify).toHaveBeenCalledTimes(4);
+    await pruneApplicationFailureReminders(BASE_MS + 990 * 60_000 + STREAK_RESET_MS);
+    expect(await db.select().from(schema.applicationFailureReminder)).toHaveLength(0);
   });
 
-  it("only advances the reminder clock when a matching alert can be queued", async () => {
-    const state = new Map<string, ApplicationFailureSuppressionEntry>();
-    const notify = vi.fn(async () => true).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-    const scan = (at: number) => scanFailureAt(state, at, at, async () => [], notify);
+  it("leaves a rejected, failed or rolled-back batch eligible for retry", async () => {
+    const failingSave = Object.assign(async () => { throw new Error("enqueue failed"); }, { count: 1 });
+    notify.mockResolvedValueOnce(save(0))
+      .mockRejectedValueOnce(new Error("recipient lookup failed"))
+      .mockResolvedValueOnce(failingSave);
+    for (const minute of [0, 1, 2]) {
+      await scan(minute, ["pay", "search"]);
+      expect(await db.select().from(schema.applicationFailureReminder)).toHaveLength(0);
+    }
+    await scan(3, ["pay", "search"]);
+    await scan(4, ["pay", "search"]);
+    expect(notify).toHaveBeenCalledTimes(4);
+    expect(await db.select().from(schema.applicationFailureReminder)).toHaveLength(2);
+    notify.mockResolvedValueOnce(save(0));
+    await scan(18, ["pay"]);
+    await scan(19, ["pay"]);
+    expect(notify).toHaveBeenCalledTimes(6);
+  });
 
+  it("serializes overlapping scans of the same project", async () => {
+    await Promise.all([scan(0), scan(1), scan(2)]);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(await db.select().from(schema.applicationFailureReminder)).toHaveLength(1);
+  });
+
+  it("commits one real delivery per channel and a separate timer for each batched failure", async () => {
+    notify.mockImplementation(prepare);
+    const userId = "owner";
+    const organizationId = "org1";
+    await db.insert(schema.user).values({ id: userId, name: "Owner", email: "owner@example.test", emailVerified: true });
+    await db.insert(schema.member).values({ id: "member", role: "owner", userId, organizationId });
+    for (const kind of ["in_app", "webhook"]) {
+      const channel = await repos.notificationChannel.create({ userId, kind, label: kind, verified: true });
+      await repos.notificationSubscription.upsert({
+        userId, organizationId, channelId: channel.id, category: "application.failure", enabled: true,
+      });
+    }
+    for (const minute of [0, 1, 15]) await scan(minute, ["pay", "search", "profile"]);
+    const queued = await db.select().from(schema.notificationDelivery);
+    expect(queued).toHaveLength(4);
+    for (const row of queued) {
+      expect(row.payload).toMatchObject({ resourceId: "proj1", journey: "pay", additionalFailures: [
+        { journey: "profile" }, { journey: "search" },
+      ] });
+    }
+    const timers = await db.select().from(schema.applicationFailureReminder);
+    expect(timers).toHaveLength(3);
+    expect(timers.every(row => row.streak === 2)).toBe(true);
+  });
+
+  const burst = Array.from({ length: 64 }, (_, i) => "busy" + i);
+
+  it("applies the 64-group cap after suppression and leaves overflow eligible", async () => {
+    await scan(0, [...burst, ...burst, "checkout"]);
+    expect(notify.mock.calls[0]![0].additionalFailures).toHaveLength(63);
+    await scan(1, [...burst, ...burst, "checkout"]);
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(notify.mock.calls[1]![0].journey).toBe("checkout");
+    expect(notify.mock.calls[1]![0].additionalFailures).toBeUndefined();
+    await scan(2, [...burst, ...burst, "new_failure"]);
+    expect(notify.mock.calls[2]![0].journey).toBe("new_failure");
+  });
+
+  it("keeps independent timers across workspaces and more than 2,000 active groups", async () => {
     await scan(0);
-    await scan(FIRST_REMINDER_MS);
-    expect([...state.values()][0]).toMatchObject({ lastNotifiedAtMs: BASE_MS, streak: 1 });
-    await scan(FIRST_REMINDER_MS + 60_000);
-    await scan(FIRST_REMINDER_MS + HOUR_MS);
-    expect(notify).toHaveBeenCalledTimes(3);
-    await scan(FIRST_REMINDER_MS + HOUR_MS + 60_000);
-    expect(notify).toHaveBeenCalledTimes(4);
-  });
-
-  it("batches due groups, skips already-suppressed groups, and leaves state clean when notify returns false", async () => {
-    const state = new Map<string, ApplicationFailureSuppressionEntry>();
-    let allowNotify = false;
-    const notify = vi.fn(async () => allowNotify);
-    const runtime = {
-      getRuntimeLogs: async () => [
-        {
-          timestamp: isoAt(-2_000),
-          level: "error" as const,
-          message: failureLine({ journey: "alpha", code: "err_a" }),
-        },
-        {
-          timestamp: isoAt(-1_000),
-          level: "error" as const,
-          message: failureLine({ journey: "beta", code: "err_b" }),
-        },
-        {
-          timestamp: isoAt(-500),
-          level: "error" as const,
-          message: failureLine({ journey: "beta", code: "err_b" }),
-        },
-      ],
-    };
-
-    // Returning false leaves all due groups unsuppressed.
-    await scanServerGroupApplicationFailures({
-      runtime,
-      targets: [target()],
-      nowMs: BASE_MS,
-      state,
-      isEnabled: async () => true,
-      notify,
-    });
-    expect(state.size).toBe(0);
-
-    allowNotify = true;
-    await scanServerGroupApplicationFailures({
-      runtime,
-      targets: [target()],
-      nowMs: BASE_MS,
-      state,
-      isEnabled: async () => true,
-      notify,
-    });
-    expect(notify).toHaveBeenCalledTimes(2);
-    expect(notify).toHaveBeenLastCalledWith({
-      scannedAtMs: BASE_MS,
-      organizationId: "org1",
-      projectId: "proj1",
-      deploymentId: "dep1",
-      level: "error",
-      journey: "beta",
-      code: "err_b",
-      count: 2,
-      latestEventAtMs: BASE_MS - 500,
-      additionalFailures: [
-        {
-          level: "error",
-          journey: "alpha",
-          code: "err_a",
-          count: 1,
-          latestEventAtMs: BASE_MS - 2_000,
-        },
-      ],
-    });
-    expect(state.size).toBe(2);
-    // Primary group sits at MRU tail.
-    expect([...state.keys()].at(-1)?.endsWith("\0beta\0err_b")).toBe(true);
-
-    // Repeating alpha alongside a fresh gamma notifies only gamma without additionalFailures.
-    await scanServerGroupApplicationFailures({
-      runtime: {
-        getRuntimeLogs: async () => [
-          {
-            timestamp: isoAt(60_000),
-            level: "error" as const,
-            message: failureLine({ journey: "alpha", code: "err_a" }),
-          },
-          {
-            timestamp: isoAt(60_000),
-            level: "error" as const,
-            message: failureLine({ journey: "gamma", code: "err_c" }),
-          },
-        ],
-      },
-      targets: [target()],
-      nowMs: BASE_MS + 60_000,
-      state,
-      isEnabled: async () => true,
-      notify,
-    });
-    expect(notify).toHaveBeenCalledTimes(3);
-    expect(notify).toHaveBeenLastCalledWith({
-      scannedAtMs: BASE_MS + 60_000,
-      organizationId: "org1",
-      projectId: "proj1",
-      deploymentId: "dep1",
-      level: "error",
-      journey: "gamma",
-      code: "err_c",
-      count: 1,
-      latestEventAtMs: BASE_MS + 60_000,
-    });
-    expect(state.get("org1\0proj1\0error\0alpha\0err_a")?.lastEventAtMs).toBe(BASE_MS + 60_000);
-  });
-
-  it("hydrates DESC history once per org across concurrent projects and ignores fan-out siblings", async () => {
-    const state = new Map<string, ApplicationFailureSuppressionEntry>();
-    const notify = vi.fn(async () => {});
-    const loadRecent = vi.fn(async () => [
-      // DB returns newest first. Include a NaN entry to ensure filtering precedes sorting.
-      {
-        projectId: "proj1",
-        level: "error" as const,
-        journey: "answer",
-        code: "upstream_failed",
-        notifiedAtMs: Number.NaN,
-      },
-      {
-        projectId: "proj1",
-        level: "error" as const,
-        journey: "answer",
-        code: "upstream_failed",
-        notifiedAtMs: BASE_MS - 30 * 60_000,
-      },
-      {
-        projectId: "proj1",
-        level: "error" as const,
-        journey: "answer",
-        code: "upstream_failed",
-        notifiedAtMs: BASE_MS - 90 * 60_000 + 1_000,
-      },
-      {
-        projectId: "proj1",
-        level: "error" as const,
-        journey: "answer",
-        code: "upstream_failed",
-        notifiedAtMs: BASE_MS - 90 * 60_000,
-      },
-    ]);
-
-    // Healthy tick skips history lookup completely.
-    await scanServerGroupApplicationFailures({
-      runtime: { getRuntimeLogs: async () => [] },
-      targets: [target()],
-      nowMs: BASE_MS,
-      state,
-      loadRecent,
-      isEnabled: async () => true,
-      notify,
-    });
-    expect(loadRecent).not.toHaveBeenCalled();
-
-    // Two concurrent projects in the same org share one in-flight history load.
-    await scanServerGroupApplicationFailures({
-      runtime: {
-        getRuntimeLogs: async () => [
-          { timestamp: isoAt(-1_000), level: "error" as const, message: failureLine() },
-        ],
-      },
-      targets: [target({ projectId: "proj1", containerIds: ["c1"] }), target({ projectId: "proj2", containerIds: ["c2"] })],
-      nowMs: BASE_MS,
-      state,
-      loadRecent,
-      isEnabled: async () => true,
-      notify,
-    });
-    expect(loadRecent).toHaveBeenCalledTimes(1);
-    expect(state.get("org1\0proj1\0error\0answer\0upstream_failed")?.streak).toBe(2);
-    // proj1 is suppressed under streak-2 (1h), so only proj2 fires.
-    expect(notify).toHaveBeenCalledTimes(1);
-    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ projectId: "proj2" }));
-
-    // The second notification was 30 minutes before this scan. Its 1h interval ends at +30m.
-    await scanServerGroupApplicationFailures({
-      runtime: {
-        getRuntimeLogs: async () => [
-          { timestamp: isoAt(30 * 60_000), level: "error" as const, message: failureLine() },
-        ],
-      },
-      targets: [target({ projectId: "proj1", containerIds: ["c1"] })],
-      nowMs: BASE_MS + 30 * 60_000,
-      state,
-      loadRecent,
-      isEnabled: async () => true,
-      notify,
-    });
-    expect(loadRecent).toHaveBeenCalledTimes(1);
-    expect(notify).toHaveBeenCalledTimes(2);
-  });
-
-  const historyRecord = (
-    notifiedAtMs: number,
-    projectId = "proj1",
-  ): RecentApplicationFailureRecord => ({
-    projectId,
-    level: "error",
-    journey: "answer",
-    code: "upstream_failed",
-    notifiedAtMs,
-  });
-
-  const scanFailureAt = (
-    state: Map<string, ApplicationFailureSuppressionEntry>,
-    offsetMs: number,
-    eventOffsetMs: number,
-    loadRecent: (
-      orgId: string,
-      sinceMs: number,
-    ) => Promise<readonly RecentApplicationFailureRecord[]>,
-    notify: (failure: Omit<RecentApplicationFailureRecord, "notifiedAtMs">) => Promise<boolean | void>,
-    targets: readonly ApplicationFailureProjectTarget[] = [target()],
-  ) =>
-    scanServerGroupApplicationFailures({
-      runtime: {
-        getRuntimeLogs: async () => [
-          { timestamp: isoAt(eventOffsetMs), level: "error" as const, message: failureLine() },
-        ],
-      },
-      targets,
-      nowMs: BASE_MS + offsetMs,
-      state,
-      loadRecent,
-      isEnabled: async () => true,
-      notify,
-    });
-
-  it("hydrates steady-state streak-3 alerts from 24h lookback and resets after an 8h gap", async () => {
-    const state = new Map<string, ApplicationFailureSuppressionEntry>();
-    const notify = vi.fn(async () => {});
-    const loadRecent = vi.fn(async (_orgId: string, sinceMs: number) => {
-      expect(sinceMs).toBe(BASE_MS - 24 * HOUR_MS);
-      return [
-        historyRecord(BASE_MS - 2 * HOUR_MS, "proj1"),
-        historyRecord(BASE_MS - 6 * HOUR_MS, "proj1"),
-        historyRecord(BASE_MS - 10 * HOUR_MS, "proj1"),
-        historyRecord(BASE_MS - 30 * 60_000, "proj2"),
-        historyRecord(BASE_MS - 10 * HOUR_MS, "proj2"),
-      ];
-    });
-    const targets = [
-      target({ projectId: "proj1", containerIds: ["c1"] }),
-      target({ projectId: "proj2", containerIds: ["c2"] }),
-    ];
-    await scanFailureAt(state, 0, -1_000, loadRecent, notify, targets);
-    expect(state.get("org1\0proj1\0error\0answer\0upstream_failed")?.streak).toBe(3);
-    // proj2 reset to streak 1 after its 9.5h gap, so 30m later it fires and advances to streak 2.
-    expect(state.get("org1\0proj2\0error\0answer\0upstream_failed")?.streak).toBe(2);
-    expect(notify).toHaveBeenCalledTimes(1);
-    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ projectId: "proj2" }));
-
-    // The previous alert was 2h ago, so 2h more completes the 4h interval.
-    await scanFailureAt(state, 2 * HOUR_MS, 2 * HOUR_MS, loadRecent, notify, [
-      target({ projectId: "proj1", containerIds: ["c1"] }),
-    ]);
-    expect(notify).toHaveBeenCalledTimes(2);
-  });
-
-  it("does not double-count a single fail-open alert with >5s DB timestamp skew on recovery", async () => {
-    const state = new Map<string, ApplicationFailureSuppressionEntry>();
-    const history: RecentApplicationFailureRecord[] = [];
-    let fail = true;
-    const loadRecent = vi.fn(async () => {
-      if (fail) throw new Error("db timeout");
-      return history;
-    });
-    const notify = vi.fn(async (failure: Omit<RecentApplicationFailureRecord, "notifiedAtMs">) => {
-      history.push({ ...failure, notifiedAtMs: BASE_MS + 6_000 });
-    });
-
-    await scanFailureAt(state, 0, -1_000, loadRecent, notify);
-    expect(state.get("org1\0proj1\0error\0answer\0upstream_failed")?.streak).toBe(1);
-
-    fail = false;
-    await scanFailureAt(state, 60_000, 60_000, loadRecent, notify);
-    expect(state.get("org1\0proj1\0error\0answer\0upstream_failed")?.streak).toBe(1);
-  });
-
-  it("merges history with activity observed during a failed lookup without postponing reminders", async () => {
-    const state = new Map<string, ApplicationFailureSuppressionEntry>();
-    const history: RecentApplicationFailureRecord[] = [historyRecord(BASE_MS - 30 * 60_000)];
-    let fail = true;
-    const loadRecent = vi.fn(async () => {
-      if (fail) throw new Error("db unavailable");
-      return history;
-    });
-    const notify = vi.fn(async (failure: Omit<RecentApplicationFailureRecord, "notifiedAtMs">) => {
-      history.push({ ...failure, notifiedAtMs: BASE_MS });
-    });
-
-    await scanFailureAt(state, 0, -1_000, loadRecent, notify);
-    expect(loadRecent).toHaveBeenCalledTimes(1);
-    expect(state.get("org1\0proj1\0error\0answer\0upstream_failed")?.streak).toBe(1);
-
-    // This scan refreshes the last matching log while history is unavailable.
-    await scanFailureAt(state, 60_000, 60_000, loadRecent, notify);
-    expect(notify).toHaveBeenCalledTimes(1);
-
-    fail = false;
-    await scanFailureAt(state, 120_000, 120_000, loadRecent, notify);
-    expect(loadRecent).toHaveBeenCalledTimes(3);
-    expect(state.get("org1\0proj1\0error\0answer\0upstream_failed")?.streak).toBe(2);
-    expect(state.get("org1\0proj1\0error\0answer\0upstream_failed")).toMatchObject({
-      lastEventAtMs: BASE_MS + 120_000,
-      lastNotifiedAtMs: BASE_MS,
-    });
-    await scanFailureAt(state, HOUR_MS, HOUR_MS, loadRecent, notify);
-    expect(notify).toHaveBeenCalledTimes(2);
-  });
-
-  it("bounds state via LRU eviction, prunes retired projects, and retries when notify throws", async () => {
-    const state = new Map<string, ApplicationFailureSuppressionEntry>();
-    let failNotify = true;
-    const notify = vi.fn(async () => {
-      if (failNotify) throw new Error("queue unavailable");
-    });
-    const isEnabled = vi.fn(async (_org: string, projectId: string) => {
-      if (projectId === "bad-optin") throw new Error("db timeout");
-      return true;
-    });
-    const getRuntimeLogs = vi.fn(async (containerId: string) => {
-      if (containerId === "c-bad") throw new Error("docker error");
-      return [
-        {
-          timestamp: isoAt(-1_000),
-          level: "error" as const,
-          message: failureLine({ code: containerId.replace("-", "_") }),
-        },
-      ];
-    });
-
-    await scanServerGroupApplicationFailures({
-      runtime: { getRuntimeLogs },
-      targets: [
-        target({ projectId: "bad-optin", containerIds: ["c-skip"] }),
-        target({ projectId: "mixed", containerIds: ["c-bad", "c-good"] }),
-      ],
-      nowMs: BASE_MS,
-      state,
-      isEnabled,
-      notify,
-    });
-    expect(state.size).toBe(0);
-
-    failNotify = false;
-    await scanServerGroupApplicationFailures({
-      runtime: { getRuntimeLogs },
-      targets: [
-        target({ projectId: "p1", containerIds: ["c-one"] }),
-        target({ projectId: "p2", containerIds: ["c-two"] }),
-        target({ projectId: "p3", containerIds: ["c-three"] }),
-      ],
-      nowMs: BASE_MS,
-      state,
-      maxEntries: 2,
-      isEnabled: async () => true,
-      notify,
-    });
-    expect(state.size).toBe(2);
-    expect([...state.keys()].map((k) => k.split("\0")[1])).toEqual(["p2", "p3"]);
-
-    pruneApplicationFailureState(BASE_MS + 1_000, (projectId) => projectId === "p2", state);
-    expect([...state.keys()].map((k) => k.split("\0")[1])).toEqual(["p3"]);
+    await scan(15);
+    const otherProjects = Array.from({ length: 32 }, (_, i) =>
+      target({ organizationId: "org2", projectId: "other-" + i }));
+    await scan(16, burst, otherProjects);
+    await scan(17, burst, otherProjects);
+    await scan(18);
+    expect(notify.mock.calls.filter(([input]) => input.organizationId === "org1")).toHaveLength(2);
+    expect(notify.mock.calls.filter(([input]) => input.organizationId === "org2")).toHaveLength(32);
+    await scan(75);
+    expect(notify.mock.calls.at(-1)![0].projectId).toBe("proj1");
   });
 });

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { ContainerStabilitySample } from "@repo/adapters";
-import type { ServiceIncident } from "@repo/db";
+import type { ApplicationFailureReminder, ServiceIncident } from "@repo/db";
 
 /**
  * The health watch's contract is a NOISE contract, and it is not expressible in
@@ -112,6 +112,7 @@ const h = vi.hoisted(() => {
     disconnected: false,
     disconnectOnList: false,
     logLines: ["panic: dial tcp 127.0.0.1:5432: connect: connection refused"],
+    reminders: new Map<string, ApplicationFailureReminder[]>(),
     applicationFailureProjects: new Set<string>(),
     applicationFailureEnabledThrows: new Set<string>(),
     notifyApplicationFailureThrows: new Set<string>(),
@@ -144,6 +145,13 @@ vi.mock("@repo/db", () => {
   const find = (id: string) => h.incidents.find((r) => r.id === id);
 
   return {
+    withAdvisoryLock: (_key: string, run: () => Promise<void>) => run(),
+    db: { transaction: (save: (tx: object) => Promise<void>) => save({}) },
+    createNotificationDeliveryRepo: () => ({
+      saveFailureReminders: async (rows: ApplicationFailureReminder[]) => {
+        h.reminders.set(rows[0]!.projectId, rows);
+      },
+    }),
     tryAcquireAdvisoryLock: vi.fn(async () => h.runtimeBusy ? null : { release: async () => {} }),
     incidentSeverity: (kind: string) => SEVERITY[kind] ?? 0,
     repos: {
@@ -210,6 +218,12 @@ vi.mock("@repo/db", () => {
       },
       auditEvent: {
         create: vi.fn(async () => ({ id: `audit-${h.incidents.length}` })),
+      },
+      notificationDelivery: {
+        listFailureReminders: async (_org: string, projectId: string) => h.reminders.get(projectId) ?? [],
+        deleteRetiredFailureReminders: async (ids: string[]) => {
+          for (const id of ids) h.reminders.delete(id);
+        },
       },
       serviceIncident: {
         listOpenForActiveProjects: vi.fn(async (scopes: Array<{ id: string; organizationId: string; activeDeploymentId: string }>) =>
@@ -315,8 +329,10 @@ vi.mock("@repo/platform/engine/modules/notifications/application-failure", async
     typeof import("@repo/platform/engine/modules/notifications/application-failure")
   >()),
   applicationFailureCheck: () => h.applicationFailureEnabled,
-  loadRecentApplicationFailureState: async () => [],
-  notifyApplicationFailure: h.notifyApplicationFailure,
+  prepareApplicationFailure: async (input: { projectId: string }) => {
+    await h.notifyApplicationFailure(input);
+    return Object.assign(async () => {}, { count: 1 });
+  },
 }));
 vi.mock("@repo/platform/engine/lib/desktop-network", () => ({
   desktopNetworkDisconnected: () => h.platformTarget === "desktop" && h.disconnected,
@@ -686,6 +702,7 @@ beforeEach(() => {
   h.runtimeBusy = false;
   h.disconnected = false;
   h.disconnectOnList = false;
+  h.reminders.clear();
   h.applicationFailureProjects.clear();
   h.applicationFailureEnabledThrows.clear();
   h.notifyApplicationFailureThrows.clear();

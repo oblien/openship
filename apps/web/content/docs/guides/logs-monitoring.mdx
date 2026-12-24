@@ -99,6 +99,12 @@ More log lines during that wait do not postpone the reminder.
 For example, if checkout keeps failing from 09:00 onward, you can expect alerts around 09:00,
 09:15, 10:15 and 14:15. The scanner only sends a reminder when it still finds matching failures
 in the five-minute log window. After eight hours without a match, the next alert starts a new sequence.
+The schedule survives an OpenShip restart, including matches that did not trigger a notification.
+Disabling a project clears its schedule on the next full monitoring sweep.
+
+One project alert can include up to 64 failure groups. OpenShip skips groups that are still
+waiting for a reminder before applying this limit. Remaining groups can appear in the next
+scan if their log lines are still in the five-minute window.
 
 ### Check that an alert arrived
 
