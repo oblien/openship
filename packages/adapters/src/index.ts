@@ -426,7 +426,7 @@ export { SERVER_STATS_COMMAND, readServerStats, type ServerStats } from "./syste
 export {
   SERVER_USAGE_DETAIL_COMMAND, readServerUsageDetail, type ServerUsageDetail,
 } from "./system/server-usage-detail";
-export { dockerProjectStorage, type DockerStorageSnapshot } from "./runtime/docker-storage";
+export { dockerProjectStorage, dockerStorageTotals, type DockerStorageSnapshot } from "./runtime/docker-storage";
 export { deleteCloudWorkspace } from "./runtime/cloud/workspace-delete";
 // Native-module versioning + migration framework (verify → reconcile).
 export {

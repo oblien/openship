@@ -563,6 +563,35 @@
     "hostChannelAuthBody": "OpenShip s'exécute dans un conteneur ici et joint l'hôte via SSH sur {target}. L'hôte a répondu puis a rejeté la clé, les opérations au niveau de l'hôte ne peuvent donc pas s'exécuter. Soit la clé n'plus autorisée pour ce compte, soit sshd n'autorise pas du tout ce compte à se connecter. Les identifiants SSH stockés sur ce serveur ne sont pas utilisés pour cette connexion — le canal possède sa propre clé.",
     "hostChannelReauthorizeFix": "Exécutez ceci sur l'hôte pour réautoriser la clé du canal, puis réessayez :"
   },
+  "consumers": {
+    "filter": "Filtrer par nom ou PID",
+    "noResults": "Aucun résultat dans cette liste.",
+    "pause": "Pause",
+    "resume": "Reprendre",
+    "threads": "Threads",
+    "cpuTime": "Temps CPU",
+    "storageInfo": {
+      "images": "Couches des images Docker. Plusieurs projets peuvent utiliser la même couche.",
+      "volumes": "Données des volumes Docker, y compris les volumes partagés et ceux qui subsistent après l’arrêt d’un conteneur.",
+      "layers": "Fichiers écrits dans les conteneurs en dehors des volumes montés.",
+      "cache": "Données de compilation réutilisables, hors couches déjà comptées dans les images."
+    },
+    "title": "Principaux consommateurs",
+    "projects": "Projets Docker",
+    "processes": "Processus de l’hôte",
+    "empty": "Aucune utilisation mesurable de cette ressource par les projets.",
+    "partial": "Certaines mesures manquent ou proviennent d’un relevé récent.",
+    "computeHint": "Le CPU est exprimé en part du serveur entier. Les processus peuvent être inclus dans les totaux des projets. Les actions concernent tout l’environnement.",
+    "totals": "Totaux Docker",
+    "images": "Couches des images",
+    "volumes": "Volumes",
+    "layers": "Couches inscriptibles",
+    "cache": "Cache de build",
+    "diskHint": "Les projets incluent les couches inscriptibles et les volumes exclusifs. Les totaux Docker incluent les projets de tout le serveur. Les fichiers de l’hôte sont exclus.",
+    "stop": "Arrêter le projet",
+    "stopHint": "Tous les services de cet environnement seront hors ligne. Vous pourrez relancer le projet depuis les paramètres.",
+    "stale": "Le déploiement a changé. Actualisez les mesures du serveur avant de réessayer."
+  },
   "usageHistory": {
     "title": "Historique d’utilisation",
     "ranges": {

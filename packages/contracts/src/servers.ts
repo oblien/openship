@@ -43,8 +43,9 @@ import {
   type ApplyServerContainerInput,
 } from "./server-containers";
 
-/** Default host stats remain compatible; usage is an opt-in managed resource sample. */
-export const ServerMonitorFormatSchema = Type.Union([Type.Literal("stats"), Type.Literal("usage")]);
+const ConsumerResource = Type.Union([Type.Literal("compute"), Type.Literal("disk")]);
+/** Host stats by default, managed allocation usage, or the open Activity view. */
+export const ServerMonitorFormatSchema = Type.Union([Type.Literal("stats"), Type.Literal("usage"), ConsumerResource]);
 export interface ServerMonitorOptions {
   signal?: AbortSignal;
   format?: Static<typeof ServerMonitorFormatSchema>;
@@ -54,6 +55,58 @@ export const ResourceUsageSampleSchema = Type.Pick(CloudWorkspaceUsageSchema, [
   "diskUsedMb", "diskAvailableMb", "diskTotalMb",
 ]);
 export type ResourceUsageSample = Static<typeof ResourceUsageSampleSchema>;
+
+const ServerProcessesSchema = Type.Array(Type.Object({
+  pid: Type.Number(), name: Type.String(), cpuPercent: Type.Number(), memoryMb: Type.Number(),
+  threads: Type.Optional(Type.Number()), cpuSeconds: Type.Optional(Type.Number()),
+}));
+
+const ServerUsageConsumersInput = Type.Object({
+  resource: ConsumerResource,
+}, { additionalProperties: false });
+
+const measuredValue = Type.Union([Type.Number(), Type.Null()]);
+export const ServerUsageConsumersSchema = Type.Object({
+  measuredAt: Type.String(),
+  partial: Type.Boolean(),
+  processes: ServerProcessesSchema,
+  recorded: Type.Optional(Type.Boolean()),
+  host: Type.Optional(Type.Object({
+    cpuPercent: Type.Number(),
+    cpuCores: Type.Optional(Type.Integer({ minimum: 1 })),
+    cpuByCore: Type.Optional(Type.Array(Type.Object({
+      id: Type.Integer({ minimum: 0 }),
+      percent: Type.Number({ minimum: 0, maximum: 100 }),
+    }))),
+    memoryUsedMb: Type.Number(),
+    memoryTotalMb: Type.Number(),
+    diskUsedMb: Type.Number(),
+    diskTotalMb: Type.Number(),
+  })),
+  storage: Type.Optional(Type.Object({
+    images: measuredValue,
+    layers: measuredValue,
+    volumes: measuredValue,
+    cache: measuredValue,
+  })),
+  projects: Type.Array(Type.Object({
+    id: Type.String(),
+    name: Type.String(),
+    environment: Type.String(),
+    deploymentId: Type.String(),
+    cpuPercent: measuredValue,
+    memoryMb: measuredValue,
+    diskBytes: measuredValue,
+    storage: Type.Optional(Type.Object({ layers: Type.Number(), volumes: Type.Number() })),
+    containers: Type.Optional(Type.Array(Type.Object({
+      service: Type.String(), cpuPercent: measuredValue, memoryMb: Type.Number(),
+    }))),
+    canStop: Type.Boolean(),
+    canDelete: Type.Boolean(),
+  })),
+});
+export type ServerUsageConsumers = Static<typeof ServerUsageConsumersSchema>;
+export type ServerUsageConsumersInput = Static<typeof ServerUsageConsumersInput>;
 
 /**
  * Whole-server usage over time, with the share each project took.
@@ -89,9 +142,7 @@ export const ServerUsageHistorySchema = Type.Object({
     otherMemoryMb: Type.Number(),
     processMinute: Type.Number(),
     /** The heaviest processes at the busiest sample in the bucket. */
-    processes: Type.Array(Type.Object({
-      pid: Type.Number(), name: Type.String(), cpuPercent: Type.Number(), memoryMb: Type.Number(),
-    })),
+    processes: ServerProcessesSchema,
   })),
 });
 export type ServerUsageHistory = Static<typeof ServerUsageHistorySchema>;
@@ -607,6 +658,7 @@ export const ServerResourceSchemas = {
   ...ServerSecuritySchemas,
   ...ManagedServerResourceSchemas,
   usage: { action: "read", output: CloudWorkspaceUsageSchema },
+  usageConsumers: { action: "read", input: ServerUsageConsumersInput, output: ServerUsageConsumersSchema },
   usageHistory: {
     action: "read",
     input: Type.Pick(AnalyticsRangeSchema, ["from", "to"], { additionalProperties: false }),

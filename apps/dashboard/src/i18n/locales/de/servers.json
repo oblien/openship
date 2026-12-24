@@ -563,6 +563,35 @@
     "hostChannelAuthBody": "OpenShip läuft hier in einem Container und erreicht den Host über SSH unter {target}. Der Host hat geantwortet und dann den Schlüssel abgelehnt, sodass Operationen auf Host-Ebene nicht ausgeführt werden können. Entweder ist der Schlüssel für dieses Konto nicht mehr autorisiert, oder sshd erlaubt diesem Konto überhaupt keine Anmeldung. Die auf diesem Server gespeicherten SSH-Zugangsdaten werden für diese Verbindung nicht verwendet — der Kanal verfügt über einen eigenen Schlüssel.",
     "hostChannelReauthorizeFix": "Führen Sie dies auf dem Host aus, um den Kanalschlüssel erneut zu autorisieren, und versuchen Sie es dann erneut:"
   },
+  "consumers": {
+    "filter": "Nach Name oder PID filtern",
+    "noResults": "Keine Treffer in dieser Liste.",
+    "pause": "Pausieren",
+    "resume": "Fortsetzen",
+    "threads": "Threads",
+    "cpuTime": "CPU-Zeit",
+    "storageInfo": {
+      "images": "Image-Schichten von Docker. Mehrere Projekte können dieselbe Schicht nutzen.",
+      "volumes": "Daten in Docker-Volumes, auch gemeinsam genutzte Volumes und solche von gestoppten Containern.",
+      "layers": "Dateien, die Container außerhalb eingebundener Volumes schreiben.",
+      "cache": "Wiederverwendbare Build-Daten ohne Schichten, die bereits in Images enthalten sind."
+    },
+    "title": "Größte Verbraucher",
+    "projects": "Docker-Projekte",
+    "processes": "Hostprozesse",
+    "empty": "Für diese Ressource ist keine messbare Projektnutzung vorhanden.",
+    "partial": "Einige Werte fehlen oder stammen aus einer früheren Messung.",
+    "computeHint": "CPU bezieht sich auf den gesamten Server. Prozesse können in den Projektwerten enthalten sein. Aktionen betreffen die gesamte Umgebung.",
+    "totals": "Docker gesamt",
+    "images": "Image-Schichten",
+    "volumes": "Volumes",
+    "layers": "Beschreibbare Schichten",
+    "cache": "Build-Cache",
+    "diskHint": "Projekte umfassen beschreibbare Schichten und eigene Volumes. Die Docker-Gesamtwerte enthalten auch die Projektnutzung. Hostdateien sind ausgenommen.",
+    "stop": "Projekt stoppen",
+    "stopHint": "Alle Dienste dieser Umgebung gehen offline. Du kannst das Projekt in den Einstellungen wieder starten.",
+    "stale": "Das Deployment hat sich geändert. Aktualisiere die Serverauslastung und versuche es erneut."
+  },
   "usageHistory": {
     "title": "Nutzungsverlauf",
     "ranges": {

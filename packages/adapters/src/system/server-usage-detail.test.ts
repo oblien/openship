@@ -7,7 +7,7 @@ describe("readServerUsageDetail", () => {
   it("maps the command's JSON onto the detail shape", async () => {
     const detail = await readServerUsageDetail(
       executor(
-        '{"cores":4,"netRx":1300,"netTx":2400,"diskRead":56320,"diskWrite":112640,"top":[{"pid":10,"name":"node","cpu":200.0,"memMb":100.5}]}',
+        '{"cores":4,"netRx":1300,"netTx":2400,"diskRead":56320,"diskWrite":112640,"top":[{"pid":10,"name":"node","cpu":200.0,"memMb":100.5,"threads":6,"cpuSeconds":14.15}]}',
       ),
     );
     expect(detail).toEqual({
@@ -16,7 +16,7 @@ describe("readServerUsageDetail", () => {
       networkTxBytes: 2400,
       diskReadBytes: 56320,
       diskWriteBytes: 112640,
-      processes: [{ pid: 10, name: "node", cpuPercent: 200, memoryMb: 100.5 }],
+      processes: [{ pid: 10, name: "node", cpuPercent: 200, memoryMb: 100.5, threads: 6, cpuSeconds: 14.15 }],
     });
   });
 

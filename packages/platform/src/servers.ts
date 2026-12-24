@@ -5,6 +5,7 @@ import {
   ResourceIdSchema,
   ServerMonitorFormatSchema,
   type ServerMonitorOptions,
+  type ServerUsageConsumersInput,
   parseInput,
   ServerCollectionSchemas,
   ServerResourceSchemas,
@@ -22,6 +23,7 @@ import {
   type ApplyServerContainerInput,
   type ServerContainerInput,
 } from "@repo/contracts";
+import { waitForNextSample } from "./event-stream";
 import type { Authorization } from "./authorization";
 import type { ExecutionContext } from "./context";
 import type { OperationResult } from "./deployments";
@@ -184,12 +186,18 @@ export function createServerOperations(
     source: AsyncIterable<DeploymentEvent>,
   ) {
     for await (const event of source) {
-      await authorization.authorize(ctx, {
+      const current = await authorization.authorize(ctx, {
         resourceType: "server",
         resourceId: id,
         action,
         ...(id === "*" ? { scope: "all" as const } : {}),
       });
+      // Drop an in-flight reading if membership changed while the host was sampled.
+      if (event.event === "consumers" && (
+        current.organizationId !== ctx.organizationId ||
+        current.role !== ctx.role ||
+        current.membershipId !== ctx.membershipId
+      )) return;
       yield event;
     }
   }
@@ -241,9 +249,38 @@ export function createServerOperations(
     const source = await deps.networks.events(context, kind, id, options.signal);
     return { context, data: authorizedEvents(context, "*", "read", source) };
   }
+  const resources = createResourceOperations(ServerResourceSchemas, authorization, "server", deps?.resources);
+
+  async function* watchConsumers(
+    context: ExecutionContext,
+    id: string,
+    resource: ServerUsageConsumersInput["resource"],
+    signal?: AbortSignal,
+  ): AsyncGenerator<DeploymentEvent> {
+    // A live subscription must never follow a session to a different organization.
+    // Run the same authorized, output-checked operation as the one-shot SDK call.
+    const scope = { ...context, scopeMode: "fixed" as const };
+    while (!signal?.aborted) {
+      let result;
+      try {
+        result = await resources.usageConsumers(scope, id, { resource });
+      } catch (error) {
+        if (signal?.aborted) return;
+        if (!(error instanceof AppError) || error.code !== "SERVER_USAGE_UNAVAILABLE") throw error;
+        yield { event: "error", data: JSON.stringify({ error: error.message }) };
+        return;
+      }
+      const { data } = result;
+      if (signal?.aborted) return;
+      yield { event: "consumers", data: JSON.stringify(data) };
+      // Disk inventory is substantially more expensive than container stats.
+      await waitForNextSample(resource === "disk" || data.recorded ? 35_000 : 10_000, signal);
+    }
+  }
+
   return Object.freeze({
     ...createScopedOperations(ServerCollectionSchemas, authorization, "server", deps?.collection),
-    ...createResourceOperations(ServerResourceSchemas, authorization, "server", deps?.resources),
+    ...resources,
     async openSecurityRunEvents(ctx, value, runValue, options = {}) {
       const id = parseInput(ResourceIdSchema, value);
       const runId = parseInput(ResourceIdSchema, runValue);
@@ -304,7 +341,9 @@ export function createServerOperations(
         action: "read",
       });
       const format = options.format === undefined ? undefined : parseInput(ServerMonitorFormatSchema, options.format);
-      const source = await installations().monitor(context, id, options.signal, format);
+      const source = format === "compute" || format === "disk"
+        ? watchConsumers(context, id, format, options.signal)
+        : await installations().monitor(context, id, options.signal, format);
       return { context, data: authorizedEvents(context, id, "read", source) };
     },
   });

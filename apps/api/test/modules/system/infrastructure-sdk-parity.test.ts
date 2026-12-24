@@ -1,14 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { seedOwner, seedServer, type SeededOwner } from "../jobs/_harness";
+import * as deploymentRuntime from "@repo/platform/engine/lib/deployment-runtime";
+import * as serverExecution from "@repo/platform/engine/lib/server-execution";
+import { seedDeployment, seedProject, setActive } from "../../helpers/seed";
 import { Hono } from "hono";
-import { repos } from "@repo/db";
+import { db, schema, repos, RESOURCE_BUCKET_MINUTES } from "@repo/db";
 import { createShip } from "@repo/sdk/native";
 import { OpenshipClient } from "@repo/sdk/client";
+import { mintPatToken } from "@repo/platform/engine/lib/pat";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { sshManager } from "@repo/platform/engine/lib/ssh-manager";
 import { serverResourceRoutes } from "../../../src/modules/system/server-resource.routes";
 import { serverManagementRoutes } from "../../../src/modules/system/server-management.routes";
 import { handleApiError } from "../../../src/middleware/error-handler";
+import { projectRoutes } from "../../../src/modules/projects/project.routes";
 import { healthRoutes } from "../../../src/modules/health/health.routes";
 import { createHash } from "node:crypto";
 import { clusterRuntimeSteps, normalizeManagedNetworkInput } from "@repo/core";
@@ -22,6 +27,7 @@ import {
 const app = new Hono()
   .onError(handleApiError)
   .route("/api/health", healthRoutes)
+  .route("/api/projects", projectRoutes)
   .route("/api/system", serverResourceRoutes)
   .route("/api/system", serverManagementRoutes);
 async function clients(owner: SeededOwner) {
@@ -42,7 +48,20 @@ async function clients(owner: SeededOwner) {
     organizationId: owner.orgId,
     fetch: ((url, init) => app.request(url as string, init)) as typeof fetch,
   });
-  return { native: native.servers, remote: remote.servers };
+  return { native: native.servers, remote: remote.servers, projects: remote.projects };
+}
+async function restrictedClients(owner: SeededOwner, grants: ["server" | "project", string][]) {
+  const reader = await seedOwner({ bound: false });
+  await db.insert(schema.member).values({
+    id: crypto.randomUUID(), organizationId: owner.orgId, userId: reader.userId, role: "restricted",
+  });
+  for (const [resourceType, resourceId] of grants) {
+    await repos.resourceGrant.upsert({
+      organizationId: owner.orgId, userId: reader.userId, resourceType, resourceId,
+      permissions: ["read"], grantedByUserId: owner.userId,
+    });
+  }
+  return clients({ ...reader, orgId: owner.orgId });
 }
 const nativeInput = (serverIds: string[], cidr = "10.20.0.0/24") => ({
   requestId: crypto.randomUUID(),
@@ -63,6 +82,157 @@ const nativeInput = (serverIds: string[], cidr = "10.20.0.0/24") => ({
 afterEach(() => vi.restoreAllMocks());
 
 describe("independent infrastructure through native SDK and HTTP", () => {
+  it("shares one read across both clients without sharing access or loading disk on a compute request", async () => {
+    const owner = await seedOwner();
+    const serverId = await seedServer(owner.orgId);
+    const { native, remote } = await clients(owner);
+    const other = await clients(await seedOwner());
+    const project = await seedProject(owner.orgId, { serverId, name: "store" });
+    const release = await seedDeployment(project);
+    await setActive(project.id, release.id);
+    const control = await seedProject(owner.orgId, { serverId, name: "control", appTemplateId: "openship" });
+    await setActive(control.id, (await seedDeployment(control)).id);
+    const container = (id: string, projectId: string, state = "running") =>
+      ({ id, state, labels: { "openship.project": projectId, "openship.service": id } });
+    const runtime = {
+      listAllContainers: vi.fn(async () => [
+        container("web", project.id), container("worker", project.id), container("old", project.id, "exited"),
+        container("control", control.id), container("unrelated", "unknown"),
+      ]),
+      getUsage: vi.fn(async () => ({ cpuPercent: 40, memoryMb: 150 })),
+      docker: {
+        info: vi.fn(async () => ({ Driver: "overlay2" })),
+        df: vi.fn(async () => ({
+          Containers: [{ SizeRw: 1024, Labels: { "openship.project": project.id } }],
+          Volumes: [{ Name: "files", Labels: { "openship.project": project.id }, UsageData: { Size: 1024 } }],
+        })),
+      },
+      dispose: vi.fn(),
+    };
+    const create = vi.spyOn(deploymentRuntime, "createServerDockerRuntime").mockResolvedValue(runtime as never);
+    const readHost = vi.spyOn(serverExecution, "withServerExecution").mockResolvedValue({
+      host: { cpuPercent: 67, cpuCores: 4, cpuByCore: [{ id: 0, percent: 50 }], memoryUsedMb: 2048, memoryTotalMb: 4096, diskUsedMb: 2048, diskTotalMb: 10000 },
+      detail: { cores: 4, processes: [{ pid: 30, name: "node", cpuPercent: 200, memoryMb: 65 }] },
+    });
+    const [snapshot, http] = await Promise.all([
+      native.usageConsumers(serverId, { resource: "compute" }),
+      remote.usageConsumers(serverId, { resource: "compute" }),
+    ]);
+    expect(http).toEqual(snapshot);
+    expect(snapshot.projects).toMatchObject([
+      { id: project.id, deploymentId: release.id, cpuPercent: 20, memoryMb: 300, diskBytes: null, canStop: true, canDelete: true },
+      { id: control.id, canStop: false, canDelete: false },
+    ]);
+    expect(snapshot.host).toMatchObject({
+      memoryTotalMb: 4096, cpuCores: 4, cpuByCore: [{ id: 0, percent: 50 }],
+    });
+    expect(snapshot.projects[0].containers).toEqual([
+      { service: "web", cpuPercent: 10, memoryMb: 150 },
+      { service: "worker", cpuPercent: 10, memoryMb: 150 },
+    ]);
+    expect(snapshot.processes).toEqual([{ pid: 30, name: "node", cpuPercent: 50, memoryMb: 65 }]);
+    expect(runtime.getUsage).toHaveBeenCalledTimes(3);
+    expect(runtime.docker.info).not.toHaveBeenCalled();
+    expect(runtime.docker.df).not.toHaveBeenCalled();
+    expect(runtime.dispose).toHaveBeenCalledTimes(1);
+    const disk = await remote.usageConsumers(serverId, { resource: "disk" });
+    expect(disk.projects).toMatchObject([{ id: project.id, diskBytes: 2048, cpuPercent: null, memoryMb: null }]);
+    expect(disk.processes).toEqual([]);
+    expect(disk.projects[0].storage).toEqual({ layers: 1024, volumes: 1024 });
+    expect(disk.storage).toMatchObject({ layers: 1024, volumes: 1024 });
+    expect(runtime.docker.df).toHaveBeenCalledTimes(1);
+    expect(runtime.listAllContainers).toHaveBeenCalledTimes(1);
+    expect(runtime.dispose).toHaveBeenCalledTimes(2);
+    for (const client of [other.native, other.remote]) {
+      await expect(client.usageConsumers(serverId, { resource: "compute" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+    await expect(remote.usageConsumers(serverId, { resource: "other" as never })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    const scoped = await restrictedClients(owner, [["server", serverId], ["project", project.id]]);
+    const restricted = await scoped.native.usageConsumers(serverId, { resource: "compute" });
+    expect(restricted.projects).toMatchObject([{ id: project.id, canStop: false, canDelete: false }]);
+    expect(restricted.processes).toEqual([]);
+    expect(restricted.host).toBeUndefined();
+    const review = { expectedDeploymentId: release.id };
+    await expect(scoped.projects.disable(project.id, review)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(scoped.projects.remove(project.id, review)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await scoped.native.usageConsumers(serverId, { resource: "disk" })).storage).toBeUndefined();
+    for (const client of [scoped.native, scoped.remote]) {
+      const abort = new AbortController();
+      try {
+        const stream = client.monitor(serverId, { format: "compute", signal: abort.signal });
+        const iterator = stream[Symbol.asyncIterator]();
+        const event = (await iterator.next()).value;
+        expect(event?.event).toBe("consumers");
+        expect(JSON.parse(event.data)).toEqual(restricted);
+        abort.abort();
+        await iterator.return?.();
+      } finally {
+        abort.abort();
+      }
+    }
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(readHost).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses stale Stop and Delete confirmations after a redeploy, even with force", async () => {
+    const owner = await seedOwner();
+    const { projects } = await clients(owner);
+    const project = await seedProject(owner.orgId, { serverId: await seedServer(owner.orgId) });
+    const before = await seedDeployment(project);
+    const after = await seedDeployment(project);
+    await setActive(project.id, after.id);
+    const review = { expectedDeploymentId: before.id };
+    await expect(projects.disable(project.id, review)).rejects.toMatchObject({ code: "DEPLOYMENT_NOT_ACTIVE" });
+    await expect(projects.remove(project.id, { ...review, force: true })).rejects.toMatchObject({ code: "DEPLOYMENT_NOT_ACTIVE" });
+    expect(await repos.project.findById(project.id)).toMatchObject({
+      activeDeploymentId: after.id, disabledAt: null, deletionInProgress: false,
+    });
+  });
+
+  it("uses a bounded recent sample on a large host and skips costly fuse-overlayfs disk walks", async () => {
+    const owner = await seedOwner();
+    const serverId = await seedServer(owner.orgId);
+    const { remote } = await clients(owner);
+    const project = await seedProject(owner.orgId, { serverId });
+    await setActive(project.id, (await seedDeployment(project)).id);
+    const minute = Math.floor(Date.now() / (60_000 * RESOURCE_BUCKET_MINUTES)) * RESOURCE_BUCKET_MINUTES;
+    await repos.serverUsage.insertSample({ serverId, minute, cpuPercent: 55, cpuCores: 4 });
+    await repos.resourceUsage.insertSamples([
+      { serverId, minute, serviceKey: "api", projectId: project.id, cpuPercent: 100, memoryMb: 250 },
+      { serverId, minute, serviceKey: "db", projectId: project.id, cpuPercent: 20, memoryMb: 100 },
+    ]);
+    const runtime = {
+      listAllContainers: async () => Array.from({ length: 150 }, (_, i) => ({
+        id: String(i), state: "running", labels: { "openship.project": project.id },
+      })),
+      docker: { info: vi.fn(async () => ({ Driver: "fuse-overlayfs" })), df: vi.fn() },
+      getUsage: vi.fn(),
+      dispose: vi.fn(),
+    };
+    vi.spyOn(deploymentRuntime, "createServerDockerRuntime").mockResolvedValue(runtime as never);
+    const host = vi.spyOn(serverExecution, "withServerExecution").mockRejectedValue(new Error("Unexpected host work"));
+    const reading = await remote.usageConsumers(serverId, { resource: "compute" });
+    expect(reading).toMatchObject({
+      measuredAt: new Date(minute * 60_000).toISOString(),
+      partial: true,
+      host: { cpuCores: 4 },
+      projects: [{ id: project.id, cpuPercent: 30, memoryMb: 350 }],
+    });
+    await expect(remote.usageConsumers(serverId, { resource: "disk" })).rejects.toMatchObject({ code: "SERVER_USAGE_UNAVAILABLE" });
+    expect(host).not.toHaveBeenCalled();
+    expect(runtime.getUsage).not.toHaveBeenCalled();
+    expect(runtime.docker.df).not.toHaveBeenCalled();
+    expect(runtime.dispose).toHaveBeenCalledTimes(2);
+    host.mockResolvedValueOnce({ detail: null });
+
+    // A failed read must not poison the shared cache for a later retry.
+    runtime.docker.info.mockResolvedValueOnce({ Driver: "overlay2" });
+    runtime.docker.df.mockResolvedValueOnce({ LayersSize: 4096, Containers: [], Volumes: [] });
+    expect((await remote.usageConsumers(serverId, { resource: "disk" })).storage?.images).toBe(4096);
+    expect(runtime.docker.df).toHaveBeenCalledTimes(1);
+    expect(runtime.dispose).toHaveBeenCalledTimes(3);
+  });
+
   it("reads stored server usage through both clients without opening SSH or crossing tenants", async () => {
     const owner = await seedOwner();
     const serverId = await seedServer(owner.orgId, "Usage");
@@ -71,11 +241,31 @@ describe("independent infrastructure through native SDK and HTTP", () => {
     const hostWork = vi.spyOn(sshManager, "withExecutor").mockRejectedValue(new Error("Unexpected host work"));
     const minute = 30_000_000;
     const range = { from: new Date(minute * 60_000).toISOString(), to: new Date((minute + 5) * 60_000).toISOString() };
-    await repos.serverUsage.insertSample({ serverId, minute, cpuPercent: 35, cpuCores: 2 });
+    await repos.serverUsage.insertSample({
+      serverId, minute, cpuPercent: 35, cpuCores: 2,
+      topProcesses: [{ name: "private-worker", pid: 45, cpuPercent: 30, memoryMb: 128 }],
+    });
 
     const history = await native.usageHistory(serverId, range);
-    expect(history.buckets).toMatchObject([{ minute, cpuPercent: 35 }, { hasData: false }]);
+    expect(history.buckets).toMatchObject([
+      { minute, cpuPercent: 35, processes: [{ name: "private-worker", pid: 45, cpuPercent: 15 }] },
+      { hasData: false },
+    ]);
     expect(await remote.usageHistory(serverId, range)).toEqual(history);
+    const scoped = await restrictedClients(owner, [["server", serverId]]);
+    // A server-scoped token issued by the owner must not inherit owner visibility.
+    const pat = mintPatToken();
+    const token = await repos.personalAccessToken.createWithGrants({
+      userId: owner.userId, organizationId: owner.orgId, name: "Server charts",
+      tokenPrefix: pat.tokenPrefix, tokenHash: pat.tokenHash, scoped: true, readOnly: true, expiresAt: null,
+    }, [{ resourceType: "server", resourceId: serverId, permissions: ["read"] }]);
+    const { remote: tokenClient } = await clients({ ...owner, token: pat.token });
+    for (const client of [scoped.native, scoped.remote, tokenClient]) {
+      const reading = await client.usageHistory(serverId, range);
+      expect(reading.buckets[0]).toMatchObject({ minute, cpuPercent: 35, processes: [] });
+    }
+    await repos.patGrant.deleteByToken(token.id);
+    await expect(tokenClient.usageHistory(serverId, range)).rejects.toMatchObject({ code: "NOT_FOUND" });
     for (const client of [native, remote])
       await expect(client.usageHistory(serverId, { from: "bad-date" })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     for (const client of [other.native, other.remote])

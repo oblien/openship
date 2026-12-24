@@ -112,12 +112,12 @@ const SAMPLE_CONCURRENCY = 8;
  * listing and the stats call yields `usage: null` rather than rejecting, so one
  * dead service can't blank the whole card.
  */
-async function sampleTargets(
+export async function sampleTargets<T extends Pick<UsageTarget, "containerId" | "status">>(
   runtime: RuntimeAdapter,
-  targets: UsageTarget[],
-  onError?: (t: UsageTarget, err: unknown) => void,
-): Promise<ServiceUsage[]> {
-  const out: ServiceUsage[] = targets.map((t) => ({ ...t, usage: null }));
+  targets: T[],
+  onError?: (t: T, err: unknown) => void,
+) {
+  const out: Array<T & { usage: ResourceUsage | null }> = targets.map((t) => ({ ...t, usage: null }));
 
   // Only ask about containers the host says are RUNNING. Free — the state came
   // back with the container listing — and it avoids paying a full second for a

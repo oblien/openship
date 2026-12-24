@@ -575,6 +575,35 @@
     "hostChannelAuthBody": "OpenShip burada bir kapsayıcıda çalışır ve SSH üzerinden {target} adresindeki ana makineye ulaşır. Ana makine yanıt verdi ve ardından anahtarı reddetti, bu nedenle ana makine düzeyindeki işlemler çalışamaz. Ya anahtar artık o hesap için yetkilendirilmemiştir ya da sshd o hesabın oturum açmasına hiç izin vermiyordur. Bu sunucuda saklanan SSH kimlik bilgileri bu bağlantı için kullanılmaz — kanalın kendi anahtarı vardır.",
     "hostChannelReauthorizeFix": "Kanal anahtarını yeniden yetkilendirmek için bunu ana makinede çalıştırın, ardından tekrar deneyin:"
   },
+  "consumers": {
+    "filter": "Ada veya PID’ye göre filtrele",
+    "noResults": "Bu listede eşleşme yok.",
+    "pause": "Duraklat",
+    "resume": "Sürdür",
+    "threads": "İş parçacıkları",
+    "cpuTime": "CPU süresi",
+    "storageInfo": {
+      "images": "Docker imajlarının katmanları. Birden çok proje aynı katmanı kullanabilir.",
+      "volumes": "Paylaşılan ve konteyner durduktan sonra kalan birimler dahil Docker birimlerindeki veriler.",
+      "layers": "Konteynerlerin içinde, bağlı birimlerin dışında yazılan dosyalar.",
+      "cache": "İmaj katmanları dışında Docker’ın yeniden kullanabileceği derleme verileri."
+    },
+    "title": "En çok kaynak kullananlar",
+    "projects": "Docker projeleri",
+    "processes": "Sunucu işlemleri",
+    "empty": "Bu kaynak için ölçülebilen bir proje kullanımı yok.",
+    "partial": "Bazı ölçümler eksik veya önceki bir örnekten alındı.",
+    "computeHint": "CPU oranı sunucunun tamamına göredir. İşlemler proje toplamlarına dahil olabilir. Proje eylemleri tüm ortamı etkiler.",
+    "totals": "Docker toplamları",
+    "images": "İmaj katmanları",
+    "volumes": "Birimler",
+    "layers": "Yazılabilir katmanlar",
+    "cache": "Derleme önbelleği",
+    "diskHint": "Projeler yazılabilir katmanları ve özel birimleri içerir. Docker toplamları sunucudaki tüm projelerin kullanımını da içerir. Sunucu dosyaları hariçtir.",
+    "stop": "Projeyi durdur",
+    "stopHint": "Bu ortamdaki tüm hizmetler çevrimdışı olacak. Projeyi Ayarlar bölümünden yeniden başlatabilirsiniz.",
+    "stale": "Dağıtım değişti. Yeniden denemeden önce sunucu kullanımını yenileyin."
+  },
   "usageHistory": {
     "title": "Kullanım geçmişi",
     "ranges": {

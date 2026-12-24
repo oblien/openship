@@ -1,15 +1,11 @@
+import Link from "next/link";
+import { formatCpuCores } from "@repo/core";
+import type { ServerMetric } from "@/components/servers/ServerResourceInspector";
+import { formatBytes } from "@/lib/formatBytes";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 import type { ComponentStatus, ServerStats } from "@/lib/api/system";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
-
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(1024));
-  const val = bytes / Math.pow(1024, i);
-  return `${val.toFixed(i > 1 ? 1 : 0)} ${units[i]}`;
-}
 
 function formatUptime(seconds: string): string {
   const s = Math.floor(parseFloat(seconds));
@@ -34,12 +30,12 @@ function UsageBar({ pct }: { pct: number }) {
         ? "bg-warning-solid"
         : "bg-foreground/60";
   return (
-    <div className="h-1.5 bg-muted rounded-full overflow-hidden mt-3">
-      <div
-        className={`h-full rounded-full transition-all duration-700 ease-out ${tone}`}
+    <span className="block h-1.5 bg-muted rounded-full overflow-hidden mt-3">
+      <span
+        className={`block h-full rounded-full transition-all duration-700 ease-out ${tone}`}
         style={{ width: `${Math.min(pct, 100)}%` }}
       />
-    </div>
+    </span>
   );
 }
 
@@ -47,34 +43,47 @@ function StatCard({
   icon: Icon,
   label,
   value,
+  capacity,
   sub,
   pct,
+  href,
 }: {
   icon: IconName;
   label: string;
   value: string;
+  capacity?: string;
   sub?: string;
   pct?: number;
+  href?: string;
 }) {
-  return (
-    <div className="min-w-0 bg-card rounded-2xl p-5">
-      <div className="flex items-center gap-2 mb-3">
+  const content = (
+    <>
+      <span className="flex items-center gap-2 mb-3">
         <UiIcon name={Icon}
           className="size-4 text-muted-foreground"
         />
         <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
           {label}
         </span>
-      </div>
-      <p className="text-2xl font-semibold text-foreground tracking-tight tabular-nums">
+        {href && <UiIcon name="arrow-up-right" className="ms-auto size-4 text-muted-foreground group-hover:text-foreground" />}
+      </span>
+      <span className="block text-2xl font-semibold text-foreground tracking-tight tabular-nums">
         {value}
-      </p>
+        {capacity && <span className="ms-2 text-xs font-normal tracking-normal text-muted-foreground">{capacity}</span>}
+      </span>
       {sub && (
-        <p className="text-xs text-muted-foreground mt-1 tabular-nums">{sub}</p>
+        <span className="block text-xs text-muted-foreground mt-1 tabular-nums">{sub}</span>
       )}
       {pct != null && <UsageBar pct={pct} />}
-    </div>
+    </>
   );
+  const surface = "min-w-0 bg-card rounded-2xl p-5 text-start";
+  return href ? (
+    <Link href={href} prefetch={false}
+      className={`${surface} group transition-colors hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring`}>
+      {content}
+    </Link>
+  ) : <div className={surface}>{content}</div>;
 }
 
 export function OverviewTab({
@@ -85,6 +94,7 @@ export function OverviewTab({
   monitorError,
   onReconnectMonitor,
   showComponents = true,
+  activityHref,
 }: {
   stats: ServerStats | null;
   components: ComponentStatus[];
@@ -93,6 +103,7 @@ export function OverviewTab({
   monitorError: string | null;
   onReconnectMonitor: () => void;
   showComponents?: boolean;
+  activityHref?: (metric: ServerMetric) => string;
 }) {
   const { t } = useI18n();
   const healthyCount = components.filter((c) => c.healthy).length;
@@ -118,8 +129,10 @@ export function OverviewTab({
       <div className="grid grid-cols-2 @min-[44rem]/server-overview:grid-cols-4 gap-4">
         <StatCard
           icon={"cpu"}
+          href={activityHref?.("cpu")}
           label={t.servers.overview.cpu}
           value={stats ? `${stats.cpu}%` : "-"}
+          capacity={stats?.cpuCores ? formatCpuCores(stats.cpuCores) : undefined}
           sub={
             stats
               ? interpolate(t.servers.overview.load, {
@@ -133,6 +146,7 @@ export function OverviewTab({
         />
         <StatCard
           icon={"memory"}
+          href={activityHref?.("memory")}
           label={t.servers.overview.memory}
           value={stats ? `${memPct}%` : "-"}
           sub={
@@ -147,6 +161,7 @@ export function OverviewTab({
         />
         <StatCard
           icon={"hard-drive"}
+          href={activityHref?.("disk")}
           label={t.servers.overview.disk}
           value={stats ? `${diskPct}%` : "-"}
           sub={

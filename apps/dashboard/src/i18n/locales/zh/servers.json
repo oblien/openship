@@ -563,6 +563,35 @@
     "hostChannelAuthBody": "OpenShip 在此处的容器中运行，并通过 SSH 在 {target} 连接主机。主机响应后拒绝了密钥，因此主机级操作无法运行。这可能是因为密钥不再获得该账户的授权，或者 sshd 完全不允许该账户登录。此服务器上存储的 SSH 凭据不用于此连接 — 该通道拥有自己的独立密钥。",
     "hostChannelReauthorizeFix": "在主机上运行此命令以重新授权通道密钥，然后重试："
   },
+  "consumers": {
+    "filter": "按名称或 PID 筛选",
+    "noResults": "此列表中没有匹配项。",
+    "pause": "暂停",
+    "resume": "继续",
+    "threads": "线程数",
+    "cpuTime": "CPU 时间",
+    "storageInfo": {
+      "images": "Docker 镜像占用的层。多个项目可以共用同一层。",
+      "volumes": "Docker 卷中的数据，包括共享卷和容器停止后保留的卷。",
+      "layers": "容器内写入到挂载卷之外的文件。",
+      "cache": "Docker 可复用的构建数据，已计入镜像的层除外。"
+    },
+    "title": "资源占用排行",
+    "projects": "Docker 项目",
+    "processes": "主机进程",
+    "empty": "没有可计量的项目资源用量。",
+    "partial": "部分读数缺失或来自最近一次采样。",
+    "computeHint": "CPU 使用率以整台服务器为基准。进程用量可能已计入项目总量。项目操作会影响整个环境。",
+    "totals": "Docker 总用量",
+    "images": "镜像层",
+    "volumes": "卷",
+    "layers": "可写层",
+    "cache": "构建缓存",
+    "diskHint": "项目用量包含可写层和独占卷。Docker 总用量包含整台服务器上的项目用量，不包括主机文件。",
+    "stop": "停止项目",
+    "stopHint": "此环境的所有服务都将下线。你可以在设置中恢复项目。",
+    "stale": "部署已发生变化。请刷新服务器用量后重试。"
+  },
   "usageHistory": {
     "title": "使用历史",
     "ranges": {

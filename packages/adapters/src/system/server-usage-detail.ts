@@ -55,7 +55,7 @@ export const SERVER_USAGE_DETAIL_COMMAND = String.raw`(
       pid = substr($0, 1, open_at - 2)
       name = substr($0, open_at + 1, close_at - open_at - 1)
       split(substr($0, close_at + 2), f, " ")
-      # After the name: f[12]=utime f[13]=stime (clock ticks), f[22]=rss (pages).
+      # After the name: f[12]=utime f[13]=stime (clock ticks), f[18]=threads, f[22]=rss (pages).
       used = f[12] + f[13]
       # A short-lived process can be replaced by a different one with the same PID.
       if (!second) { seen[pid] = used; started[pid] = f[20]; next }
@@ -65,10 +65,10 @@ export const SERVER_USAGE_DETAIL_COMMAND = String.raw`(
       # The name is printed into JSON below: keep only characters that need no escaping.
       gsub(/[^A-Za-z0-9._:@+-]/, "_", name)
       if (name == "") name = "_"
-      printf "%.1f %.1f %d %s\n", delta * 100 / tick, f[22] * page / 1048576, pid, name
+      printf "%.1f %.1f %d %s %d %.2f\n", delta * 100 / tick, f[22] * page / 1048576, pid, name, f[18], used / tick
     }')
   top=$( { printf '%s\n' "$rows" | sort -k1,1nr | head -n 8; printf '%s\n' "$rows" | sort -k2,2nr | head -n 8; } | awk '
-    NF == 4 && !listed[$3]++ { printf "%s{\"pid\":%d,\"name\":\"%s\",\"cpu\":%s,\"memMb\":%s}", (n++ ? "," : ""), $3, $4, $1, $2 }')
+    NF == 6 && !listed[$3]++ { printf "%s{\"pid\":%d,\"name\":\"%s\",\"cpu\":%s,\"memMb\":%s,\"threads\":%d,\"cpuSeconds\":%s}", (n++ ? "," : ""), $3, $4, $1, $2, $5, $6 }')
   # Physical interfaces only: container and bridge devices carry the same bytes again.
   set -- $(cat /proc/net/dev | awk '
     NR > 2 { sub(/:/, " "); if ($1 ~ /^(lo|veth|docker|br-|virbr|cni|flannel|cali|kube|tunl|dummy)/) next; rx += $2; tx += $10 }
@@ -102,6 +102,8 @@ export async function readServerUsageDetail(executor: CommandExecutor): Promise<
         name: row.name as string,
         cpuPercent: count(row.cpu),
         memoryMb: count(row.memMb),
+        ...(row.threads != null && { threads: Math.floor(count(row.threads)) }),
+        ...(row.cpuSeconds != null && { cpuSeconds: count(row.cpuSeconds) }),
       })),
   };
 }

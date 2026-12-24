@@ -1,4 +1,5 @@
-import { readServerStats, type CommandExecutor, type ServerStats } from "@repo/adapters";
+import { readServerStats, type CommandExecutor, type DockerRuntime, type DockerStorageSnapshot, type ServerStats } from "@repo/adapters";
+import { withTimeout } from "@repo/core";
 import type { CloudWorkspaceUsage } from "@repo/contracts";
 
 export function unavailableServerUsage(reason: string): CloudWorkspaceUsage {
@@ -39,4 +40,12 @@ export async function sampleServerUsage(executor: CommandExecutor): Promise<Clou
     memoryAvailableMb: stats.memAvail / MB,
     diskAvailableMb: stats.diskAvail / MB,
   };
+}
+
+/** Never ask fuse-overlayfs to size writable layers. It walks both directory
+ * trees in daemon memory and keeps doing so after a caller times out. */
+export async function readDockerStorage(docker: Pick<DockerRuntime["docker"], "info" | "df">): Promise<DockerStorageSnapshot | null> {
+  const info = await withTimeout(docker.info(), 5_000, "Storage driver inspection timed out");
+  if (info.Driver === "fuse-overlayfs") return null;
+  return withTimeout(docker.df(), 15_000, "Storage inventory timed out");
 }

@@ -523,8 +523,12 @@ export const projectsApi = {
     api.get<{ data: ProjectUpdateStatus }>(`projects/${id}/commit-status`),
 
   /** Enable or disable a project */
-  toggle: (id: string | number, enable: boolean) =>
-    api.post<{ success: boolean; message?: string }>(endpoints.projects.toggle(id, enable ? "enable" : "disable"), undefined, { timeout: 110_000 }),
+  toggle: (id: string | number, enable: boolean, expectedDeploymentId?: string) =>
+    api.post<{ success: boolean; message?: string }>(
+      endpoints.projects.toggle(id, enable ? "enable" : "disable"),
+      !enable && expectedDeploymentId ? { expectedDeploymentId } : undefined,
+      { timeout: 110_000 },
+    ),
 
   /** Retry the free .opsh.io edge-route sync (no rebuild). ok:false + warning
    *  when it still can't sync; clears the routing warning on success. */
