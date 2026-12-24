@@ -242,7 +242,7 @@ output may reduce reuse. Snapshots support up to 131,072 blocks and a 32 MiB ind
 
 Enable **Encrypt backups** under the policy's Advanced settings, or set
 `encryptionAtRest: true`. It is off by default. OpenShip then encrypts every archive,
-incremental block, index and manifest with AES-256-CTR before upload. The setting applies
+incremental block, index and manifest with streaming AES-256-GCM before upload. The setting applies
 to new backups, and earlier ones keep restoring as they were stored. After a change, the
 next incremental backup uploads every block again. Object names, sizes and dates stay visible.
 
@@ -251,14 +251,29 @@ server, because encrypted backups cannot be restored without it. An instance wit
 different secret, for example after moving OpenShip, refuses them. Importing an encrypted
 backup into a cluster database is not supported.
 
-Restore checks the recorded SHA-256 of the decrypted data as usual. To open a downloaded
-`.openship-enc` file without OpenShip, use the same secret:
+Each segment is authenticated before any of its plaintext is released. Restore also
+checks the recorded SHA-256. Encrypted runs always verify during preparation,
+even when the policy normally defers verification. Keep the original organization ID and the exact recorded
+object keys along with the instance secret. The physical bucket prefix is separate.
+Moving an object under a different logical key or into another organization prevents
+decryption. Previously unencrypted copies remain readable until they expire.
+
+For offline recovery of a downloaded object, use a trusted checkout of this version
+with its dependencies installed. Load the original `BETTER_AUTH_SECRET` privately
+into the environment. Use a new output file on a trusted disk.
 
 ```sh
-key=$(node -p 'Buffer.from(crypto.hkdfSync("sha256", process.env.BETTER_AUTH_SECRET, "", "openship-backup", 32)).toString("hex")')
-iv=$(head -c 16 "$file" | od -An -v -tx1 | tr -d ' \n')
-tail -c +17 "$file" | openssl enc -d -aes-256-ctr -K "$key" -iv "$iv" > "${file%.openship-enc}"
+node --import tsx packages/adapters/scripts/decrypt-backup.ts \
+  "$organization_id" "$object_key" "$downloaded_file" "$output"
 ```
+
+This recovers one object. A full incremental restore also needs the index and its
+referenced blocks. Keep the run metadata and use the normal restore flow for those.
+
+The wire format is [Tink streaming AEAD](https://developers.google.com/tink/streaming-aead/aes_gcm_hkdf_streaming)
+with the RAW AES256_GCM_HKDF_1MB template. The 32-byte input key is derived with
+HKDF-SHA256 from the instance secret, empty salt and UTF-8 info `openship-backup`.
+Associated data is the UTF-8 encoding of `JSON.stringify([organizationId, objectKey])`.
 
 ## Restore behavior
 

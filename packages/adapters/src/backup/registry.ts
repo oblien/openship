@@ -130,7 +130,7 @@ export function resolveDestination(row: BackupDestinationRow): BackupDestination
         `Registered: ${[...destinationFactories.keys()].join(", ") || "(none)"}`,
     );
   }
-  return withEncryption(factory(row));
+  return withEncryption(factory(row), row.organizationId);
 }
 
 export function listRegisteredDestinations(): DestinationKind[] {
