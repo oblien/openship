@@ -1,5 +1,6 @@
 "use client";
 
+import { formatBytes } from "@/lib/formatBytes";
 import {
   reportCaughtError as observeCaughtError,
   diagnostics as errorDiagnostics,
@@ -162,14 +163,6 @@ const publishedPhases = new Set<string>();
 /** Transfer-mode select values: "" = Settings default (→ direct cross-server),
  *  "stream" = relay via control host. auto/direct/rsync kept for back-compat. */
 type TransferModeSel = "" | "auto" | "stream" | "direct" | "rsync";
-
-/** Human byte size (decimal, matches du/rsync byte counts). */
-function formatBytes(n: number): string {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(2)} GB`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1)} MB`;
-  if (n >= 1e3) return `${(n / 1e3).toFixed(0)} KB`;
-  return `${n} B`;
-}
 
 /** A project-level git repo linked to a migrated project. Records the source so
  *  the project can redeploy / push auto-deploy later — the running image is

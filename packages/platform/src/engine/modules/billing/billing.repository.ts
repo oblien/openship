@@ -211,28 +211,6 @@ export async function getBillingState(orgId: string, workspaceId?: CloudWorkspac
 const CHANGEABLE_STATUSES = ["active", "trialing", "past_due", "unpaid"] as const;
 
 /**
- * The org's subscription that an upgrade/downgrade should modify, if any.
- *
- * Newest first, because a historical canceled row must never be picked up and
- * re-priced. Returns undefined when the org has no live subscription, which is
- * the signal to open a fresh Checkout Session.
- */
-export async function findChangeableSubscription(orgId: string) {
-  const [row] = await db
-    .select()
-    .from(billingSubscription)
-    .where(
-      and(
-        eq(billingSubscription.organizationId, orgId),
-        inArray(billingSubscription.status, [...CHANGEABLE_STATUSES]),
-      ),
-    )
-    .orderBy(desc(billingSubscription.createdAt))
-    .limit(1);
-  return row;
-}
-
-/**
  * EVERY live subscription for the org, newest first.
  *
  * Cancellation needs the full set, not just the newest: before upgrades became an
