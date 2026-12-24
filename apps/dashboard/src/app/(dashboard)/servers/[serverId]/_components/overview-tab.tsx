@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { formatCpuCores } from "@repo/core";
 import type { ServerMetric } from "@/components/servers/ServerResourceInspector";
 import { formatBytes } from "@/lib/formatBytes";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
@@ -42,6 +43,7 @@ function StatCard({
   icon: Icon,
   label,
   value,
+  capacity,
   sub,
   pct,
   href,
@@ -49,6 +51,7 @@ function StatCard({
   icon: IconName;
   label: string;
   value: string;
+  capacity?: string;
   sub?: string;
   pct?: number;
   href?: string;
@@ -66,6 +69,7 @@ function StatCard({
       </span>
       <span className="block text-2xl font-semibold text-foreground tracking-tight tabular-nums">
         {value}
+        {capacity && <span className="ms-2 text-xs font-normal tracking-normal text-muted-foreground">{capacity}</span>}
       </span>
       {sub && (
         <span className="block text-xs text-muted-foreground mt-1 tabular-nums">{sub}</span>
@@ -128,6 +132,7 @@ export function OverviewTab({
           href={activityHref?.("cpu")}
           label={t.servers.overview.cpu}
           value={stats ? `${stats.cpu}%` : "-"}
+          capacity={stats?.cpuCores ? formatCpuCores(stats.cpuCores) : undefined}
           sub={
             stats
               ? interpolate(t.servers.overview.load, {

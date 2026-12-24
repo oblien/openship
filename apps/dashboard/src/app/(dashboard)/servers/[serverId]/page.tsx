@@ -152,9 +152,9 @@ function ServerDetail({ serverId }: { serverId: string }) {
     [searchParams, pathname],
   );
   const changeTab = useCallback(
-    (key: Tab, metric?: ServerMetric) => {
+    (key: Tab) => {
       setActiveTab(key);
-      router.replace(tabHref(key, metric), { scroll: false });
+      router.replace(tabHref(key), { scroll: false });
     },
     [tabHref, router],
   );
@@ -783,7 +783,10 @@ function ServerDetail({ serverId }: { serverId: string }) {
 
             {activeTab === "activity" && canViewActivity && (
               <ServerResourceInspector serverId={serverId} metric={metric}
-                onMetricChange={next => changeTab("activity", next)} />
+                onMetricChange={next => {
+                  // A different sort of the same sample should never navigate or reset scroll.
+                  if (next !== metric) window.history.replaceState(null, "", tabHref("activity", next));
+                }} />
             )}
             {activeTab === "runs" && <ServerSecurityRuns serverId={serverId} />}
 

@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SERVER_STATS_COMMAND } from "./server-stats";
+import { readServerStats, SERVER_STATS_COMMAND } from "./server-stats";
 import { SERVER_USAGE_DETAIL_COMMAND } from "./server-usage-detail";
 
 const dirs: string[] = [];
@@ -31,12 +31,12 @@ function fixtures(os: string, pageSize = 16384) {
   );
   command(
     "sysctl",
-    `case "$2" in hw.memsize) echo 17179869184 ;; kern.boottime) echo '{ sec = 1000, usec = 0 }' ;; vm.loadavg) echo '{ 1.2 2.3 3.4 }' ;; *) exit 1 ;; esac`,
+    `case "$2" in hw.logicalcpu) echo 8 ;; hw.memsize) echo 17179869184 ;; kern.boottime) echo '{ sec = 1000, usec = 0 }' ;; vm.loadavg) echo '{ 1.2 2.3 3.4 }' ;; *) exit 1 ;; esac`,
   );
   command("date", "echo 4600");
   // Substitute only the host's /proc inputs. Execute the production awk programs.
-  writeFileSync(join(dir, "stat0"), "cpu 100 10 20 400 50 6 7 8 0 0\n");
-  writeFileSync(join(dir, "stat1"), "cpu 130 10 40 430 60 8 10 13 0 0\n");
+  writeFileSync(join(dir, "stat0"), "cpu 100 10 20 400 50 6 7 8 0 0\ncpu0 50 0 0 200 25 0 0 0 0 0\ncpu3 50 0 0 200 25 0 0 0 0 0\n");
+  writeFileSync(join(dir, "stat1"), "cpu 130 10 40 430 60 8 10 13 0 0\ncpu0 95 0 0 205 25 0 0 0 0 0\ncpu3 65 0 0 225 35 0 0 0 0 0\n");
   writeFileSync(join(dir, "meminfo"), "MemTotal: 16777216 kB\nMemAvailable: 4194304 kB\n");
   command(
     "awk",
@@ -82,6 +82,7 @@ describe("server monitor host command", () => {
     valid(stats);
     expect(stats).toMatchObject({
       cpu: 40,
+      cpuCores: 8,
       memTotal: 17179869184,
       memAvail: 33000 * pageSize,
       diskTotal: 12345678901 * 1024,
@@ -96,9 +97,26 @@ describe("server monitor host command", () => {
     valid(stats);
     expect(stats).toMatchObject({
       cpu: 60,
+      cpuCores: 2,
       memTotal: 17179869184,
       memAvail: 4294967296,
       uptime: "3600.5",
+    });
+  });
+  it("only includes per-CPU interval data on demand and keeps non-contiguous CPU IDs", async () => {
+    expect(sample(fixtures("Linux").env)).not.toHaveProperty("cpuByCore");
+    const { env } = fixtures("Linux");
+    const commands: string[] = [];
+    const stats = await readServerStats({
+      exec: async (command: string) => {
+        commands.push(command);
+        return execFileSync("/bin/sh", ["-c", command], { env, encoding: "utf8", timeout: 12000 });
+      },
+    } as never, { perCore: true });
+    expect(commands).toHaveLength(1);
+    expect(stats).toMatchObject({
+      cpu: 60, cpuCores: 2,
+      cpuByCore: [{ id: 0, percent: 90 }, { id: 3, percent: 30 }],
     });
   });
   it("reads the Linux process interval and excludes recycled PIDs, virtual links and disk partitions", () => {

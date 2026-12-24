@@ -323,7 +323,18 @@ it.each(["cloud", "docker", "desktop"])("opens the Activity tab directly for cus
   expect(container.querySelector('a[href^="/servers/srv_1?tab=activity"]')?.textContent).toContain(baseDictionary.servers.detail.tabs.activity);
   // The inspector chunk is loaded only after the server and active tab are resolved.
   await act(async () => { await import("@/components/servers/ServerResourceInspector"); });
-  expect(container.querySelector('button[aria-pressed="true"]')?.getAttribute("aria-label")).toBe(baseDictionary.servers.overview.memory);
+  const active = container.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')!;
+  expect(active.getAttribute("aria-label")).toBe(baseDictionary.servers.overview.memory);
+  const cpu = container.querySelector<HTMLButtonElement>(`button[aria-label="${baseDictionary.servers.overview.cpu}"]`)!;
+  const replace = vi.spyOn(window.history, "replaceState");
+  try {
+    await act(async () => cpu.click());
+    expect(replace).toHaveBeenCalledWith(null, "", "/servers/srv_1?tab=activity&metric=cpu");
+    expect(router.replace).not.toHaveBeenCalled();
+  } finally {
+    replace.mockRestore();
+    window.history.replaceState(null, "", "/");
+  }
   expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/usage/history"))).toBe(false);
 });
 

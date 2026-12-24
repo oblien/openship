@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { formatCpuCores } from "@repo/core";
 import type { ServerUsageConsumers } from "@repo/contracts";
 import { Icon as UiIcon } from "@repo/ui/icons";
 import { useI18n, interpolate } from "@/components/i18n-provider";
@@ -9,7 +10,7 @@ import { CollapsibleCard } from "@/components/monitoring/CollapsibleCard";
 import { formatBytes, formatMb } from "@/components/monitoring/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { SkeletonBlock, SkeletonList } from "@/components/ui/Skeleton";
+import { SkeletonList } from "@/components/ui/Skeleton";
 import { projectEnvironmentHref } from "@/context/project-environments";
 import { useMonitorStream } from "@/hooks/useMonitorStream";
 
@@ -32,50 +33,49 @@ function percent(value: number | null, locale: string) {
   return value == null ? "—" : value.toLocaleString(locale, { maximumFractionDigits: 2 }) + "%";
 }
 
-function Meter({ metric, value, segmented = false }: { metric: ServerMetric; value: number; segmented?: boolean }) {
+function Meter({ metric, value }: { metric: ServerMetric; value: number }) {
   return (
-    <span aria-hidden className={`block overflow-hidden bg-foreground/[.07] ${segmented ? "h-2 rounded-sm" : "h-1 rounded-full"}`}
-      style={segmented ? { maskImage: "repeating-linear-gradient(to right, black 0 5px, transparent 5px 7px)" } : undefined}>
-      <span className="block h-full motion-safe:transition-[width] duration-500"
-        style={{ width: `${Math.max(0, Math.min(100, value))}%`, backgroundColor: metrics[metric].color }} />
+    <span aria-hidden className="block h-1 overflow-hidden rounded-full bg-foreground/[.07]">
+      <span className="block h-full" style={{
+        width: `${Math.max(0, Math.min(100, value))}%`, backgroundColor: metrics[metric].color,
+      }} />
     </span>
   );
 }
 
-function MetricPicker({ metric, onMetricChange, host, loading }: Pick<ActivityProps, "metric" | "onMetricChange"> & {
+function MetricPicker({ metric, onMetricChange, host }: Pick<ActivityProps, "metric" | "onMetricChange"> & {
   host?: ServerUsageConsumers["host"];
-  loading: boolean;
 }) {
   const { t, locale } = useI18n();
   const labels = t.servers.overview;
+  const capacity = (used: number, total: number) =>
+    total ? interpolate(labels.usageOf, { used: formatMb(used), total: formatMb(total) }) : undefined;
+  const values = host && {
+    cpu: { pct: host.cpuPercent, detail: host.cpuCores ? formatCpuCores(host.cpuCores) : undefined },
+    memory: {
+      pct: host.memoryTotalMb ? host.memoryUsedMb * 100 / host.memoryTotalMb : null,
+      detail: capacity(host.memoryUsedMb, host.memoryTotalMb),
+    },
+    disk: {
+      pct: host.diskTotalMb ? host.diskUsedMb * 100 / host.diskTotalMb : null,
+      detail: capacity(host.diskUsedMb, host.diskTotalMb),
+    },
+  };
   return (
-    <div className="grid grid-cols-3 gap-1 rounded-2xl bg-card p-1.5" role="group" aria-label={t.servers.resources.usageTitle}>
+    <div className="grid grid-cols-3 gap-1 rounded-2xl bg-card p-1" role="group" aria-label={t.servers.resources.usageTitle}>
       {(["cpu", "memory", "disk"] as const).map(key => {
         const { icon, color } = metrics[key];
-        const used = key === "memory" ? host?.memoryUsedMb : key === "disk" ? host?.diskUsedMb : undefined;
-        const total = key === "memory" ? host?.memoryTotalMb : key === "disk" ? host?.diskTotalMb : undefined;
-        const pct = key === "cpu" ? host?.cpuPercent : total && used != null ? used * 100 / total : undefined;
-        const capacity = used != null && total ? interpolate(labels.usageOf, { used: formatMb(used), total: formatMb(total) }) : undefined;
+        const reading = values?.[key];
+        const usage = reading?.pct == null ? undefined : percent(Math.round(reading.pct), locale);
         return (
-          <button key={key} type="button" aria-pressed={key === metric} aria-label={labels[key]} title={capacity}
+          <button key={key} type="button" aria-pressed={key === metric} aria-label={labels[key]}
+            aria-description={[usage, reading?.detail].filter(Boolean).join(" ")} title={reading?.detail}
             onClick={() => onMetricChange(key)}
-            className="min-w-0 space-y-3 rounded-xl px-2 py-3 text-start text-muted-foreground transition-colors hover:bg-muted/60 focus-visible:outline-ring aria-pressed:bg-muted aria-pressed:text-foreground @min-[36rem]/activity:px-5 @min-[36rem]/activity:py-4">
-            <span className="flex items-center gap-2 text-sm font-medium">
-              <UiIcon name={icon} className="size-4 shrink-0" style={{ color }} aria-hidden />
-              <span className="truncate">{labels[key]}</span>
-              {key === metric && <UiIcon name="check" className="ms-auto hidden size-4 shrink-0 @min-[36rem]/activity:block" />}
-            </span>
-            {loading && <>
-              <SkeletonBlock className="my-4 h-5 w-12" />
-              <SkeletonBlock className="h-2" />
-            </>}
-            {host && <>
-              <span className="flex flex-wrap items-baseline gap-x-3 tabular-nums">
-                <span className="text-xl font-semibold tracking-tight text-foreground">{pct == null ? "—" : percent(Math.round(pct), locale)}</span>
-                {capacity && <span className="hidden text-xs text-muted-foreground @min-[44rem]/activity:inline">{capacity}</span>}
-              </span>
-              <Meter metric={key} value={pct ?? 0} segmented />
-            </>}
+            className="flex h-10 min-w-0 items-center justify-center gap-1.5 rounded-xl px-1.5 text-xs font-medium text-muted-foreground hover:bg-muted/60 focus-visible:outline-ring aria-pressed:bg-muted aria-pressed:text-foreground @min-[30rem]/activity:gap-2 @min-[30rem]/activity:text-sm">
+            <UiIcon name={icon} className="hidden size-4 shrink-0 @min-[30rem]/activity:block" style={{ color }} aria-hidden />
+            <span className="truncate">{labels[key]}</span>
+            {usage && <span className="shrink-0 tabular-nums" dir="ltr">{usage}</span>}
+            {reading?.detail && <span className="hidden truncate text-xs font-normal text-muted-foreground tabular-nums @min-[52rem]/activity:block">{reading.detail}</span>}
           </button>
         );
       })}
@@ -164,11 +164,13 @@ function RankedList({ group, metric, rows, query, peak }: {
   const copy = t.servers.consumers;
   const [expanded, setExpanded] = useState<string | null>(null);
   const ranked = rows
-    .filter((row): row is ConsumerRow & { value: number } => row.value !== null)
-    .sort((a, b) => b.value - a.value)
-    .slice(0, 10);
-  const visible = ranked.filter(row => `${row.name} ${row.detail ?? ""}`.toLocaleLowerCase(locale).includes(query));
-  const format = (value: number) => metric === "cpu"
+    .filter(row => !query || `${row.name} ${row.detail ?? ""}`.toLocaleLowerCase(locale).includes(query))
+    .sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
+  const visible = ranked.slice(0, 10);
+  // Reserve the last slot for an open row if sorting would hide its details.
+  const selected = ranked.find(row => row.key === expanded);
+  if (selected && !visible.includes(selected)) visible[visible.length - 1] = selected;
+  const format = (value: number | null) => value == null ? "—" : metric === "cpu"
     ? percent(value, locale) : metric === "disk" ? formatBytes(value) : formatMb(value);
   return (
     <CollapsibleCard title={copy[group]} summary={String(visible.length)} storageKey={`server-activity:${group}`} defaultOpen>
@@ -186,7 +188,7 @@ function RankedList({ group, metric, rows, query, peak }: {
                     <span className={`block min-w-0 font-medium only:col-span-full ${open ? "[overflow-wrap:anywhere]" : "truncate"}`} title={name}><bdi>{name}</bdi></span>
                     {detail && <span className="block truncate text-xs tabular-nums text-muted-foreground">{detail}</span>}
                   </span>
-                  <span className="hidden w-[18%] @min-[21rem]/ranking:block @min-[27rem]/ranking:w-[28%] @min-[36rem]/ranking:w-[36%]"><Meter metric={metric} value={value / peak * 100} /></span>
+                  <span className="hidden w-[18%] @min-[21rem]/ranking:block @min-[27rem]/ranking:w-[28%] @min-[36rem]/ranking:w-[36%]">{value != null && <Meter metric={metric} value={value / peak * 100} />}</span>
                   <span className="min-w-[5.5em] text-end font-medium tabular-nums"><bdi dir="ltr">{format(value)}</bdi></span>
                   <UiIcon name="chevron-down" aria-hidden className={`size-4 shrink-0 text-muted-foreground motion-safe:transition-transform ${open ? "rotate-180" : ""}`} />
                 </button>
@@ -204,6 +206,7 @@ export default function ServerResourceInspector({ serverId, metric, onMetricChan
   const { t, locale } = useI18n();
   const copy = t.servers.consumers;
   const status = t.servers.resources;
+  const [coresOpen, setCoresOpen] = useState(false);
   const [paused, setPaused] = useState(false);
   const [search, setSearch] = useState("");
   const resource = metric === "disk" ? "disk" : "compute";
@@ -217,6 +220,8 @@ export default function ServerResourceInspector({ serverId, metric, onMetricChan
     : stream.error || data?.recorded ? status.lastReading : live ? status.live : status.connecting;
   const secondary = resource === "disk" ? "totals" : "processes";
   const storage = data?.storage;
+  const cores = data?.host?.cpuByCore;
+  const coresLabel = t.projectSettings.resources.customPanel.cpuCores;
   const rows: ConsumerRow[] = resource === "disk"
     ? (["images", "volumes", "layers", "cache"] as const).flatMap(key => storage?.[key] == null ? [] : [{
         key, name: copy[key], value: storage[key],
@@ -226,7 +231,7 @@ export default function ServerResourceInspector({ serverId, metric, onMetricChan
         key: `${process.pid}:${process.name}`, name: process.name, detail: `${t.servers.usageHistory.pid} ${process.pid}`,
         value: metric === "cpu" ? process.cpuPercent : process.memoryMb,
         content: <ProcessDetails process={process} />,
-      })).filter(row => row.value > 0);
+      }));
   const projects: ConsumerRow[] = (data?.projects ?? []).map(project => ({
     key: `${project.id}:${project.deploymentId}`, name: project.name, detail: project.environment,
     value: metric === "cpu" ? project.cpuPercent : metric === "memory" ? project.memoryMb : project.diskBytes,
@@ -236,14 +241,21 @@ export default function ServerResourceInspector({ serverId, metric, onMetricChan
   const peak = metric === "cpu" ? 100 : Math.max(0, ...[...projects, ...rows].map(row => row.value ?? 0)) || 1;
 
   return (
-    <section className="@container/activity space-y-5" aria-label={copy.title}>
-      <MetricPicker metric={metric} host={data?.host} loading={!data && !stream.error} onMetricChange={onMetricChange} />
+    <section className="@container/activity space-y-4" aria-label={copy.title}>
+      <MetricPicker metric={metric} host={data?.host} onMetricChange={onMetricChange} />
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <label className="relative min-w-0 flex-1 basis-48 @min-[32rem]/activity:max-w-xs">
+        <label className="relative min-w-0 flex-1 basis-32 @min-[32rem]/activity:max-w-xs">
           <UiIcon name="search" aria-hidden className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input type="search" variant="filled" className="h-9 ps-9" value={search} aria-label={copy.filter}
             placeholder={copy.filter} onChange={event => setSearch(event.target.value)} />
         </label>
+        {cores?.length ? (
+          <Button type="button" variant="secondary" size="sm" aria-expanded={coresOpen} onClick={() => setCoresOpen(!coresOpen)}>
+            {coresLabel}
+            <span className="text-muted-foreground tabular-nums @min-[52rem]/activity:hidden">{data?.host?.cpuCores}</span>
+            <UiIcon name="chevron-down" aria-hidden className={coresOpen ? "rotate-180" : ""} />
+          </Button>
+        ) : null}
         <div className="ms-auto flex items-center gap-3 text-xs text-muted-foreground">
           {data && <time className="tabular-nums" dateTime={data.measuredAt}>{new Date(data.measuredAt).toLocaleTimeString(locale)}</time>}
           <span className={live ? "text-success" : ""}>{state}</span>
@@ -252,6 +264,19 @@ export default function ServerResourceInspector({ serverId, metric, onMetricChan
           </Button>}
         </div>
       </div>
+      {coresOpen && cores?.length ? (
+        <dl aria-label={coresLabel} className="grid max-h-56 grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-x-8 gap-y-3 overflow-y-auto rounded-2xl bg-card px-5 py-4">
+          {cores.map(({ id, percent: usage }) => (
+            <div key={id} className="flex items-center gap-3 text-xs tabular-nums">
+              <dt className="min-w-14 text-muted-foreground">{t.servers.overview.cpu} {id}</dt>
+              <dd className="flex flex-1 items-center gap-3">
+                <span className="flex-1"><Meter metric="cpu" value={usage} /></span>
+                <bdi dir="ltr" className="min-w-10 text-end font-medium">{percent(usage, locale)}</bdi>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
       {stream.error && (
         <div role="alert" className="flex items-center justify-between gap-3 rounded-2xl bg-card p-4">
           <span className="text-sm text-muted-foreground">{stream.error}</span>
@@ -260,7 +285,7 @@ export default function ServerResourceInspector({ serverId, metric, onMetricChan
       )}
       {data ? <>
         {data.partial && <p role="status" className="text-xs text-muted-foreground">{copy.partial}</p>}
-        <div className="space-y-4">
+        <div className="space-y-4 [overflow-anchor:none]">
           <RankedList group="projects" metric={metric} query={query} rows={projects} peak={peak} />
           {rows.length > 0 && <RankedList key={secondary} group={secondary} metric={metric} rows={rows} query={query} peak={peak} />}
         </div>

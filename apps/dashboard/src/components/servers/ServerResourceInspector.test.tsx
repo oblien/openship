@@ -13,7 +13,10 @@ let root: Root;
 let host: HTMLElement;
 const snapshot = {
   measuredAt: "2026-12-10T10:30:00Z", partial: false,
-  host: { cpuPercent: 68, memoryUsedMb: 1024, memoryTotalMb: 2048, diskUsedMb: 3000, diskTotalMb: 5000 },
+  host: {
+    cpuPercent: 68, cpuCores: 2, cpuByCore: [{ id: 0, percent: 41 }, { id: 3, percent: 95 }],
+    memoryUsedMb: 1024, memoryTotalMb: 2048, diskUsedMb: 3000, diskTotalMb: 5000,
+  },
   projects: [
     { id: "worker", name: "Worker", deploymentId: "old", environment: "Testing", cpuPercent: 5, memoryMb: 500, diskBytes: null, canStop: false, canDelete: false },
     { id: "api", name: "API", deploymentId: "live", environment: "Production", cpuPercent: 50, memoryMb: 30, diskBytes: null, canStop: true, canDelete: true,
@@ -22,7 +25,7 @@ const snapshot = {
   processes: [{ name: "node", pid: 32, cpuPercent: 45, memoryMb: 100, threads: 8, cpuSeconds: 46 }],
 };
 const disk = {
-  ...snapshot, projects: [{ ...snapshot.projects[1], containers: undefined, diskBytes: 2048, storage: { layers: 512, volumes: 1536 } }],
+  ...snapshot, host: { ...snapshot.host, cpuByCore: undefined }, projects: [{ ...snapshot.projects[1], containers: undefined, diskBytes: 2048, storage: { layers: 512, volumes: 1536 } }],
   processes: [], storage: { volumes: 4096, images: 2048, layers: 0, cache: null },
 };
 
@@ -111,6 +114,53 @@ it("sorts in place and only exposes project review links inside authorized expan
   await select("Volumes");
   expect(totals.textContent).toContain("shared volumes");
   expect(totals.querySelector("a")).toBeNull();
+});
+
+it("keeps CPU and Memory results in place, including idle processes and the expanded CPU breakdown", async () => {
+  const sample = {
+    ...snapshot, processes: [...snapshot.processes, { name: "idle", pid: 123, cpuPercent: 0, memoryMb: 160 }],
+  };
+  monitor.mockImplementation((_id, _enabled, resource) => ({
+    consumers: resource === "disk" ? disk : sample, isConnected: true, paused: false, error: null,
+  }));
+  await render();
+  const charts = host.querySelectorAll("ol");
+  expect(host.textContent).toContain("2 vCPU");
+  expect(charts[1].textContent).toContain("idle");
+  expect(host.textContent).not.toContain("CPU 3");
+  await select("CPU cores");
+  const cores = host.querySelector('dl[aria-label="CPU cores"]')!;
+  expect(cores.textContent).toContain("CPU 3");
+  expect(cores.textContent).toContain("95%");
+  await select("Memory");
+  expect(host.querySelectorAll("ol")[1]).toBe(charts[1]);
+  expect(charts[1].querySelector("li")?.textContent).toContain("idle");
+  expect(host.querySelector('dl[aria-label="CPU cores"]')).toBe(cores);
+  await select("Disk");
+  expect(host.textContent).not.toContain("CPU cores");
+  expect(host.textContent).toContain("2 vCPU");
+});
+
+it("keeps the expanded row when the other metric ranks it below the first ten", async () => {
+  const busy = {
+    ...snapshot,
+    processes: [
+      ...snapshot.processes,
+      ...Array.from({ length: 10 }, (_, i) => ({ name: "worker", pid: 100 + i, cpuPercent: 2, memoryMb: 200 + i })),
+    ],
+  };
+  monitor.mockReturnValue({ consumers: busy, isConnected: true, paused: false, error: null });
+  await render();
+  await select("node");
+  const list = host.querySelectorAll("ol")[1];
+  const expanded = list.querySelector('[aria-expanded="true"]')!;
+  expect(expanded.textContent).toContain("node");
+  await select("Memory");
+  expect(list.children).toHaveLength(10);
+  expect(list.querySelector('[aria-expanded="true"]')).toBe(expanded);
+  await select("node");
+  expect(list.textContent).not.toContain("node");
+  expect(list.children).toHaveLength(10);
 });
 
 it("keeps one paused reading across compute metrics and starts Disk on selection", async () => {

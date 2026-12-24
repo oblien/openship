@@ -54,7 +54,8 @@ async function recentSample(serverId: string, projects: Project[]): Promise<Snap
     partial: true,
     recorded: true,
     host: {
-      cpuPercent: host.cpuPercent, memoryUsedMb: host.memoryUsedMb, memoryTotalMb: host.memoryTotalMb,
+      cpuPercent: host.cpuPercent, cpuCores: host.cpuCores,
+      memoryUsedMb: host.memoryUsedMb, memoryTotalMb: host.memoryTotalMb,
       diskUsedMb: host.diskUsedMb, diskTotalMb: host.diskTotalMb,
     },
     projects: totals.map(row => ({
@@ -68,11 +69,16 @@ async function recentSample(serverId: string, projects: Project[]): Promise<Snap
 async function readHost(organizationId: string, serverId: string, includeProcesses: boolean) {
   return withServerExecution(organizationId, serverId, async executor => {
     const [stats, detail] = await Promise.all([
-      readServerStats(executor).catch(diagnostic),
+      readServerStats(executor, { perCore: includeProcesses }).catch(diagnostic),
       includeProcesses ? readServerUsageDetail(executor).catch(diagnostic) : null,
     ]);
     return {
-      host: stats ? { ...serverUsageGauges(stats), memoryTotalMb: stats.memTotal / (1024 * 1024) } : undefined,
+      host: stats ? {
+        ...serverUsageGauges(stats),
+        cpuCores: stats.cpuCores ?? (detail?.cores || undefined),
+        cpuByCore: stats.cpuByCore,
+        memoryTotalMb: stats.memTotal / (1024 * 1024),
+      } : undefined,
       detail,
     };
   }).catch(diagnostic);

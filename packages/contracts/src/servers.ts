@@ -73,6 +73,11 @@ export const ServerUsageConsumersSchema = Type.Object({
   recorded: Type.Optional(Type.Boolean()),
   host: Type.Optional(Type.Object({
     cpuPercent: Type.Number(),
+    cpuCores: Type.Optional(Type.Integer({ minimum: 1 })),
+    cpuByCore: Type.Optional(Type.Array(Type.Object({
+      id: Type.Integer({ minimum: 0 }),
+      percent: Type.Number({ minimum: 0, maximum: 100 }),
+    }))),
     memoryUsedMb: Type.Number(),
     memoryTotalMb: Type.Number(),
     diskUsedMb: Type.Number(),

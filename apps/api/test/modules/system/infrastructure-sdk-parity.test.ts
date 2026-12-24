@@ -97,7 +97,7 @@ describe("independent infrastructure through native SDK and HTTP", () => {
     };
     const create = vi.spyOn(deploymentRuntime, "createServerDockerRuntime").mockResolvedValue(runtime as never);
     const readHost = vi.spyOn(serverExecution, "withServerExecution").mockResolvedValue({
-      host: { cpuPercent: 67, memoryUsedMb: 2048, memoryTotalMb: 4096, diskUsedMb: 2048, diskTotalMb: 10000 },
+      host: { cpuPercent: 67, cpuCores: 4, cpuByCore: [{ id: 0, percent: 50 }], memoryUsedMb: 2048, memoryTotalMb: 4096, diskUsedMb: 2048, diskTotalMb: 10000 },
       detail: { cores: 4, processes: [{ pid: 30, name: "node", cpuPercent: 200, memoryMb: 65 }] },
     });
     const [snapshot, http] = await Promise.all([
@@ -109,7 +109,9 @@ describe("independent infrastructure through native SDK and HTTP", () => {
       { id: project.id, deploymentId: release.id, cpuPercent: 20, memoryMb: 300, diskBytes: null, canStop: true, canDelete: true },
       { id: control.id, canStop: false, canDelete: false },
     ]);
-    expect(snapshot.host?.memoryTotalMb).toBe(4096);
+    expect(snapshot.host).toMatchObject({
+      memoryTotalMb: 4096, cpuCores: 4, cpuByCore: [{ id: 0, percent: 50 }],
+    });
     expect(snapshot.projects[0].containers).toEqual([
       { service: "web", cpuPercent: 10, memoryMb: 150 },
       { service: "worker", cpuPercent: 10, memoryMb: 150 },
@@ -206,6 +208,7 @@ describe("independent infrastructure through native SDK and HTTP", () => {
     expect(reading).toMatchObject({
       measuredAt: new Date(minute * 60_000).toISOString(),
       partial: true,
+      host: { cpuCores: 4 },
       projects: [{ id: project.id, cpuPercent: 30, memoryMb: 350 }],
     });
     await expect(remote.usageConsumers(serverId, { resource: "disk" })).rejects.toMatchObject({ code: "SERVER_USAGE_UNAVAILABLE" });

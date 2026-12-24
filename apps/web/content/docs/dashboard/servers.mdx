@@ -185,7 +185,7 @@ The screen is organized into tabs. **Overview**, **Components**, **Security**, a
 
 ### Overview tab
 
-A live dashboard for the server. Four stat cards show **CPU** (with load averages), **Memory**, **Disk**
+A live dashboard for the server. Four stat cards show **CPU** (with logical CPU count and load averages), **Memory**, **Disk**
 (each with a usage bar that turns amber past 70% and red past 90%), and **Uptime**. Below them, a
 **Components** card lists each installed component with a **Healthy** / **Unhealthy** marker and version. The
 header summary reads "All systems operational" or "\{n} of \{m} unhealthy". See
@@ -198,12 +198,18 @@ Overview tab. Expand a row to see its details. Use the filter to find a name or 
 in the list. **Pause** holds the current reading while you compare values. Leaving Activity
 or hiding the browser tab stops new readings.
 
-- **CPU** and **Memory** share a stream. OpenShip waits 10 seconds between readings.
-  Expand a project to compare its containers. Linux process details include thread count
-  and cumulative CPU time when available. A process can also be included in a project total.
+![CPU usage by core and an expanded Docker project on a sample Linux server](/docs/images/server-activity.png)
+
+- **CPU** and **Memory** share a stream. Switching between them sorts the same reading.
+  OpenShip waits 10 seconds between readings. Expand a project to compare its containers.
+  Linux process details include thread count and cumulative CPU time when available.
+  A process can also be included in a project total.
+- **CPU cores** shows each logical CPU on a live Linux server. A single busy CPU can
+  reach 100% while overall usage stays low. For example, a process keeping one of
+  four CPUs busy uses about 25% of the server's CPU capacity.
 - **Disk** shows writable layers and exclusive volumes by project. The separate Docker totals
   include images and build cache. Host files outside Docker can explain a gap with the Disk
-  card. OpenShip waits 35 seconds between inventory checks.
+  total. OpenShip waits 35 seconds between inventory checks.
 
 Above 32 running project containers, OpenShip uses a recent monitoring sample when available.
 Check the timestamp and any partial results notice. Restricted viewers see only projects
