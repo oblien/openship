@@ -1,10 +1,10 @@
 "use client";
 
 import { Icon as UiIcon } from "@repo/ui/icons";
-import { useI18n, interpolate } from "@/components/i18n-provider";
+import { useI18n } from "@/components/i18n-provider";
 
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { Button } from "@/components/ui/button";
+import { NumberStepper } from "@/components/ui/NumberStepper";
 import { Input } from "@/components/ui/input";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { Switch } from "@/components/ui/Switch";
@@ -114,7 +114,6 @@ export function NumberField({
   onChange: (value: number) => void;
   step?: number;
 }) {
-  const { t } = useI18n();
   const id = useId();
   const [text, setText] = useState(String(value));
   useEffect(() => setText(String(value)), [value]);
@@ -123,47 +122,22 @@ export function NumberField({
       <label htmlFor={id} className="text-sm text-muted-foreground">
         {label}
       </label>
-      <div className="flex items-center gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          className="size-10 shrink-0"
-          aria-label={interpolate(t.scale.decrease, { name: label.toLowerCase() })}
-          disabled={value <= min}
-          onClick={() => onChange(Math.max(min, value - step))}
-        >
-          <UiIcon name="minus" />
-        </Button>
-        <Input
-          id={id}
-          type="number"
-          min={min}
-          max={max}
-          step={step}
-          value={text}
-          className="h-10 min-w-0 text-center tabular-nums"
-          onChange={(event) => {
-            const next = event.target.value;
-            setText(next);
-            const number = Number(next);
-            if (next && Number.isInteger(number) && number >= min && number <= max)
-              onChange(number);
-          }}
-          onBlur={() => setText(String(value))}
-        />
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          className="size-10 shrink-0"
-          aria-label={interpolate(t.scale.increase, { name: label.toLowerCase() })}
-          disabled={value >= max}
-          onClick={() => onChange(Math.min(max, value + step))}
-        >
-          <UiIcon name="plus" />
-        </Button>
-      </div>
+      <NumberStepper
+        id={id}
+        label={label}
+        value={text}
+        min={min}
+        max={max}
+        step={step}
+        stepFrom={value}
+        onChange={(next) => {
+          setText(next);
+          const number = Number(next);
+          if (next && Number.isInteger(number) && number >= min && number <= max)
+            onChange(number);
+        }}
+        onBlur={() => setText(String(value))}
+      />
     </div>
   );
 }

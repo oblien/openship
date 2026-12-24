@@ -344,7 +344,7 @@ its Docker is accessible, then retry.
 | Review selected services, target, missing secrets and data choices before deployment. Unsupported source configuration remains an explicit blocker. | `migrations.reviewPlatform(input)`<br />Remote client | `POST /api/migration/platforms/review`<br />`settings:admin` |
 | Start a reviewed platform import after required source-write and worker pause confirmations. Uses the existing migration run and normal deployment operations; retains source resources. | `migrations.importPlatform(input)`<br />Remote client | `POST /api/migration/platforms/import`<br />`server:write` |
 | Inspect a server's Docker and return the adoptable stack — read-only, changes nothing. | `migrations.scan(input)`<br />Remote client | `POST /api/migration/scan`<br />`server:write` |
-| Reveal explicitly requested environment values for an authorized import. | `migrations.revealEnv(input)`<br />Remote client | `POST /api/migration/reveal-env`<br />`server:write` |
+| Reveal explicitly requested environment values for an authorized import. | `migrations.revealEnv(input)`<br />Remote client | `POST /api/migration/reveal-env`<br />`server:admin` |
 | Read Compose configuration from a repository for import. | `migrations.repoCompose(input)`<br />Remote client | `POST /api/migration/repo-compose`<br />`server:read` |
 | Create an Openship project from the selected discovered services. | `migrations.adopt(input)`<br />Remote client | `POST /api/migration/adopt`<br />`server:write` · Self-hosted |
 | Refresh an imported project from its source. | `migrations.reimport(input)`<br />Remote client | `POST /api/migration/reimport`<br />`server:write` · Self-hosted |

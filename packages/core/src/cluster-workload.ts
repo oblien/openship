@@ -34,7 +34,13 @@ export function clusterWorkloadUnsupportedReason(input: {
   return null;
 }
 
-/** Persisted product intent. Kubernetes owns placement, health and reconciliation. */
+export const MAX_CLUSTER_REPLICAS = 100;
+
+export function isValidClusterReplicaCount(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 1 && value <= MAX_CLUSTER_REPLICAS;
+}
+
+/** The cluster runtime owns placement, health and reconciliation. */
 export interface ClusterWorkloadConfig {
   replicas: number;
   /** Registry repository, without a tag; source builds publish immutable releases here. */
@@ -64,9 +70,9 @@ export interface ClusterWorkloadStatus {
 
 export function validateClusterWorkload(config: ClusterWorkloadConfig): void {
   if (config.mounts) validateClusterVolumeMounts(config.mounts);
-  if (!Number.isSafeInteger(config.replicas) || config.replicas < 1 || config.replicas > 100)
+  if (!isValidClusterReplicaCount(config.replicas))
     throw new AppError(
-      "Choose between 1 and 100 application instances.",
+      `Choose between 1 and ${MAX_CLUSTER_REPLICAS} application instances.`,
       422,
       "CLUSTER_CONFIG_INVALID",
     );
