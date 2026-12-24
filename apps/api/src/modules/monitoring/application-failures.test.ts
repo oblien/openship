@@ -312,6 +312,42 @@ describe("scanServerGroupApplicationFailures", () => {
     expect(getRuntimeLogs).not.toHaveBeenCalled();
   });
 
+  it.each([60, 61, 120])("rotates the 60 reads over %i eligible containers per server", async total => {
+    const ids = Array.from({ length: total - 1 }, (_, i) => String(i).padStart(3, "0"));
+    const seen: string[] = [];
+    const scan = (cursor: { after?: string }) => scanServerGroupApplicationFailures({
+      cursor,
+      targets: [
+        target({ projectId: "a", containerIds: [...ids, ids[0]!] }),
+        target({ projectId: "b", containerIds: ["disabled"] }),
+        target({ projectId: "z", containerIds: ["last"] }),
+      ],
+      isEnabled: async (_, project) => project !== "b",
+      runtime: { getRuntimeLogs: async id => { seen.push(id); return []; } },
+    });
+    const one = {};
+    await scan(one);
+    expect(seen).toHaveLength(60);
+    ids.reverse();
+    await scan(one);
+    expect(seen).toHaveLength(120);
+    expect(new Set(seen)).toEqual(new Set([...ids, "last"]));
+    await scan({});
+    expect(seen[120]).toBe("000");
+  });
+
+  it("advances past a failed read even when its container disappears", async () => {
+    const cursor = {};
+    const read = vi.fn().mockRejectedValueOnce(new Error("gone")).mockResolvedValue([]);
+    for (const containerIds of [["a", "b", "c"], ["c", "a", "b"], ["a", "c"]]) {
+      await scanServerGroupApplicationFailures({
+        cursor, targets: [target({ containerIds })], maxContainers: 1,
+        isEnabled: async () => true, runtime: { getRuntimeLogs: read },
+      });
+    }
+    expect(read.mock.calls.map(call => call[0])).toEqual(["a", "b", "c"]);
+  });
+
   it("shares the log read limit across single-container projects", async () => {
     let active = 0;
     let peak = 0;
