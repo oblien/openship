@@ -104,7 +104,7 @@ export function useServerSelection({
   const connectedOnly = selfHostedOnly || requiredCapability === "ssh" || restrictedSource || destinationKind === "server";
   const requiresExplicitChoice = forDeployment && destinationKind === "server";
   const shouldUseSavedDefault = useSavedDefault && !requiresExplicitChoice;
-  const { data, loading: destinationsLoading, error, refresh, contextKey, resourceKey } = useServerDestinations(enabled && !readOnly, restrictedSource ? "migration-source" : "deployment");
+  const { data: inventory, loading: destinationsLoading, error, refresh, contextKey, resourceKey } = useServerDestinations(enabled && !readOnly, restrictedSource ? "migration-source" : "deployment");
   const [linking, setLinking] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -120,7 +120,12 @@ export function useServerSelection({
     initialMode: destinationKind === "server" ? "connected" : destinationKind === "cloud" ? "managed" : undefined,
   });
   const requestedId = value === undefined ? internalId : value;
-  const selectedId = data?.servers.find(server => matchesServer(server, requestedId))?.id ?? requestedId;
+  const selectedId = inventory?.servers.find(server => matchesServer(server, requestedId))?.id ?? requestedId;
+  // Use the same inventory for the dropdown and the first-plan fallback.
+  // Keep the purchase wizard’s explicit selection while checkout is in progress.
+  const data = forDeployment && inventory
+    ? { servers: inventory.servers.filter(server => server.id === selectedId || !isCloudSpaceDraft(server.managed)) }
+    : inventory;
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
   const selectionContext = useRef(resourceKey);
@@ -175,12 +180,7 @@ export function useServerSelection({
     return () => { active = false; };
   }, [enabled, readOnly, shouldUseSavedDefault, contextKey]);
 
-  // Keep the space explicitly selected by an in-progress purchase available
-  // to its wizard. Other checkout drafts belong in billing.
-  const availableServers = (data?.servers ?? []).filter(server =>
-    !forDeployment || server.id === selectedId || !isCloudSpaceDraft(server.managed),
-  );
-  const rows = sortForGpu(availableServers, needsGpu).filter((server) => {
+  const rows = sortForGpu(data?.servers ?? [], needsGpu).filter((server) => {
     if (destinationKind === "cloud" && !server.managed) return false;
     if (destinationKind === "server" && server.managed) return false;
     if (selfHostedOnly && server.managed) return false;
@@ -196,7 +196,7 @@ export function useServerSelection({
   const ids = rows.map((row) => row.id).join(",");
   const automaticCloud =
     destinationKind !== "server" && !selfHostedOnly && !selfHosted && forDeployment &&
-    (destinationKind === "cloud" ? rows.length === 0 : data !== null && availableServers.length === 0) && !selectedId;
+    (destinationKind === "cloud" ? rows.length === 0 : data?.servers.length === 0) && !selectedId;
   useEffect(() => {
     // Reopening the selector can reveal a space created by the last upload.
     if (!enabled) {
