@@ -1502,6 +1502,42 @@ describe("deploy branch detection", () => {
     expect(current.config.roles).toEqual(roles);
   });
 
+  it("carries unapplied Compose keys from the scan and clears them when a rescan reports none", async () => {
+    const unsupportedCompose = [
+      { service: "app", field: "user", reason: "user is not modeled" },
+      { service: "db", field: "secrets", reason: "secrets is not modeled" },
+    ];
+    const compose: Partial<PrepareProjectResponse> = {
+      stack: "docker-compose",
+      projectType: "services",
+      services: [],
+    };
+    api.prepare.mockResolvedValueOnce(scan("main", { ...compose, unsupportedCompose }));
+    await act(async () => {
+      await current.initializeFromRepo("example", "fresh");
+    });
+    expect(current.config.unsupportedCompose).toEqual(unsupportedCompose);
+
+    // The other branch's Compose file no longer declares those keys.
+    api.prepare.mockResolvedValueOnce(scan("openship", compose));
+    await selectBranch("openship");
+    expect(current.config.unsupportedCompose).toBeUndefined();
+  });
+
+  it("carries unapplied Compose keys from an uploaded folder", async () => {
+    const unsupportedCompose = [{ service: "app", field: "user", reason: "user is not modeled" }];
+    api.folderScan.mockResolvedValue({
+      ...scan("main", { stack: "docker-compose", projectType: "services", services: [] }),
+      name: "Uploaded stack",
+      unsupportedCompose,
+    });
+    await act(async () => {
+      const result = await current.initializeFromUpload("upload-1");
+      expect(result.success).toBe(true);
+    });
+    expect(current.config.unsupportedCompose).toEqual(unsupportedCompose);
+  });
+
   it("rescans from the branch dropdown, replaces compose defaults, and preserves project edits", async () => {
     const baseline = current.config.projectEnvBaseline;
     const secret = current.config.envVars[0];

@@ -2,6 +2,8 @@ import { reportCaughtError } from "@repo/core/diagnostics";
 import { cache } from "react";
 import {
   CLOUD_API_URL,
+  STATIC_SITE_MAX_BYTES,
+  STATIC_SITE_MAX_FILES,
   formatMemoryMb,
   annualSavingsPercent,
   pricingUi,
@@ -28,6 +30,17 @@ export interface CloudPricing {
   customTiers: CloudPlan[];
   management?: BillingPlans["management"];
   mail?: MailPricing;
+}
+
+/** Only advertise the translated offer when the publisher and its limits match.
+ * A Free account can exist without access to static uploads. */
+export function freeStaticPlan(catalog: BillingPlans): CloudPlan | undefined {
+  const limits = catalog.freeStaticHosting;
+  if (limits?.maxBytes !== STATIC_SITE_MAX_BYTES || limits.maxFiles !== STATIC_SITE_MAX_FILES) return;
+  return catalog.plans.find(plan =>
+    plan.id === "free" && plan.availableForPurchase !== false && plan.price.monthly === 0 &&
+    plan.limits.maxProjects === 1 && plan.limits.workloads.includes("static"),
+  );
 }
 
 /** A single public catalog feeds checkout, the dashboard, and marketing.
@@ -57,11 +70,7 @@ export const getCloudPricing = cache(async (locale: AppLocale = "en"): Promise<C
       annual: data.annual,
       management: data.management,
       mail: data.mail,
-      // The account baseline can include subdomains with zero deployable projects.
-      freeTier: data.plans.find(
-        (plan) =>
-          plan.id === "free" && plan.availableForPurchase !== false && plan.limits.maxProjects !== 0,
-      ),
+      freeTier: freeStaticPlan(data),
       tiers,
       customTiers: data.plans.filter((plan) => plan.price.monthly === null),
     };

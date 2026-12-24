@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createTranslator } from "next-intl";
+import { PRICING } from "@repo/core";
 import { pricingFaqs } from "../src/app/(site)/[locale]/(marketing)/pricing/_data";
 import { createCopy } from "../src/i18n/copy";
-import { cloudPlanSummary, type CloudPricing, type PricedPlan } from "../src/lib/pricing";
+import { cloudPlanSummary, freeStaticPlan, type CloudPricing, type PricedPlan } from "../src/lib/pricing";
 import { pricingMarkdown } from "../src/lib/pricing-markdown";
 
 const messages = JSON.parse(
@@ -92,8 +93,26 @@ describe("pricing markdown", () => {
     const guide = "/docs/guides/free-static-hosting";
     expect(pricingMarkdown(pricing, copy)).not.toContain(guide);
 
-    const text = pricingMarkdown({ ...pricing, freeTier: plan("Free", 0, 0, 1) }, copy);
+    const free = plan("Free", 0, 0, 1);
+    free.limits.workloads = ["static"];
+    const catalog = {
+      ...pricing, provider: "oblien" as const, locale: "en", ui: {},
+      plans: [free, ...pricing.tiers], freeStaticHosting: PRICING.oblien.freeStaticHosting,
+    };
+    expect(freeStaticPlan({ ...catalog, freeStaticHosting: undefined })).toBeUndefined();
+    expect(freeStaticPlan({
+      ...catalog, freeStaticHosting: { ...catalog.freeStaticHosting, maxBytes: 500_000 },
+    })).toBeUndefined();
+    for (const disabled of [
+      { ...free, availableForPurchase: false },
+      { ...free, price: { monthly: 500, annual: null } },
+      { ...free, limits: { ...free.limits, maxProjects: 0 } },
+      { ...free, limits: { ...free.limits, workloads: [] } },
+    ]) expect(freeStaticPlan({ ...catalog, plans: [disabled] })).toBeUndefined();
+
+    const text = pricingMarkdown({ ...pricing, freeTier: freeStaticPlan(catalog) }, copy);
     expect(text).toContain("Free plan: $0, no payment card.");
+    expect(text).toContain("25 MB and 1,000 files");
     expect(text).toContain("### Can I host a static site for free?");
     expect(text).toContain(`https://openship.io${guide}`);
   });
