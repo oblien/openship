@@ -648,10 +648,12 @@ describe("simple backup presets", () => {
     }));
   });
 
-  it("turns encryption on for an existing policy", async () => {
-    await open(false, { existing: policy({ encryptionAtRest: false }) });
-    await toggleAdvanced();
-    await act(async () => document.querySelector<HTMLInputElement>(`input[aria-label="${w.encryptionLabel}"]`)!.click());
+  it.each([false, true])("turns encryption on, and keeps it on, when it starts as %s", async (encryptionAtRest) => {
+    await open(false, { existing: policy({ encryptionAtRest }) });
+    if (!encryptionAtRest) {
+      await toggleAdvanced();
+      await act(async () => document.querySelector<HTMLInputElement>(`input[aria-label="${w.encryptionLabel}"]`)!.click());
+    }
     await click(w.saveChanges);
     expect(api.updatePolicy).toHaveBeenCalledWith("policy-1", expect.objectContaining({ encryptionAtRest: true }));
   });

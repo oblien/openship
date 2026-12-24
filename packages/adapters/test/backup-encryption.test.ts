@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
@@ -12,9 +12,12 @@ import {
   openBackupArtifact,
   resolveDestination,
   uploadIncrementalArtifact,
+  type BackupDestination,
   type BackupDestinationRow,
+  type PutOpts,
   type RecordedBackupArtifact,
 } from "../src/backup";
+import { withEncryption } from "../src/backup/common/encryption";
 
 const SECRET = "a-test-instance-secret-with-32-characters";
 let root: string;
@@ -85,8 +88,33 @@ describe("encrypted backups", () => {
       keys(first).every((key) => key.includes("/run-2/") && key.endsWith(".openship-enc")),
     ).toBe(true);
     expect(keys(second)).toEqual(keys(first));
+    const digests = incrementalBackupStorage(first)!.chunks.map((chunk) => chunk.contentSha256);
+    expect(digests.some((digest) => keys(first).join().includes(digest))).toBe(false);
     for (const run of [plain, first, second])
       expect((await buffer(await openBackupArtifact(destination, run))).equals(body)).toBe(true);
+  });
+
+  it("refuses to open a backup made with another secret, or a damaged header", async () => {
+    const destination = store();
+    const key = artifactKey(parts, "data.tar");
+    await destination.put(key, Readable.from([secretText]), {});
+    vi.stubEnv("BETTER_AUTH_SECRET", SECRET.toUpperCase());
+    await expect(destination.get(key)).rejects.toThrow("different BETTER_AUTH_SECRET");
+    vi.stubEnv("BETTER_AUTH_SECRET", SECRET);
+    await truncate(join(root, key), 10);
+    await expect(destination.get(key)).rejects.toThrow("truncated");
+  });
+
+  it("keeps readable metadata away from the storage", async () => {
+    const put = vi.fn(async (_key: string, body: Readable, _opts: PutOpts) => ({
+      bytesWritten: (await buffer(body)).length,
+    }));
+    const destination = withEncryption({ put } as unknown as BackupDestination);
+    await destination.put(artifactKey(parts, "data.tar"), Readable.from([secretText]), {
+      contentType: "application/octet-stream",
+      metadata: { path: "/srv/customers" },
+    });
+    expect(put.mock.calls[0]![2]).toEqual({ contentType: "application/octet-stream" });
   });
 
   it("fails the upload when the source breaks before storage starts reading", async () => {

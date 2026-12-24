@@ -347,6 +347,8 @@ describeDockerE2E("backup lifecycle through the public controls", () => {
       await client.backups.updatePolicy(policyId, { payloadConfig, encryptionAtRest: true });
       await exec(sourceContainer, "printf readable-marker > /data/value.txt");
       const point = await run();
+      // Cluster database imports read storage directly and refuse backups marked like this.
+      expect(artifacts(point)[0]!.metadata.encryption).toBe("aes-256-ctr");
       await exec(
         sftpContainer,
         `cd /home/backup/backups/${point.objectKeyPrefix}; ls manifest.json.openship-enc; ` +

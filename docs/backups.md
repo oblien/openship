@@ -244,10 +244,11 @@ Enable **Encrypt backups** under the policy's Advanced settings, or set
 `encryptionAtRest: true`. It is off by default. OpenShip then encrypts every archive,
 incremental block, index and manifest with AES-256-CTR before upload. The setting applies
 to new backups, and earlier ones keep restoring as they were stored. After a change, the
-next incremental backup uploads every block again. Object names and sizes stay visible.
+next incremental backup uploads every block again. Object names, sizes and dates stay visible.
 
 The key is derived from `BETTER_AUTH_SECRET`. Keep a copy of that value away from the
-server, because encrypted backups cannot be restored without it. Importing an encrypted
+server, because encrypted backups cannot be restored without it. An instance with a
+different secret, for example after moving OpenShip, refuses them. Importing an encrypted
 backup into a cluster database is not supported.
 
 Restore checks the recorded SHA-256 of the decrypted data as usual. To open a downloaded

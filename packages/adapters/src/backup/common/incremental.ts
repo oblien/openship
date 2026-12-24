@@ -1,5 +1,5 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { promisify } from "node:util";
 import { gzip, gunzip } from "node:zlib";
@@ -167,7 +167,9 @@ async function uploadIncrementalBlocks(
     }
     if (!chunk) {
       const body = await compress(content);
-      const key = artifactKey(baseKey, `blocks/${contentSha256}.gz`);
+      // A plaintext digest in the name would let the storage recognize known content.
+      const name = baseKey.encrypted ? randomUUID() : contentSha256;
+      const key = artifactKey(baseKey, `blocks/${name}.gz`);
       uploadedKeys.push(key);
       const digest = await putBuffer(put, key, body);
       uploadedBytes += body.length;
