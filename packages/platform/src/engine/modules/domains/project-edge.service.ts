@@ -9,6 +9,7 @@ import {
   ourEdgeContainerRunning,
   recoverInterruptedTakeover,
   scanRunningOpenshipEdge,
+  resolveOurEdgeContainer,
   type PromptPayload,
   type PromptUserFn,
   type SystemLog,
@@ -38,6 +39,8 @@ import { withServerExecution } from "../../lib/server-execution";
 import { canRouteSelfApp } from "../../lib/self-app-routing";
 import { findLocalServer } from "../../lib/startup/self-server";
 import { resolveProjectLiveDeployTarget } from "../projects/project-deploy-target";
+import { deploymentIsInFlight } from "../projects/deployment-flags";
+import { restoreProjectRouting } from "../deployments/compose/recover-service-routing";
 import { applyProjectRouting } from "./routing-apply.service";
 import { reapplyProjectLiveRoutes } from "./project-route.service";
 import { reuseServerCertForDomain, verifyDomain } from "./domain.service";
@@ -92,6 +95,12 @@ export async function staleProjectEdgeUpstreams(
   executor: CommandExecutor,
   edgeContainer: string,
 ): Promise<string[]> {
+  return detectUpstreamDrift(target, () => scanRunningOpenshipEdge(executor, edgeContainer));
+}
+
+type EdgeScan = ReturnType<typeof scanRunningOpenshipEdge>;
+
+async function detectUpstreamDrift(target: ProjectEdgeTarget, scan: () => EdgeScan) {
   const { project, deployment, deployTarget } = target;
   if (resolveRouteStrategy(project.routeStrategy) !== "container-ip") return [];
   if (deployTarget !== "server" && deployTarget !== "local") return [];
@@ -144,7 +153,7 @@ export async function staleProjectEdgeUpstreams(
     if (!sameHost) return [];
     if (runtime.name !== "docker" || !runtime.supports("containerInfo") || !runtime.getContainerInfo) return [];
     const inspect = runtime.getContainerInfo.bind(runtime);
-    const { sites } = await scanRunningOpenshipEdge(executor, edgeContainer);
+    const { sites } = await scan();
     const byHostname = new Map(sites.flatMap((site) =>
       site.serverNames.map((hostname) => [hostname.toLowerCase(), site] as const),
     ));
@@ -171,6 +180,42 @@ export async function staleProjectEdgeUpstreams(
       }
     });
     return [...new Set(stale.filter((hostname): hostname is string => hostname !== null))].sort();
+  });
+}
+
+/** Coalesce a daemon restart into one edge inventory per server. The watcher
+ * supplies hints only. Re-read ownership, release and live routing under the
+ * same lock as manual route changes. Never install an edge or request a cert. */
+export async function repairRestartedUpstreams(
+  organizationId: string,
+  serverId: string | null,
+  candidates: ReadonlyMap<string, string>,
+  active: () => boolean,
+): Promise<void> {
+  let inventory: EdgeScan | undefined;
+  await mapConcurrent([...candidates], 3, async ([projectId, deploymentId]) => {
+    if (!active()) return;
+    try {
+      await withLiveProjectRuntimeMutation(projectId, async (project) => {
+        if (!active() || project.disabledAt || project.appTemplateId === "openship" ||
+            project.activeDeploymentId !== deploymentId) return;
+        const target = await resolveProjectEdgeTarget(project, organizationId);
+        if ("error" in target || (serverId === null ? !target.isLocal : target.serverId !== serverId)) return;
+        if (!usesManagedRouting(platform().target, target.deployTarget)) return;
+        const stale = await detectUpstreamDrift(target, () => inventory ??=
+          withServerExecution(organizationId, target.serverId, async (executor) => {
+            const edge = await resolveOurEdgeContainer(executor, { fresh: true });
+            if (!edge) throw new Error("The serving OpenShip edge is unavailable");
+            return scanRunningOpenshipEdge(executor, edge);
+          }));
+        if (stale.length && !deploymentIsInFlight(await repos.deployment.findLatestByProject(projectId)) && active()) {
+          // The managed hostname mapping did not change, only the local upstream.
+          await restoreProjectRouting(project, null, true);
+        }
+      });
+    } catch (error) {
+      observeCaughtError(error, "platform/engine/modules/domains/project-edge.service");
+    }
   });
 }
 

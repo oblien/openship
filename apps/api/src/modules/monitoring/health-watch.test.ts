@@ -2619,6 +2619,19 @@ describe("confirmation needs time, not just a second look", () => {
 // ─── An event-accelerated run reads one box ──────────────────────────────────
 
 describe("filtered run", () => {
+  it("offers route repair only running workloads in the watched group", async () => {
+    const a = seedApp({ serverId: "srvA" });
+    const stopped = seedApp({ serverId: "srvA" });
+    seedApp({ serverId: "srvB" });
+    setState(stopped.containerId, "exited", { exitCode: 1 });
+    const onRunningContainer = vi.fn();
+    const { runHealthWatch } = await import("@repo/platform/engine/modules/monitoring/health-watch");
+    await runHealthWatch({ onlyServerKeys: new Set([await groupKey("srvA")]), onRunningContainer });
+    expect(onRunningContainer).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: a.projectId }), a.depId, a.containerId,
+    );
+  });
+
   it("observes only the named box and leaves the others exactly as they were", async () => {
     const a = seedApp({ serverId: "srvA" });
     const b = seedApp({ serverId: "srvB" });

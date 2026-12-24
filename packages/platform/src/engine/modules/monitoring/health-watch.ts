@@ -543,6 +543,8 @@ export interface HealthWatchOptions {
    * or resolve incidents for the groups it actually looked at.
    */
   onlyServerKeys?: ReadonlySet<string>;
+  /** Report authoritative identities for a filtered event sweep, never event labels. */
+  onRunningContainer?: (project: Project, deploymentId: string, containerId: string) => void;
 }
 
 interface HealthSweepOptions extends HealthWatchOptions {
@@ -774,6 +776,7 @@ async function sweepOnce(opts?: HealthSweepOptions): Promise<HealthWatchSummary>
     summary,
     currentOnly: opts?.currentOnly === true,
     filtered: Boolean(filtered),
+    onRunningContainer: filtered && !opts?.currentOnly ? opts?.onRunningContainer : undefined,
     inspectedByServer: new Map<string, number>(),
     unreachableServers: new Set<string>(),
   };
@@ -922,6 +925,7 @@ interface GroupContext {
   summary: HealthWatchSummary;
   currentOnly: boolean;
   filtered: boolean;
+  onRunningContainer?: HealthWatchOptions["onRunningContainer"];
   inspectedByServer: Map<string, number>;
   unreachableServers: Set<string>;
 }
@@ -1413,33 +1417,33 @@ async function readServerGroup(
       // line at which a sample from a dead tick can be dropped instead of acted on.
       if (handle.abandoned) return;
 
+      const running = container && workload.expectRunning &&
+        (sample?.state ?? container.state ?? "").toLowerCase().trim() === "running";
+      if (running) ctx.onRunningContainer?.(candidate.project, candidate.dep.id, workload.containerId);
+
       if (
         !ctx.currentOnly &&
         !ctx.filtered &&
-        container &&
-        workload.expectRunning &&
+        running &&
         isProductionApplicationTarget({
           environmentType: candidate.project.environmentType,
           deploymentEnvironment: candidate.dep.environment,
         })
       ) {
-        const effectiveState = (sample?.state ?? container.state ?? "").toLowerCase().trim();
-        if (effectiveState === "running") {
-          const existingTarget = appFailureTargets.get(candidate.project.id);
-          if (existingTarget) {
-            existingTarget.containerIds.push(workload.containerId);
-          } else {
-            appFailureTargets.set(candidate.project.id, {
-              organizationId: candidate.dep.organizationId,
-              projectId: candidate.project.id,
-              projectSlug: candidate.project.slug,
-              projectName: candidate.project.name,
-              deploymentId: candidate.dep.id,
-              environmentType: candidate.project.environmentType,
-              deploymentEnvironment: candidate.dep.environment,
-              containerIds: [workload.containerId],
-            });
-          }
+        const existingTarget = appFailureTargets.get(candidate.project.id);
+        if (existingTarget) {
+          existingTarget.containerIds.push(workload.containerId);
+        } else {
+          appFailureTargets.set(candidate.project.id, {
+            organizationId: candidate.dep.organizationId,
+            projectId: candidate.project.id,
+            projectSlug: candidate.project.slug,
+            projectName: candidate.project.name,
+            deploymentId: candidate.dep.id,
+            environmentType: candidate.project.environmentType,
+            deploymentEnvironment: candidate.dep.environment,
+            containerIds: [workload.containerId],
+          });
         }
       }
 

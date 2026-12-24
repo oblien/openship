@@ -10,9 +10,8 @@
  * It never classifies anything. An event carries no state (`die` is emitted by a
  * crash, by `docker stop`, and by every redeploy alike), so deciding from one
  * would mean a second copy of the sweep's four suppression gates, drifting from
- * the first. Instead an event only ever calls `runHealthWatch({onlyServerKeys})`.
- * Every gate, every classifier, every dedup rule stays in exactly one place, and
- * the worst a spurious event can cost is one extra `docker ps -a`.
+ * the first. The filtered sweep reports running workloads on starts and reconnects.
+ * Only the routing service can confirm address drift and restore a live route.
  *
  * It also never becomes the source of truth. The stream is edge-triggered: a
  * dropped connection or a daemon restart loses transitions permanently, and a
@@ -46,6 +45,7 @@
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { safeErrorMessage } from "@repo/core";
 import { repos } from "@repo/db";
+import { resolveRouteStrategy } from "../../lib/upstream-url";
 import { activeDeploymentForProject } from "../../lib/active-deployment";
 import { trackBackgroundWork } from "../../lib/background-work";
 import {
@@ -121,6 +121,8 @@ interface Subscription {
   reconnect: ReturnType<typeof setTimeout> | null;
   backoffMs: number;
   followUpsLeft: number;
+  /** On reconnect there is no complete list of missed starts. */
+  starts: Set<string> | "all";
   /** A sweep for this group is queued or executing — see `MIN_RUN_GAP_MS`. */
   running: boolean;
   /** An event landed while one was running; schedule exactly one more when it ends. */
@@ -178,6 +180,7 @@ export async function renewEventWatchers(groupKeys: readonly string[]): Promise<
       reconnect: null,
       backoffMs: RECONNECT_MIN_MS,
       followUpsLeft: MAX_FOLLOW_UPS,
+      starts: "all",
       running: false,
       rearm: false,
       lastRunAt: 0,
@@ -265,6 +268,7 @@ async function connect(sub: Subscription): Promise<void> {
 
     // A (re)connect is itself a reason to read state: whatever changed while we
     // were not listening has no event left to replay.
+    sub.starts = "all";
     schedule(sub);
   } catch (err) {
     observeCaughtError(err, "platform/engine/modules/monitoring/container-events");
@@ -287,7 +291,9 @@ function onEvent(sub: Subscription, event: ContainerLifecycleEvent): void {
   if (!(["die", "oom", "restart", "start", "unhealthy", "healthy", "destroy"] as const).includes(
     event.action as "die" | "oom" | "restart" | "start" | "unhealthy" | "healthy" | "destroy",
   )) return;
-  //
+  if (sub.starts !== "all" && ["restart", "start", "healthy"].includes(event.action)) {
+    sub.starts.add(event.containerId);
+  }
   // An event arriving a full floor-interval after the last run is a NEW burst, not
   // the tail of the one we're still following up on — only then does the follow-up
   // budget reset, which is what bounds a permanently-flapping box.
@@ -351,7 +357,23 @@ async function sweep(sub: Subscription): Promise<void> {
   sub.running = true;
   let followUp = false;
   try {
-    const summary = await runHealthWatch({ onlyServerKeys: new Set([sub.key]) });
+    const starts = sub.starts;
+    sub.starts = new Set();
+    const candidates = new Map<string, string>();
+    const summary = await runHealthWatch({
+      onlyServerKeys: new Set([sub.key]),
+      onRunningContainer(project, deploymentId, containerId) {
+        if (sub.projectId || (starts !== "all" && !starts.has(containerId))) return;
+        if (resolveRouteStrategy(project.routeStrategy) === "container-ip") {
+          candidates.set(project.id, deploymentId);
+        }
+      },
+    });
+    if (candidates.size && !sub.closed && eventsEnabled()) {
+      const { repairRestartedUpstreams } = await import("../domains/project-edge.service");
+      await repairRestartedUpstreams(sub.organizationId, sub.serverId, candidates,
+        () => !sub.closed && sub.leaseUntil > Date.now() && eventsEnabled());
+    }
     if (summary.pending > 0 && sub.followUpsLeft > 0) {
       sub.followUpsLeft--;
       followUp = true;

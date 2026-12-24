@@ -20,7 +20,11 @@ const io = vi.hoisted(() => ({
 }));
 vi.mock("@repo/adapters", async (original) => ({
   ...(await original<typeof import("@repo/adapters")>()),
+  resolveOurEdgeContainer: async () => "serving-edge",
   scanRunningOpenshipEdge: io.scanEdge,
+}));
+vi.mock("@repo/platform/engine/lib/server-execution", () => ({
+  withServerExecution: async (_org: string, _server: string, fn: (executor: unknown) => unknown) => fn({}),
 }));
 vi.mock("@repo/platform/engine/lib/deployment-runtime", async (original) => ({
   ...(await original<Record<string, unknown>>()),
@@ -66,7 +70,7 @@ vi.mock("@repo/platform/engine/lib/domain-ssl", async (original) => ({
   manageDomainSsl: io.provision,
 }));
 
-import { applyProjectEdgeRoutes, resolveProjectServer, staleProjectEdgeUpstreams } from "@repo/platform/engine/modules/domains/project-edge.service";
+import { applyProjectEdgeRoutes, repairRestartedUpstreams, resolveProjectServer, staleProjectEdgeUpstreams } from "@repo/platform/engine/modules/domains/project-edge.service";
 
 describe("pending domains recover after edge setup without a restart", () => {
   let ctx: ExecutionContext;
@@ -84,6 +88,7 @@ describe("pending domains recover after edge setup without a restart", () => {
     const project = await seedProject(ctx.organizationId, { serverId: server.id });
     projectId = project.id;
     const deployment = await seedDeployment(project, {
+      containerId: "restarted",
       meta: { deployTarget: "server", serverId: server.id },
     });
     await setActive(projectId, deployment.id);
@@ -170,6 +175,32 @@ describe("pending domains recover after edge setup without a restart", () => {
     );
     expect(await repos.domain.findById(pending.id)).toBeDefined();
     expect(io.events).toContain("service paths");
+  });
+
+  it("repairs proven restart drift under the project lock without SSL or provisioning", async () => {
+    await repos.project.update(projectId, { routeStrategy: "container-ip", port: 80 });
+    const target = await resolveProjectServer(projectId, ctx.organizationId);
+    if ("error" in target) throw new Error(target.error);
+    const { serverId, deployment } = target;
+    const { hostname } = await domain({ targetPort: 80, verified: true });
+    io.scanEdge.mockResolvedValue({
+      sites: [{ serverNames: [hostname], target: { kind: "proxy", url: "http://172.19.0.2:80" } }],
+    });
+    const run = (org = ctx.organizationId, server = serverId, release = deployment.id, active = true) =>
+      repairRestartedUpstreams(org, server, new Map([[projectId, release]]), () => active);
+    await run("unrelated");
+    await run(undefined, "wrong-server");
+    await run(undefined, undefined, "stale-release");
+    await run(undefined, undefined, undefined, false);
+    expect(io.scanEdge).not.toHaveBeenCalled();
+
+    io.runtime.getContainerInfo.mockResolvedValue({ status: "running", ip: "172.19.0.2" });
+    await run();
+    expect(io.runtime.getContainerInfo).toHaveBeenCalledWith("restarted");
+    expect(io.events).toEqual([]);
+    io.runtime.getContainerInfo.mockResolvedValue({ status: "running", ip: "172.19.0.5" });
+    await run();
+    expect(io.events).toEqual(["project routes", "service paths"]);
   });
 
   it("checks direct service routes and resolves a project domain by its published port", async () => {
