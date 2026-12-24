@@ -60,6 +60,30 @@ async function fixture() {
 }
 
 describe("busy push admission through the real deployment entry", () => {
+  it.each(["building", "live", "racing"])("deduplicates a %s commit before it can queue another push", async (state) => {
+    const f = await fixture();
+    if (state === "live") {
+      await repos.deployment.updateStatus(f.active.id, "ready");
+      await repos.project.update(f.projectId, { activeDeploymentId: f.active.id });
+    }
+    // Simulate the competing build arriving between the early lookup and
+    // project admission. The retry path must return its original receipt.
+    const lookup = vi.spyOn(repos.deployment, "findInProgressByCommit");
+    try {
+      if (state === "racing") lookup.mockResolvedValueOnce(undefined);
+      const result = await triggerDeployment(f.ctx, {
+        projectId: f.projectId, trigger: "webhook", branch: "main", commitSha: f.active.commitSha!,
+        changedPaths: null, forceAll: false,
+      });
+      expect(result).toMatchObject({ skipped: true, deployment: { id: f.active.id } });
+      if (state === "racing") expect(lookup).toHaveBeenCalledTimes(2);
+    } finally {
+      lookup.mockRestore();
+    }
+    expect(await repos.actions.projectActionDeployments(f.owner.orgId, f.projectId)).toEqual([]);
+    expect((await repos.deployment.listByProject(f.projectId)).rows).toHaveLength(1);
+  });
+
   it.each([false, true])("retains explicit Compose acceptance in the busy queue in Cloud mode=%s", async (cloud) => {
     const previous = env.CLOUD_MODE;
     env.CLOUD_MODE = cloud;
