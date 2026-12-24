@@ -7,6 +7,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { hasUnresolvedPlaceholder, resolveLocalized } from "@repo/core";
 import { appsApi, type AppConnectionOutput, type AppConnectionView } from "@/lib/api/apps";
 import { useI18n } from "@/components/i18n-provider";
+import { servicesApi } from "@/lib/api/services";
+import { useToast } from "@/context/ToastContext";
 import { useLocalhostForward } from "@/hooks/useLocalhostForward";
 import { UseInProjectModal } from "./UseInProjectModal";
 
@@ -82,6 +84,7 @@ export function ConnectionCard({
   const [loading, setLoading] = useState(true);
   const [linkOpen, setLinkOpen] = useState(false);
   const { t, locale } = useI18n();
+  const { showToast } = useToast();
   // Shared tunnel-forward: `canForward` gates each host:port value's "Open on
   // localhost" action (desktop dashboard managing a remote server only).
   const { canForward, forward } = useLocalhostForward({ serverId, deployTarget });
@@ -109,10 +112,24 @@ export function ConnectionCard({
    * tab; a driver URL (`mongodb://…`) has nowhere to open, so its forwarded
    * address is copied instead. The tunnel plumbing itself lives in the hook.
    */
-  const forwardValue = (value: string) => {
+  const forwardValue = async (value: string, output: AppConnectionOutput) => {
     const port = portOf(value);
     if (!port) return;
-    return forward(port, opensInBrowser(value) ? "open" : "copy");
+    if (opensInBrowser(value)) return forward(port, "open");
+    // A catalog driver URL may name a private service (e.g. postgres:5432).
+    // That port belongs to the container, not to localhost on the SSH host.
+    if (output.service && new URL(value).hostname === output.service) {
+      try {
+        const { containers } = await servicesApi.containers(projectId);
+        const target = containers.find((c) => c.serviceId === output.sourceServiceId && c.status === "running");
+        if (target?.ip) return forward(port, "copy", target.ip);
+      } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/ConnectionCard");
+      }
+      showToast(t.servers.form.toastConnectionFailed, "error");
+      return;
+    }
+    return forward(port, "copy");
   };
 
   // Nothing to show until the view resolves; render only when it has outputs.
@@ -200,7 +217,7 @@ function OutputRow({
   locale,
 }: {
   output: AppConnectionOutput;
-  onForward?: (value: string) => void | Promise<unknown>;
+  onForward?: (value: string, output: AppConnectionOutput) => void | Promise<unknown>;
   locale?: string;
 }) {
   const { t } = useI18n();
@@ -253,7 +270,7 @@ function OutputRow({
     if (!onForward) return;
     setForwarding(true);
     try {
-      await onForward(value);
+      await onForward(value, output);
     } finally {
       setForwarding(false);
     }
