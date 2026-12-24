@@ -84,6 +84,18 @@ describe.each(["tarball", "npm", "source"])("%s update child failure", method =>
 });
 
 describe("offline recovery", () => {
+  it("retains the working launcher when upgrading the managed runtime fails", async () => {
+    distribution("tarball");
+    h.latest.mockResolvedValue("v0.9.12");
+    h.spawn.mockReturnValue({ status: 0 });
+    const runtime = await import("../../src/lib/node-runtime");
+    vi.mocked(runtime.ensureNodeRuntime).mockRejectedValueOnce(new Error("Node download offline"));
+    await update();
+    expect(runtime.ensureNodeRuntime).toHaveBeenCalledOnce();
+    expect(h.payload).toHaveBeenCalledOnce();
+    expect(runtime.writeLauncher).not.toHaveBeenCalled();
+  });
+
   it("does not resolve a release, download a payload or apply a new version", async () => {
     h.recover.mockResolvedValue(true);
     await update(["--recover"]);

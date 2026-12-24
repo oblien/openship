@@ -262,8 +262,10 @@ async function runTarballUpdate(install: CliInstall, opts: UpdateOpts): Promise<
   // or Windows where provisioning lives in install.ps1) keeps the current
   // runtime rather than aborting an otherwise-valid CLI update.
   let runtime = install.runtime;
+  let runtimeReady = false;
   try {
     runtime = (await ensureNodeRuntime((m) => info(m))).source;
+    runtimeReady = true;
   } catch (e) {
     observeCaughtError(e, "cli/commands/update");
     info(`Keeping the current Node runtime (couldn't refresh it: ${(e as Error).message}).`);
@@ -271,7 +273,8 @@ async function runTarballUpdate(install: CliInstall, opts: UpdateOpts): Promise<
 
   try {
     await ensureCliPayload(tag);
-    if (process.platform !== "win32") writeLauncher();
+    // Preserve the existing launcher if the runtime update failed offline.
+    if (runtimeReady && process.platform !== "win32") writeLauncher();
   } catch (e) {
     err(`Update failed: ${(e as Error).message} Reinstall: ${REINSTALL_HINT}`);
     process.exitCode = 1;

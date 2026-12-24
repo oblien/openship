@@ -5,7 +5,7 @@
 #
 # Installs the Openship CLI as a self-contained, sha256-verified payload that
 # runs under NODE. Node is the shipped runtime: this installer prefers a system
-# `node` >= 22 and otherwise vendors an official Node 22 from nodejs.org into
+# `node` with ML-KEM support and otherwise vendors an official Node 24 from nodejs.org into
 # ~/.openship/runtime — it NEVER installs, pins, or gates the user's global
 # runtime (the source of the Bun-vs-ssh2 crash class, oven-sh/bun#18546).
 #
@@ -23,7 +23,7 @@ info() { printf '\033[36m==>\033[0m %s\n' "$1"; }
 err()  { printf '\033[31merror:\033[0m %s\n' "$1" >&2; }
 
 REPO="oblien/openship"
-NODE_MAJOR=22
+NODE_MAJOR=24
 NODE_DIST="https://nodejs.org/dist"
 
 HOME_DIR="${OPENSHIP_HOME:-$HOME/.openship}"
@@ -123,25 +123,25 @@ rm -rf "$CLI_DIR/current"; ln -s "$TAG" "$CLI_DIR/current"
     | grep -v '^current$' | tail -n +3 \
     | while read -r d; do [ "$d" = "$TAG" ] || rm -rf "$d"; done ) || true
 
-# ── 3. Resolve Node: system >= NODE_MAJOR, else vendor from nodejs.org ───────
+# ── 3. Resolve Node: compatible system Node, else vendor from nodejs.org ───────
 NODE_SOURCE=system
 if command -v node >/dev/null 2>&1 \
-  && node -e "process.exit(+process.versions.node.split('.')[0]>=${NODE_MAJOR}?0:1)" 2>/dev/null; then
+  && node -e 'process.exit(typeof require("node:crypto").encapsulate === "function" ? 0 : 1)' 2>/dev/null; then
   info "Using system Node $(node --version)."
 else
   NODE_SOURCE=vendored
   case "$(uname -s)" in
     Linux)  NODE_OS=linux ;;
     Darwin) NODE_OS=darwin ;;
-    *) err "no system Node >= ${NODE_MAJOR} and no vendored build for $(uname -s) — install Node 22+ and re-run"; exit 1 ;;
+    *) err "no compatible system Node and no vendored build for $(uname -s) — install Node 24.7+ and re-run"; exit 1 ;;
   esac
   case "$(uname -m)" in
     x86_64|amd64)  NODE_ARCH=x64 ;;
     arm64|aarch64) NODE_ARCH=arm64 ;;
-    *) err "unsupported CPU arch for vendored Node: $(uname -m) — install Node 22+ and re-run"; exit 1 ;;
+    *) err "unsupported CPU arch for vendored Node: $(uname -m) — install Node 24.7+ and re-run"; exit 1 ;;
   esac
 
-  info "No system Node >= ${NODE_MAJOR} — fetching an official Node ${NODE_MAJOR} from nodejs.org…"
+  info "No compatible system Node — fetching an official Node ${NODE_MAJOR} from nodejs.org…"
   NODE_VER="$(curl -fsSL "${NODE_DIST}/index.json" 2>/dev/null \
     | grep -oE "\"v${NODE_MAJOR}\.[0-9]+\.[0-9]+\"" | head -n1 | tr -d '"')"
   [ -n "$NODE_VER" ] || { err "could not resolve a Node ${NODE_MAJOR}.x version from nodejs.org"; exit 1; }
@@ -176,13 +176,13 @@ BIN_DIR="$(cd "$(dirname "$SELF")" && pwd)"
 HOME_DIR="$(dirname "$BIN_DIR")"
 CLI="$HOME_DIR/cli/current/dist/index.js"
 VENDORED_NODE="$HOME_DIR/runtime/current/bin/node"
-# Prefer a system node >= 22; fall back to the vendored runtime.
-if command -v node >/dev/null 2>&1 && node -e 'process.exit(+process.versions.node.split(".")[0]>=22?0:1)' 2>/dev/null; then
+# Prefer a system Node with ML-KEM support; fall back to the vendored runtime.
+if command -v node >/dev/null 2>&1 && node -e 'process.exit(typeof require("node:crypto").encapsulate === "function" ? 0 : 1)' 2>/dev/null; then
   exec node "$CLI" "$@"
 elif [ -x "$VENDORED_NODE" ]; then
   exec "$VENDORED_NODE" "$CLI" "$@"
 else
-  echo "openship: no Node >= 22 found (system or vendored). Reinstall: curl -fsSL https://get.openship.io | sh" >&2
+  echo "openship: no compatible Node found (system or vendored). Reinstall: curl -fsSL https://get.openship.io | sh" >&2
   exit 127
 fi
 LAUNCHER_EOF

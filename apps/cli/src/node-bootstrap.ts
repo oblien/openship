@@ -2,7 +2,7 @@
  * Old-Node recovery for the package-manager install path.
  *
  * `npm i -g openship` is the only install path that runs on the user's own Node
- * (scripts/install.sh resolves its own — system >= 22 or it vendors one). Telling
+ * (scripts/install.sh resolves its own — compatible system Node or a private runtime). Telling
  * that user "install Node 22+ and re-run" is a worse answer than we can give: the
  * CLI already knows how to fetch a private Node, because `openship update` calls
  * `ensureNodeRuntime()` for exactly this reason. This module points that same
@@ -31,7 +31,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-import { NODE_MAJOR, ensureNodeRuntime } from "./lib/node-runtime";
+import { NODE_MAJOR, ensureNodeRuntime, supportsManagedRuntime } from "./lib/node-runtime";
 import { OS_DIR } from "./lib/paths";
 
 /**
@@ -54,14 +54,6 @@ export interface RecoveryResult {
   handled: boolean;
   /** Exit status to propagate when `handled`. */
   status?: number;
-}
-
-function majorOf(bin: string): number {
-  const out = spawnSync(bin, ["-e", "process.stdout.write(process.versions.node)"], {
-    encoding: "utf8",
-  });
-  if (out.status !== 0) return 0;
-  return Number.parseInt(out.stdout.trim().split(".")[0] ?? "", 10) || 0;
 }
 
 /** Run the real CLI under `nodeBin`, inheriting stdio, and return its status. */
@@ -102,7 +94,7 @@ function ask(question: string): Promise<boolean> {
  *
  * Order matters: reuse before download, and never prompt for something already on
  * disk. A box that ran the official installer (or any earlier `openship update`)
- * already has a vendored Node 22 — using it silently is free and needs no consent.
+ * already has a vendored Node — using it silently is free and needs no consent.
  *
  * `offerDownload` is false for 20/21, which DO run: prompting on every invocation to
  * fix a setup that works would be nagging, so those only get the silent reuse.
@@ -113,7 +105,7 @@ export async function recoverOldNode(opts: {
   log: (msg: string) => void;
 }): Promise<RecoveryResult> {
   const existing = vendoredNode();
-  if (existsSync(existing) && majorOf(existing) >= NODE_MAJOR) {
+  if (existsSync(existing) && supportsManagedRuntime(existing)) {
     return reexec(existing, opts.cliPath);
   }
 

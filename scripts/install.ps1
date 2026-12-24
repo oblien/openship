@@ -4,7 +4,7 @@
 #
 # Installs the Openship CLI as a self-contained, sha256-verified payload that
 # runs under NODE. Node is the shipped runtime: this prefers a system `node`
-# >= 22 and otherwise vendors an official Node 22 from nodejs.org into
+# with ML-KEM support and otherwise vendors an official Node 24 from nodejs.org into
 # ~\.openship\runtime — it NEVER installs, pins, or gates a global runtime (the
 # source of the Bun-vs-ssh2 crash class, oven-sh/bun#18546).
 #
@@ -24,7 +24,7 @@ function Info($m) { Write-Host "==> $m" -ForegroundColor Cyan }
 function Fail($m) { Write-Error $m; exit 1 }
 
 $Repo      = "oblien/openship"
-$NodeMajor = 22
+$NodeMajor = 24
 $NodeDist  = "https://nodejs.org/dist"
 
 $HomeDir    = if ($env:OPENSHIP_HOME) { $env:OPENSHIP_HOME } else { Join-Path $env:USERPROFILE ".openship" }
@@ -88,13 +88,13 @@ try {
     Sort-Object LastWriteTime -Descending | Select-Object -Skip 1 |
     ForEach-Object { Remove-Item -Recurse -Force $_.FullName }
 
-  # ── 3. Resolve Node: system >= NodeMajor, else vendor from nodejs.org ────────
+  # ── 3. Resolve Node: compatible system Node, else vendor from nodejs.org ────────
   $NodeSource = "system"
   $sysNodeOk = $false
   if (Get-Command node -ErrorAction SilentlyContinue) {
     try {
-      $maj = (& node -e "process.stdout.write(String(process.versions.node.split('.')[0]))").Trim()
-      if ([int]$maj -ge $NodeMajor) { $sysNodeOk = $true }
+      & node -e "process.exit(typeof require('node:crypto').encapsulate === 'function' ? 0 : 1)"
+      $sysNodeOk = $LASTEXITCODE -eq 0
     } catch {}
   }
   if ($sysNodeOk) {
@@ -104,9 +104,9 @@ try {
     switch ($env:PROCESSOR_ARCHITECTURE) {
       "AMD64" { $NodeArch = "x64" }
       "ARM64" { $NodeArch = "arm64" }
-      default { Fail "unsupported CPU arch for vendored Node: $($env:PROCESSOR_ARCHITECTURE) — install Node $NodeMajor+ and re-run" }
+      default { Fail "unsupported CPU arch for vendored Node: $($env:PROCESSOR_ARCHITECTURE) — install Node 24.7+ and re-run" }
     }
-    Info "No system Node >= $NodeMajor — fetching an official Node $NodeMajor from nodejs.org..."
+    Info "No compatible system Node — fetching an official Node $NodeMajor from nodejs.org..."
     $idx = Invoke-RestMethod -Headers @{ "User-Agent" = "openship-cli" } "$NodeDist/index.json"
     $NodeVer = ($idx | Where-Object { $_.version -like "v$NodeMajor.*" -and $_.lts } | Select-Object -First 1).version
     if (-not $NodeVer) { $NodeVer = ($idx | Where-Object { $_.version -like "v$NodeMajor.*" } | Select-Object -First 1).version }
@@ -132,7 +132,7 @@ try {
 
   # ── 4. Write the stable launcher shim (POSIX twin: scripts/install.sh) ───────
   # Location-independent: resolves ~\.openship from its own path, prefers a
-  # system node >= 22, falls back to the vendored runtime. ASCII, no BOM (a BOM
+  # system Node with ML-KEM support, falls back to the vendored runtime. ASCII, no BOM (a BOM
   # breaks .cmd parsing). Regenerated on install; manual edits are overwritten.
   New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
   $LauncherBody = @'
@@ -141,10 +141,8 @@ setlocal enabledelayedexpansion
 for %%I in ("%~dp0..") do set "HOME_DIR=%%~fI"
 set "CLI=%HOME_DIR%\cli\current\dist\index.js"
 set "VENDORED=%HOME_DIR%\runtime\current\node.exe"
-set "NMAJOR=0"
-for /f "tokens=1 delims=." %%a in ('node -v 2^>nul') do set "NMAJOR=%%a"
-set "NMAJOR=!NMAJOR:v=!"
-if not "!NMAJOR!"=="" if !NMAJOR! GEQ 22 (
+node -e "process.exit(typeof require('node:crypto').encapsulate === 'function' ? 0 : 1)" 2>nul
+if not errorlevel 1 (
   node "%CLI%" %*
   exit /b !errorlevel!
 )
@@ -152,7 +150,7 @@ if exist "%VENDORED%" (
   "%VENDORED%" "%CLI%" %*
   exit /b !errorlevel!
 )
-echo openship: no Node ^>= 22 found ^(system or vendored^). Reinstall: irm https://get.openship.io/windows ^| iex 1>&2
+echo openship: no compatible Node found ^(system or vendored^). Reinstall: irm https://get.openship.io/windows ^| iex 1>&2
 exit /b 127
 '@
   Set-Content -Path $Launcher -Value $LauncherBody -Encoding ASCII

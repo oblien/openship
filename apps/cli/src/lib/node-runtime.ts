@@ -7,21 +7,23 @@
  * scripts/install.sh is the FIRST-install provisioner (POSIX sh, no node yet);
  * this module is the Node-side twin used by `openship update` so a release that
  * raises the Node floor self-heals — it re-checks the floor and fetches a fresh
- * Node 22 from nodejs.org (sha256-verified) only when neither the system node
+ * Node 24 from nodejs.org (sha256-verified) only when neither the system node
  * nor the vendored one qualifies. The launcher text here is kept
  * character-identical to the one install.sh writes.
  *
  * POSIX only (darwin/linux). Windows provisioning lives in scripts/install.ps1.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { downloadToFile } from "./cache";
 import { OS_DIR } from "./paths";
 
-/** Node major-version floor: root engines.node >=22, .node-version 22, Next 16. */
-export const NODE_MAJOR = 22;
+// Managed installs prefer a runtime with Node's KEM APIs (24.7+). Older
+// npm/SDK runtimes can still connect to servers offering traditional SSH.
+export const NODE_MAJOR = 24;
+const NODE_PROBE = 'process.exit(typeof require("node:crypto").encapsulate === "function" ? 0 : 1)';
 const NODE_DIST = "https://nodejs.org/dist";
 
 const RUNTIME_DIR = join(OS_DIR, "runtime");
@@ -48,13 +50,13 @@ BIN_DIR="$(cd "$(dirname "$SELF")" && pwd)"
 HOME_DIR="$(dirname "$BIN_DIR")"
 CLI="$HOME_DIR/cli/current/dist/index.js"
 VENDORED_NODE="$HOME_DIR/runtime/current/bin/node"
-# Prefer a system node >= ${NODE_MAJOR}; fall back to the vendored runtime.
-if command -v node >/dev/null 2>&1 && node -e 'process.exit(+process.versions.node.split(".")[0]>=${NODE_MAJOR}?0:1)' 2>/dev/null; then
+# Prefer a system Node with ML-KEM support; fall back to the vendored runtime.
+if command -v node >/dev/null 2>&1 && node -e '${NODE_PROBE}' 2>/dev/null; then
   exec node "$CLI" "$@"
 elif [ -x "$VENDORED_NODE" ]; then
   exec "$VENDORED_NODE" "$CLI" "$@"
 else
-  echo "openship: no Node >= ${NODE_MAJOR} found (system or vendored). Reinstall: curl -fsSL https://get.openship.io | sh" >&2
+  echo "openship: no compatible Node found (system or vendored). Reinstall: curl -fsSL https://get.openship.io | sh" >&2
   exit 127
 fi
 `;
@@ -76,18 +78,8 @@ function nodeDistArch(): string {
   throw new Error(`Unsupported arch for vendored Node: ${process.arch}`);
 }
 
-/** Major version of the `node` at `bin` (or on PATH when bin==="node"), or null. */
-function majorOf(bin: string): number | null {
-  try {
-    const out = execFileSync(bin, ["-e", "process.stdout.write(process.versions.node)"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    const m = Number(out.trim().split(".")[0]);
-    return Number.isInteger(m) ? m : null;
-  } catch {
-    return null;
-  }
+export function supportsManagedRuntime(bin: string): boolean {
+  return spawnSync(bin, ["-e", NODE_PROBE], { stdio: "ignore" }).status === 0;
 }
 
 /** Write ~/.openship/bin/openship (the stable launcher) and mark it executable. */
@@ -107,7 +99,7 @@ function repoint(link: string, target: string): void {
   symlinkSync(target, link);
 }
 
-/** Newest v22 release on nodejs.org, preferring the LTS line. Returns "v22.x.y". */
+/** Newest release on the managed Node line, preferring LTS. */
 async function resolveLatestNode(): Promise<string> {
   const res = await fetch(`${NODE_DIST}/index.json`, {
     headers: { "User-Agent": "openship-cli" },
@@ -171,15 +163,15 @@ async function fetchVendoredNode(onLog?: (m: string) => void): Promise<string> {
 }
 
 /**
- * Guarantee a node satisfying the floor is available to the launcher. System
- * `node >=NODE_MAJOR` wins (the launcher prefers it); otherwise reuse or fetch a
+ * Guarantee a node satisfying the floor is available to the launcher. A compatible
+ * system Node wins (the launcher prefers it); otherwise reuse or fetch a
  * vendored Node under runtime/. Mirrors the launcher's own resolution order.
  */
 export async function ensureNodeRuntime(onLog?: (m: string) => void): Promise<NodeRuntime> {
-  if ((majorOf("node") ?? 0) >= NODE_MAJOR) return { node: "node", source: "system" };
+  if (supportsManagedRuntime("node")) return { node: "node", source: "system" };
 
   const existing = join(RUNTIME_CURRENT, "bin", "node");
-  if (existsSync(existing) && (majorOf(existing) ?? 0) >= NODE_MAJOR) {
+  if (existsSync(existing) && supportsManagedRuntime(existing)) {
     return { node: existing, source: "vendored" };
   }
   return { node: await fetchVendoredNode(onLog), source: "vendored" };

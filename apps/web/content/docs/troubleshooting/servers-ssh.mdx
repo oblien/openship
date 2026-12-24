@@ -41,6 +41,26 @@ Connection itself fails, start with the SSH sections below.
 
 ## SSH connection fails
 
+### No matching key exchange algorithm
+
+The SSH server answered, but the two sides couldn't agree on how to encrypt the connection.
+This happens before login. Rotating your login key won't fix it.
+
+**SSH Key** and **Password** negotiate `mlkem768x25519-sha256` automatically when both ends support
+it. This combines ML-KEM with X25519. Servers offering only traditional SSH can still connect.
+Your existing login key and server fingerprint continue to work.
+
+- For an npm, SDK, or source install, check `node --version` on the machine running the
+  OpenShip API. Use Node.js 24.7 or newer for ML-KEM. Restart the API after changing runtimes.
+- On Desktop or an operator-owned self-hosted workspace, **Servers → Authentication → Agent**
+  uses the system OpenSSH client. This also works for servers that require a different exchange,
+  such as SNTRUP, if that client supports it. Try `ssh -Q kex` on the OpenShip host to see its options.
+- Cloud-managed connections use the service's SSH client with the credentials you provide.
+  They can't use your laptop's agent or SSH configuration.
+
+Retry **Test Connection**. If it still fails, compare the SSH server's allowed `KexAlgorithms`
+with the client's supported list. Keep the server's security policy in place.
+
 ### Authentication failed
 
 <Callout type="error">
@@ -71,7 +91,7 @@ Match the **Authentication** method to how you actually log in:
 - **SSH Key** — the **Key Path** must point at a **private** key the machine running Openship can read
   (e.g. `~/.ssh/id_rsa`), and the matching public key must be in the server's `~/.ssh/authorized_keys`. Add
   the **Passphrase** if the key has one.
-- **Agent** — uses the host machine's running `ssh-agent`; see [Agent auth finds no keys](#agent-auth-finds-no-keys).
+- **Agent** — uses the OpenShip host’s system OpenSSH client and local SSH configuration. See [Agent auth finds no keys](#agent-auth-finds-no-keys).
 </Step>
 
 <Step>
@@ -185,12 +205,10 @@ Agent path reads your SSH config the same way your terminal does.
 authentication failure.
 </Callout>
 
-**What it means.** Agent auth authenticates exactly the way `ssh <host>` does in your terminal: through the
-host machine's `ssh-agent`. Openship looks for the agent socket in `SSH_AUTH_SOCK`, and — because a
-GUI-launched desktop app often doesn't inherit that variable — falls back to `launchctl getenv SSH_AUTH_SOCK`
-on macOS and `systemctl --user show-environment` on Linux. If no agent (or no loaded key) is found, the login
-has nothing to offer and fails. The Agent path is also non-interactive (`BatchMode=yes`), so it never prompts
-for a password or passphrase — it must succeed with agent/keys alone.
+**What it means.** OpenShip runs the system SSH client in batch mode. It can use a loaded agent key,
+a default identity or an identity configured in `~/.ssh/config` on the machine running OpenShip.
+It can't prompt for a password or passphrase. A desktop app started from a menu may have a
+different `SSH_AUTH_SOCK` from your terminal.
 
 **How to fix.**
 
@@ -202,9 +220,8 @@ On the machine running Openship, confirm an agent is running and has your key:
 </Step>
 
 <Step>
-Confirm plain `ssh <user>@<host>` works from that same machine. If it does but Openship doesn't, the agent
-socket isn't being found — restart Openship from a shell that has `SSH_AUTH_SOCK` set, or switch to **SSH Key**
-auth and point at the key file directly.
+Run `ssh -o BatchMode=yes <user>@<host>` on that same machine with the same port and user.
+If it succeeds, check that OpenShip runs as the same account and can access the same agent socket.
 </Step>
 
 <Step>
