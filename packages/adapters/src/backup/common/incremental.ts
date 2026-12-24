@@ -11,7 +11,7 @@ import {
   type IncrementalBackupStorage,
   type StoredBackupArtifact,
 } from "@repo/core";
-import type { Artifact, BackupDestination, HeadInfo } from "../types";
+import type { Artifact, BackupDestination, BackupUploadSession, HeadInfo } from "../types";
 import { artifactKey, runPrefix } from "./key-builder";
 
 const compress = promisify(gzip);
@@ -109,16 +109,18 @@ export function uploadIncrementalArtifact(
   uploadedKeys: string[],
   onBytes?: (bytes: number) => void,
 ): Promise<RecordedBackupArtifact> {
-  const upload = (put: BackupDestination["put"]) =>
-    uploadIncrementalBlocks(destination, put, baseKey, artifact, previous, uploadedKeys, onBytes);
-  return destination.withUploadSession
-    ? destination.withUploadSession(upload)
-    : upload(destination.put.bind(destination));
+  const upload = (session: BackupUploadSession) =>
+    uploadIncrementalBlocks(session, baseKey, artifact, previous, uploadedKeys, onBytes);
+  if (destination.withUploadSession) return destination.withUploadSession(upload);
+  return upload({
+    put: destination.put.bind(destination),
+    head: key => destination.head(key),
+    readBlock: async (key, size) => readBounded(await destination.get(key), size),
+  });
 }
 
 async function uploadIncrementalBlocks(
-  destination: BackupDestination,
-  put: BackupDestination["put"],
+  { put, head, readBlock }: BackupUploadSession,
   baseKey: { projectSlug: string; serviceName: string; runId: string },
   artifact: Artifact,
   previous: StoredBackupArtifact[],
@@ -144,10 +146,10 @@ async function uploadIncrementalBlocks(
     let chunk = verified.get(contentSha256);
     const old = reusable.get(contentSha256);
     if (!chunk && old && old.contentBytes === content.length) {
-      const head = await destination.head(old.key);
-      if (head?.sizeBytes === old.sizeBytes) {
+      const info = await head(old.key);
+      if (info?.sizeBytes === old.sizeBytes) {
         try {
-          const stored = await readBounded(await destination.get(old.key), old.sizeBytes);
+          const stored = await readBlock(old.key, old.sizeBytes);
           if (sha256(stored) === old.sha256) {
             const decoded = await decompress(stored, { maxOutputLength: content.length });
             if (decoded.equals(content)) chunk = old;
