@@ -27,6 +27,7 @@ import {
   type BareRuntime,
   BuildLogger,
   DockerRuntime,
+  SwarmRuntime,
   resolveStaticOutputPath,
   ensurePortAvailable,
   isDockerHostPortAvailable,
@@ -1042,12 +1043,20 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
   // deactivate/destroy the old containers, so it has to outlive this line — and the
   // `=== runtime` fallback must never be disposed, since that IS the live deploy's
   // transport (the Set dedupes it away).
+  const move = snapshot.dockerMigration;
   const previousRuntime = prevDep?.containerId
     ? await resolveDeploymentRuntime(prevDep)
         .then((r) => r.runtime)
-        .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline"); return runtime; })
+        .catch((diagnosticFailure) => {
+          if (move) throw diagnosticFailure;
+          observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-pipeline");
+          return runtime;
+        })
     : runtime;
   if (previousRuntime !== runtime) phase.transports.add(previousRuntime);
+  if (move && (!(previousRuntime instanceof DockerRuntime) || previousRuntime.name !== "docker" ||
+      prevDep?.id !== move.deploymentId || prevDep.containerId !== move.containerId))
+    throw new Error("The previous Docker container cannot be verified.");
 
   // buildProjectRouteDomains turns the project's public endpoints (and
   // existing domain rows) into concrete routes. We persist a domain
@@ -1291,6 +1300,37 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
   // Snapshot retention keeps Docker images and stopped Bare releases, not live
   // copies of old containers.
   const routedHostnames: string[] = [];
+  if (move) {
+    if (domainClaimWarnings.length || obsoleteProjectDomains.length || !routableDomains.length || !usesManagedRouting)
+      throw new Error("Confirm the application's existing OpenShip routes before moving it.");
+    // Docker's old container and the Swarm gateway can coexist. Keep the
+    // original running until health, every route and the database agree.
+    deployEnv.canOverlap = true;
+    deployEnv.requireSuccessfulRoutes = true;
+    const restore = deployEnv.restorePublishedRoutes!;
+    deployEnv.restorePublishedRoutes = async () => {
+      // A lost database acknowledgement leaves the live target uncertain.
+      // Keep both releases unless we can still prove Docker owns the routes.
+      const live = await repos.project.findById(project.id);
+      if (live?.activeDeploymentId !== move.deploymentId || live.serverId !== move.serverId || live.clusterId)
+        throw new Error("Cannot confirm the previous Docker target. Check both releases before cleanup.");
+      await restore();
+    };
+    deployEnv.commitVerified = async (containerId, url) => {
+      try {
+        await completeRelease({ status: "ready", containerId, url });
+      } catch (error) {
+        // The transaction may have committed even if its response was lost.
+        if (ctx.settled !== "ready") {
+          const live = await repos.project.findById(project.id);
+          if (live?.activeDeploymentId !== dep.id || live.clusterId !== move.clusterId) throw error;
+          ctx.settled = "ready";
+        }
+        observeCaughtError(error, "platform/engine/modules/deployments/runtime-release/deploy");
+        logger.log("Swarm is live. Check the deployment log for incomplete follow-up work.\n", "warn");
+      }
+    };
+  }
   const deployResult: DeployPipelineResult = roleFailure ?? await runDeployPipeline(
     deployEnv,
     {
@@ -1559,151 +1599,164 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
     }
   }
 
-  // Host Docker already audited before retiring the previous release.
-  const portCheck = deployResult.containerId ? await auditPublishedPorts(deployResult.containerId) : [];
+  if (!move) await completeRelease(deployResult, hostPortClaimWarning, roleRetirementWarning);
 
-  // The file-side twin, for the case that HAS no port: a static site 404s when the
-  // edge's `root` doesn't resolve to something servable, and until this ran the
-  // static branch above just returned [] with nothing in its place — so the one
-  // deploy shape whose only failure mode IS a 404 was the one shape we never
-  // checked. Probed through `routing`, so it answers from where OpenResty looks
-  // (a `root` present on the host but not bind-mounted into the edge container
-  // reads as missing here — exactly the 404 a host-side probe can't see).
-  const outputCheck =
-    isStaticFileServe && deployResult.containerId
-      ? await auditStaticOutput(
-          { routing, runtime: staticServeRuntime, containerId: deployResult.containerId },
-          staticOutputTargets(
-            resolveStaticOutputPath(deployResult.containerId, staticServeOutputDir),
-            routeState.publicEndpoints,
-          ),
-          logger,
-        )
-      : [];
+  // Use identical audits, image receipts and release bookkeeping for both paths.
+  // Only a migration must commit before the previous runtime is retired.
+  async function completeRelease(
+    deployResult: DeployPipelineResult,
+    hostPortClaimWarning?: string,
+    roleRetirementWarning?: string | null,
+  ) {
+    // Host Docker already audited before retiring the previous release.
+    const portCheck = deployResult.containerId ? await auditPublishedPorts(deployResult.containerId) : [];
 
-  // `metaPatch` is spread into deployment.meta (persisted) and read back for the
-  // SSE payload in onSuccess, so both live + refresh see the same result.
-  const metaPatch: Record<string, unknown> = {};
-  const priorImageReceipts = (dep.meta as { runtimeImages?: unknown } | null)?.runtimeImages ??
-    (prevDep?.meta as { runtimeImages?: unknown } | null)?.runtimeImages;
-  metaPatch.runtimeImages = recordRuntimeImageReceipts(priorImageReceipts,
-    buildResult.baseImages !== undefined && buildResult.imageRef
-      ? [{ imageRef: buildResult.imageRef, baseImages: buildResult.baseImages }] : []);
-  // Image preparation resolves a registry tag to its immutable repo digest.
-  // Freeze that exact reference into the successful deployment so a rollback
-  // can re-pull the same bytes even after local image retention expires.
-  if (snapshot.releaseImageRef && (runtime.supports("dockerHost") || runtime.supports("clusterStatus")) && buildResult.imageRef) {
-    metaPatch.runtimeImageSource = runtimeImageTrackingRef(snapshot.releaseImageRef,
-      (dep.meta as { runtimeImageSource?: unknown } | null)?.runtimeImageSource,
-      dep.trigger === "rollback" || !!snapshot.refreshAppDeploymentId || !!snapshot.handoverAppImage);
-    metaPatch.releaseImageRef = buildResult.imageRef;
-  }
-  if (portCheck.length > 0) metaPatch.portCheck = portCheck;
-  if (outputCheck.length > 0) metaPatch.outputCheck = outputCheck;
-  // Persist WHERE this deploy serves from. It can't be recomputed later: the read
-  // path sees runtimeMode "bare" (the serve identity) and would answer
-  // `project.outputDirectory`, while a sandbox-built static actually serves the
-  // release root. See DeploymentMeta.staticServeOutputDir.
-  if (isStaticFileServe) metaPatch.staticServeOutputDir = staticServeOutputDir;
-  // Surface a free-domain edge-sync failure so the deploy doesn't read as cleanly
-  // green with a dead .opsh.io URL. `edgeUnsynced` is the structured signal the
-  // project status reads to flag "Action Required" + offer Retry routing;
-  // `deployWarning` is the human message (both cleared when routing later syncs).
-  if (postSync.warningMessage) {
-    metaPatch.deployWarning = postSync.warningMessage;
-    metaPatch.edgeUnsynced = true;
-  }
-  // Per-domain route-registration failures are best-effort in the pipeline
-  // (domains are optional; the container is up + healthy). Fold them into the
-  // SAME "Action Required" signal so an unrouted domain shows a routing warning
-  // + the Domains-tab dot instead of failing an otherwise-good deploy. Cleared
-  // by Retry routing / the next clean deploy.
-  const routeIssues = [...domainClaimWarnings, ...(deployResult.routeWarnings ?? [])];
-  // Check uncertain certificate records against this deploy's target. Routing
-  // can succeed with only a bootstrap certificate; an SSH failure can also leave
-  // a working certificate's metadata stale. The shared auditor distinguishes them.
-  const tlsPending = await auditRoutedDomainTls({
-    projectId: project.id,
-    routes: routableDomains,
-    routeWarnings: routeIssues,
-    ssl,
-    log: (message) => logger.log(`${message}\n`, "warn"),
-  });
-  if (routeIssues.length || tlsPending.length) {
-    const msg = routeIssuesWarning(routeIssues, tlsPending);
-    metaPatch.deployWarning = metaPatch.deployWarning ? `${metaPatch.deployWarning} · ${msg}` : msg;
-    metaPatch.edgeUnsynced = true;
+    // The file-side twin, for the case that HAS no port: a static site 404s when the
+    // edge's `root` doesn't resolve to something servable, and until this ran the
+    // static branch above just returned [] with nothing in its place — so the one
+    // deploy shape whose only failure mode IS a 404 was the one shape we never
+    // checked. Probed through `routing`, so it answers from where OpenResty looks
+    // (a `root` present on the host but not bind-mounted into the edge container
+    // reads as missing here — exactly the 404 a host-side probe can't see).
+    const outputCheck =
+      isStaticFileServe && deployResult.containerId
+        ? await auditStaticOutput(
+            { routing, runtime: staticServeRuntime, containerId: deployResult.containerId },
+            staticOutputTargets(
+              resolveStaticOutputPath(deployResult.containerId, staticServeOutputDir),
+              routeState.publicEndpoints,
+            ),
+            logger,
+          )
+        : [];
+
+    // `metaPatch` is spread into deployment.meta (persisted) and read back for the
+    // SSE payload in onSuccess, so both live + refresh see the same result.
+    const metaPatch: Record<string, unknown> = {};
+    const priorImageReceipts = (dep.meta as { runtimeImages?: unknown } | null)?.runtimeImages ??
+      (prevDep?.meta as { runtimeImages?: unknown } | null)?.runtimeImages;
+    metaPatch.runtimeImages = recordRuntimeImageReceipts(priorImageReceipts,
+      buildResult.baseImages !== undefined && buildResult.imageRef
+        ? [{ imageRef: buildResult.imageRef, baseImages: buildResult.baseImages }] : []);
+    // Image preparation resolves a registry tag to its immutable repo digest.
+    // Freeze that exact reference into the successful deployment so a rollback
+    // can re-pull the same bytes even after local image retention expires.
+    if (snapshot.releaseImageRef && (runtime.supports("dockerHost") || runtime.supports("clusterStatus")) && buildResult.imageRef) {
+      metaPatch.runtimeImageSource = runtimeImageTrackingRef(snapshot.releaseImageRef,
+        (dep.meta as { runtimeImageSource?: unknown } | null)?.runtimeImageSource,
+        dep.trigger === "rollback" || !!snapshot.refreshAppDeploymentId || !!snapshot.handoverAppImage);
+      metaPatch.releaseImageRef = buildResult.imageRef;
+    }
+    if (portCheck.length > 0) metaPatch.portCheck = portCheck;
+    if (outputCheck.length > 0) metaPatch.outputCheck = outputCheck;
+    // Persist WHERE this deploy serves from. It can't be recomputed later: the read
+    // path sees runtimeMode "bare" (the serve identity) and would answer
+    // `project.outputDirectory`, while a sandbox-built static actually serves the
+    // release root. See DeploymentMeta.staticServeOutputDir.
+    if (isStaticFileServe) metaPatch.staticServeOutputDir = staticServeOutputDir;
+    // Surface a free-domain edge-sync failure so the deploy doesn't read as cleanly
+    // green with a dead .opsh.io URL. `edgeUnsynced` is the structured signal the
+    // project status reads to flag "Action Required" + offer Retry routing;
+    // `deployWarning` is the human message (both cleared when routing later syncs).
+    if (postSync.warningMessage) {
+      metaPatch.deployWarning = postSync.warningMessage;
+      metaPatch.edgeUnsynced = true;
+    }
+    // Per-domain route-registration failures are best-effort in the pipeline
+    // (domains are optional; the container is up + healthy). Fold them into the
+    // SAME "Action Required" signal so an unrouted domain shows a routing warning
+    // + the Domains-tab dot instead of failing an otherwise-good deploy. Cleared
+    // by Retry routing / the next clean deploy.
+    const routeIssues = [...domainClaimWarnings, ...(deployResult.routeWarnings ?? [])];
+    // Check uncertain certificate records against this deploy's target. Routing
+    // can succeed with only a bootstrap certificate; an SSH failure can also leave
+    // a working certificate's metadata stale. The shared auditor distinguishes them.
+    const tlsPending = await auditRoutedDomainTls({
+      projectId: project.id,
+      routes: routableDomains,
+      routeWarnings: routeIssues,
+      ssl,
+      log: (message) => logger.log(`${message}\n`, "warn"),
+    });
+    if (routeIssues.length || tlsPending.length) {
+      const msg = routeIssuesWarning(routeIssues, tlsPending);
+      metaPatch.deployWarning = metaPatch.deployWarning ? `${metaPatch.deployWarning} · ${msg}` : msg;
+      metaPatch.edgeUnsynced = true;
+    }
+
+    // An opted-in readiness check that failed with onFailure "warn": the deploy is
+    // live, and this says what didn't answer. Kept as its OWN key rather than folded
+    // into `deployWarning`, because any deployWarning makes the project read
+    // `routingUnsynced` and offer "Retry routing" — the wrong fix to suggest for an
+    // app that didn't answer on its port.
+    // Make the always-on output verdict VISIBLE. Until this, the one deploy shape
+    // whose only failure mode is a 404 recorded its finding into meta and told
+    // nobody: the opt-in readiness gate is off by default, nothing read
+    // `meta.outputCheck`, and a static site with an empty doc-root — or a doc-root
+    // the edge cannot actually serve — reported fully green.
+    //
+    // Reuses the exact `deployWarning` + `edgeUnsynced` pair the routing/TLS blocks
+    // above set, so the project's "Action Required" state, the Domains-tab dot and
+    // the Retry-routing affordance all light up with no new meta key, no new
+    // pending-action kind and no new dismissal surface — and the next clean deploy
+    // clears it. Deliberately a WARNING, never a failure: the files are one setting
+    // away from correct, so reverting a deploy over it helps nobody.
+    //
+    // Placed after the other writers ON PURPOSE — the postSync branch above ASSIGNS
+    // deployWarning rather than appending, so folding this in earlier would let a
+    // free-domain sync warning silently drop it.
+    const outputBroken = outputCheck.filter(outputFindingIsBroken);
+    if (outputBroken.length > 0) {
+      const outputWarning =
+        `Static output: ${outputBroken.map(describeOutputFinding).join(" ")} ` +
+        `Check the Output Directory and redeploy.`;
+      metaPatch.deployWarning = metaPatch.deployWarning
+        ? `${String(metaPatch.deployWarning)} · ${outputWarning}`
+        : outputWarning;
+      metaPatch.edgeUnsynced = true;
+    }
+
+    if (readinessWarnings.length > 0) {
+      metaPatch.readinessWarning = readinessWarnings.join(" · ");
+    }
+
+    // The warning belongs in the TRACE, not only on the SSE meta. It used to reach
+    // the terminal solely because the dashboard wrote it client-side, so it was
+    // absent from the persisted log — invisible on replay, in history, and to the
+    // CLI. Emitting it here (matching the compose path's wording) makes the server
+    // the single writer for every warning, so the client never has to add one.
+    // The role retirement warning stays out of `deployWarning` for the same reason
+    // as readiness: that key means routing trouble and offers "Retry routing".
+    const deployWarnings = [
+      metaPatch.deployWarning,
+      metaPatch.readinessWarning,
+      hostPortClaimWarning,
+      roleRetirementWarning,
+    ].filter((warning): warning is string => typeof warning === "string" && warning.length > 0);
+    const warningMessage = deployWarnings.join(" · ");
+    if (move && (warningMessage || routableDomains.some(route => !routedHostnames.includes(route.hostname))))
+      throw new Error(warningMessage || "Could not verify every application route on Swarm.");
+    if (warningMessage) {
+      logger.log(`Deployment completed with warnings: ${warningMessage}\n`, "warn");
+    }
+
+    throwIfDeploymentCancelled(phase.cancellationSignal);
+    if (phase.primaryApp) {
+      const { recordPrimaryAppService } = await import("../primary-app-infrastructure");
+      await recordPrimaryAppService(phase, deployResult.containerId!);
+    }
+    await onSuccess(ctx, {
+      routedHostnames: !routeIssues.length && !postSync.warningMessage && !readinessWarnings.length && !outputBroken.length
+        ? routedHostnames
+        : [],
+      containerId: deployResult.containerId!,
+      url: deployResult.url,
+      durationMs: buildResult.durationMs,
+      ...(warningMessage ? { warningMessage } : {}),
+      ...(Object.keys(metaPatch).length > 0 ? { metaPatch } : {}),
+    });
   }
 
-  // An opted-in readiness check that failed with onFailure "warn": the deploy is
-  // live, and this says what didn't answer. Kept as its OWN key rather than folded
-  // into `deployWarning`, because any deployWarning makes the project read
-  // `routingUnsynced` and offer "Retry routing" — the wrong fix to suggest for an
-  // app that didn't answer on its port.
-  // Make the always-on output verdict VISIBLE. Until this, the one deploy shape
-  // whose only failure mode is a 404 recorded its finding into meta and told
-  // nobody: the opt-in readiness gate is off by default, nothing read
-  // `meta.outputCheck`, and a static site with an empty doc-root — or a doc-root
-  // the edge cannot actually serve — reported fully green.
-  //
-  // Reuses the exact `deployWarning` + `edgeUnsynced` pair the routing/TLS blocks
-  // above set, so the project's "Action Required" state, the Domains-tab dot and
-  // the Retry-routing affordance all light up with no new meta key, no new
-  // pending-action kind and no new dismissal surface — and the next clean deploy
-  // clears it. Deliberately a WARNING, never a failure: the files are one setting
-  // away from correct, so reverting a deploy over it helps nobody.
-  //
-  // Placed after the other writers ON PURPOSE — the postSync branch above ASSIGNS
-  // deployWarning rather than appending, so folding this in earlier would let a
-  // free-domain sync warning silently drop it.
-  const outputBroken = outputCheck.filter(outputFindingIsBroken);
-  if (outputBroken.length > 0) {
-    const outputWarning =
-      `Static output: ${outputBroken.map(describeOutputFinding).join(" ")} ` +
-      `Check the Output Directory and redeploy.`;
-    metaPatch.deployWarning = metaPatch.deployWarning
-      ? `${String(metaPatch.deployWarning)} · ${outputWarning}`
-      : outputWarning;
-    metaPatch.edgeUnsynced = true;
-  }
-
-  if (readinessWarnings.length > 0) {
-    metaPatch.readinessWarning = readinessWarnings.join(" · ");
-  }
-
-  // The warning belongs in the TRACE, not only on the SSE meta. It used to reach
-  // the terminal solely because the dashboard wrote it client-side, so it was
-  // absent from the persisted log — invisible on replay, in history, and to the
-  // CLI. Emitting it here (matching the compose path's wording) makes the server
-  // the single writer for every warning, so the client never has to add one.
-  // The role retirement warning stays out of `deployWarning` for the same reason
-  // as readiness: that key means routing trouble and offers "Retry routing".
-  const deployWarnings = [
-    metaPatch.deployWarning,
-    metaPatch.readinessWarning,
-    hostPortClaimWarning,
-    roleRetirementWarning,
-  ].filter((warning): warning is string => typeof warning === "string" && warning.length > 0);
-  const warningMessage = deployWarnings.join(" · ");
-  if (warningMessage) {
-    logger.log(`Deployment completed with warnings: ${warningMessage}\n`, "warn");
-  }
-
-  throwIfDeploymentCancelled(phase.cancellationSignal);
-  if (phase.primaryApp) {
-    const { recordPrimaryAppService } = await import("../primary-app-infrastructure");
-    await recordPrimaryAppService(phase, deployResult.containerId!);
-  }
-  await onSuccess(ctx, {
-    routedHostnames: !routeIssues.length && !postSync.warningMessage && !readinessWarnings.length && !outputBroken.length
-      ? routedHostnames
-      : [],
-    containerId: deployResult.containerId!,
-    url: deployResult.url,
-    durationMs: buildResult.durationMs,
-    ...(warningMessage ? { warningMessage } : {}),
-    ...(Object.keys(metaPatch).length > 0 ? { metaPatch } : {}),
-  });
   if (
     roleHandover &&
     !roleRetirementWarning &&
@@ -1847,8 +1900,12 @@ export async function publishRuntimeRelease(phase: DeployPhaseInputs): Promise<v
     }
     if (runtime.prepareDeployment && servedRouting.deployMode !== "static-file-serve") {
       const previous = await findActiveDeployment(project);
-      deployConfig.previousContainerId = previous?.containerId ?? undefined;
+      deployConfig.previousContainerId = snapshot.dockerMigration ? undefined : previous?.containerId ?? undefined;
       await runtime.prepareDeployment(deployConfig);
+      // Preparation pulls the exact registry digest on the manager. Publishing
+      // a local build alone need not leave a Docker alias for that digest.
+      if (snapshot.dockerMigration && runtime instanceof SwarmRuntime)
+        await runtime.inspectDockerSource(snapshot.dockerMigration, buildResult.imageRef!);
     }
     if (runtime instanceof DockerRuntime && servedRouting.deployMode !== "static-file-serve") {
       const previous = await findActiveDeployment(project);
@@ -1865,6 +1922,20 @@ export async function publishRuntimeRelease(phase: DeployPhaseInputs): Promise<v
         )
       : executeServerDeploy(phase, deployConfig);
   };
+  const move = snapshot.dockerMigration;
+  if (move) {
+    return withProjectRuntimeTransition(project.id, async () => {
+      throwIfDeploymentCancelled(cancellationSignal);
+      const live = await repos.project.findById(project.id);
+      if (!live || live.deletionInProgress || live.activeDeploymentId !== move.deploymentId ||
+          live.updatedAt.toISOString() !== move.expectedUpdatedAt || live.serverId !== move.serverId ||
+          !(runtime instanceof SwarmRuntime) || !buildResult.imageRef ||
+          (await repos.service.listByProject(project.id)).some(service => service.enabled) ||
+          (await repos.service.listByDeployment(move.deploymentId)).some(row => row.containerId && row.containerId !== move.containerId))
+        throw new Error("The application changed. Review the migration again.");
+      await activate();
+    }, cancellationSignal);
+  }
   const previous = await findActiveDeployment(project);
   if (
     runtime instanceof DockerRuntime &&

@@ -239,6 +239,12 @@ export async function executeRuntimeRelease({
       assertRestoreSource(dep.trigger, dep.commitSha, artifactOnlyRollback);
     }
     const willRunServices = serviceMode.useServicePipeline || !!serviceMode.primaryApp;
+    const move = snapshot.dockerMigration;
+    if (move && (willRunServices || project.clusterId || project.serverId !== move.serverId ||
+        project.workspaceId || project.activeDeploymentId !== move.deploymentId ||
+        project.updatedAt.toISOString() !== move.expectedUpdatedAt || snapshot.clusterId !== move.clusterId ||
+        snapshot.clusterRuntimeId !== move.runtimeId || snapshot.clusterProjectId !== project.id))
+      throw new Error("The reviewed Docker application or Swarm destination changed.");
     const managedTarget = resolveEffectiveTarget(plat.target, snapshot) === "cloud";
     await assertCloudDeploymentLimits(dep.organizationId, {
       projectId: project.id,

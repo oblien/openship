@@ -894,7 +894,8 @@ export async function onSuccess(
   const hostedPublication = managedReleaseTarget((dep.meta as DeploymentMeta | null) ?? {}) ??
     managedReleaseTarget(project) ??
     (result.metaPatch?.awsPublication ? "aws" : result.metaPatch?.cloudflarePublication ? "cloudflare" : undefined);
-  if (!hostedPublication) await repos.deployment
+  const move = (dep.meta as import("./build.service").DeploymentConfigSnapshot | null)?.dockerMigration;
+  if (!hostedPublication && !move) await repos.deployment
     .setContainerId(dep.id, result.containerId, result.url)
     .catch((err) =>
       errorDiagnostics.error("platform/engine/modules/deployments/deployment-lifecycle",
@@ -955,7 +956,20 @@ export async function onSuccess(
       return;
     }
   }
-  const outcome = hostedPublication ? { state: "applied", error: null } : await recordOutcome(
+  if (move) {
+    if (hostedPublication || !result.containerId || !mergedMeta)
+      throw new Error("The Swarm release is incomplete.");
+    // A migration has no status-only fallback. The old Docker container is
+    // still serving until this transaction commits and the pipeline retires it.
+    const ready = { ...mergedMeta } as import("./build.service").DeploymentConfigSnapshot;
+    delete ready.dockerMigration;
+    await repos.deployment.promoteDockerMigration({
+      ...move, previousId: move.deploymentId, id: dep.id, projectId: project.id,
+      organizationId: dep.organizationId, containerId: result.containerId,
+      release: { meta: ready, url: result.url, version, buildDurationMs: result.durationMs },
+    });
+  }
+  const outcome = hostedPublication || move ? { state: "applied", error: null } : await recordOutcome(
     dep.id,
     "ready",
     {
@@ -995,7 +1009,7 @@ export async function onSuccess(
   // in this tail may throw: it would skip the terminal SSE event below, and a
   // deploy whose `complete` never arrives sits on "Deploying" forever with
   // nothing ever coming to correct it.
-  if (!hostedPublication) await repos.project
+  if (!hostedPublication && !move) await repos.project
     .setActiveDeployment(project.id, dep.id)
     .catch((err) =>
       errorDiagnostics.error("platform/engine/modules/deployments/deployment-lifecycle",
