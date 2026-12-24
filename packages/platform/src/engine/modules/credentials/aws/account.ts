@@ -92,7 +92,13 @@ export function awsAccount({
       : undefined,
     cancelCompose: (project: string, deployment: string, job?: string) =>
       cancelComposeBuild(options, project, deployment, job),
-    releases: () => awsManagedReleases(options),
+    // A connector grants access to a private network. Never take this grant from build or runtime variables.
+    releases: () => awsManagedReleases(options,
+      org === env.OPENSHIP_AWS_EGRESS_ORGANIZATION_ID && env.OPENSHIP_AWS_EGRESS_PROJECT_ID &&
+      env.OPENSHIP_AWS_EGRESS_NETWORK_CONNECTOR_ARN
+        ? { projectId: env.OPENSHIP_AWS_EGRESS_PROJECT_ID, arn: env.OPENSHIP_AWS_EGRESS_NETWORK_CONNECTOR_ARN }
+        : undefined,
+    ),
     hostingDomains: (project: string, domain: string, change?: SiteDomainChange) =>
       cloudFrontDomains(options, project, domain, change, access),
     hostingTraffic: (project: string, domain: string, from: number, to: number) =>

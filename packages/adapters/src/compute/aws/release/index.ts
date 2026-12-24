@@ -17,7 +17,7 @@ import { withInitialSiteDomains } from "./initial-site";
 import type { ManagedReleaseRequest as AwsReleaseRequest } from "../../managed-release";
 export type { ManagedReleaseRequest as AwsReleaseRequest, ManagedPublication as AwsPublication, InitialSiteDomains } from "../../managed-release";
 
-export function awsManagedReleases(options: AwsAccountOptions) {
+export function awsManagedReleases(options: AwsAccountOptions, egress?: { projectId: string; arn: string }) {
   return async (request: AwsReleaseRequest) => {
     if (request.instructions.kind === "compose") {
       const { deployCompose } = await import("../compose");
@@ -26,6 +26,13 @@ export function awsManagedReleases(options: AwsAccountOptions) {
     const { projectId, deploymentId, instructions, progress } = request;
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(110 * 60_000)]);
     const { config, account } = awsAccountAccess(options, signal);
+    const connector = instructions.kind === "node" && egress?.projectId === projectId ? egress.arn : undefined;
+    if (connector !== undefined) {
+      const match = /^arn:aws:lambda:([a-z0-9-]+):(\d{12}):network-connector:[a-zA-Z0-9_-]+:[1-9]\d*$/.exec(connector);
+      if (!match || match[1] !== options.region || match[2] !== account) {
+        throw new AppError("Use a versioned Lambda network connector from the deployment account and region.", 400, "COMPUTE_AWS_INPUT");
+      }
+    }
     const name = awsReleaseName(options, projectId);
     const release = releaseId(deploymentId);
     const stacks = new CloudFormationClient(config);
@@ -76,6 +83,7 @@ export function awsManagedReleases(options: AwsAccountOptions) {
           assetDistribution,
           workspace,
           initial,
+          connector,
         ),
       ));
     } catch (error) {

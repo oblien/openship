@@ -22,6 +22,20 @@ Provisioning starts when you submit **Create a VM**. To use an existing deployme
 4. Enter the role ARN. Choose a commercial AWS region and a compatible x86-64 EC2 instance size. The default is a Nitro-based `t3.small`. The controller reads the guest's first SSH host key from EC2 console output over the authenticated AWS API.
 5. To manage public DNS in Route 53, enable **Custom-domain DNS** on the connection. Allow `route53:ListHostedZonesByName`, plus `route53:ListResourceRecordSets` and `route53:ChangeResourceRecordSets` on the chosen hosted zones. DNS is optional. OpenShip preserves other values at the same record name.
 
+### Private network access for Lambda Web Functions
+
+An operator can attach an existing [AWS network connector](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-networking.html) to new Node.js and Next.js revisions for one project. By default OpenShip attaches no connector. The deployment role needs `lambda:PassNetworkConnector` on the selected connector.
+
+Set all three values on the OpenShip controller and its deployment workers. Use the organization and project IDs of the intended destination and a versioned connector in the same AWS account and region.
+
+```dotenv
+OPENSHIP_AWS_EGRESS_ORGANIZATION_ID=org_example
+OPENSHIP_AWS_EGRESS_PROJECT_ID=proj_example
+OPENSHIP_AWS_EGRESS_NETWORK_CONNECTOR_ARN=arn:aws:lambda:us-east-1:111122223333:network-connector:nc-0a1b2c3d4e5f6a7b8:4
+```
+
+Restart the controller and workers, then start a new deployment. Treat all code deployed to this project as having the connector's network access. Restrict the connector's security groups accordingly. App environment variables cannot enable this permission. Removing the settings affects new revisions only. Existing revisions retain their original networking.
+
 ### Custom domains on AWS managed deployments
 
 Static sites and Node.js or Next.js apps deployed to Lambda receive a CloudFront HTTPS address. In **Routing**, select a DNS provider to pick one of your domains, or choose **Manual DNS setup** to enter a hostname. For a live project, open **Domains & Routes → Add domain**. You can add a hostname there without rebuilding the app.
