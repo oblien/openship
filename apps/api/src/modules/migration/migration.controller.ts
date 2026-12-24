@@ -322,30 +322,21 @@ export async function scanServerStream(c: Context) {
  * #336: on-demand reveal of ONE discovered container's real env for the wizard's
  * env viewer. The scan masks env (`maskDiscoveredStack`); this returns UNMASKED
  * plaintext for the keys the body names — one eye-press, one secret, not the
- * container's whole env. Write-gated (`server:write`, the route tag) — same
- * read/write split as the service-env reveal — so the masked scan stays a `:read`
- * and only a `:write` holder can pull the real secrets.
+ * container's whole env. Requires server administration, plus instance
+ * authority for the control-plane host.
  */
 export async function revealServiceEnv(c: Context) {
-  type RevealBody = { serverId?: string; containerId?: string; keys?: unknown };
-  const body = await c.req.json<RevealBody>();
-  const { serverId, containerId } = body;
-  if (!serverId) return c.json({ error: "serverId is required" }, 400);
-  if (!containerId) return c.json({ error: "containerId is required" }, 400);
-  const keys = parseRevealKeys(body.keys);
+  type RevealBody = { serverId?: string; containerId?: string; keys?: unknown; flatDocker?: boolean };
+  const { serverId, containerId, keys: requested, flatDocker } = await c.req.json<RevealBody>();
+  if (!serverId || typeof serverId !== "string") return c.json({ error: "serverId is required" }, 400);
+  if (!containerId || typeof containerId !== "string") return c.json({ error: "containerId is required" }, 400);
+  const keys = parseRevealKeys(requested);
 
   const ctx = getRequestContext(c);
-  await permission.assert(ctx, {
-    resourceType: "server",
-    resourceId: serverId,
-    action: "write",
-  });
-  if (!(await isServerInOrg(ctx, serverId))) {
-    return c.json({ error: "Server not found" }, 404);
-  }
+  await permission.assert(ctx, { resourceType: "server", resourceId: serverId, action: "admin" });
 
   try {
-    const full = await revealContainerEnv(serverId, ctx.organizationId, containerId);
+    const full = await revealContainerEnv(ctx, serverId, containerId, flatDocker === true);
     const environment = pickRevealed(full, keys);
     c.set("auditAfter", { containerId, revealedEnvKeys: Object.keys(environment) });
     return c.json({ success: true, environment });

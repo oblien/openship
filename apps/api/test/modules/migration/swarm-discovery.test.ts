@@ -3,7 +3,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   runtime: vi.fn(),
   prune: vi.fn(),
-  source: { purpose: "deployment" },
+  instance: vi.fn(),
+  source: { purpose: "deployment", isLocal: false },
 }));
 vi.mock("@repo/platform/engine/modules/migration/migration-access", () => ({
   requireMigrationServer: async () => h.source,
@@ -29,11 +30,19 @@ vi.mock("@repo/db", () => ({
     project: { listByOrganization: async () => ({ rows: [] }) },
   },
 }));
-import { discoverServerStack } from "@repo/platform/engine/modules/migration/docker-inspect.service";
+vi.mock("@repo/platform/engine/lib/instance-authorization", () => ({
+  instanceAuthorization: { assert: h.instance },
+}));
+import type { ExecutionContext } from "@repo/platform";
+import {
+  discoverServerStack,
+  revealContainerEnv,
+} from "@repo/platform/engine/modules/migration/docker-inspect.service";
 
 beforeEach(() => {
   vi.clearAllMocks();
   h.prune.mockResolvedValue(undefined);
+  h.source.isLocal = false;
   h.source.purpose = "deployment";
 });
 it.each([false, true])(
@@ -85,3 +94,90 @@ it.each([false, true])(
     expect(dispose).toHaveBeenCalledOnce();
   },
 );
+
+const actor = { organizationId: "org-a" } as ExecutionContext;
+
+function inventory() {
+  const row = (id: string, project: string, service: string) => ({
+    id,
+    name: id,
+    image: "app:1",
+    imageId: "sha256:a",
+    state: "running",
+    composeProject: project,
+    composeService: service,
+    env: ["COLOR=green"],
+    labels: {},
+    ports: [],
+    mounts: [],
+    networks: [],
+  });
+  const containers = [
+    row("first", "one", "api"),
+    row("second", "one", "dashboard"),
+    row("third", "two", "api"),
+    row("fourth", "two", "dashboard"),
+    row("db", "two", "postgres"),
+    { ...row("partial", "three", "api"), image: "example.test/openship-api:latest" },
+    row("other", "four", "worker"),
+    { ...row("owned", "four", "managed"), labels: { "openship.project": "proj_other" } },
+    { ...row("task", "four", "task"), labels: { "com.docker.swarm.task.id": "abc" } },
+  ];
+  const inspectContainer = vi.fn(async (id: string) => containers.find((c) => c.id === id));
+  const dispose = vi.fn();
+  h.runtime.mockResolvedValue({
+    assertReachable: async () => {},
+    dispose,
+    inspectContainer,
+    listAllContainers: async () => containers,
+    listAllVolumes: async () => [],
+    listAllNetworks: async () => [],
+    inspectImageEnv: async () => [],
+    inspectImageCmd: async () => [],
+  });
+  return { inspectContainer, dispose };
+}
+
+it("requires instance authority on the local server before connecting", async () => {
+  h.source.isLocal = true;
+  h.instance.mockRejectedValueOnce(new Error("requires instance access"));
+  await expect(revealContainerEnv(actor, "server-a", "other")).rejects.toThrow(
+    "requires instance access",
+  );
+  expect(h.runtime).not.toHaveBeenCalled();
+});
+
+it("identifies protected stacks before narrowing a scan or revealing one container", async () => {
+  h.source.isLocal = true;
+  const { inspectContainer, dispose } = inventory();
+  const result = await discoverServerStack("server-a", "org-a", undefined, {
+    flatDocker: true,
+    onlyContainerIds: ["third"],
+  });
+  expect(result.services).toEqual([]);
+  for (const id of ["first", "third", "db", "partial", "task", "unknown", "worker"]) {
+    await expect(revealContainerEnv(actor, "server-a", id, true)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+  }
+  await expect(revealContainerEnv(actor, "server-a", "owned")).rejects.toMatchObject({
+    code: "NOT_FOUND",
+  });
+  expect(inspectContainer).not.toHaveBeenCalled();
+  expect(dispose).toHaveBeenCalledTimes(9);
+  await expect(revealContainerEnv(actor, "server-a", "other")).resolves.toEqual({ COLOR: "green" });
+  expect(inspectContainer.mock.calls).toEqual([["other"]]);
+});
+
+it("allows eligible remote services and refuses an identity change after listing", async () => {
+  const { inspectContainer } = inventory();
+  await expect(revealContainerEnv(actor, "server-a", "first")).resolves.toEqual({ COLOR: "green" });
+  await expect(revealContainerEnv(actor, "server-a", "owned", true)).resolves.toEqual({
+    COLOR: "green",
+  });
+  expect(h.instance).not.toHaveBeenCalled();
+  inspectContainer.mockResolvedValueOnce({ id: "changed" } as never);
+  await expect(revealContainerEnv(actor, "server-a", "first")).rejects.toMatchObject({
+    code: "NOT_FOUND",
+  });
+});

@@ -53,6 +53,11 @@ export function portSpecs(c: DockerContainerSummary): string[] {
  * stack on the same host can never be adopted as the control plane.
  */
 export function findOwnStack(containers: DockerContainerSummary[]): DockerContainerSummary[] {
+  return controlPlaneStacks(containers)[0] ?? [];
+}
+
+/** Discovery must exclude every matching local stack, even when several match. */
+export function controlPlaneStacks(containers: DockerContainerSummary[]): DockerContainerSummary[][] {
   const byProject = new Map<string, DockerContainerSummary[]>();
   for (const c of containers) {
     if (!c.composeProject || !c.composeService) continue;
@@ -60,11 +65,10 @@ export function findOwnStack(containers: DockerContainerSummary[]): DockerContai
     list.push(c);
     byProject.set(c.composeProject, list);
   }
-  for (const [, members] of byProject) {
+  return [...byProject.values()].filter((members) => {
     const services = new Set(members.map((m) => m.composeService));
-    if (services.has("api") && services.has("dashboard")) return members;
-  }
-  return [];
+    return services.has("api") && services.has("dashboard");
+  });
 }
 
 /**

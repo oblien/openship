@@ -121,7 +121,7 @@ r.post("/scan", { tag: "server:write", collection: true, mcp: { description: "In
 r.get("/scan/stream", { tag: "server:write", collection: true, mcpExcluded: "SSE transport for live progress. Use the resource’s JSON status/log tools over MCP, or an authenticated HTTP client for streaming." }, migration.scanServerStream);
 // On-demand reveal of ONE discovered container's real env (scan masks it). Write-
 // gated: the masked scan is a read, revealing the real secret is a write (#336).
-r.post("/reveal-env", { tag: "server:write", collection: true, mcpExcluded: "Explicit dashboard secret reveal. Migration rediscovers real source environment server-side; MCP passes selected container IDs." }, migration.revealServiceEnv);
+r.post("/reveal-env", { tag: "server:admin", collection: true, mcpExcluded: "Explicit dashboard secret reveal. Migration rediscovers real source environment server-side; MCP passes selected container IDs." }, migration.revealServiceEnv);
 // Create an Openship project from the selected discovered services (records only).
 r.post("/adopt", { localOnly: true, tag: "server:write", collection: true, mcp: { description: "Register selected discovered Docker services as an Openship project while preserving running containers and volumes. Rediscovers values on the server; do not send masked secrets as replacements. Deployment and cutover are separate." }, body: MigrationRequestSchemas.adopt }, migration.adoptServer);
 // Re-import an orphaned Openship project (DR / cross-instance), preserving its id.
