@@ -27,6 +27,8 @@ import {
   type NewProject,
   type Project,
   type Server,
+  type Service,
+  type ServiceDeployment,
 } from "@repo/db";
 import {
   DEFAULT_GIT_PROVIDER,
@@ -2725,9 +2727,56 @@ export function unresolvedUpstreamDrift(p: Project): UpstreamDrift {
   return { supported: true, mode, digestByRef: {} };
 }
 
+/** One project's local half of drift, when a feed has already loaded it. */
+export interface DriftRows {
+  services: Service[];
+  active: Deployment | undefined;
+  serviceDeployments: ServiceDeployment[];
+  inFlight: Deployment[];
+}
+
+/**
+ * Load the local half for a whole feed with one query per table. Read per
+ * project, it cost up to six queries each, on every dashboard page and twice
+ * over: once for Updates and once for the issue counts.
+ */
+export async function loadDriftRows(projects: Project[]): Promise<Map<string, DriftRows>> {
+  const activeIds = (rows: Project[]) => rows.flatMap((p) => p.activeDeploymentId ?? []);
+  // Only image drift compares services.
+  const imageProjects = projects.filter((p) => driftMode(p) === "image");
+  const [inFlight, active, services, serviceDeployments] = await Promise.all([
+    repos.deployment.listInFlightByProjects(projects.map((p) => p.id)),
+    repos.deployment.findManyById(activeIds(projects)),
+    repos.service.listByProjects(imageProjects.map((p) => p.id)),
+    repos.serviceDeployment.listByDeployments(activeIds(imageProjects)),
+  ]);
+  return new Map(
+    projects.map((p) => {
+      const deployment = activeDeploymentForProject(p, active.get(p.activeDeploymentId ?? ""));
+      return [
+        p.id,
+        {
+          services: services.get(p.id) ?? [],
+          active: deployment,
+          serviceDeployments: (deployment && serviceDeployments.get(deployment.id)) ?? [],
+          inFlight: inFlight.get(p.id) ?? [],
+        },
+      ];
+    }),
+  );
+}
+
 /** Image services whose upstream digest is worth resolving (image-only, enabled). */
-async function imageServicesOf(p: Project) {
-  const services = await repos.service.listByProject(p.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-crud.service"); return []; });
+async function imageServicesOf(p: Project, rows?: DriftRows) {
+  const services = rows
+    ? rows.services
+    : await repos.service.listByProject(p.id).catch((diagnosticFailure) => {
+        observeCaughtError(
+          diagnosticFailure,
+          "platform/engine/modules/projects/project-crud.service",
+        );
+        return [];
+      });
   return services.filter((s) => s.image && !s.build && (s.enabled ?? true));
 }
 
@@ -2752,7 +2801,11 @@ export function hasDeployedSide(p: Project): boolean {
  * source edit remembering to clear a row, the row simply stops matching and the
  * reader re-polls. Cheap (local fields; one indexed service read for image apps).
  */
-export async function upstreamMatchesSource(p: Project, u: UpstreamDrift): Promise<boolean> {
+export async function upstreamMatchesSource(
+  p: Project,
+  u: UpstreamDrift,
+  rows?: DriftRows,
+): Promise<boolean> {
   if (!u.supported || u.mode !== driftMode(p)) return false;
   if (u.mode === "commit") return u.key === commitSourceKey(p);
   if (u.mode === "release") return u.key === releaseSourceKey(p);
@@ -2760,7 +2813,7 @@ export async function upstreamMatchesSource(p: Project, u: UpstreamDrift): Promi
   // empty map asserts no version for ANY ref; reuse that unknown answer only
   // for the short failed-poll backoff, rather than retrying on every page load.
   if (Object.keys(u.digestByRef).length === 0) return true;
-  const services = await imageServicesOf(p);
+  const services = await imageServicesOf(p, rows);
   if (services.length === 0) return false;
   // Every current ref must have been polled — a service added or retagged since
   // has no digest here, and guessing from a sibling's is how a retag reads as
@@ -2850,11 +2903,20 @@ type DeployedDrift =
 export async function resolveDeployedDrift(
   p: Project,
   mode: "commit" | "release" | "image",
+  rows?: DriftRows,
 ): Promise<DeployedDrift> {
   if (mode === "commit") {
     let deployedSha: string | null = null;
     if (p.activeDeploymentId) {
-      const dep = await findActiveDeployment(p).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-crud.service"); return null; });
+      const dep = rows
+        ? rows.active
+        : await findActiveDeployment(p).catch((diagnosticFailure) => {
+            observeCaughtError(
+              diagnosticFailure,
+              "platform/engine/modules/projects/project-crud.service",
+            );
+            return null;
+          });
       deployedSha = dep?.commitSha ?? null;
     }
     return { mode: "commit", deployedSha };
@@ -2868,7 +2930,15 @@ export async function resolveDeployedDrift(
     }
     let currentVersion: string | null = null;
     if (p.activeDeploymentId) {
-      const dep = await findActiveDeployment(p).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-crud.service"); return null; });
+      const dep = rows
+        ? rows.active
+        : await findActiveDeployment(p).catch((diagnosticFailure) => {
+            observeCaughtError(
+              diagnosticFailure,
+              "platform/engine/modules/projects/project-crud.service",
+            );
+            return null;
+          });
       currentVersion = dep?.releaseVersion ?? null;
     }
     if (!currentVersion && p.appTemplateId === "openship") currentVersion = readApiVersion();
@@ -2877,7 +2947,15 @@ export async function resolveDeployedDrift(
 
   const deployedByService = new Map<string, { ref?: string; digest?: string }>();
   if (p.activeDeploymentId) {
-    const sds = await listActiveServiceDeployments(p).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-crud.service"); return []; });
+    const sds = rows
+      ? rows.serviceDeployments
+      : await listActiveServiceDeployments(p).catch((diagnosticFailure) => {
+          observeCaughtError(
+            diagnosticFailure,
+            "platform/engine/modules/projects/project-crud.service",
+          );
+          return [];
+        });
     for (const sd of sds) {
       deployedByService.set(sd.serviceId, {
         digest: sd.imageDigest ?? undefined,
@@ -2900,6 +2978,7 @@ export async function evaluateDrift(
   upstream: UpstreamDrift,
   ctx?: RequestContext | null,
   includeChanges = false,
+  rows?: DriftRows,
 ) {
   if (!upstream.supported) return { supported: false as const };
   // A cached upstream describes the source it was polled from. If the project has
@@ -2908,8 +2987,8 @@ export async function evaluateDrift(
   if (upstream.mode !== driftMode(p)) return { supported: false as const };
 
   const [deployed, inFlight] = await Promise.all([
-    resolveDeployedDrift(p, upstream.mode),
-    repos.deployment.listInFlightByProject(p.id),
+    resolveDeployedDrift(p, upstream.mode, rows),
+    rows ? rows.inFlight : repos.deployment.listInFlightByProject(p.id),
   ]);
   // Use the deployment admission query, including a worker still finishing after
   // cancellation/cutover. A terminal-looking row alone cannot re-enable Update.
@@ -2985,7 +3064,7 @@ export async function evaluateDrift(
   if (upstream.mode === "image" && deployed.mode === "image") {
     // The live service list, not the polled one: a service added, removed or
     // retagged since the poll must be reflected now, not at the next scan.
-    const imageServices = await imageServicesOf(p);
+    const imageServices = await imageServicesOf(p, rows);
     if (imageServices.length === 0) return { supported: false as const };
 
     const services = imageServices.map((svc) => {

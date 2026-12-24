@@ -167,6 +167,11 @@ describe("deployment creation vs. project deletion", () => {
     await repo.updateStatus("dep1", "cancelled");
 
     expect((await repo.listInFlightByProject("p1")).map((row) => row.id)).toEqual(["dep1"]);
+    const batch = await repo.listInFlightByProjects(["p1", "p2"]);
+    expect([...batch].map(([id, rows]) => [id, rows.map((row) => row.id)])).toEqual([
+      ["p1", ["dep1"]],
+      ["p2", []],
+    ]);
     await expect(repo.hasLiveBuildExecution("dep1", "p1")).resolves.toBe(true);
     await expect(repo.deleteDeployment("dep1")).resolves.toBe(false);
     await expect(repo.findById("dep1")).resolves.toBeDefined();

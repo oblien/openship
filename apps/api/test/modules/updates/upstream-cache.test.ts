@@ -49,14 +49,27 @@ vi.mock("@repo/platform/engine/lib/release-dist", async original => ({
 
 vi.mock("@repo/db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@repo/db")>();
+  /** The feed reads in batches; answer those from the same single-row fakes. */
+  const batch =
+    <T>(read: (id: string) => Promise<T>) =>
+    async (ids: string[]) =>
+      new Map(await Promise.all(ids.map(async (id) => [id, await read(id)] as const)));
   return {
     ...actual,
     repos: {
       ...actual.repos,
       project: projectRepo,
       updateStatus: updateStatusRepo,
-      deployment: deploymentRepo,
-      service: serviceRepo,
+      deployment: {
+        ...deploymentRepo,
+        findManyById: batch(deploymentRepo.findById),
+        listInFlightByProjects: batch(deploymentRepo.listInFlightByProject),
+      },
+      service: {
+        ...serviceRepo,
+        listByProjects: batch(serviceRepo.listByProject),
+      },
+      serviceDeployment: { listByDeployments: batch(serviceRepo.listByDeployment) },
     },
   };
 });

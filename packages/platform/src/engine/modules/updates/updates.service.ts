@@ -52,9 +52,11 @@ import {
   driftMode,
   evaluateDrift,
   hasDeployedSide,
+  loadDriftRows,
   resolveUpstreamDrift,
   upstreamMatchesSource,
   unresolvedUpstreamDrift,
+  type DriftRows,
   type DriftStatus,
   type UpstreamDrift,
 } from "@repo/platform/engine/modules/projects/project-crud.service";
@@ -367,19 +369,20 @@ async function upstreamFor(
   actor: RequestContext | null,
   project: Project,
   row: UpdateStatus | undefined,
-): Promise<{ upstream: UpstreamDrift; checkedAt: Date } | null> {
+  local: DriftRows | undefined,
+): Promise<{ upstream: UpstreamDrift; checkedAt: Date; polled: boolean } | null> {
   if (!hasDeployedSide(project)) return null;
 
   if (row) {
     const cached = fromCache(row);
     const age = Date.now() - row.checkedAt.getTime();
     const window = upstreamResolved(cached) ? UPSTREAM_TTL_MS : UPSTREAM_RETRY_MS;
-    if (age < window && (await upstreamMatchesSource(project, cached))) {
-      return { upstream: cached, checkedAt: row.checkedAt };
+    if (age < window && (await upstreamMatchesSource(project, cached, local))) {
+      return { upstream: cached, checkedAt: row.checkedAt, polled: false };
     }
   }
 
-  return { upstream: await pollUpstream(actor, project), checkedAt: new Date() };
+  return { upstream: await pollUpstream(actor, project), checkedAt: new Date(), polled: true };
 }
 
 /**
@@ -467,6 +470,7 @@ async function currentDrift(
   upstream: UpstreamDrift,
   deadline: number,
   includeChanges = false,
+  local?: DriftRows,
 ): Promise<DriftStatus> {
   // Only read private releases for the current requester, after the shared poll.
   // A tag retrieved with their credentials must never enter the shared cache.
@@ -476,7 +480,7 @@ async function currentDrift(
     const release = await resolvePrivateGitHubImageRelease(source, actor);
     if (release) upstream = { ...upstream, latestVersion: release.version };
   }
-  const status = await evaluateDrift(project, upstream, actor, includeChanges);
+  const status = await evaluateDrift(project, upstream, actor, includeChanges, local);
   if (status.supported && status.mode === "image") {
     await verifyUnknownImageDrift(project, status, deadline - RESPONSE_MARGIN_MS);
   }
@@ -493,10 +497,14 @@ async function driftItem(
   project: Project,
   row: UpdateStatus | undefined,
   deadline: number,
+  local: DriftRows | undefined,
 ) {
-  const resolved = await upstreamFor(actor, project, row);
+  const resolved = await upstreamFor(actor, project, row, local);
   if (!resolved) return null;
-  const status = await currentDrift(actor, project, resolved.upstream, deadline).catch(
+  // A poll can take seconds, long enough for a deployment to finish: read the
+  // deployed side again after one instead of comparing against older rows.
+  const rows = resolved.polled ? undefined : local;
+  const status = await currentDrift(actor, project, resolved.upstream, deadline, false, rows).catch(
     (error) => { observeCaughtError(error, "platform/engine/modules/updates/updates.service"); return { supported: false as const }; },
   );
   const view = presentation(status);
@@ -544,6 +552,15 @@ export async function listOrganizationUpdates(
     ).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/updates/updates.service"); return []; }),
   ]);
   const rowByProject = new Map(cached.map((r) => [r.projectId, r]));
+  // A project missing here is read on its own, so a failed batch costs only time.
+  const local = await withTimeout(
+    loadDriftRows(projects.filter(hasDeployedSide)),
+    CACHE_WRITE_MS,
+    "Update feed rows read timed out",
+  ).catch((diagnosticFailure) => {
+    observeCaughtError(diagnosticFailure, "platform/engine/modules/updates/updates.service");
+    return new Map<string, DriftRows>();
+  });
 
   const items: UpdateItem[] = [];
   await mapWithLimit(projects, POLL_LIMIT, async (project) => {
@@ -553,7 +570,7 @@ export async function listOrganizationUpdates(
     const remaining = deadline - Date.now();
     if (remaining <= 0) return;
     const item = await withTimeout(
-      driftItem(ctx, project, rowByProject.get(project.id), deadline),
+      driftItem(ctx, project, rowByProject.get(project.id), deadline, local.get(project.id)),
       remaining,
       "Update feed timed out",
     ).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/updates/updates.service"); return null; });

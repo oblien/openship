@@ -719,6 +719,23 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       })).map(codec.openDeployment);
     },
 
+    /** Batch variant of listInFlightByProject — one SQL round trip for N projects. */
+    async listInFlightByProjects(projectIds: string[]): Promise<Map<string, Deployment[]>> {
+      const out = new Map<string, Deployment[]>(projectIds.map((id) => [id, []]));
+      if (projectIds.length === 0) return out;
+      const rows = await db.query.deployment.findMany({
+        where: and(
+          inArray(deployment.projectId, projectIds),
+          or(
+            inArray(deployment.status, ["queued", "building", "deploying"]),
+            liveBuildExecutionCondition(),
+          ),
+        ),
+      });
+      for (const row of rows) out.get(row.projectId)?.push(codec.openDeployment(row));
+      return out;
+    },
+
     /** Deployments whose containers may still run outside the active release.
      *
      * The in-flight set above, plus `reconciling`, plus a cancelled deployment
