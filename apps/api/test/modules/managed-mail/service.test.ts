@@ -1180,6 +1180,73 @@ it.each([
   expect(h.mail.messages.send).toHaveBeenCalledTimes(1);
 });
 
+it.each([false, true])("repairs an expired allowance before the renewal sweep and reuses the admitted key (attachment %s)", async (attachment) => {
+  const { owner, namespace, submit } = await fileSender();
+  const periodStart = new Date(Date.now() - 5_000).toISOString();
+  const periodEnd = new Date(Date.now() + 30 * 86400000).toISOString();
+  const deadline = new Date(Date.now() + 36 * 3600000).toISOString();
+  const current = { ...h.mail.tenants.updatePolicy.mock.calls.at(-1)![1], revision: 12, periodEnd: periodStart,
+    period: 250, daily: 100,
+    marketing: { paused: false, maxPerSecond: 1, reservedPercent: 20, queueSeconds: 35 } };
+  h.grants = "{}";
+  h.provider.getSubscription.mockResolvedValue({ subscription: {
+    status: "active", billingInterval: "monthly", periodStart, periodEnd, offer: mailServiceOffer("solo", "mailboxes"),
+    metadata: { openship_organization: owner.orgId, openship_namespace: namespace, openship_product: "mail", openship_mail_plan: "solo" },
+  } });
+  h.provider.getEntitlement.mockResolvedValue({
+    namespace, billingMode: "service", status: "active", serviceCovered: true, computeCovered: false,
+    periodStart, periodEnd, servicePaidThrough: periodStart,
+    renewalGrace: { version: 1, namespace, eligible: true, state: "grace", phase: "processing", startsAt: periodStart, deadline },
+  });
+  h.mail.tenants.getPolicy.mockResolvedValue(current);
+  h.mail.tenants.updatePolicy.mockClear().mockImplementation(async (_, input) => ({ ...input, revision: 13 }));
+  h.mail.messages.send.mockRejectedValueOnce(new OblienError("Expired", 429, "mail_quota_exhausted", { resetAt: periodStart }))
+    .mockResolvedValueOnce({ id: "renewed", state: "queued", createdAt: new Date().toISOString(), recipients: 1 });
+  const message = attachment ? { ...newsletter, attachments: [{ filename: "issue.pdf", contentType: "application/pdf", content: "AAEC" }] } : newsletter;
+  const response = await submit(message);
+  expect(response.status).toBe(202);
+  const now = new Date();
+  const nextMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+  expect(h.mail.tenants.updatePolicy).toHaveBeenCalledExactlyOnceWith(namespace, {
+    ...current, periodEnd: new Date(Math.min(nextMonth, Date.parse(deadline))).toISOString(),
+  });
+  expect(h.mail.tenants.resume).not.toHaveBeenCalled();
+  expect(h.mail.messages.send).toHaveBeenCalledTimes(2);
+  expect(h.mail.messages.send.mock.calls[1]).toEqual(h.mail.messages.send.mock.calls[0]);
+});
+
+it("never retries a real sending limit even if its suggested reset time passed", async () => {
+  const { submit } = await fileSender();
+  h.mail.tenants.getPolicy.mockResolvedValue({ periodEnd: new Date(Date.now() + 60000).toISOString() });
+  h.mail.tenants.updatePolicy.mockClear();
+  h.mail.messages.send.mockRejectedValue(new OblienError("Limit", 429, "mail_quota_exhausted", {
+    resetAt: new Date(Date.now() - 1000).toISOString(),
+  }));
+  expect((await submit(newsletter)).status).toBe(429);
+  expect(h.mail.tenants.updatePolicy).not.toHaveBeenCalled();
+  expect(h.mail.messages.send).toHaveBeenCalledOnce();
+});
+
+it.each(["lost coverage", "revision conflict", "second refusal"])("stops a renewal retry on %s", async scenario => {
+  const { submit } = await fileSender();
+  const resetAt = new Date(Date.now() - 1000).toISOString();
+  const failure = new OblienError("Expired", 429, "mail_quota_exhausted", { resetAt });
+  const policy = { ...h.mail.tenants.updatePolicy.mock.calls.at(-1)![1], periodEnd: resetAt, revision: 4 };
+  h.mail.tenants.getPolicy.mockResolvedValue(policy);
+  h.mail.tenants.updatePolicy.mockClear();
+  if (scenario === "revision conflict")
+    h.mail.tenants.updatePolicy.mockRejectedValueOnce(new OblienError("Conflict", 409, "mail_revision_conflict"));
+  h.mail.messages.send.mockImplementation(async () => {
+    if (scenario === "lost coverage") h.grants = "{}";
+    throw failure;
+  });
+  const request = { ...newsletter, attachments: [{ filename: "issue.pdf", contentType: "application/pdf", content: "AAEC" }] };
+  expect((await submit(request)).status).toBe(429);
+  expect(h.mail.tenants.updatePolicy).toHaveBeenCalledTimes(scenario === "lost coverage" ? 0 : 1);
+  expect(h.mail.messages.send).toHaveBeenCalledTimes(scenario === "second refusal" ? 2 : 1);
+  expect(h.mail.tenants.resume).not.toHaveBeenCalled();
+});
+
 it("returns a full queue to the worker, releases the reservation and preserves the original request on retry", async () => {
   const { submit, usage } = await fileSender();
   const message = { ...newsletter, attachments: [{ filename: "issue.pdf", contentType: "application/pdf", content: "AAEC" }] };
