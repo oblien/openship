@@ -188,12 +188,16 @@ export function runtimeRoleRolloutDeps(input: {
       }
       // Wait until startup has settled so an entrypoint that execs the worker
       // is not flagged during boot. Share one short budget across all replicas.
-      if (runtime.roleHasShellInit) {
-        const signal = AbortSignal.timeout(1_500);
-        await mapConcurrent(containers, 4, async c => {
-          if (input.signal?.aborted || signal.aborted) return;
+      const probe = runtime.roleHasShellInit?.bind(runtime);
+      if (probe) {
+        const timeout = AbortSignal.timeout(1_500);
+        const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
+        await mapConcurrent(containers, 4, async (c) => {
+          if (signal.aborted) return;
           try {
-            if (await runtime.roleHasShellInit!(c.containerId, signal)) {
+            // Ownership checks and older adapters can outlive an aborted Docker request.
+            const shell = await withTimeout(probe(c.containerId, signal), undefined, "Role inspection timed out", signal);
+            if (shell) {
               logger.log(
                 `Role "${c.role}" replica ${c.replica} has a shell as PID 1. Stop signals may not reach the worker before the grace period ends. Use exec in the role command and exec "$@" in the entrypoint, or forward signals explicitly.\n`,
                 "warn",

@@ -169,6 +169,7 @@ function harness(
     roles?: readonly StackRole[];
     previousRoles?: readonly StackRole[];
     previous?: readonly RoleContainerRef[];
+    signal?: AbortSignal;
     findings?: StabilityFinding[];
     runtime?: Record<string, unknown>;
     previousRuntime?: Record<string, unknown>;
@@ -203,6 +204,7 @@ function harness(
   const config = { deploymentId: "dep-1" } as unknown as DeployConfig;
   const deps = runtimeRoleRolloutDeps({
     roles: over.roles ?? [worker()],
+    signal: over.signal,
     previousRoles: over.previousRoles,
     previous: over.previous ?? [],
     runtime: asRuntime(runtime),
@@ -297,6 +299,23 @@ describe("runtimeRoleRolloutDeps: verify", () => {
     const failed = harness({ findings: [], runtime: { roleHasShellInit: probe } });
     expect(await failed.deps.verify(refs)).toContain("Could not verify");
     expect(probe).not.toHaveBeenCalled();
+  });
+
+  it("releases the advisory check on cancellation even if the runtime ignores the signal", async () => {
+    const controller = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const stuck = Promise.withResolvers<boolean>();
+    const h = harness({
+      signal: controller.signal,
+      findings: stable(...refs),
+      runtime: { roleHasShellInit: () => { started.resolve(); return stuck.promise; } },
+    });
+    const verification = h.deps.verify(refs);
+    await started.promise;
+    controller.abort();
+    expect(await verification).toBeNull();
+    stuck.resolve(true);
+    expect(h.logs).toEqual([]);
   });
 
   it("passes the window through and names targets <role>-<replica>", async () => {
