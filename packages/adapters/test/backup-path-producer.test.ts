@@ -175,6 +175,11 @@ describe("a path policy archives each named folder as its own artifact", () => {
     expect(artifacts.map(artifact => artifact.metadata.path)).toEqual(paths);
   });
 
+  it("preserves repeated spaces in both paths and exclusion patterns", async () => {
+    const { cmds } = await capture(["/app/two  words"], "none", { exclude: ["omit  this"] });
+    expect(scriptOf(cmds.at(-1)!)).toContain("tar -c -C '/app/two  words' --exclude='omit  this' .");
+  });
+
   it("refuses a policy that archives folders but names none", async () => {
     await expect(capture([])).rejects.toThrow(/archives files and folders but names none/);
   });

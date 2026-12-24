@@ -239,9 +239,11 @@ class PathArchiveProducerImpl implements BackupProducer {
           // CONTENTS at relative paths, so it can be extracted into a different
           // location — which is what makes an artifact captured from /data/app
           // restorable after the app moved to /srv/app.
-          `tar -c -C ${shellQuote(path)} ${
-            (opts.exclude ?? []).map((p) => `--exclude=${shellQuote(p)}`).join(" ")
-          } .`.replace(/\s+/g, " "),
+          [
+            `tar -c -C ${shellQuote(path)}`,
+            ...(opts.exclude ?? []).map((p) => `--exclude=${shellQuote(p)}`),
+            ".",
+          ].join(" "),
           codec,
           guardSourcePath(path, service.name),
         ),
