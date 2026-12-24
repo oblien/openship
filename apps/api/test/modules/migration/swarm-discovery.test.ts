@@ -52,6 +52,32 @@ beforeEach(() => {
   h.source.organizationId = "org-a";
   h.source.purpose = "deployment";
 });
+it.each([
+  { onlyContainerIds: ["selected"] },
+  { onlyContainerIds: ["managed"] },
+  { onlyContainerIds: [] },
+])(
+  "limits Docker inspection to the project selection $onlyContainerIds across ownership groups",
+  async ({ onlyContainerIds }) => {
+    const inspectContainer = vi.fn(async () => null);
+    h.runtime.mockResolvedValue({
+      assertReachable: async () => {},
+      dispose: vi.fn(),
+      listAllContainers: async () => [
+        { id: "selected", labels: {} },
+        { id: "unrelated", labels: {} },
+        { id: "managed", labels: { "openship.project": "another-project" } },
+      ],
+      inspectContainer,
+      listAllVolumes: async () => [],
+      listAllNetworks: async () => [],
+    });
+    await discoverServerStack("server-a", "org-a", undefined, { onlyContainerIds });
+    expect(inspectContainer.mock.calls).toEqual(onlyContainerIds.map((id) => [id]));
+    expect(h.prune).not.toHaveBeenCalled();
+  },
+);
+
 it.each([false, true])(
   "excludes scheduler tasks before inspecting secrets, including flat import=%s, while retaining recovery artifacts",
   async (flatDocker) => {
