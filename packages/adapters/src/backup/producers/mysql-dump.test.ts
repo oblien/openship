@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Readable } from "node:stream";
 import { MysqlDumpProducer, mysqlCredentials } from "./mysql-dump";
 import type { BackupExecutor, ExecExitInfo, ServiceHandle } from "../types";
@@ -100,5 +104,99 @@ describe("MysqlDumpProducer command construction", () => {
     expect(script).toContain("MYSQL_PWD='rootpw'");
     expect(script).toContain("-u 'root'");
     expect(script).not.toContain("-u 'wordpress'");
+  });
+});
+
+describe("MySQL and MariaDB command selection", () => {
+  it.each([
+    ["mariadb:11.4.13", "mariadb-dump", "mariadb", "native", "app"],
+    ["mariadb:10", "mysqldump", "mysql", "native", "app"],
+    ["mysql:8", "mysqldump", "mysql", "legacy", "other"],
+  ])(
+    "runs the available clients for %s with the correct database and account",
+    async (image, dump, load, password, database) => {
+      const dir = mkdtempSync(join(tmpdir(), "mysql-tools-"));
+      try {
+        for (const tool of [dump, load]) {
+          writeFileSync(join(dir, tool), '#!/bin/sh\necho "${0##*/} $MYSQL_PWD $*"\n', {
+            mode: 0o755,
+          });
+        }
+        const svc = {
+          ...serviceWith({
+            MARIADB_ROOT_PASSWORD: "native",
+            MARIADB_DATABASE: "app",
+            MARIADB_USER: "application",
+            MYSQL_ROOT_PASSWORD: "legacy",
+            MYSQL_DATABASE: "other",
+          }),
+          image,
+        };
+        const { executor, lastCmd } = captureExecutor();
+        const run = () => {
+          const result = spawnSync("/bin/sh", lastCmd().slice(1), {
+            env: { PATH: dir },
+            encoding: "utf8",
+          });
+          expect(result.status, result.stderr).toBe(0);
+          return result.stdout.trim();
+        };
+        for await (const artifact of MysqlDumpProducer.produce(svc, executor, {})) {
+          expect(artifact.metadata.mysqlDatabase).toBe(database);
+          expect(run()).toBe(
+            `${dump} ${password} --single-transaction --routines --triggers -u root --databases ${database}`,
+          );
+        }
+        await MysqlDumpProducer.restore(
+          svc,
+          executor,
+          {
+            metadata: { compression: "none" },
+            open: async () => Readable.from([]),
+          } as never,
+          {},
+        );
+        expect(run()).toBe(`${load} ${password} -u root`);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("never replays a failed import with the other client", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mysql-tools-"));
+    try {
+      const svc = { ...serviceWith({ MARIADB_ROOT_PASSWORD: "native" }), image: "mariadb:11" };
+      const { executor, lastCmd } = captureExecutor();
+      await MysqlDumpProducer.restore(
+        svc,
+        executor,
+        {
+          metadata: { compression: "none" },
+          open: async () => Readable.from([]),
+        } as never,
+        {},
+      );
+      const run = () =>
+        spawnSync("/bin/sh", lastCmd().slice(1), { env: { PATH: dir }, encoding: "utf8" });
+      expect(run().status).toBe(127);
+      writeFileSync(join(dir, "mariadb"), "#!/bin/sh\nexit 9\n", { mode: 0o755 });
+      writeFileSync(join(dir, "mysql"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      expect(run().status).toBe(9);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("pairs a MariaDB application user with its own password when root is absent", async () => {
+    const svc = {
+      ...serviceWith({ MARIADB_USER: "writer", MARIADB_PASSWORD: "pw", MARIADB_DATABASE: "app" }),
+      image: "mariadb:11",
+    };
+    const { executor, lastCmd } = captureExecutor();
+    for await (const artifact of MysqlDumpProducer.produce(svc, executor, {})) {
+      expect(artifact.metadata).toMatchObject({ mysqlUser: "writer", mysqlDatabase: "app" });
+      expect(lastCmd()[2]).toContain("MYSQL_PWD='pw'");
+    }
   });
 });

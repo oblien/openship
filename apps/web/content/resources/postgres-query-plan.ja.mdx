@@ -1,0 +1,48 @@
+---
+title: "この PostgreSQL クエリにインデックスは必要？"
+description: "直近 10 件の注文を取得する実行計画を比較します。"
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "インデックス適用前は99,900行を除外"
+author: "OpenShip Team"
+---
+
+10 万件中、対象の顧客の注文は 100 件です。
+
+## 試してみる
+
+開発環境の同じセッションで実行し、除外行数、ソート、バッファを比較します。
+
+```sql
+CREATE TEMP TABLE order_lab AS
+SELECT n AS id, n % 1000 AS customer
+FROM generate_series(1, 100000) AS g(n);
+ANALYZE order_lab;
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id FROM order_lab
+WHERE customer = 17 ORDER BY id DESC LIMIT 10;
+
+CREATE INDEX order_lookup ON order_lab (customer, id DESC);
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id FROM order_lab
+WHERE customer = 17 ORDER BY id DESC LIMIT 10;
+```
+
+```text
+PostgreSQL 17 · 100,000
+A    Seq Scan → Sort → Limit
+     Rows Removed by Filter: 99900
+     Buffers: local hit=448
+B    Index Only Scan using order_lookup → Limit
+     Buffers: local hit=10 read=2
+```
+
+## 確認のポイント
+
+複合インデックスが顧客と並び順の両方に対応し、10 件で走査が止まるか確認します。
+
+[OpenShip ガイド](/docs/cloud/postgres-connection-pools)
+
+参考 · [PostgreSQL · EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html)

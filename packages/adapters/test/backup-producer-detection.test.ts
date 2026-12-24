@@ -63,6 +63,16 @@ describe("a postgres container is dumped, with or without env", () => {
 });
 
 describe("the other database producers keep their credential requirements", () => {
+  it("detects live MariaDB services using native settings without changing MySQL detection", () => {
+    const image = "docker.io/library/mariadb:11.4.13";
+    const env = { MARIADB_ROOT_PASSWORD: "rootpw", MARIADB_DATABASE: "app" };
+    expect(kindFor({ image, env })).toBe("mysql_dump");
+    expect(kindFor({ image, env: { MARIADB_USER: "app", MARIADB_PASSWORD: "pw" } })).toBe("mysql_dump");
+    expect(kindFor({ image, env, containerRunning: false })).toBe("volume");
+    expect(kindFor({ image, env, containerId: null })).toBe("volume");
+    expect(kindFor({ image: "mysql:8", env })).toBe("volume");
+  });
+
   it("resolves mysql_dump only with a discoverable password", () => {
     // Deliberately NOT relaxed the way postgres was: mysqldump has no credential-free
     // local path (postgres has the container's unix socket), so dropping the

@@ -13,20 +13,30 @@ export function MailIcon({ name, className }: { name: keyof typeof sources; clas
   );
 }
 
-export function AssistantIcon({ className }: { className?: string }) {
-  return (
-    <MailIcon
-      name="assistant"
-      className={cn("size-5 text-iconLight dark:text-iconDark", className)}
+export const AssistantIcon = ({ className }: { className?: string }) => (
+  <svg
+    aria-hidden="true"
+    width="16"
+    height="16"
+    viewBox="0 0 16 16"
+    fill="var(--icon-color)"
+    fillOpacity="0.5"
+    className={cn("shrink-0", className)}
+  >
+    <path
+      fillRule="evenodd"
+      d="M8 1a1.5 1.5 0 0 1 .75 2.8v.7H11a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3v-4a3 3 0 0 1 3-3h2.25v-.7A1.5 1.5 0 0 1 8 1ZM5.75 8a1 1 0 0 0-1 1v1a1 1 0 0 0 2 0V9a1 1 0 0 0-1-1Zm4.5 0a1 1 0 0 0-1 1v1a1 1 0 0 0 2 0V9a1 1 0 0 0-1-1Z"
     />
-  );
-}
+  </svg>
+);
+
+// Match the sidebar SVGs' half-opacity currentColor in light mode.
+const sidebarIconClass = "opacity-50 dark:text-iconDark dark:opacity-100";
 
 export function ScheduledIcon({ className }: { className?: string }) {
-  return (
-    <MailIcon
-      name="scheduled"
-      className={cn("size-5 text-iconLight dark:text-iconDark", className)}
-    />
-  );
+  return <MailIcon name="scheduled" className={cn(sidebarIconClass, className)} />;
+}
+
+export function NewslettersIcon({ className }: { className?: string }) {
+  return <MailIcon name="newsletters" className={cn(sidebarIconClass, className)} />;
 }

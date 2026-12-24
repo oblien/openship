@@ -112,6 +112,7 @@ export interface DeployCredentialModalProps {
    *  the sub-line mentions it explicitly so the user knows their session
    *  will be used. */
   selfHosted: boolean;
+  deployMode?: string;
   /** Is gh CLI currently authenticated on the API host? Used to refine
    *  the "Build locally" copy; the resolver picks gh CLI automatically
    *  when buildStrategy=local on self-hosted. */
@@ -141,6 +142,7 @@ export function DeployCredentialModal({
   deployTarget,
   buildStrategy,
   selfHosted,
+  deployMode,
   ghCliAvailable,
   hasGlobalToken = false,
   onChoice,
@@ -229,7 +231,7 @@ export function DeployCredentialModal({
   const showAddToken = !!projectId;
   // Only an operator-owned API can build locally and transfer the artifact.
   // Cloud tenants must execute on their selected managed server.
-  const showBuildLocal = selfHosted && targetIsRemote && buildStrategy !== "local";
+  const showBuildLocal = selfHosted && deployMode !== "desktop" && targetIsRemote && buildStrategy !== "local";
   // Used in the build-local sub-copy to acknowledge the gh CLI session
   // explicitly when it's logged in — clarifies that picking "build
   // locally" will use the user's existing gh session as one of the
@@ -425,7 +427,7 @@ export function DeployCredentialModal({
 /** GitHub adapter recovery; the shared deployment hook only supplies callbacks. */
 export function GithubDeployCredentialRecovery(props: import("@/context/GitContext").GitCredentialRecoveryProps) {
   const { installUrl, state } = useGitHub();
-  const { selfHosted } = usePlatform();
+  const { selfHosted, deployMode } = usePlatform();
   const openConnect = useServerGitHubConnectModal();
   const { showToast } = useToast();
   return <DeployCredentialModal
@@ -435,6 +437,7 @@ export function GithubDeployCredentialRecovery(props: import("@/context/GitConte
     buildStrategy={props.buildStrategy}
     installUrl={installUrl ?? null}
     selfHosted={selfHosted}
+    deployMode={deployMode}
     ghCliAvailable={!!state.sources.ghCli.available}
     onChoice={choice => {
       props.onDismiss();

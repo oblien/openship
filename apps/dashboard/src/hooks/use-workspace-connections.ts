@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { credentialsApi, type Credential } from "@/lib/api/credentials";
 import { useScopedResource } from "./use-scoped-resource";
 
-async function loadConnections() {
+export async function loadWorkspaceConnections() {
   const [providers, credentials] = await Promise.all([
     credentialsApi.providers(),
     credentialsApi.list(),
@@ -12,7 +12,7 @@ async function loadConnections() {
 }
 
 export function useWorkspaceConnections() {
-  const connections = useScopedResource(loadConnections);
+  const connections = useScopedResource(loadWorkspaceConnections);
   const cloudAccounts = (connections.data?.credentials ?? []).flatMap((account) => {
     const provider = cloudAccountProviderForCredential(account.provider);
     return provider ? [{ account, provider }] : [];

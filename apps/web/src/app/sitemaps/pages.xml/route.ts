@@ -1,8 +1,9 @@
 import { SITE_URL, buildUrlset, xmlResponse, type SitemapEntry } from "@/lib/sitemap-builder";
 import { getMarketplaceApps } from "@/lib/app-catalog";
 import { getChangelog } from "@/lib/changelog";
+import { DEPLOYMENT_DESTINATIONS, providerPath } from "@/lib/cloud-providers";
 import { FEATURES } from "@/lib/features";
-import { COMPARISONS, COMPARISONS_REVIEWED_AT } from "@/lib/comparisons";
+import { COMPARISONS, FEATURED_REVIEWED_AT, comparisonReviewedAt } from "@/lib/comparisons";
 import { MIGRATION_SOURCES } from "@/lib/migration-sources";
 import {
   SELF_HOSTED_COMPARISON_PATH,
@@ -21,7 +22,7 @@ export async function GET() {
     { loc: `${SITE_URL}/pricing`, changefreq: "weekly", priority: 0.95 },
     {
       loc: `${SITE_URL}/compare`,
-      lastmod: COMPARISONS_REVIEWED_AT,
+      lastmod: FEATURED_REVIEWED_AT,
       changefreq: "monthly",
       priority: 0.85,
     },
@@ -34,6 +35,8 @@ export async function GET() {
     { loc: `${SITE_URL}/download`, changefreq: "weekly", priority: 0.9 },
     { loc: `${SITE_URL}/blog`, changefreq: "daily", priority: 0.85 },
     { loc: `${SITE_URL}/features`, changefreq: "weekly", priority: 0.9 },
+    { loc: `${SITE_URL}/cloud-providers`, changefreq: "weekly", priority: 0.9 },
+    { loc: `${SITE_URL}/agents`, changefreq: "weekly", priority: 0.9 },
     { loc: `${SITE_URL}/changelog`, changefreq: "weekly", priority: 0.85 },
     { loc: `${SITE_URL}/privacy`, changefreq: "yearly", priority: 0.3 },
     { loc: `${SITE_URL}/terms`, changefreq: "yearly", priority: 0.3 },
@@ -54,9 +57,9 @@ export async function GET() {
       changefreq: "monthly" as const,
       priority: 0.7,
     })),
-    ...COMPARISONS.map(({ slug }) => ({
-      loc: `${SITE_URL}/compare/${slug}`,
-      lastmod: COMPARISONS_REVIEWED_AT,
+    ...COMPARISONS.map((item) => ({
+      loc: `${SITE_URL}/compare/${item.slug}`,
+      lastmod: comparisonReviewedAt(item),
       changefreq: "monthly" as const,
       priority: 0.8,
     })),
@@ -69,6 +72,11 @@ export async function GET() {
     ...MIGRATION_SOURCES.map((source) => ({
       loc: `${SITE_URL}/migrate/${source.slug}`,
       changefreq: "monthly" as const,
+      priority: 0.85,
+    })),
+    ...DEPLOYMENT_DESTINATIONS.map(({ id }) => ({
+      loc: SITE_URL + providerPath(id),
+      changefreq: "weekly" as const,
       priority: 0.85,
     })),
     ...FEATURES.map((feature) => ({
@@ -93,7 +101,10 @@ export async function GET() {
       ...entry,
       loc: absolute(SITE_URL + localizedHref(pathname, locale)),
       alternates: Object.fromEntries(
-        Object.entries<string>(languageAlternates(pathname)).map(([lang, href]) => [lang, absolute(href)]),
+        Object.entries<string>(languageAlternates(pathname)).map(([lang, href]) => [
+          lang,
+          absolute(href),
+        ]),
       ),
     }));
   });

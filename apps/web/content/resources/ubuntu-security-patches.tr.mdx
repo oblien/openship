@@ -1,0 +1,22 @@
+---
+title: "OpenShip’te Ubuntu güvenlik yaması nasıl incelenir?"
+description: "Paket değişikliklerini ve yeniden başlatma sonrasında çalışan çekirdeği kontrol edin."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Ubuntu sunucusunda paket güncellemesi ve ayrı yeniden başlatma adımı"
+author: "OpenShip Team"
+---
+
+Mağaza çalışırken sunucudaki bir paket için güvenlik uyarısı gelebilir. Bildirimdeki sunucuyu açın.
+
+## Paket planını okuyun
+
+İzleme bölümündeki güvenlik ekranından sunucunun işlem geçmişine geçin. Yeniden kontrol, gözlemleri günceller. Yama incelemesi bağımlılıklar dâhil tam APT sürümlerini gösterir. Yönettiğiniz desteklenen Ubuntu sunucusunda Python 3, `python3-apt` ve uygun yetkiler gerekir.
+
+Yedeği doğrulayın ve bir bakım zamanı seçin. Onay, ilgili kullanıcıya, sunucu bağlantısına, bildirime ve plana bağlıdır. On dakika sonra geçerliliği sona erer. Plan değişirse yeniden inceleyin.
+
+## Etkin çekirdeği doğrulayın
+
+Kurulumdan sonra önceki çekirdek çalışmaya devam edebilir. Yeniden başlatmayı ayrıca onaylayın. Sunucu döndüğünde etkin çekirdeği kontrol edin ve uygulamaya gerçek bir istek gönderin.
+
+[Sunucu bakımı](https://github.com/oblien/openship/blob/main/docs/security-advisories.md#customer-operated-server-maintenance) · [Ubuntu otomatik güncellemeleri](https://documentation.ubuntu.com/server/how-to/software/automatic-updates/)

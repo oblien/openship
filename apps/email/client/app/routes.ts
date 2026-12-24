@@ -16,6 +16,7 @@ export default [
         route('/create', '(routes)/mail/create/page.tsx'),
         route('/compose', '(routes)/mail/compose/page.tsx'),
         route('/scheduled', '(routes)/mail/scheduled/page.tsx'),
+        route('/newsletters', '(routes)/mail/newsletters/page.tsx'),
         route('/under-construction/:path', '(routes)/mail/under-construction/[path]/page.tsx'),
         route('/:folder', '(routes)/mail/[folder]/page.tsx'),
       ]),

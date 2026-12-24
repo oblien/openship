@@ -58,6 +58,7 @@ describe("notification category registry", () => {
       "deploy.failed",
       "deploy.succeeded",
       "deploy.cancelled",
+      "application.failure",
       "service.down",
       "service.crash_loop",
       "service.unhealthy",
@@ -134,19 +135,18 @@ describe("notification category registry", () => {
 
   it("keeps the app-health group whole", () => {
     // The health watch is the one producer whose categories span two nouns —
-    // four about an app, one about the box under it. They share a tab because an
+    // application signals and the box under them. They share a tab because an
     // operator reads them together; if a later edit splits them off, that's a
     // decision, not a drive-by.
     const appHealth = CATEGORIES.filter((c) => c.group === "app_health").map((c) => c.id);
     expect(appHealth).toEqual([
+      "application.failure",
       "service.down",
       "service.crash_loop",
       "service.unhealthy",
       "service.recovered",
       "server.unreachable",
     ]);
-    // All on by default: an app that's down is the thing nobody wants to hear
-    // about from a user first.
-    for (const id of appHealth) expect(findCategory(id)!.defaultEnabled).toBe(true);
+    for (const id of appHealth) expect(findCategory(id)!.defaultEnabled).toBe(id !== "application.failure");
   });
 });

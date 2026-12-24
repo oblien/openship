@@ -1,6 +1,13 @@
 "use client";
 
 import { useComposeReview } from "@/hooks/useComposeReview";
+import {
+  workerDraftReview,
+  pendingWorkerChange,
+  staleWorkerPreview,
+  workerSecretConflicts,
+} from "./worker-changes";
+import { draftSourceKey } from "./draft-source";
 import { serializeMonorepoApp } from "./monorepo-config";
 import { persistRouteProtectionDrafts, clearRouteProtectionDrafts } from "./route-protection-drafts";
 
@@ -8,7 +15,15 @@ import { actionsApi } from "@/lib/api/actions";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import type { IconName } from "@repo/ui/icons";
 import { deploymentRoutingIssue, selectedDeploymentDns, selectedHostingDomains } from "@/lib/deployment-dns";
-import { DEFAULT_GIT_PROVIDER, hasProjectRepository, isProviderManagedRelease, projectDomainCapabilities, type DeploymentVerification } from "@repo/core";
+import {
+  cloudflareFrameworkIssue,
+  workerBuildMessages,
+  DEFAULT_GIT_PROVIDER,
+  hasProjectRepository,
+  isProviderManagedRelease,
+  projectDomainCapabilities,
+  type DeploymentVerification,
+} from "@repo/core";
 import { useState, useRef, useCallback, useEffect } from "react";
 import type { Terminal } from "@xterm/xterm";
 import { useToast } from "@/context/ToastContext";
@@ -43,6 +58,7 @@ import {
   ensurePublicEndpoints,
   syncPublicEndpointState,
   usesServiceDeployment,
+  workerBuildIssue,
   deploymentRouteSource,
   workloadOf,
 } from "./types";
@@ -291,7 +307,11 @@ export function useDeploymentBuild(
   const settledBuildStatusRef = useRef<string | null>(null);
   const redeployRequestRef = useRef(false);
   const buildViewGenerationRef = useRef(0);
-  const ensuredDraftRef = useRef<{ key: string; id: string } | null>(null);
+  const ensuredDraftRef = useRef<{
+    key: string;
+    id: string;
+    workerDraft?: DeploymentConfig["cloudflareRelease"];
+  } | null>(null);
   /**
    * Deployment ids whose terminal state has already dropped the project cache.
    *
@@ -637,6 +657,43 @@ export function useDeploymentBuild(
     },
   ): Promise<string | null> => {
     const saveConfigOnly = overrides?.saveConfigOnly === true;
+    const pending = pendingWorkerChange(config);
+    if (
+      (config.framework === "cloudflare-worker" &&
+        ((!saveConfigOnly && staleWorkerPreview(config)) ||
+          workerSecretConflicts(config).length > 0)) ||
+      (pending && (!pending.approved || saveConfigOnly))
+    ) {
+      showToast(
+        "Review and deploy the Worker configuration changes.",
+        "error",
+        "Cloudflare Workers",
+      );
+      return null;
+    }
+    const workerIssue = workerBuildIssue(config);
+    if (workerIssue) {
+      showToast(workerBuildMessages[workerIssue], "error", "Cloudflare Workers");
+      return null;
+    }
+    if (
+      config.framework === "cloudflare-worker" &&
+      (config.deployTarget !== "cloudflare" || !config.cloudflareRelease?.credentialId)
+    ) {
+      showToast(
+        "Choose a Cloudflare Workers account before continuing.",
+        "error",
+        "Cloudflare Workers",
+      );
+      return null;
+    }
+    if (config.deployTarget === "cloudflare") {
+      const issue = cloudflareFrameworkIssue(config.cloudflareRelease, config.framework);
+      if (issue) {
+        showToast(issue, "error", "Cloudflare Workers");
+        return null;
+      }
+    }
     const compose = config.deployTarget === "aws" && config.awsRelease?.kind === "compose"
       ? config.awsRelease.compose : undefined;
     if (config.awsRelease?.kind === "compose") {
@@ -682,9 +739,20 @@ export function useDeploymentBuild(
       return null;
     }
 
+    const transfers = new Set(
+      pending?.change.secretActions
+        ?.filter((row) => row.action === "manage")
+        .map((row) => row.name),
+    );
+    // A newly reserved link has a project ID before this wizard has loaded
+    // its environment. Re-read it on retry and merge only submitted keys.
+    const loadEnvAfterEnsure =
+      !config.projectId ||
+      (!saveConfigOnly && !!config.workerDraft?.linkedWorker && config.projectEnvBaseline === null);
     const envPlan = planDeploymentEnvPersistence({
-      projectId: config.projectId,
+      projectId: loadEnvAfterEnsure ? undefined : config.projectId,
       envVars: config.envVars,
+      workerTransfers: transfers,
       baseline: config.projectEnvBaseline,
     });
     if (!envPlan.ok) {
@@ -741,11 +809,30 @@ export function useDeploymentBuild(
     // clone token" option.
     // Keep the same draft after a setup/preflight error, even when retrying with
     // the regular Deploy button. Never carry it into a different source or scope.
-    const draftKey = JSON.stringify([cloudScope, getActiveOrganizationId(), config.deployTarget,
-      config.awsRelease, config.cloudflareRelease, config.serverId, config.owner, config.repo, config.branch, config.projectName,
-      config.localPath, config.uploadSessionId, config.isApp]);
-    let ensuredProjectId: string | null = overrides?.projectId ?? config.projectId ??
-      (ensuredDraftRef.current?.key === draftKey ? ensuredDraftRef.current.id : null);
+    // A new Worker can change its resource selections before admission.
+    // Keep linked script approvals and all other destinations bound exactly.
+    const freshWorker = !config.projectId && config.deployTarget === "cloudflare" &&
+      config.framework === "cloudflare-worker" && !config.cloudflareRelease?.linkedWorker
+      ? config.cloudflareRelease : undefined;
+    const destination = freshWorker
+      ? ["cloudflare-worker", freshWorker.credentialId, freshWorker.kind, freshWorker.entrypoint]
+      : config.cloudflareRelease;
+    const draftKey = JSON.stringify([
+      cloudScope,
+      getActiveOrganizationId(),
+      config.deployTarget,
+      config.awsRelease,
+      destination,
+      config.serverId,
+      draftSourceKey(config),
+      config.branch,
+      config.projectName,
+      config.isApp,
+    ]);
+    const retry = ensuredDraftRef.current?.key === draftKey ? ensuredDraftRef.current : null;
+    let ensuredProjectId: string | null =
+      overrides?.projectId ?? config.projectId ?? retry?.id ?? null;
+    const importedDraft = retry?.id === ensuredProjectId ? retry.workerDraft : undefined;
 
     // Keep the server draft when switching destinations. Managed builds choose their own images.
     const imageOptions = isProviderManagedRelease(config)
@@ -754,8 +841,11 @@ export function useDeploymentBuild(
 
     try {
       if (!saveConfigOnly && deploymentRoutingIssue(config))
-        throw new Error("Complete each custom domain and remove duplicate hostnames before deploying.");
-      const hostingDomains = !saveConfigOnly && isProviderManagedRelease(config) ? selectedHostingDomains(config) : [];
+        throw new Error(
+          "Complete each custom domain and remove duplicate hostnames before deploying.",
+        );
+      const hostingDomains =
+        !saveConfigOnly && isProviderManagedRelease(config) ? selectedHostingDomains(config) : [];
       // ── Save-only (Edit from the Runtime page): the project ALREADY exists,
       // so persist build + runtime config through POST /:id/options. Monorepo
       // app settings use the existing ensure contract with only those fields;
@@ -773,24 +863,44 @@ export function useDeploymentBuild(
         try {
           const saved = config.savedComposeServices;
           const saveServices = usesServiceDeployment(config);
-          if (saveServices && saved?.projectId !== projectId) throw new Error("Reload the project before saving its services");
-          const changes = saveServices && saved ? composeServiceSettingsChanges(config.services, saved) : undefined;
+          if (saveServices && saved?.projectId !== projectId)
+            throw new Error("Reload the project before saving its services");
+          const changes =
+            saveServices && saved
+              ? composeServiceSettingsChanges(config.services, saved)
+              : undefined;
           let services = config.services;
           const savedProtection = await persistRouteProtectionDrafts(projectId, config);
-          if (savedProtection.size) setConfig(prev => syncActiveModeSnapshot(clearRouteProtectionDrafts(prev, savedProtection)));
+          if (savedProtection.size)
+            setConfig((prev) =>
+              syncActiveModeSnapshot(clearRouteProtectionDrafts(prev, savedProtection)),
+            );
           if (changes && saved && (changes.changed.length || changes.removed.length)) {
             const synced = await servicesApi.saveComposeSettings(projectId, changes);
             if (!synced.success) throw new Error("Failed to save service configuration");
-            const savedComposeServices = snapshotComposeServices(projectId, services, synced.services, saved);
-            services = services.map(service => ({
-              ...service, serviceId: savedComposeServices.services.get(service.name)?.id ?? service.serviceId,
+            const savedComposeServices = snapshotComposeServices(
+              projectId,
+              services,
+              synced.services,
+              saved,
+            );
+            services = services.map((service) => ({
+              ...service,
+              serviceId: savedComposeServices.services.get(service.name)?.id ?? service.serviceId,
             }));
-            setConfig(prev => prev.projectId === projectId && prev.savedComposeServices === saved
-              ? { ...prev, services: carryServiceIds(prev.services, services), savedComposeServices }
-              : prev);
+            setConfig((prev) =>
+              prev.projectId === projectId && prev.savedComposeServices === saved
+                ? {
+                    ...prev,
+                    services: carryServiceIds(prev.services, services),
+                    savedComposeServices,
+                  }
+                : prev,
+            );
           }
           await projectsApi.setOptions(projectId, {
-            awsBuildCache: config.deployTarget === "aws" ? config.awsRelease?.buildCache : undefined,
+            awsBuildCache:
+              config.deployTarget === "aws" ? config.awsRelease?.buildCache : undefined,
             awsPageCache: config.deployTarget === "aws" ? config.awsRelease?.pageCache : undefined,
             awsBuildSize: config.deployTarget === "aws" ? config.awsRelease?.buildSize : undefined,
             ...(!isSourceless ? { gitBranch: config.branch } : {}),
@@ -833,12 +943,17 @@ export function useDeploymentBuild(
           }
           await persistProjectEnvDiff(projectId, envPlan.merge);
           if (saveServices) await persistServiceEnvironmentDrafts(projectId, services);
-          if (config.actions) await actionsApi.updateProjectPolicy({ ...config.actions, projectId });
+          if (config.actions)
+            await actionsApi.updateProjectPolicy({ ...config.actions, projectId });
           showToast("Configuration saved", "success", "Saved");
           return projectId;
         } catch (err) {
           // Surface the REAL error (no more opaque "some settings failed").
-          showToast(getApiErrorMessage(err, "Failed to save configuration"), "error", "Save failed");
+          showToast(
+            getApiErrorMessage(err, "Failed to save configuration"),
+            "error",
+            "Save failed",
+          );
           return null;
         }
       }
@@ -851,12 +966,21 @@ export function useDeploymentBuild(
       const usesProjectRoutes = deploymentRouteSource(config) === "project";
 
       // Step 1: Ensure project exists
+      const release = pending?.change.previous ?? config.cloudflareRelease;
+      const draftReview = !saveConfigOnly && workerDraftReview(config, importedDraft);
       const projectData = await projectsApi.ensure({
         ...(compose && config.savedDraft && { expectDraft: true }),
+        ...draftReview,
         awsRelease: config.deployTarget === "aws" ? config.awsRelease : undefined,
-        cloudflareRelease: config.deployTarget === "cloudflare" ? config.cloudflareRelease : undefined,
+        cloudflareRelease:
+          config.deployTarget === "cloudflare" && release
+            ? { ...release, reviewRequired: undefined }
+            : undefined,
         projectId: ensuredProjectId || undefined,
-        serverId: config.deployTarget === "server" || config.deployTarget === "cloud" ? config.serverId : undefined,
+        serverId:
+          config.deployTarget === "server" || config.deployTarget === "cloud"
+            ? config.serverId
+            : undefined,
         name: config.projectName || config.repo || config.localPath?.split("/").pop() || "project",
         gitOwner: isSourceless ? undefined : config.owner || undefined,
         gitRepo: isSourceless ? undefined : config.repo || undefined,
@@ -864,7 +988,8 @@ export function useDeploymentBuild(
         localPath: config.localPath || undefined,
         // Folder-upload projects: mark the source so it renders correctly and
         // can later be switched to a GitHub repo (Source tab / linkRepo).
-        gitProvider: isUpload && !compose ? "upload" : isSourceless ? undefined : config.gitProvider,
+        gitProvider:
+          isUpload && !compose ? "upload" : isSourceless ? undefined : config.gitProvider,
         framework: config.framework,
         packageManager: config.packageManager,
         ...imageOptions,
@@ -882,19 +1007,24 @@ export function useDeploymentBuild(
         // both persists a pin (the push-triggered drift reconcile needs it to
         // re-read the SAME file) and clears one the user removed.
         composePath: config.composePath ?? "",
-        port: config.options.hasServer && config.options.productionPort
-          ? Number(config.options.productionPort)
-          : undefined,
+        port:
+          config.options.hasServer && config.options.productionPort
+            ? Number(config.options.productionPort)
+            : undefined,
         // "None" routing → explicit [] so ensure() doesn't PERSIST a stale free
         // subdomain onto the project row (this runs before the buildAccess
         // payload below, which already handles None the same way).
-        publicEndpoints: saveConfigOnly ? undefined : !routingSupported ? [] : usesProjectRoutes
-          ? config.noPublicRoute
+        publicEndpoints: saveConfigOnly
+          ? undefined
+          : !routingSupported
             ? []
-            : config.publicEndpoints.map((endpoint) => (
-                serializeProjectPublicEndpoint(endpoint, config.options.hasServer)
-              ))
-          : undefined,
+            : usesProjectRoutes
+              ? config.noPublicRoute
+                ? []
+                : config.publicEndpoints.map((endpoint) =>
+                    serializeProjectPublicEndpoint(endpoint, config.options.hasServer),
+                  )
+              : undefined,
         hasServer: config.options.hasServer,
         hasBuild: config.options.hasBuild,
         // Runtime workload (#538): the only way to create a portless worker.
@@ -909,19 +1039,20 @@ export function useDeploymentBuild(
         monorepoApps: isMonorepoDeployment
           ? (config.monorepoApps ?? []).map(serializeMonorepoApp)
           : undefined,
-        monorepoWorkspace: isMonorepoDeployment && config.monorepoWorkspace
-          ? {
-              packageManager: config.monorepoWorkspace.packageManager,
-              prepareCommand: config.monorepoWorkspace.prepareCommand,
-            }
-          : undefined,
+        monorepoWorkspace:
+          isMonorepoDeployment && config.monorepoWorkspace
+            ? {
+                packageManager: config.monorepoWorkspace.packageManager,
+                prepareCommand: config.monorepoWorkspace.prepareCommand,
+              }
+            : undefined,
         // Persist the repo's vercel.json routing so the backend compiles it to
         // OpenResty at deploy (single-domain rewrites, redirects, headers).
         cloudStaticHosting: config.cloudStaticHosting ?? "pages",
-        routingConfig: routingSupported ? config.routingConfig ?? undefined : undefined,
+        routingConfig: routingSupported ? (config.routingConfig ?? undefined) : undefined,
         // Deploy-time readiness gate. Omitted when the Health section was left
         // alone, which is the default — the backend then runs no post-start probe.
-        readiness: compose ? undefined : config.readiness ?? undefined,
+        readiness: compose ? undefined : (config.readiness ?? undefined),
         githubChecks: config.githubChecks,
         releaseCommands: compose ? undefined : config.releaseCommands,
         roles: compose ? undefined : config.roles,
@@ -936,15 +1067,56 @@ export function useDeploymentBuild(
       // Capture for the catch block — buildAccess may throw preflight
       // errors but the project row already exists at this point.
       ensuredProjectId = projectData.project_id;
-      ensuredDraftRef.current = { key: draftKey, id: projectData.project_id };
+      // Matching a pre-existing project by name never grants draft ownership.
+      const workerDraft = projectData.created || importedDraft ? freshWorker : undefined;
+      ensuredDraftRef.current =
+        freshWorker && !workerDraft
+          ? null
+          : { key: draftKey, id: projectData.project_id, workerDraft };
+      // ensure has committed the review even if a later preflight fails.
+      // Keep the saved baseline separate from edits made during the request.
+      // A linked draft already owns the script even if build access fails.
+      // Keep the identity for a fresh owner-scoped review in this wizard.
+      if (projectData.created && !config.projectId && release?.linkedWorker) {
+        setConfig((prev) =>
+          !prev.projectId &&
+          prev.cloudflareRelease?.linkedWorker?.fingerprint === release.linkedWorker?.fingerprint
+            ? syncActiveModeSnapshot({
+                ...prev,
+                projectId: projectData.project_id,
+                savedDraft: true,
+                workerDraft: release,
+              })
+            : prev,
+        );
+      }
+      if (draftReview && release && config.projectId) {
+        const saved = { ...release, reviewRequired: undefined };
+        setConfig((prev) =>
+          prev.projectId === projectData.project_id && prev.cloudflareRelease
+            ? syncActiveModeSnapshot({
+                ...prev,
+                workerDraft: saved,
+                cloudflareRelease: { ...prev.cloudflareRelease, reviewRequired: undefined },
+              })
+            : prev,
+        );
+      }
       // Configure automation before any build is started. A failed setup keeps
       // the draft project recoverable through the existing deployment error path.
       const savedProtection = await persistRouteProtectionDrafts(projectData.project_id!, config);
-      if (savedProtection.size) setConfig(prev => syncActiveModeSnapshot(clearRouteProtectionDrafts(prev, savedProtection)));
-      if (config.actions) await actionsApi.updateProjectPolicy({ ...config.actions, projectId: projectData.project_id! });
+      if (savedProtection.size)
+        setConfig((prev) =>
+          syncActiveModeSnapshot(clearRouteProtectionDrafts(prev, savedProtection)),
+        );
+      if (config.actions)
+        await actionsApi.updateProjectPolicy({
+          ...config.actions,
+          projectId: projectData.project_id!,
+        });
 
       let resolvedEnvPlan = envPlan;
-      if (!config.projectId && projectData.created !== true) {
+      if (loadEnvAfterEnsure && projectData.created !== true) {
         // `ensure` de-duplicates by project slug/branch. A wizard opened as a
         // nominally new repo can therefore resolve to an existing project even
         // though it never loaded that project's env. Re-read the authoritative
@@ -961,21 +1133,25 @@ export function useDeploymentBuild(
         resolvedEnvPlan = matchedEnvPlan;
       }
 
-      // Existing-project env is authoritative in its project store. Apply only
-      // the editor diff before build/access; omitting its envVars payload avoids
-      // the endpoint's legacy full-replace behavior. A genuinely new project
-      // still sends its initial values through build/access to create the store.
+      // Save ordinary edits before admission. Initial variables and pending
+      // Worker secret transfers go through build/access with the snapshot.
       await persistProjectEnvDiff(projectData.project_id, resolvedEnvPlan.merge);
-      if (usesServiceDeployment(config) && config.projectId === projectData.project_id) await persistServiceEnvironmentDrafts(projectData.project_id, config.services);
+      if (usesServiceDeployment(config) && config.projectId === projectData.project_id)
+        await persistServiceEnvironmentDrafts(projectData.project_id, config.services);
 
       if (saveConfigOnly) {
-        showToast("Configuration saved. Changes take effect on the next deployment.", "success", "Saved");
+        showToast(
+          "Configuration saved. Changes take effect on the next deployment.",
+          "success",
+          "Saved",
+        );
         return projectData.project_id;
       }
 
       // Step 2: Create deployment with config snapshot + env vars
       const routingDns = selectedDeploymentDns(config);
       const data = await deployApi.buildAccess({
+        ...(pending && { workerChange: pending.change }),
         ...(routingDns.length ? { routingDns } : {}),
         projectId: projectData.project_id,
         ...(hostingDomains.length ? { hostingDomains } : {}),
@@ -988,20 +1164,25 @@ export function useDeploymentBuild(
         sourceEnvKeys: resolvedEnvPlan.sourceEnvKeys,
         // "None" routing → explicit [] (no public URL). Must be [], not
         // undefined: undefined makes the backend auto-derive a free subdomain.
-        publicEndpoints: !routingSupported ? [] : usesProjectRoutes
-          ? config.noPublicRoute
-            ? []
-            : config.publicEndpoints.map((endpoint) => (
-                serializeBuildPublicEndpoint(endpoint, config.options.hasServer)
-              ))
-          : undefined,
+        publicEndpoints: !routingSupported
+          ? []
+          : usesProjectRoutes
+            ? config.noPublicRoute
+              ? []
+              : config.publicEndpoints.map((endpoint) =>
+                  serializeBuildPublicEndpoint(endpoint, config.options.hasServer),
+                )
+            : undefined,
         buildStrategy:
           isProviderManagedRelease(config) || config.projectType === "docker" || isServiceDeployment
             ? "server"
             : (overrides?.buildStrategy ?? config.buildStrategy),
         deployTarget: config.deployTarget,
         // Managed Cloud workspaces and SSH hosts share the execution reference.
-        serverId: config.deployTarget === "server" || config.deployTarget === "cloud" ? config.serverId : undefined,
+        serverId:
+          config.deployTarget === "server" || config.deployTarget === "cloud"
+            ? config.serverId
+            : undefined,
         // Git-credential forwarding is no longer a per-deploy choice — it's a
         // generic per-operator setting (Settings → GitHub) the API reads directly.
         // Clone location — only meaningful for a server target. Clone-on-server
@@ -1028,7 +1209,8 @@ export function useDeploymentBuild(
         // so gate on the workload, not the legacy hasServer boolean (a worker
         // shares hasServer=false with a static site).
         cloudResourceTier:
-          config.deployTarget === "cloud" && (workloadOf(config.options) !== "static" || !!config.workspaceId)
+          config.deployTarget === "cloud" &&
+          (workloadOf(config.options) !== "static" || !!config.workspaceId)
             ? config.cloudResourceTier
             : undefined,
         cloudResourceCustom:
@@ -1041,6 +1223,17 @@ export function useDeploymentBuild(
       });
 
       if (data.success && data.deployment_id) {
+        if (workerDraft) ensuredDraftRef.current = null;
+        if (config.savedDraft && config.framework === "cloudflare-worker")
+          setConfig((prev) =>
+            prev.projectId === projectData.project_id
+              ? syncActiveModeSnapshot({
+                  ...prev,
+                  savedDraft: false,
+                  workerDraft: prev.workerDraft?.linkedWorker ? prev.workerDraft : undefined,
+                })
+              : prev,
+          );
         setState((prev) => ({
           ...prev,
           deploymentId: data.deployment_id,

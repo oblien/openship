@@ -4,9 +4,11 @@ import {
   cloudAccountBillingAccess,
   computeProviderForCredential,
   cloudAccountRegion,
+  type CloudflareReleaseDestination,
   type ComputeProvider,
 } from "@repo/core";
 import { repos } from "@repo/db";
+import { getConnectionAccess } from "./connection-authorization";
 import { decodeCredentialSecrets } from "./credential.service";
 import { awsAccount } from "./aws/account";
 import { gcpAccount } from "./gcp/account";
@@ -16,6 +18,7 @@ export { cloudCredentialSetup } from "./aws/account";
 
 export interface AccountOptions {
   org: string;
+  linkedWorker?: CloudflareReleaseDestination["linkedWorker"];
   fields: Record<string, string>;
   secrets: Record<string, string>;
   region: string;
@@ -29,6 +32,7 @@ export function cloudAccount(
   fields: Record<string, string>,
   secrets: Record<string, string>,
   region: string = cloudAccountRegion(provider, fields),
+  linkedWorker?: CloudflareReleaseDestination["linkedWorker"],
 ) {
   const billingAccess = cloudAccountBillingAccess(provider, fields);
   const administratorAccess = fields.administratorAccess
@@ -43,7 +47,7 @@ export function cloudAccount(
     case "azure":
       return { provider, ...azureAccount(options) };
     case "cloudflare":
-      return { provider, ...cloudflareAccount(options) };
+      return { provider, ...cloudflareAccount({ ...options, linkedWorker }) };
   }
 }
 
@@ -52,6 +56,7 @@ export async function resolveCloudAccount(
   credentialId: string | null,
   region?: string,
   capability: "compute" | "backups" = "compute",
+  linkedWorker?: CloudflareReleaseDestination["linkedWorker"],
 ) {
   const record = credentialId && (await repos.credential.findById(org, credentialId));
   const providerFor =
@@ -67,7 +72,11 @@ export async function resolveCloudAccount(
       409,
       errorCode,
     );
-  const secrets = decodeCredentialSecrets(record);
+  const secrets =
+    provider === "cloudflare" && record.publicFields.authorization === "oauth"
+      ? (await getConnectionAccess(org, record.id, (id): id is "cloudflare" => id === "cloudflare"))
+          .secrets
+      : decodeCredentialSecrets(record);
   if (!secrets)
     throw new AppError(
       "The cloud credential cannot be decrypted on this controller.",
@@ -77,6 +86,6 @@ export async function resolveCloudAccount(
   return {
     provider,
     record,
-    capabilities: cloudAccount(provider, org, record.publicFields, secrets, region),
+    capabilities: cloudAccount(provider, org, record.publicFields, secrets, region, linkedWorker),
   };
 }

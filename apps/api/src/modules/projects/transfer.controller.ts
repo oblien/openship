@@ -10,12 +10,12 @@ export async function transferToCloud(c: Context) {
 }
 
 export async function previewWorkspaceMove(c: Context) {
-  const body = await c.req.json().catch(() => ({}));
+  const body = await c.req.json();
   return c.json(await operationData(c, getPlatformKernel().projects.previewWorkspaceMove(operationContext(c), param(c, "id"), body)));
 }
 
 export async function moveToWorkspace(c: Context) {
-  const body = await c.req.json().catch(() => ({}));
+  const body = await c.req.json();
   return c.json(await operationData(c, getPlatformKernel().projects.moveToWorkspace(operationContext(c), param(c, "id"), body)));
 }
 

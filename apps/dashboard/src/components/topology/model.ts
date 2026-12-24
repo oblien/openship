@@ -63,6 +63,8 @@ export const deliveryPresentation: Record<DeliveryService, {
   detail: string;
   tone: "edge" | "service";
 }> = {
+  aws: { logo: "aws", detail: "AWS resource", tone: "service" },
+  ec2: { logo: "aws-ec2-instance", detail: "EC2 instance", tone: "service" },
   cloudflare: { logo: "cloudflare", detail: "Proxied hostnames", tone: "edge" },
   worker: { logo: "cloudflare", detail: "Worker name", tone: "service" },
   cloudfront: { logo: "aws-cloudfront", detail: "Distribution hostname", tone: "edge" },
@@ -694,8 +696,8 @@ export function buildProjectTopology({
       const source = nodeId(route.source), target = nodeId(route.target);
       const from = byId.get(source), to = byId.get(target);
       if (!from || !to) continue;
-      const kind = from.deliveryService === "eventbridge" ? "sequence"
-        : from.deliveryService === "ecs" ? "binding" : "route";
+      const kind = route.kind ?? (from.deliveryService === "eventbridge" ? "sequence"
+        : from.deliveryService === "ecs" ? "binding" : "route");
       edges.push({ id: JSON.stringify([source, target, route.label]), source, target,
         kind, scope: "delivery", readOnly: true, label: route.label, description: route.label });
     }

@@ -61,6 +61,7 @@ import {
   resolveTargetPlatform,
 } from "../../lib/deployment-runtime";
 import { notification } from "../../lib/notification-dispatcher";
+import { scheduledAccessBlock, scheduledAccessEmailKey } from "../../lib/scheduled-access";
 import { prunePolicy } from "./retention-prune";
 import { assertPlausibleBackupSizes } from "./backup-size-check";
 import { withBackupDestinationLock, withBackupPolicyLock, withMailBackupLock } from "./backup-lock";
@@ -933,9 +934,12 @@ export class BackupOrchestrator {
         : null;
       const organizationId = run.organizationId ?? destForNotify?.organizationId;
       if (organizationId) {
+        const blocked = run.triggeredBy === "cron" && scheduledAccessBlock(err);
         notification.emit({
           organizationId,
           eventType: "backup_run.failed",
+          emailIdempotencyKey: blocked ? scheduledAccessEmailKey(blocked,
+            ["backup", run.policyId, run.projectId, run.serviceId, run.mailServerId, destId]) : undefined,
           resourceType: "backup_run",
           resourceId: runId,
           payload: {

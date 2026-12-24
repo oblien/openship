@@ -528,7 +528,7 @@ assert submit('a' * 64, '${second}') == 65
 msg.replace_header('From', '${second}')
 assert submit('a' * 64, sender) == 65
 msg.replace_header('From', sender)
-msg.add_attachment(b'fixture', maintype='application', subtype='octet-stream', filename='example.bin')
+msg.add_attachment(b'x' * (2 * 1024 * 1024 + 1), maintype='application', subtype='octet-stream', filename='example.bin')
 assert submit('a' * 64, sender) == 65
 `]);
     await run("python3", "-c", `
@@ -537,7 +537,9 @@ import smtplib
 for user, password in [('${first}', '${password}'), ('${second}', 'isolated-second')]:
     msg = EmailMessage()
     msg['From'], msg['To'], msg['Subject'] = f'Zoë from Support <{user}>', 'visible@external.test', 'API relay'
+    msg['In-Reply-To'] = msg['References'] = '<thread@external.test>'
     msg.set_content('Hello')
+    msg.add_attachment(b'fixture', maintype='application', subtype='pdf', filename='fixture.pdf')
     with smtplib.SMTP('127.0.0.1', 587, timeout=10) as smtp:
         smtp.login(user, password)
         smtp.send_message(msg, user, ['visible@external.test', 'blind@external.test'])
@@ -551,6 +553,8 @@ for user, password in [('${first}', '${password}'), ('${second}', 'isolated-seco
       expect(receipts && receipts.split("\n").map(row => JSON.parse(row)).sort()).toEqual(
         [["first", first], ["second", second]].map(([tenant, from]) => [tenant, expect.objectContaining({
           from, fromName: "Zoë from Support", to: ["visible@external.test"], bcc: ["blind@external.test"], subject: "API relay",
+          inReplyTo: "<thread@external.test>", references: ["<thread@external.test>"],
+          attachments: [{ filename: "fixture.pdf", contentType: "application/pdf", disposition: "attachment", content: "Zml4dHVyZQ==" }],
           idempotencyKey: expect.stringMatching(/^[0-9a-f]{64}$/),
         })]),
       );

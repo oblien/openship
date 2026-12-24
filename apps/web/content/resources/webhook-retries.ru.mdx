@@ -1,0 +1,35 @@
+---
+title: "Как повторить вебхук без двойной обработки"
+description: "Смоделируйте две доставки в PostgreSQL."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "PostgreSQL сохранил evt_17 один раз"
+author: "OpenShip Team"
+---
+
+Ответ может потеряться после записи события. Проверьте подпись и подтвердите получение после фиксации записи.
+
+## Проверка
+
+Временная таблица получает два одинаковых события. Ключ состоит из провайдера, аккаунта и идентификатора события.
+
+```sql
+CREATE TEMP TABLE inbox (
+  provider text, account text, event_id text,
+  PRIMARY KEY (provider, account, event_id)
+);
+INSERT INTO inbox VALUES
+  ('demo', 'shop-a', 'evt_17'),
+  ('demo', 'shop-a', 'evt_17')
+ON CONFLICT DO NOTHING
+RETURNING account, event_id;
+SELECT count(*) FROM inbox;
+```
+
+## Что проверить
+
+Остаётся одна строка. При сбое записи верните ошибку. Сохраните данные для обработки и защитите конечную операцию от повторов.
+
+[Руководство OpenShip](/docs/guides/logs-monitoring)
+
+Источник · [Stripe webhooks](https://docs.stripe.com/webhooks) · [GitHub webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)

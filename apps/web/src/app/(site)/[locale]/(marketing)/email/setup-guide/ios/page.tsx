@@ -1,7 +1,6 @@
 "use client";
 import { useCopy } from "@/i18n/use-copy";
 
-import { Apple } from "lucide-react";
 import { Callout, GuideLayout, GuideSection, Steps } from "../_components/guide-layout";
 
 export default function IosGuidePage() {
@@ -9,7 +8,7 @@ export default function IosGuidePage() {
 
   return (
     <GuideLayout
-      icon={Apple}
+      icon="apple"
       title={copy("iOS & macOS Mail")}
       subtitle={copy(
         "Add your mailbox to Apple's built-in Mail app on iPhone, iPad, or Mac. The flow is identical on all three; screenshots assume iPhone.",

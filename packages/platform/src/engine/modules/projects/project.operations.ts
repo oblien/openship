@@ -9,7 +9,7 @@ import {
 import type { ExecutionContext } from "../../../context";
 import { projectReadFilter } from "../../lib/authorized-projects";
 import { audit } from "../../lib/audit-emitter";
-import { assertNativeSourcePath } from "../../native/source-policy";
+import { assertProjectSourceAccess } from "../../lib/local-source-authority";
 import { createProjectControls } from "./project-controls.operations";
 import { clusterDatabaseEvents } from "./cluster-database.operations";
 import { clusterVolumeEvents } from "./cluster-volume.operations";
@@ -20,9 +20,8 @@ import { subscribeRoutingRetry } from "./project-routing-retry.operations";
 import { maybeCloudProjectRequest } from "../../lib/cloud/project-creation";
 import { assertHostMountWriteAccess } from "../deployments/host-mount-policy";
 
-async function checkSource(input: Partial<CreateProjectInput>) {
-  if (input.localPath && process.env.OPENSHIP_NATIVE === "true")
-    await assertNativeSourcePath(input.localPath);
+async function checkSource(ctx: ExecutionContext, input: Partial<CreateProjectInput>) {
+  await assertProjectSourceAccess(ctx, input);
   if (
     process.env.OPENSHIP_NATIVE === "true" &&
     process.env.OPENSHIP_NATIVE_ROUTING === "none" &&
@@ -52,7 +51,7 @@ const create = async (ctx: ExecutionContext, input: EnsureProjectInput) => {
   if (cloud) return { ...cloud, source: "cloud" as const };
   await assertHostMountWriteAccess(ctx, input);
   const service = await import("./project.service");
-  await checkSource(input);
+  await checkSource(ctx, input);
   if (input.routeStrategy === undefined) {
     const { getRouteStrategy } = await import("../settings/settings.service");
     const preference = await getRouteStrategy(ctx.userId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project.operations"); return "auto" as const; });
@@ -81,7 +80,7 @@ export const projectDependencies: ProjectDependencies = {
     if (cloud) return cloud;
     await assertHostMountWriteAccess(ctx, input, input.projectId);
     const service = await import("./project.service");
-    await checkSource(input);
+    await checkSource(ctx, input);
     return service.ensureProject(input, ctx.organizationId, ctx);
   },
   async get(ctx, id) {
@@ -92,7 +91,7 @@ export const projectDependencies: ProjectDependencies = {
   async update(ctx, id, input) {
     await assertHostMountWriteAccess(ctx, input, id);
     const service = await import("./project.service");
-    await checkSource(input);
+    await checkSource(ctx, input);
     return service.updateProject(id, input, ctx.organizationId);
   },
   async list(ctx, input) {

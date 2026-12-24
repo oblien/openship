@@ -352,6 +352,7 @@ import { resolveDeploymentPlatform, resolveDeploymentRuntime } from "@repo/platf
 import { runDeployPipeline as runRealDeployPipeline } from "../../../../../packages/adapters/src/runtime/deploy-pipeline";
 import { executeRuntimeRelease, type RuntimeReleaseStages } from "@repo/platform/engine/modules/deployments/runtime-release/execute";
 import { publishRuntimeRelease } from "@repo/platform/engine/modules/deployments/runtime-release/deploy";
+import { auditPorts } from "@repo/platform/engine/modules/deployments/port-audit.service";
 import { verifyDeployedContainers } from "@repo/platform/engine/modules/deployments/stability-audit.service";
 import {
   buildProjectRouteDomains,
@@ -380,7 +381,7 @@ function runtime() {
     capabilities: new Set(["prebuiltImage", "deploy", "containerIp", "releaseCommand"]),
     supports(capability: string): boolean {
       return capability === "prebuiltImage" || capability === "deploy" || capability === "containerIp" || capability === "releaseCommand" ||
-        (capability === "dockerHost" && this.name === "docker") ||
+        ((capability === "dockerHost" || capability === "stabilityProbe") && this.name === "docker") ||
         (capability === "clusterStatus" && ["kubernetes", "swarm"].includes(this.name));
     },
     prepareImage: (...args: unknown[]) => mocks.prepareImage(...args),
@@ -1116,6 +1117,36 @@ describe("single-app prebuilt release-image pipeline", () => {
     }));
   });
 
+  it.each([
+    ["local", "container-ip"],
+    ["server", "container-ip"],
+    ["local", "loopback-port"],
+    ["server", "loopback-port"],
+  ] as const)("keeps the previous release on a failed %s Docker startup (%s)", async (target, routeStrategy) => {
+    const previous = deployment({ id: "previous-deployment", containerId: "old-container", status: "ready" });
+    const next = deployment();
+    mocks.findDeploymentById.mockImplementation(async id => id === previous.id ? previous : next);
+    resolvedPlatform.effectiveTarget = target as never;
+    vi.mocked(resolveDeploymentRuntime).mockResolvedValue({ runtime: resolvedRuntime } as never);
+    vi.mocked(verifyDeployedContainers).mockResolvedValueOnce([
+      { verdict: { ok: false }, detail: "container is restarting" } as never,
+    ]);
+    mocks.runDeployPipeline.mockImplementationOnce(runRealDeployPipeline);
+    await kickoffBuild(project({ activeDeploymentId: previous.id, routeStrategy }), next);
+    await drainDeploymentExecutions();
+    expect(mocks.onFailure).toHaveBeenCalledOnce();
+    expect(mocks.onSuccess).not.toHaveBeenCalled();
+    expect(mocks.destroy).toHaveBeenCalledWith("container-1");
+    expect(mocks.destroy).not.toHaveBeenCalledWith("old-container");
+    if (routeStrategy === "loopback-port") {
+      expect(mocks.stop).toHaveBeenCalledWith("old-container");
+      expect(mocks.start).toHaveBeenCalledWith("old-container");
+    } else {
+      expect(mocks.stop).not.toHaveBeenCalledWith("old-container");
+    }
+    expect(repos.deployment.setVerification).not.toHaveBeenCalled();
+  });
+
   it.each(["local", "server", "cloud"])("retires the old Docker container after a successful %s swap with snapshots enabled", async target => {
     const previous = deployment({ id: "previous-deployment", containerId: "old-container", status: "ready" });
     const next = deployment();
@@ -1184,19 +1215,52 @@ describe("single-app prebuilt release-image pipeline", () => {
     expect(mocks.reportPipelineError).not.toHaveBeenCalled();
   });
 
-  it("skips commands for an unpinned rollback rebuilt from source on Bare", async () => {
+  function bareRollback(commitSha: string | null) {
     resolvedRuntime.name = "bare";
+    return deployment({ trigger: "rollback", commitSha, meta: {
+      ...snapshot(), source: "git", build: "none", runtimeMode: "bare", releaseImageRef: undefined,
+      releaseCommands: ["migrate"],
+    } });
+  }
+
+  it("rebuilds the recorded rollback commit on Bare without running release commands", async () => {
+    const commitSha = "a".repeat(40);
     mocks.build.mockResolvedValueOnce({
       status: "deploying", imageRef: "/opt/openship/.builds/candidate", durationMs: 1,
     });
-    await run(deployment({ trigger: "rollback", meta: {
-      ...snapshot(), source: "git", build: "none", runtimeMode: "bare", releaseImageRef: undefined,
-      releaseCommands: ["migrate"],
-    } }));
-    await vi.waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledOnce());
-    await waitForDeploymentQuiescence("deployment-1", "project-1");
+    await run(bareRollback(commitSha));
+    await drainDeploymentExecutions();
+    expect(mocks.onSuccess).toHaveBeenCalledOnce();
     expect(mocks.build).toHaveBeenCalledOnce();
+    expect(mocks.build.mock.calls[0]?.[0].commitSha).toBe(commitSha);
     expect(mocks.runReleaseCommand).not.toHaveBeenCalled();
+  });
+
+  it("refuses to rebuild branch HEAD on Bare without a recorded rollback commit", async () => {
+    await run(bareRollback(null));
+    await drainDeploymentExecutions();
+    expect(mocks.reportPipelineError.mock.calls[0]?.[1]).toMatch(/no commit/);
+    expect(mocks.resolveBuildGitToken).not.toHaveBeenCalled();
+    expect(mocks.build).not.toHaveBeenCalled();
+    expect(mocks.runReleaseCommand).not.toHaveBeenCalled();
+    expect(mocks.deploy).not.toHaveBeenCalled();
+  });
+
+  it("stops an artifact-only rollback if the worker discovers a service that needs Git", async () => {
+    vi.mocked(shouldUseProjectServicePipeline).mockResolvedValue(true);
+    vi.mocked(resolveProjectServicePreflightServices).mockResolvedValue([
+      { name: "worker", build: "./worker", kind: "compose", enabled: true },
+    ] as never);
+    await run(deployment({ trigger: "rollback", commitSha: "a".repeat(40), meta: {
+      ...snapshot(), source: "git", build: "dockerfile", releaseImageRef: undefined,
+      serviceDeploymentMode: "services", handoverAppImage: RESOLVED_IMAGE,
+    } }));
+    await drainDeploymentExecutions();
+    expect(mocks.reportPipelineError.mock.calls[0]?.[1]).toMatch(/requires repository access/);
+    expect(mocks.resolveBuildGitToken).not.toHaveBeenCalled();
+    expect(mocks.build).not.toHaveBeenCalled();
+    expect(executeComposePipeline).not.toHaveBeenCalled();
+    expect(mocks.deploy).not.toHaveBeenCalled();
   });
 
   it("does not mistake a pinned artifact on a normal deployment for rollback", async () => {
@@ -2167,11 +2231,58 @@ describe("single-app prebuilt release-image pipeline", () => {
       );
     });
 
-    it("wires no health check for a server target when the project has not enabled probing", async () => {
+    it.each(["local", "server"])("vetoes a crash loop before routing on %s Docker without opting into a probe", async target => {
+      const executor = serverExecutor(vi.fn());
+      useTarget(target, executor);
+      const { env, containerId, config } = await captureEnvironment({
+        enabled: false, stabilization: false, onFailure: "warn",
+      });
+      vi.mocked(verifyDeployedContainers).mockResolvedValueOnce([
+        { verdict: { ok: false, status: "crash_loop" }, detail: "Restarting (127)" } as never,
+      ]);
+      await expect(env.healthCheck!(containerId, config)).rejects.toThrow("Restarting (127)");
+      expect(executor.forwardPort).not.toHaveBeenCalled();
+    });
+
+    it("holds the old route when SSH inspection fails before cutover", async () => {
       useTarget("server", serverExecutor(vi.fn()));
+      const { env, containerId, config } = await captureEnvironment({});
+      vi.mocked(verifyDeployedContainers).mockImplementationOnce(async (_runtime, _targets, _logger, opts) => {
+        opts?.onUnverified?.("SSH connection lost");
+        return [];
+      });
+      await expect(env.healthCheck!(containerId, config)).rejects.toThrow("SSH connection lost");
+    });
 
+    it("keeps a verified deployment if a later inspection loses the host connection", async () => {
+      useTarget("server", serverExecutor(vi.fn()));
+      vi.mocked(auditPorts).mockResolvedValueOnce([{ port: 8080, checked: false, listening: false }]);
+      const { env, containerId, config } = await captureEnvironment({});
+      await env.healthCheck!(containerId, config);
+      vi.mocked(verifyDeployedContainers).mockImplementationOnce(async (_runtime, _targets, _logger, opts) => {
+        opts?.onUnverified?.("SSH connection lost");
+        return [];
+      });
+      await expect(env.verifyPublished(containerId, config, [])).resolves.toBeUndefined();
+      expect(verifyDeployedContainers).toHaveBeenLastCalledWith(resolvedRuntime, expect.anything(),
+        expect.anything(), expect.objectContaining({ windowMs: 0 }));
+    });
+
+    it("rechecks Docker if the published port could not be inspected", async () => {
+      useTarget("server", serverExecutor(vi.fn()));
+      vi.mocked(auditPorts).mockResolvedValueOnce([{ port: 8080, checked: false, listening: false }]);
+      const { env, containerId, config } = await captureEnvironment({});
+      await env.healthCheck!(containerId, config);
+      vi.mocked(verifyDeployedContainers).mockResolvedValueOnce([
+        { verdict: { ok: false }, detail: "Container exited during publication" } as never,
+      ]);
+      await expect(env.verifyPublished(containerId, config, [])).rejects.toThrow("exited during publication");
+    });
+
+    it("keeps Bare opt-in", async () => {
+      resolvedRuntime.name = "bare";
+      useTarget("server", serverExecutor(vi.fn()));
       const { env } = await captureEnvironment({ enabled: false });
-
       expect(env.healthCheck).toBeUndefined();
     });
 

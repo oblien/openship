@@ -1,3 +1,4 @@
+import { mailToolLabels, permissions, sendingSummary } from "@/lib/agent-setup";
 import { useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
@@ -15,19 +16,14 @@ import { normalizeMindwireMessages } from "@mindwire-ai/client/mindwire";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@zero/server/trpc";
 import { useTRPC, useTRPCClient } from "@/providers/query-provider";
-import { AssistantIcon } from "@/components/icons/mail-icons";
-import { Mail, Search, Inbox, PencilCompose } from "@/components/icons/icons";
+import { AssistantIcon, MailIcon } from "@/components/icons/mail-icons";
+import { Mail } from "@/components/icons/icons";
 import { Button } from "@/components/ui/button";
 
 type State = inferRouterOutputs<AppRouter>["assistant"]["state"];
 type Message = State["messages"][number];
 const markdownComponents = { img: () => null };
-const toolLabels: Record<string, string> = {
-  mail_search: "Search mail",
-  mail_read: "Read mail",
-  mail_save_draft: "Save draft",
-  mail_prepare_send: "Prepare a send",
-};
+const toolLabels: Record<string, string> = mailToolLabels;
 const tools: ToolActivityConfig = {
   mode: "inline",
   describeTool: (call) => ({
@@ -74,10 +70,25 @@ function MailSources(props: unknown) {
 }
 const statusComponents = { "mail.sources": MailSources };
 const suggestions = [
-  { icon: Inbox, label: "Catch up on unread mail", prompt: "Summarize my unread mail" },
-  { icon: Search, label: "Find a conversation", prompt: "Help me find messages that need a reply" },
-  { icon: PencilCompose, label: "Draft a reply", prompt: "Help me draft a reply" },
-];
+  { scope: "mail:read", label: "Catch up on unread mail", prompt: "Summarize my unread mail" },
+  { scope: "mail:draft", label: "Draft a reply", prompt: "Help me draft a reply" },
+  { scope: "mail:send-direct", label: "Send an email", prompt: "Send an email to " },
+  {
+    scope: "mail:send",
+    label: "Prepare a send for review",
+    prompt: "Prepare an email for my review to ",
+  },
+  {
+    scope: "mail:outbox",
+    label: "Check scheduled mail",
+    prompt: "Show my upcoming scheduled sends",
+  },
+  {
+    scope: "mail:read",
+    label: "Find a conversation",
+    prompt: "Help me find messages that need a reply",
+  },
+] as const;
 
 export function MailConversation({
   state,
@@ -92,7 +103,9 @@ export function MailConversation({
   const trpc = useTRPC();
   const cache = useQueryClient();
   const [context, setContext] = useState<{ id: string; folder: string } | null>(null);
-  const includeThread = !!context && context.id === currentId && context.folder === folder;
+  const canRead = state.scopes.includes("mail:read");
+  const includeThread =
+    canRead && !!context && context.id === currentId && context.folder === folder;
   const current = useRef({ state, context: includeThread ? context : null });
   current.current = { state, context: includeThread ? context : null };
   const adapter = useMemo<ChatApiHandler>(() => {
@@ -195,7 +208,20 @@ export function MailConversation({
               completed = true;
               wire("ai_response_end", { status: "end" });
               void cache.invalidateQueries({ queryKey: trpc.assistant.pathKey() });
-              void cache.invalidateQueries({ queryKey: trpc.outbox.pathKey() });
+              if (event.message.tools?.length) {
+                for (const router of [
+                  trpc.mail,
+                  trpc.drafts,
+                  trpc.labels,
+                  trpc.outbox,
+                  trpc.blockedSenders,
+                  trpc.templates,
+                  trpc.settings,
+                  trpc.shortcut,
+                ]) {
+                  void cache.invalidateQueries({ queryKey: router.pathKey() });
+                }
+              }
             }
           }
           if (!completed && !reader.signal.aborted)
@@ -233,7 +259,8 @@ export function MailConversation({
       >
         <MailChat
           includeThread={includeThread}
-          canInclude={!!(currentId && folder)}
+          canInclude={canRead && !!(currentId && folder)}
+          scopes={state.scopes}
           onContext={() =>
             setContext(includeThread || !currentId || !folder ? null : { id: currentId, folder })
           }
@@ -244,14 +271,17 @@ export function MailConversation({
 }
 
 function MailChat({
+  scopes,
   includeThread,
   canInclude,
   onContext,
 }: {
+  scopes: State["scopes"];
   includeThread: boolean;
   canInclude: boolean;
   onContext(): void;
 }) {
+  const visible = suggestions.filter((item) => scopes.includes(item.scope)).slice(0, 3);
   const chat = useChatContext();
   const [draft, setDraft] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
@@ -271,24 +301,29 @@ function MailChat({
             <AssistantIcon className="mb-4 size-6" />
             <h3 className="text-lg font-medium tracking-tight">A little help with your mail</h3>
             <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
-              Find a conversation, catch up, or start a reply.
+              {sendingSummary(scopes)}.{" "}
+              <Link to="/settings/agents" className="underline underline-offset-2">
+                Manage access
+              </Link>
             </p>
-            <div className="mt-5 space-y-0.5 rounded-xl bg-muted/40 p-1">
-              {suggestions.map(({ icon: Icon, label, prompt }) => (
-                <button
-                  key={label}
-                  type="button"
-                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] hover:bg-accent"
-                  onClick={() => {
-                    setDraft(prompt);
-                    input.current?.focus();
-                  }}
-                >
-                  <Icon className="size-4 shrink-0" />
-                  <span>{label}</span>
-                </button>
-              ))}
-            </div>
+            {visible.length > 0 && (
+              <div className="mt-5 space-y-0.5 rounded-xl bg-muted/40 p-1">
+                {visible.map(({ scope, label, prompt }) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] hover:bg-accent"
+                    onClick={() => {
+                      setDraft(prompt);
+                      input.current?.focus();
+                    }}
+                  >
+                    <MailIcon name={permissions.find((item) => item.scope === scope)!.icon} />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

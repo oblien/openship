@@ -39,7 +39,7 @@ export function DedicatedInboxSetup({
     const sender = saved.data?.domain === dns.domain ? saved.data : undefined;
     const { aaaa, mx } = dedicatedInboxRecords(serviceId, dns.domain, dns.ipv6);
     return (
-      <section className="space-y-3 rounded-2xl bg-card p-5">
+      <section className="min-w-0 space-y-4">
         <h2 className="font-medium">Setting up mail for {dns.domain}</h2>
         {saved.error && <p role="alert" className="text-sm text-danger">{saved.error} <Button size="sm" variant="ghost" onClick={saved.refresh}>{t.actions.retry}</Button></p>}
         <DnsRecordsPanel domain={dns.domain} records={[

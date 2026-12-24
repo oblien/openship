@@ -354,12 +354,6 @@
     }
   },
   "resourcesGuide": {
-    "freeEmail": "E-mail grátis",
-    "recipientsPerMonth": "{count} destinatários/mês",
-    "mailboxOne": "{count} caixa de correio",
-    "mailboxesMany": "{count} caixas de correio",
-    "mailDomainOne": "{count} domínio de e-mail",
-    "mailDomainsMany": "{count} domínios de e-mail",
     "concurrentBuilds": "Compilações simultâneas",
     "title": "Como funciona o uso do Cloud",
     "credits": "Créditos Cloud",
@@ -414,7 +408,8 @@
     "usageNote": "Sobre o uso.",
     "planUsageNote": "Compilações e apps em execução compartilham uma franquia. A duração depende do consumo de recursos. Os apps pausam quando ela acaba; adicione saldo de uso para continuar.",
     "poolNote": "CPU, RAM e armazenamento são compartilhados entre os espaços, incluindo os parados e as alterações pendentes.",
-    "creditAllowances": "Créditos incluídos por ciclo de cobrança"
+    "creditAllowances": "Créditos incluídos por ciclo de cobrança",
+    "freeSubdomains": "Subdomínios {suffix} gratuitos"
   },
   "onboarding": {
     "workspaceDescription": "Escolha um plano para começar a compilar e executar seus aplicativos.",
@@ -444,7 +439,7 @@
     "paymentDescription": "Os dados de pagamento e as faturas estarão disponíveis após sua primeira compra.",
     "topupsTitle": "Comece com um plano de Cloud",
     "topupsDescription": "Seu plano inclui uso para builds e apps. Adicione mais quando a assinatura estiver ativa.",
-    "compareTitle": "Encontre o plano certo",
+    "compareTitle": "Planos de computação",
     "compareDescription": "Compare projetos, serviços, tempo de build, CPU e memória disponíveis para cada app.",
     "savedProjects": "Projetos salvos neste espaço de trabalho: {count}. Assine para adicionar mais."
   },
@@ -485,7 +480,7 @@
     "exhaustedTitle": "Créditos Cloud esgotados",
     "exhaustedDescription": "As novas cargas de trabalho ficam bloqueadas até adicionar créditos ou renovar a quota paga. Consulte a faturação para ver as opções.",
     "buyCredits": "Comprar mais créditos",
-    "wrongOrganization": "Este link de faturação não está disponível para a sua conta. Inicie sessão com uma conta da organização deste alerta.",
+    "wrongOrganization": "Inicie sessão com uma conta da organização titular deste plano.",
     "title": "Créditos Cloud",
     "backToBilling": "Voltar ao faturamento"
   },
@@ -739,7 +734,7 @@
     "manage": "Gerencie seu servidor",
     "manageDescription": "Conecte seus servidores para gerenciar implantações, domínios, monitoramento e backups.",
     "mode": "Modelo de cobrança",
-    "monthly": "Planos Cloud"
+    "monthly": "Computação"
   },
   "compute": {
     "title": "Cobertura mensal",
@@ -826,34 +821,63 @@
   "managementPlans": {
     "checkingAccess": "Verificando o acesso ao gerenciamento…",
     "accessUnavailable": "Não foi possível verificar o acesso ao gerenciamento",
+    "trialOffer": "Um mês grátis · Sem cartão",
+    "startTrial": "Testar Basic grátis",
+    "trialDescription": "Gerencie até {count} servidores próprios com o Basic. O período de teste termina automaticamente.",
+    "trialEnds": "O teste do Basic termina em {date}",
+    "trialEnded": "O teste do Basic terminou em {date}",
+    "trialHint": "Seus aplicativos continuam funcionando após o teste. O plano pago só começa quando você conclui a compra.",
+    "trialReminder": "Escolha um plano para continuar implantando aplicativos e monitorando seus servidores com o OpenShip. Se o teste terminar, seus aplicativos continuarão funcionando e não haverá cobrança.",
+    "trialLater": "Agora não",
+    "trialPayment": "Assim que o pagamento for confirmado, o teste termina e sua assinatura começa imediatamente.",
     "externalSlotsFull": "As {count} vagas para servidores SSH estão em uso. Aumente o limite para adicionar outro servidor SSH.",
     "label": "Plano de suporte",
     "basic": "Básico",
     "priority": "Prioritário",
     "email": "Suporte por e-mail",
     "prioritySupport": "Suporte prioritário",
-    "description": "Implante e atualize aplicativos, monitore a integridade e faça backup dos dados. Seus servidores, gerenciados pelo OpenShip.",
-    "basicDescription": "Para aplicativos do dia a dia e projetos pessoais.",
-    "priorityDescription": "Para aplicativos em produção que precisam de suporte prioritário.",
+    "description": "Implante e monitore seus apps no seu VPS ou em uma máquina virtual na AWS, no Azure ou no Google Cloud.",
+    "basicDescription": "Implante projetos pessoais pelo Git e receba ajuda por e-mail para configurar seus apps.",
+    "priorityDescription": "Tenha suporte prioritário se uma implantação falhar ou um serviço sair do ar em produção.",
     "serversIncluded": "{count} servidores conectados",
     "serverCount": "Servidores",
     "extraServers": "{included} incluídos · {price}/mês por servidor adicional",
+    "annualExtraServers": "{included} incluídos · {price}/ano por servidor extra",
     "billingNote": "Cobrança mensal, cancele quando quiser",
     "selected": "Selecionado",
     "select": "Escolher {name}",
     "monthlyTotal": "Total mensal",
     "includedTitle": "Incluído nos dois planos",
     "cloudIncluded": "O Basic está incluído no seu Cloud Space pago. O Priority acrescenta {price}/mês.",
+    "annualCloudIncluded": "O Basic está incluído no seu Cloud Space pago. O Priority custa mais {price}/ano.",
     "cloudBasic": "Incluído com o Cloud",
     "perMonth": "/mês",
     "features": {
-      "updates": "Implantação de apps e atualização de imagens",
-      "health": "Verificações de integridade e alertas",
-      "monitoring": "Monitoramento de CPU, memória e armazenamento",
-      "domains": "Domínios e HTTPS automático",
-      "backups": "Backups agendados e restauração",
-      "automation": "Acesso por API, SDK e CLI"
-    }
+      "deployments": {
+        "title": "Implantações e HTTPS",
+        "description": "Implante pelo Git ou com uma imagem Docker. O OpenShip ativa o HTTPS nos seus domínios."
+      },
+      "monitoring": {
+        "title": "Monitoramento e alertas",
+        "description": "Monitore CPU, memória e disco. Receba alertas quando um app sair do ar."
+      },
+      "backups": {
+        "title": "Backups e automação",
+        "description": "Agende backups e restaure dados. Automatize tarefas com a API, o SDK ou a CLI."
+      }
+    },
+    "included": "Incluídos",
+    "additionalServer": "Servidor adicional",
+    "computeTitle": "Precisa de um servidor?",
+    "computeDescription": "Com o OpenShip Compute, você recebe um servidor gerenciado e pode implantar direto do Git.",
+    "computeAction": "Ver planos do Compute",
+    "dedicatedQuote": "Cotar servidor dedicado"
+  },
+  "serviceRenewal": {
+    "processing": "Renovação em andamento",
+    "retrying": "Nova tentativa de pagamento pendente",
+    "processingHint": "Seu plano continua ativo até {date} enquanto processamos a renovação. Nenhuma ação é necessária.",
+    "retryingHint": "Seu plano continua ativo até {date}. Confira a forma de pagamento antes da próxima tentativa."
   },
   "hub": {
     "addPlan": "Adicionar plano",
@@ -878,7 +902,9 @@
     "unitPrice": "{price} por servidor adicional / mês",
     "slotHint": "O plano de suporte permanece igual. Confira o valor devido antes de continuar.",
     "currentTotal": "Total mensal atual",
+    "currentAnnualTotal": "Total anual atual",
     "newTotal": "Novo total mensal",
+    "newAnnualTotal": "Novo total anual",
     "dueNow": "Devido agora",
     "checkingPrice": "Verificando preço…",
     "refreshPrice": "Atualizar preço",
@@ -886,6 +912,7 @@
     "confirmAddition": "Confirmar alteração",
     "selectedPlan": "Plano selecionado",
     "monthlyChange": "Alteração mensal estimada",
+    "annualChange": "Variação anual estimada",
     "processing": "Atualizando…",
     "effective": "Válido em {date}",
     "totalSlots": "{count} vagas de servidor no total"
@@ -955,5 +982,13 @@
     "monthly": "Mês",
     "resource": "Serviço",
     "value": "Quantidade"
+  },
+  "mailPricing": {
+    "webmail": "Acesso por webmail e IMAP",
+    "assistant": "Resumos e rascunhos de respostas com IA",
+    "usage": "Acompanhamento do volume de envios",
+    "sendingDomains": "Domínios de envio",
+    "mailDomains": "Domínios de e-mail",
+    "vmCapacity": "Capacidade da VM"
   }
 }

@@ -18,7 +18,11 @@ import {
   db,
   eq,
   inArray,
+  notInArray,
   isNull,
+  isNotNull,
+  repos,
+  repositoriesForTransaction,
   or,
   schema,
   sql,
@@ -93,6 +97,9 @@ function sameHost(source: ServerRow, target: ServerRow): boolean {
   const host = normalizeHost(source.sshHost);
   return !!host &&
     host === normalizeHost(target.sshHost) &&
+    source.sshHostKey === target.sshHostKey &&
+    (source.sshUser ?? "root") === (target.sshUser ?? "root") &&
+    source.sshArgs === target.sshArgs &&
     (source.sshPort ?? 22) === (target.sshPort ?? 22) &&
     normalizeHost(source.sshJumpHost) === normalizeHost(target.sshJumpHost) &&
     (source.sshTransport ?? "direct") === (target.sshTransport ?? "direct");
@@ -106,13 +113,6 @@ function isLocalHost(server: ServerRow, boxOrg: string | null): boolean {
   if (server.workspaceId || server.purpose === "migration_source") return false;
   if (server.isLocal) return true;
   return resolvesToLocalHost(server) && !!boxOrg && server.organizationId === boxOrg;
-}
-
-/** Facts read outside the move transaction (they use their own connection). */
-interface PlanFacts {
-  boxOrg: string | null;
-  /** Read running work; skipped inside the transaction, which runs right after a checked plan. */
-  checkActiveWork: boolean;
 }
 
 function serverLabel(server: ServerRow): string {
@@ -131,14 +131,17 @@ async function assertMoveAuthority(ctx: ExecutionContext, targetOrganizationId: 
     throw new ForbiddenError("A read-only credential cannot move projects.");
   if (ctx.credential?.organizationId && ctx.credential.organizationId !== targetOrganizationId)
     throw new ForbiddenError("This credential is limited to one workspace and cannot move projects out of it.");
-  const [membership] = await reader
-    .select({ role: schema.member.role })
+  // Re-read both memberships and hold them through the ownership change.
+  const query = reader
+    .select({ role: schema.member.role, organizationId: schema.member.organizationId })
     .from(schema.member)
-    .where(and(eq(schema.member.organizationId, targetOrganizationId), eq(schema.member.userId, ctx.userId)))
-    .limit(1);
-  // Same answer for "no such workspace" and "not a member": never reveal other workspaces.
-  if (!membership) throw new NotFoundError("Workspace");
-  if (!ADMIN_ROLES.has(membership.role))
+    .where(and(inArray(schema.member.organizationId, [ctx.organizationId, targetOrganizationId]), eq(schema.member.userId, ctx.userId)));
+  const memberships = reader === db ? await query : await query.for("share");
+  if (!memberships.some(row => row.organizationId === ctx.organizationId && ADMIN_ROLES.has(row.role)))
+    throw new ForbiddenError("Only workspace owners and admins can move projects to another workspace.");
+  const target = memberships.find(row => row.organizationId === targetOrganizationId);
+  if (!target) throw new NotFoundError("Workspace");
+  if (!ADMIN_ROLES.has(target.role))
     throw new ForbiddenError("You must be an owner or admin of the destination workspace.");
 }
 
@@ -157,10 +160,15 @@ async function loadApp(projectId: string, organizationId: string, reader: Reader
   const [app] = lock ? await appQuery.for("update") : await appQuery;
   if (!app) throw new NotFoundError("Project", projectId);
   // Soft-deleted environments move too: their ids still own history rows.
-  const environments = await reader
+  const rows = reader
     .select()
     .from(schema.project)
-    .where(eq(schema.project.groupId, app.id));
+    .where(eq(schema.project.groupId, app.id))
+    .orderBy(schema.project.id);
+  const environments = lock ? await rows.for("update") : await rows;
+  if (!environments.some(row => row.id === projectId && !row.deletedAt) ||
+      environments.some(row => row.organizationId !== organizationId))
+    throw new NotFoundError("Project", projectId);
   return { app, environments };
 }
 
@@ -168,17 +176,17 @@ async function planWithReader(
   ctx: ExecutionContext,
   projectId: string,
   input: WorkspaceMoveInput,
-  reader: Reader,
-  lock: boolean,
-  facts: PlanFacts,
+  boxOrg: string | null,
+  tx?: DatabaseTransaction,
 ): Promise<WorkspaceMovePlan & { serverMap: Map<string, string>; projectIds: string[] }> {
+  const reader = tx ?? db;
   const sourceOrganizationId = ctx.organizationId;
   const targetOrganizationId = input.targetOrganizationId;
   if (targetOrganizationId === sourceOrganizationId)
     throw new AppError("The project is already in this workspace.", 409, "WORKSPACE_MOVE_SAME_WORKSPACE");
   await assertMoveAuthority(ctx, targetOrganizationId, reader);
 
-  const { app, environments } = await loadApp(projectId, sourceOrganizationId, reader, lock);
+  const { app, environments } = await loadApp(projectId, sourceOrganizationId, reader, !!tx);
   const projectIds = environments.map((row) => row.id);
   const live = environments.filter((row) => !row.deletedAt);
   const blockers: WorkspaceMoveBlocker[] = [];
@@ -188,7 +196,8 @@ async function planWithReader(
   };
 
   // ── Environment targets that are owned by the source workspace ────────────
-  for (const row of live) {
+  // Archived environments keep their history and can still own credentials.
+  for (const row of environments) {
     const label = `${row.name} (${row.environmentName})`;
     if (isControlPlaneProject(row))
       block("CONTROL_PLANE", "The Openship control plane cannot move to another workspace.");
@@ -196,16 +205,24 @@ async function planWithReader(
       block("MANAGED_SERVER", `${label} runs on a managed Cloud server. Migrate it to a connected server before moving it.`);
     if (row.clusterId)
       block("CLUSTER", `${label} deploys to a cluster owned by this workspace. Move it off the cluster before moving it.`);
+    if (row.cloneTokenEncrypted || row.providerImport || row.objectStorage || row.staticPublisherKey)
+      block("WORKSPACE_BINDING", "Remove workspace-bound clone credentials, imports, storage or static publishing before moving this project.");
     if (row.cloudflareRelease || row.awsRelease)
       block("RELEASE_CREDENTIAL", `${label} publishes with a provider credential owned by this workspace. Remove the release destination before moving it.`);
   }
 
   // ── Servers: re-point each one at the destination's row for the same host ──
-  const sourceServerIds = [...new Set(live.map((row) => row.serverId).filter((id): id is string => !!id))];
-  const sourceServers = sourceServerIds.length
-    ? await reader.select().from(schema.servers).where(inArray(schema.servers.id, sourceServerIds))
-    : [];
-  const targetServers = await reader
+  const sourceServerIds = [...new Set(environments.map((row) => row.serverId).filter((id): id is string => !!id))];
+  const sourceQuery = reader.select().from(schema.servers).where(and(
+    inArray(schema.servers.id, sourceServerIds),
+    eq(schema.servers.organizationId, sourceOrganizationId),
+    eq(schema.servers.purpose, "deployment"),
+    isNull(schema.servers.workspaceId),
+  ));
+  const sourceServers = tx ? await sourceQuery.for("share") : await sourceQuery;
+  if (sourceServers.length !== sourceServerIds.length)
+    block("SERVER_UNAVAILABLE", "Every environment must use a deployment server owned by this workspace.");
+  const targetQuery = reader
     .select()
     .from(schema.servers)
     .where(and(
@@ -213,19 +230,24 @@ async function planWithReader(
       eq(schema.servers.purpose, "deployment"),
       isNull(schema.servers.workspaceId),
       isNull(schema.servers.oblienCredentialId),
+      isNull(schema.servers.sourceMachine),
     ));
-  const { boxOrg } = facts;
+  const targetServers = tx ? await targetQuery.for("share") : await targetQuery;
   const desktop = env.DEPLOY_MODE === "desktop";
   const serverMap = new Map<string, string>();
   const servers: WorkspaceMoveServer[] = [];
   for (const source of sourceServers) {
+    if (source.oblienCredentialId || source.sourceMachine) {
+      block("PROVIDER_SERVER", "Migrate projects on provider-managed machines to a connected server before moving.");
+      continue;
+    }
     const sourceIsLocal = isLocalHost(source, boxOrg);
     const candidates: ServerRow[] = [];
     for (const target of targetServers) {
       // This host may only be driven as "local" by the workspace that owns it.
       if (sourceIsLocal) {
         if (isLocalHost(target, boxOrg)) candidates.push(target);
-      } else if (sameHost(source, target)) candidates.push(target);
+      } else if (!isLocalHost(target, boxOrg) && sameHost(source, target)) candidates.push(target);
     }
     const mapped = input.serverMappings?.[source.id];
     const chosen = mapped
@@ -242,9 +264,7 @@ async function planWithReader(
       serverMap.set(source.id, chosen.id);
       continue;
     }
-    if (source.oblienCredentialId)
-      block("PROVIDER_SERVER", `Server ${serverLabel(source)} is a provider-managed machine owned by this workspace. Migrate the project to a connected server first.`);
-    else if (mapped)
+    if (mapped)
       block("SERVER_MAPPING_INVALID", `The chosen destination server for ${serverLabel(source)} does not point at the same host.`);
     else if (candidates.length > 1)
       block("SERVER_MAPPING_REQUIRED", `Choose which destination server to use for ${serverLabel(source)}.`);
@@ -263,7 +283,20 @@ async function planWithReader(
 
   if (projectIds.length) {
     // ── Records that would point back into the source workspace ─────────────
-    const [hostedDns, actionLinks, actionDeploys, clusterDbs, webmail, backupPolicies, links] = await Promise.all([
+    const [secret, pins, previews, historicalTarget, hostedDns, actionLinks, actionDeploys, clusterDbs, webmail, backupPolicies, links] = await Promise.all([
+      reader.select({ id: schema.envVar.id }).from(schema.envVar)
+        .where(and(inArray(schema.envVar.projectId, projectIds), isNotNull(schema.envVar.externalSecret))).limit(1),
+      reader.select({ id: schema.deployment.id }).from(schema.deployment)
+        .where(and(inArray(schema.deployment.projectId, projectIds),
+          sql`${schema.deployment.externalSecretPins} <> '[]'::jsonb`)).limit(1),
+      reader.select({ source: schema.pullRequestPreview.sourceProjectId, preview: schema.pullRequestPreview.projectId })
+        .from(schema.pullRequestPreview)
+        .where(or(inArray(schema.pullRequestPreview.sourceProjectId, projectIds), inArray(schema.pullRequestPreview.projectId, projectIds))),
+      reader.select({ id: schema.deployment.id }).from(schema.deployment)
+        .where(and(inArray(schema.deployment.projectId, projectIds),
+          sql`${schema.deployment.meta}->>'serverId' IS NOT NULL`,
+          notInArray(sql`${schema.deployment.meta}->>'serverId'`, sourceServerIds),
+        )).limit(1),
       reader.select({ id: schema.hostedDnsRecord.projectId }).from(schema.hostedDnsRecord).where(inArray(schema.hostedDnsRecord.projectId, projectIds)).limit(1),
       reader.select({ id: schema.actionProject.projectId }).from(schema.actionProject).where(inArray(schema.actionProject.projectId, projectIds)).limit(1),
       reader.select({ id: schema.actionDeployment.projectId }).from(schema.actionDeployment).where(inArray(schema.actionDeployment.projectId, projectIds)).limit(1),
@@ -286,12 +319,19 @@ async function planWithReader(
     if (backupPolicies.length)
       block("BACKUP_POLICY", "This project has backup policies that write to this workspace's backup destinations. Remove them, move the project, then set up backups in the destination workspace.");
     const owned = new Set(projectIds);
+    if (historicalTarget.length)
+      block("DEPLOYMENT_TARGET", "An older deployment points to a server outside the current project. Review its rollback targets before moving.");
+    if (secret.length || pins.length)
+      block("EXTERNAL_SECRET", "This project or its deployment history references secrets owned by this workspace.");
+    if (previews.some(row => !owned.has(row.source) || (row.preview && !owned.has(row.preview))))
+      block("LINKED_PREVIEW", "This project and its pull request previews must stay in the same workspace.");
     if (links.some((link) => !owned.has(link.source) || !owned.has(link.target)))
       block("PROJECT_CONNECTION", "This project is connected to other projects in this workspace. Remove those connections before moving.");
 
     // ── Running work would finish against the old owner ──────────────────────
-    for (const id of facts.checkActiveWork ? projectIds : []) {
-      const work = await readActiveProjectWork(id);
+    const workRepos = tx ? repositoriesForTransaction(tx) : repos;
+    for (const id of projectIds) {
+      const work = await readActiveProjectWork(id, workRepos);
       if (work.activeDeployments.length || work.runs.length || work.restores.length || work.migration) {
         block("ACTIVE_WORK", "A deployment, backup, restore or migration is running for this project. Wait for it to finish.");
         break;
@@ -314,7 +354,7 @@ async function planWithReader(
 
   // ── Things that keep working but need attention afterwards ─────────────────
   const installationIds = [...new Set(
-    [app.installationId, ...live.map((row) => row.installationId)].filter((id): id is number => typeof id === "number"),
+    [app.installationId, ...environments.map((row) => row.installationId)].filter((id): id is number => typeof id === "number"),
   )];
   if (installationIds.length) {
     const reachable = await reader
@@ -324,8 +364,8 @@ async function planWithReader(
         eq(schema.gitInstallation.organizationId, targetOrganizationId),
         inArray(schema.gitInstallation.installationId, installationIds),
       ));
-    if (reachable.length < installationIds.length)
-      warnings.push("The destination workspace has not connected this project's Git account. Connect it there so new pushes keep deploying.");
+    if (new Set(reachable.map(row => row.installationId)).size !== installationIds.length)
+      block("GIT_INSTALLATION", "Connect the project's Git account in the destination workspace before moving.");
   }
   warnings.push("Access granted to individual members of this workspace is removed. Grant access again in the destination workspace if needed.");
 
@@ -355,8 +395,7 @@ export async function planProjectWorkspaceMove(
   projectId: string,
   input: WorkspaceMoveInput,
 ): Promise<WorkspaceMovePlan> {
-  const facts = { boxOrg: await boxOwningOrgId(), checkActiveWork: true };
-  return publicPlan(await planWithReader(ctx, projectId, input, db, false, facts));
+  return publicPlan(await planWithReader(ctx, projectId, input, await boxOwningOrgId()));
 }
 
 /** Move the app and all of its environments. Re-plans under a row lock, so a stale preview cannot slip through. */
@@ -368,13 +407,13 @@ export async function moveProjectToWorkspace(
   const target = input.targetOrganizationId;
   const boxOrg = await boxOwningOrgId();
   // The checked plan also verifies membership, so the quota below never answers for a stranger's workspace.
-  const checked = await planWithReader(ctx, projectId, input, db, false, { boxOrg, checkActiveWork: true });
+  const checked = await planWithReader(ctx, projectId, input, boxOrg);
   if (!checked.ok) throw new WorkspaceMoveBlockedError(checked.blockers);
   // Counts the destination's projects like a new one, so a move is not a way around the cap.
   await assertProjectQuota(target);
   return db.transaction(async (tx) => {
     // Re-plan under the app row lock so a concurrent edit cannot slip between check and write.
-    const plan = await planWithReader(ctx, projectId, input, tx, true, { boxOrg, checkActiveWork: false });
+    const plan = await planWithReader(ctx, projectId, input, boxOrg, tx);
     if (!plan.ok) throw new WorkspaceMoveBlockedError(plan.blockers);
     const ids = plan.projectIds;
     const moved: Record<string, number> = {};
@@ -388,7 +427,8 @@ export async function moveProjectToWorkspace(
       .returning());
     for (const env of ids) {
       const [row] = await tx.select({ serverId: schema.project.serverId }).from(schema.project).where(eq(schema.project.id, env));
-      const serverId = row?.serverId ? plan.serverMap.get(row.serverId) ?? row.serverId : row?.serverId ?? null;
+      const serverId = row?.serverId ? plan.serverMap.get(row.serverId) : null;
+      if (!row || serverId === undefined) throw new NotFoundError("Project", env);
       await tx.update(schema.project)
         .set({ organizationId: target, serverId, updatedAt: new Date() })
         .where(eq(schema.project.id, env));

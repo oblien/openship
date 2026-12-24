@@ -1,0 +1,30 @@
+---
+title: "How to review an Ubuntu security patch in OpenShip"
+description: "Inspect every package change, choose a maintenance window and verify the kernel that’s actually running after a reboot."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "An Ubuntu server with a reviewed package update and a separate restart step"
+author: "OpenShip Team"
+---
+
+Your app is healthy, but Monitoring still flags the server underneath it. Rebuilding the app will leave the host’s installed packages in place. Start with the server named in the finding.
+
+## Read the proposed changes
+
+Open the finding in **Monitoring → Security** and follow it to **Servers → Runs**. **Check again** updates the evidence. **Review patch** refreshes the APT package information and shows the exact versions OpenShip proposes to install, including dependencies.
+
+This flow covers targeted packages on supported, customer-managed Ubuntu hosts. It requires Python 3, `python3-apt` and suitable administrator privileges. If a prerequisite is missing or a package is held, investigate before changing the host.
+
+## Review once for this server
+
+Suppose the fix also updates a library used by a background worker. Check how to restart that worker and whether pending jobs can finish. Confirm a recent backup and choose a maintenance window before selecting **Apply reviewed patch**.
+
+The approval is tied to the operator, server connection, advisory and exact package plan. It expires after ten minutes. If a teammate changes the server or APT selects a different package version in the meantime, review the new plan.
+
+## Check the running kernel
+
+Installing a new kernel places files on disk. The old kernel can keep running until the machine restarts. For these findings, **Review reboot** is a separate decision. Check which services share the server before approving an interruption.
+
+When the machine returns, open the run again. Check that OpenShip verified the running kernel, then exercise a real application request. For a library update, check which long-running processes still need a restart.
+
+[Server maintenance and verification](https://github.com/oblien/openship/blob/main/docs/security-advisories.md#customer-operated-server-maintenance) · [Ubuntu’s automatic update settings](https://documentation.ubuntu.com/server/how-to/software/automatic-updates/)

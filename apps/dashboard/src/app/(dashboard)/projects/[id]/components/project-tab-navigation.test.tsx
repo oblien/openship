@@ -127,6 +127,39 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+describe("provider imports use project navigation", () => {
+  const providerImport = {
+    provider: "aws", kind: "cloudfront", credentialId: "account", id: "site",
+    name: "store", status: "Deployed", identity: "link", consoleUrl: "https://console.aws.amazon.com",
+    domains: ["store.example.org"], components: [], releases: [], variables: [], warnings: [], syncedAt: "2026-01-01",
+  } satisfies import("@repo/core").ProviderImport;
+
+  it.each(["desktop", "mobile"])("uses standard workload tabs without exposing server actions on %s", async (layout) => {
+    await render("overview", "aws", { activeDeploymentId: null, providerImport });
+    expect(settings.tabs.map(tab => tab.id)).toEqual([
+      "overview", "topology", "services", "domains", "deployments", "advanced",
+    ]);
+    for (const tab of settings.tabs) {
+      await act(async () => {
+        host.querySelector<HTMLAnchorElement>(`[data-layout="${layout}"] a[href="/projects/project/${tab.id}"]`)!.click();
+      });
+      expectSelected(tab.label, tab.id, false);
+    }
+    expect(platform.commitStatus).not.toHaveBeenCalled();
+    await act(async () => settings.setActiveTab("routing"));
+    expectSelected("Overview", "overview", false);
+  });
+
+  it("exposes only recovery and settings for legacy infrastructure links", async () => {
+    await render("services", "aws", {
+      activeDeploymentId: null, providerImport: { ...providerImport, kind: "acm", domains: [] },
+    });
+    expect(settings.tabs.map(tab => tab.id)).toEqual(["overview", "advanced"]);
+    expectSelected("Overview", "overview", false);
+    expect(host.textContent).not.toContain("Add domain");
+  });
+});
+
 describe("merged project navigation", () => {
   it.each(["desktop", "mobile"])("keeps Domains & Routes selected through AWS refreshes on %s", async (layout) => {
     await render("overview", "aws", {

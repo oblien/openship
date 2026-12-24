@@ -100,6 +100,27 @@ describe("createMaildirOnDisk transport + layout", () => {
     expect(r.last()).toMatch(/^docker exec openship-mail /);
   });
 
+  it("hands the domain and hash-prefix parents to vmail too (#2139)", async () => {
+    vi.mocked(detectMailEngine).mockResolvedValue(CONTAINER);
+    const r = recorder("");
+
+    await createMaildirOnDisk(r.exec as never, generateMaildir("example.com", "test"));
+    const cmd = r.last();
+
+    // mkdir -p creates these parents as root; without the chown, Dovecot
+    // cannot create children under a fresh prefix. The storage base and
+    // node are a bind mount and must stay out of the chown.
+    const parents = [
+      "/var/vmail/vmail1/example.com",
+      "/var/vmail/vmail1/example.com/t",
+      "/var/vmail/vmail1/example.com/t/te",
+    ];
+    for (const parent of parents) expect(cmd).toContain(`'${parent}'`);
+    expect(cmd).toContain("chmod u+rwx");
+    expect(cmd).not.toContain("chown vmail:vmail '/var/vmail' ");
+    expect(cmd).not.toContain("chown vmail:vmail '/var/vmail/vmail1' ");
+  });
+
   it("stays bare on a legacy host-flavor box", async () => {
     vi.mocked(detectMailEngine).mockResolvedValue(HOST);
     const r = recorder("");

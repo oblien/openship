@@ -1,0 +1,34 @@
+---
+title: "Tarayıcı 900 ms ölçerken uygulama neden 120 ms gösteriyor?"
+description: "Tek isteği farklı günlüklerde izleyin."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "Ölçümlerde boşluk bulunan kaynak geçmişi"
+author: "OpenShip Team"
+---
+
+Tarayıcı işlem öncesini ve sonrasını da ölçer.
+
+## Deneyin
+
+Aynı istek kimliğini vekil sunucu ve uygulama günlüklerinde bulun. Değerler milisaniye cinsinden.
+
+```http
+X-Request-ID: r41
+Server-Timing: app;dur=120, db;dur=36
+```
+
+```text
+r41  browser   900 ms
+r41    edge    810 ms
+r41      app   120 ms
+r41        db   36 ms
+```
+
+## Neyi kontrol etmeli?
+
+810 ms içinde uygulama 120 ms harcadı. Kalan 690 ms için bağlantıları, kuyruğu ve aktarımı inceleyin. Veritabanı süresi zaten dahil.
+
+[OpenShip rehberi](/docs/guides/logs-monitoring)
+
+Kaynak · [MDN · Server-Timing](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Server-Timing)

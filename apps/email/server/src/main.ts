@@ -28,6 +28,7 @@ import { trpcServer } from '@hono/trpc-server';
 import { serveStatic } from '@hono/bun';
 import { env } from './env';
 import { authRoutes } from './routes/auth';
+import { hubspotCallback, hubspotCallbackPath } from './mail/notifications/hubspot-oauth';
 import { idleRoute } from './routes/idle';
 import { appRouter } from './trpc';
 import { buildContext } from './ctx';
@@ -37,24 +38,46 @@ import { renderIndexHtml } from './lib/index-html';
 import { sendingAdminRoute } from './routes/sending-admin';
 import { brandingAdminRoute } from './routes/branding-admin';
 import type { Server } from 'bun';
+import { startNotificationWorker } from './mail/notifications/worker';
 import { startOutboxWorker } from './mail/outbox';
+import { startNewsletterWorker } from './mail/newsletters/worker';
+import { unsubscribePrefix, unsubscribeRoutes } from './routes/newsletter-unsubscribe';
+import { agentOAuthRoutes, isChatGptAuthorization } from './mail/agent-oauth';
 import { mailMcpRoutes } from './mail/mcp';
 
 const app = new Hono();
 
-app.use('*', logger());
+// Keep callback state and private unsubscribe links out of request logs.
+const requestLog = logger();
+const isAgentPage = (c: Context) =>
+  (c.req.path === '/settings/agents' || c.req.path === '/login') && c.req.query('client_id') !== undefined;
+app.use('*', (c, next) =>
+  c.req.path.startsWith(unsubscribePrefix + '/') || c.req.path === hubspotCallbackPath || isAgentPage(c)
+    ? next()
+    : requestLog(c, next),
+);
 
-// Defense-in-depth HTTP response headers. We're primarily an API server,
-// so we deliberately leave CSP unset (the only HTML we ever return is
-// the branding JSON / 404 pages, never a UI). Everything else hardens
-// against clickjacking, MIME sniffing, and referrer leaks. HSTS is only
-// meaningful behind HTTPS - hono's middleware no-ops it on plain HTTP.
+// Hono writes secure headers after downstream handlers. Only a validated
+// ChatGPT sign-in or consent document may keep its cross-origin opener.
+app.use('*', async (c, next) => {
+  await next();
+  if (c.req.method !== 'GET' || !isAgentPage(c)) return;
+  c.header('Cache-Control', 'no-store');
+  if (
+    c.res.status === 200 &&
+    c.res.headers.get('Content-Type')?.startsWith('text/html') &&
+    isChatGptAuthorization(c)
+  ) {
+    c.header('Cross-Origin-Opener-Policy', 'unsafe-none');
+  }
+});
+
 app.use(
   '*',
   secureHeaders({
     xFrameOptions: 'DENY',
     xContentTypeOptions: 'nosniff',
-    referrerPolicy: 'strict-origin-when-cross-origin',
+    referrerPolicy: 'no-referrer',
     strictTransportSecurity: 'max-age=31536000; includeSubDomains',
     xPermittedCrossDomainPolicies: 'none',
     crossOriginOpenerPolicy: 'same-origin',
@@ -102,9 +125,12 @@ app.use(
   }),
 );
 
+app.get(hubspotCallbackPath, hubspotCallback);
 app.route('/auth', authRoutes);
+app.route(unsubscribePrefix, unsubscribeRoutes);
 app.route('/mail', idleRoute);
-app.route('/mcp', mailMcpRoutes);
+app.route('/', agentOAuthRoutes);
+for (const path of ['/mcp', '/mcp/']) app.route(path, mailMcpRoutes);
 // Token-gated write API for branding. Openship's dashboard PATCHes
 // here using the shared BRANDING_ADMIN_TOKEN. Reads (`/branding.json`)
 // stay unauthenticated for the login page.
@@ -182,6 +208,8 @@ app.get('*', sendIndexHtml);
 
 const port = env.PORT;
 startOutboxWorker();
+startNewsletterWorker();
+startNotificationWorker();
 console.log(`[zero] listening on http://localhost:${port}`);
 
 export default {

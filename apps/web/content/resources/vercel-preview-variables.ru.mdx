@@ -1,0 +1,27 @@
+---
+title: "Почему предпросмотр Next.js после переезда с Vercel обращается к рабочему API"
+description: "Адрес API может быть встроен в код браузера."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Редактор переменных сборки и запуска"
+author: "OpenShip Team"
+---
+
+Next.js заменяет прямые ссылки на `NEXT_PUBLIC_API_URL` при сборке.
+
+## Проверка
+
+Соберите приложение с одним адресом и запустите с другим. Проверьте запрос чтения в браузере.
+
+```sh
+NEXT_PUBLIC_API_URL=https://api.example.com npm run build
+NEXT_PUBLIC_API_URL=https://preview-api.example.com npm run start
+```
+
+## Что проверить
+
+Останется первый адрес. Пересоберите с адресом предпросмотра. Не храните секреты в публичных переменных.
+
+[Руководство OpenShip](/docs/cloud/vercel-postgres)
+
+Источник · [Vercel · Environments](https://vercel.com/docs/environment-variables) · [Next.js · Environment variables](https://nextjs.org/docs/app/guides/environment-variables)

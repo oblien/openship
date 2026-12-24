@@ -28,6 +28,9 @@ export function AccountSummary({ account, compact }: { account: Credential; comp
   const email = accountEmail(account);
   const identifier = accountIdentifier(account);
   const details = email ? [email] : [];
+  const cloudflareName = account.provider === "cloudflare" && account.publicFields?.accountName;
+  if (cloudflareName && cloudflareName !== account.name && cloudflareName !== email)
+    details.push(cloudflareName);
   if (identifier && identifier !== account.name && identifier !== email && !(compact && email)) {
     details.push(identifier);
   }

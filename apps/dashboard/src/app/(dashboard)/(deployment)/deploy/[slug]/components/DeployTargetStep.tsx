@@ -4,7 +4,11 @@ import { SetupColumns, SetupSidebar } from "./SetupLayout";
 
 import type { PricingState } from "./ReleaseEstimate";
 import { ManagedReleaseFields } from "./ManagedReleaseFields";
-import { DeploymentDestinationPicker, deploymentDestinationReady } from "./DeploymentDestinationPicker";
+import {
+  DeploymentDestinationPicker,
+  deploymentDestinationReady,
+  workerDestinationIssue,
+} from "./DeploymentDestinationPicker";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
@@ -33,6 +37,7 @@ import { describeBuildTarget, describeBuildStrategy, resolveBuildLocation } from
 
 interface CompactSummaryProps {
   deployTarget: DeployTarget;
+  deployMode: string;
   buildStrategy: BuildStrategy;
   awsRelease?: AwsReleaseDestination;
   cloudflareRelease?: CloudflareReleaseDestination;
@@ -65,6 +70,7 @@ interface CompactSummaryProps {
 
 export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
   deployTarget,
+  deployMode,
   buildStrategy,
   awsRelease,
   cloudflareRelease,
@@ -99,6 +105,7 @@ export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
   const target = targetLabels[deployTarget];
   // Remote builds run on the selected destination.
   const buildsHere = resolveBuildLocation({
+    deployMode,
     deployTarget,
     buildStrategy,
     runtimeMode,
@@ -312,7 +319,9 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
   const { config, updateConfig } = useDeployment();
   const { selfHosted, deployMode } = usePlatform();
   const managed = isProviderManagedRelease(config);
-  const destinationReady = deploymentDestinationReady(config, serverSelection.ready);
+  const native = config.framework === "cloudflare-worker";
+  const workerIssue = workerDestinationIssue(config, selfHosted);
+  const destinationReady = deploymentDestinationReady(config, serverSelection.ready, selfHosted);
   // Git credential forwarding is desktop-only — the relay forwards the
   // operator's machine-local `gh`, which only exists on a desktop host.
   const isDesktop = deployMode === "desktop";
@@ -348,7 +357,8 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
   ];
   // Managed builds always execute on the selected server's adapter, and a server
   // Docker build only runs on the server's daemon, so "This Machine" is not offered.
-  const localBuildAvailable = resolveBuildLocation({ ...config, buildStrategy: "local" }) === "local";
+  const bareBuild = resolveBuildLocation({ ...config, buildStrategy: "local" }) === "local";
+  const localBuildAvailable = !isDesktop && bareBuild;
   const visibleBuildOptions =
     !selfHosted || config.deployTarget === "cloud"
       ? []
@@ -365,7 +375,7 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
   // Keep source acquisition editable without promising local image builds.
   const showCloneStrategy = selfHosted &&
     config.deployTarget === "server" &&
-    !localBuildAvailable;
+    !bareBuild;
   // Clone-on-server is the default (primary card); cloning on the api host and
   // uploading is the advanced/manual alternative.
   const cloneStrategy: CloneStrategy = config.cloneStrategy ??
@@ -455,7 +465,10 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
     onContinue();
   };
 
-  const showSettings = showFullPicker && (serverSelection.ready || !!config.serverId) &&
+  const showSettings =
+    !native &&
+    showFullPicker &&
+    (serverSelection.ready || !!config.serverId) &&
     (config.deployTarget === "server" || config.deployTarget === "cloud");
   const cloudStatic =
     config.deployTarget === "cloud" &&
@@ -504,27 +517,37 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
     </Button>
   );
 
-  if (config.deployTarget === "cluster") return (
-    <SetupColumns>
-      <div className="min-w-0 space-y-5">
-        {children}
-        <section className="space-y-3 rounded-2xl bg-card p-5">
-          <div className="flex items-center justify-between gap-4">
-            <h2 className="text-base font-semibold">{t.servers.clusters.listTitle}</h2>
-            {backButton}
-          </div>
-          <p className="text-sm leading-relaxed text-muted-foreground">This project uses the cluster and instance count saved in its Scale controls. OpenShip builds or reuses the application image, starts the instances, and checks their health before switching traffic.</p>
-        </section>
-      </div>
-      <SetupSidebar>
-        {sidebarHeader}
-        <Button type="button" onClick={onContinue} disabled={!config.projectId || serverSelection.disabled} className="w-full">
-          {guided ? t.settings.common.next : ts.continue}
-          <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
-        </Button>
-      </SetupSidebar>
-    </SetupColumns>
-  );
+  if (!native && config.deployTarget === "cluster")
+    return (
+      <SetupColumns>
+        <div className="min-w-0 space-y-5">
+          {children}
+          <section className="space-y-3 rounded-2xl bg-card p-5">
+            <div className="flex items-center justify-between gap-4">
+              <h2 className="text-base font-semibold">{t.servers.clusters.listTitle}</h2>
+              {backButton}
+            </div>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              This project uses the cluster and instance count saved in its Scale controls. OpenShip
+              builds or reuses the application image, starts the instances, and checks their health
+              before switching traffic.
+            </p>
+          </section>
+        </div>
+        <SetupSidebar>
+          {sidebarHeader}
+          <Button
+            type="button"
+            onClick={onContinue}
+            disabled={!config.projectId || serverSelection.disabled}
+            className="w-full"
+          >
+            {guided ? t.settings.common.next : ts.continue}
+            <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
+          </Button>
+        </SetupSidebar>
+      </SetupColumns>
+    );
 
   return (
     <div className="@container/target space-y-6">
@@ -539,9 +562,25 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
               </div>
               {backButton}
             </div>
-            <DeploymentDestinationPicker config={config} selfHosted={selfHosted} onChange={updateConfig} />
-            {managed ? <ManagedReleaseFields key={config.deployTarget} pricing={pricing} /> : <ServerSelectorView selection={serverSelection} label={t.billing.workspaces.destination} compact deploymentReview={guided} />}
-            {!managed && saveDefaultCheckbox}
+            <DeploymentDestinationPicker
+              config={config}
+              selfHosted={selfHosted}
+              onChange={updateConfig}
+            />
+            {managed && !workerIssue && (!native || config.deployTarget === "cloudflare") && (
+              <ManagedReleaseFields key={config.deployTarget} pricing={pricing} />
+            )}
+            {!managed && !native && (
+              <>
+                <ServerSelectorView
+                  selection={serverSelection}
+                  label={t.billing.workspaces.destination}
+                  compact
+                  deploymentReview={guided}
+                />
+                {saveDefaultCheckbox}
+              </>
+            )}
           </section>
 
           {showSettings && (
@@ -623,6 +662,7 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
               <h2 className="text-base font-semibold text-foreground">{ts.previewTitle}</h2>
               <DeployTargetSummary
                 variant="preview"
+                deployMode={deployMode}
                 deployTarget={config.deployTarget}
                 buildStrategy={config.buildStrategy}
                 awsRelease={config.awsRelease}

@@ -28,8 +28,15 @@ export const NODE_OUTPUT_PREPARER = String.raw`async function prepareNodeOutput(
     return resolved;
   };
   const projectDir = path.resolve(options.projectDir);
-  const output = confined(projectDir, options.directory);
-  const bundleDir = options.kind === "nextjs" ? path.join(output, "standalone") : output;
+  let output = confined(projectDir, options.directory);
+  let bundleDir = options.kind === "nextjs" ? path.join(output, "standalone") : output;
+  // outputDirectory may point at the standalone bundle itself
+  // (".next/standalone") instead of its parent (".next"); do not append
+  // "standalone" a second time and miss the bundle entirely.
+  if (options.kind === "nextjs" && output !== projectDir && path.basename(output) === "standalone") {
+    bundleDir = output;
+    output = path.dirname(output);
+  }
   let entry = options.entry;
   let base = "";
   if (options.kind === "nextjs") {
@@ -49,7 +56,7 @@ export const NODE_OUTPUT_PREPARER = String.raw`async function prepareNodeOutput(
     else entry = "server.js";
   }
   let plan = null;
-  const server = confined(bundleDir, entry);
+  let runtime = options.runtime || "node";
   let auto = !options.startCommand || options.startCommand === options.defaultStartCommand;
   if (/^(?:npm|pnpm|yarn|bun)(?: run)? start$/.test(options.startCommand ?? "")) {
     const packageFile = path.join(projectDir, "package.json");
@@ -58,21 +65,30 @@ export const NODE_OUTPUT_PREPARER = String.raw`async function prepareNodeOutput(
       auto = pkg.scripts?.start === options.defaultStartCommand;
     }
   }
+  if (!auto && options.kind === "nextjs") {
+    const explicit = options.startCommand?.match(/^node\s+((?:[.\w/-]+\/)?server\.js)$/);
+    if (explicit && !(await exists(confined(projectDir, explicit[1])))) {
+      // A monorepo command can be relative to the traced bundle. Resolve it
+      // before staging assets so they are copied beside the actual entry.
+      const candidate = confined(bundleDir, explicit[1]);
+      if (!(await exists(candidate)))
+        throw new Error("The configured standalone start command points to a missing server. Clear the override to use automatic output detection.");
+      entry = path.relative(bundleDir, candidate);
+      runtime = "node";
+      auto = true;
+    }
+  }
+  const server = confined(bundleDir, entry);
   if (await exists(server)) {
     if (options.kind === "nextjs") {
       const appDir = path.dirname(server);
-      for (const [source, target] of [[path.join(output, "static"), confined(appDir, path.join(options.directory, "static"))], [path.join(projectDir, "public"), path.join(appDir, "public")]]) {
+      for (const [source, target] of [[path.join(output, "static"), confined(appDir, path.join(path.relative(projectDir, output), "static"))], [path.join(projectDir, "public"), path.join(appDir, "public")]]) {
         try { await fs.cp(source, target, { recursive: true }); }
         catch (error) { if (error.code !== "ENOENT") throw error; }
       }
     }
-    if (!auto && options.kind === "nextjs") {
-      const explicit = options.startCommand?.match(/^node\s+([.\w/-]+server\.js)$/);
-      if (explicit && !(await exists(confined(projectDir, explicit[1]))))
-        throw new Error("The configured standalone start command points to a missing server. Clear the override to use automatic output detection.");
-    }
     if (auto) {
-      plan = { bundleDir, entrypoint: entry, startCommand: (options.runtime || "node") + " " + quote(entry) };
+      plan = { bundleDir, entrypoint: entry, startCommand: runtime + " " + quote(entry) };
       if (options.immutableAssets) plan.assets = { directory: confined(output, options.immutableAssets.directory), base };
     }
   }

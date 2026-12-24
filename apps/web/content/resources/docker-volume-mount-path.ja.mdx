@@ -1,0 +1,35 @@
+---
+title: "Docker 再デプロイ後にアップロードが消える理由"
+description: "2 つのコンテナで永続化されるパスを確認します。"
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "コンテナ交換後に /data のファイルだけが残る結果"
+author: "OpenShip Team"
+---
+
+`/data` のボリュームでは別の場所に保存したファイルは残りません。
+
+## 試してみる
+
+開発用の同じシェルで実行してください。専用のテストボリュームを作成し、最後に削除します。
+
+```sh
+vol=$(docker volume create) &&
+docker run --rm -v "$vol:/data" alpine:3.21 sh -c '
+  echo saved > /data/photo
+  echo transient > /tmp/photo
+' &&
+docker run --rm -v "$vol:/data:ro" alpine:3.21 sh -c '
+  cat /data/photo
+  test -f /tmp/photo || echo missing
+' &&
+docker volume rm "$vol"
+```
+
+## 確認のポイント
+
+`saved`、`missing` の順になります。マウント変更前に実際の保存先を確認し、既存ファイルを退避します。
+
+[OpenShip ガイド](/docs/guides/persistent-storage)
+
+参考 · [Docker · Volumes](https://docs.docker.com/engine/storage/volumes/)

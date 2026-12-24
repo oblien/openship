@@ -1,7 +1,13 @@
 import { CLOUDFLARE_REVOCATION_CONFIRMED } from "@repo/contracts";
-import { cloudCredentialSetup } from "./cloud-account";
+import { cloudCredentialSetup, resolveCloudAccount } from "./cloud-account";
 import { canLinkGlab, connectGlab } from "../gitlab/cli";
-import { CREDENTIAL_PROVIDERS, getCredentialProvider, splitCredentialValues, supportsConnectionOAuth } from "@repo/core";
+import {
+  AppError,
+  CREDENTIAL_PROVIDERS,
+  getCredentialProvider,
+  splitCredentialValues,
+  supportsConnectionOAuth,
+} from "@repo/core";
 import type { CredentialDependencies } from "../../../credentials";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
 import { requireOrganizationAdmin } from "../../lib/organization-authorization";
@@ -12,7 +18,13 @@ import {
   beginConnectionAuthorization,
   completeConnectionAuthorization,
   connectionAuthorizationAvailable,
+  cloudflareOAuthMode,
 } from "./connection-authorization";
+
+function auditedWorkerAccess(credential: service.SanitizedCredential) {
+  const { workerAccess, accountId } = credential.publicFields;
+  return credential.provider === "cloudflare" && workerAccess ? { workerAccess, accountId } : {};
+}
 
 /** Retained verification/encryption plus transport-independent audit and membership policy. */
 export const credentialDependencies: CredentialDependencies = {
@@ -27,6 +39,7 @@ export const credentialDependencies: CredentialDependencies = {
             authorization: {
               available: connectionAuthorizationAvailable(provider.id),
               ...(provider.id === "cloudflare" && {
+                workerAccess: cloudflareOAuthMode(),
                 desktopAvailable: connectionAuthorizationAvailable(provider.id, true),
               }),
               ...(provider.id === "gitlab" && hostCli && { hostCli: true }),
@@ -51,7 +64,12 @@ export const credentialDependencies: CredentialDependencies = {
         eventType: "credential.created",
         resourceType: "credential",
         resourceId: credential.id,
-        after: { provider: credential.provider, name: credential.name, authorization: "oauth" },
+        after: {
+          provider: credential.provider,
+          name: credential.name,
+          authorization: "oauth",
+          ...auditedWorkerAccess(credential),
+        },
       });
       return credential;
     },
@@ -63,6 +81,37 @@ export const credentialDependencies: CredentialDependencies = {
     },
   },
   resources: {
+    async workerPreview(ctx, id, input) {
+      const { previewWorker } = await import("../compute/cloudflare/preview");
+      return previewWorker(ctx, id, input);
+    },
+    async cloudflareInventory(ctx, id, input) {
+      const { readCloudflareInventory } = await import("./cloudflare/inventory");
+      return readCloudflareInventory(ctx.organizationId, id, input);
+    },
+    async workerReview(ctx, id, input) {
+      const { capabilities } = await resolveCloudAccount(ctx.organizationId, id);
+      if (capabilities.provider !== "cloudflare")
+        throw new AppError("Select a Cloudflare account.", 400);
+      return capabilities.workerReview(
+        input.name,
+        input.projectId ? { projectId: input.projectId, credentialId: id } : undefined,
+      );
+    },
+    async workerStorage(ctx, id, input) {
+      const { capabilities } = await resolveCloudAccount(ctx.organizationId, id);
+      if (capabilities.provider !== "cloudflare")
+        throw new AppError("Select a Cloudflare Workers credential.", 400);
+      const rows = await capabilities.workerStorage(input);
+      if (input.action === "create")
+        audit.recordAsync(operationAuditContext(ctx), {
+          eventType: "credential.worker_storage_created",
+          resourceType: "credential",
+          resourceId: id,
+          after: { kind: input.kind, name: input.name, storageId: rows[0].id },
+        });
+      return rows;
+    },
     get: (ctx, id) => service.getCredential(ctx.organizationId, id),
     async update(ctx, id, input) {
       const before = await service.getCredential(ctx.organizationId, id);
@@ -72,7 +121,13 @@ export const credentialDependencies: CredentialDependencies = {
         (!!provider && Object.keys(splitCredentialValues(provider, input.values ?? {}).secrets).length > 0);
       audit.recordAsync(operationAuditContext(ctx), { eventType: "credential.updated", resourceType: "credential", resourceId: id,
         before: { name: before.name, selector: before.selector },
-        after: { name: credential.name, selector: credential.selector, secretRotated } });
+        after: {
+          name: credential.name,
+          selector: credential.selector,
+          secretRotated,
+          ...auditedWorkerAccess(credential),
+        },
+      });
       return credential;
     },
     async remove(ctx, id, input = {}) {

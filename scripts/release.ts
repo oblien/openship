@@ -50,7 +50,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildWizardArgs, type WizardAnswers } from "./release-args";
@@ -238,6 +238,7 @@ if (announcement) {
   log(`Audience:                   ${announcement.modes?.join(", ") ?? "all installs (desktop, selfhosted, cloud)"}`);
 }
 log(`Release notes:              ${changelogNotesStatus(next)}`);
+checkUpgradeBaseline(tag);
 log(``);
 
 if (dryRun) {
@@ -256,7 +257,7 @@ if (dryRun) {
     log(`[dry-run] --force: tag ${tag} exists → would DELETE it (local + origin) and re-push`);
   }
   log(`[dry-run] would refresh and validate GeoIP before creating the release commit and tag.`);
-  log(`[dry-run] no files written, no git ops executed.`);
+  log(`[dry-run] no files written, no refs changed.`);
   process.exit(0);
 }
 
@@ -505,6 +506,7 @@ function watchCi(t: string, fallbackUrl: string, notBefore = Date.now() - 30_000
 async function continueRelease(): Promise<void> {
   if (!dryRun) preflight();
   const targetTag = `v${readVersion(API_PKG)}`;
+  checkUpgradeBaseline(targetTag);
   const repository = ghOwnerRepo();
   if (!repository) throw new Error("Cannot determine the GitHub repository from origin.");
   const repo = `${repository.owner}/${repository.repo}`;
@@ -652,6 +654,22 @@ function watchDispatch(): void {
   log(`▼ live build status (Ctrl-C to stop watching — the build keeps running):`);
   log(``);
   spawnSync("gh", ["run", "watch", runId, "--interval", "6"], { cwd: ROOT, stdio: "inherit" });
+}
+
+// The full-stack upgrade job starts only after both image architectures build.
+// Check its frozen CLI template before pushing anything, including on a resume.
+function checkUpgradeBaseline(targetTag: string): void {
+  const previous = git("tag", "--list", "v*.*.*", "--sort=-v:refname", { capture: true })
+    .split("\n")
+    .find(tag => tag && tag !== targetTag && !tag.includes("-"));
+  if (!previous) throw new Error("Fetch the previous stable release tag before releasing.");
+  const fixture = `apps/api/test/fixtures/upgrade/compose-${previous.slice(1)}.yml`;
+  if (!existsSync(join(ROOT, fixture))) {
+    throw new Error(
+      `Missing ${fixture}. Freeze renderComposeYaml() from ${previous} with a clean Linux Docker config before releasing.`,
+    );
+  }
+  log(`Upgrade baseline:           ${previous}`);
 }
 
 function preflight(): void {

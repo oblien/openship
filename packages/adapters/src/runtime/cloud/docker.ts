@@ -5,6 +5,7 @@ import { posix } from "node:path";
 import type { Oblien } from "oblien";
 import { AppError, SYSTEM, safeErrorMessage, isHostPathSource } from "@repo/core";
 import { DockerRuntime } from "../docker";
+import { isExactContainerId } from "../docker-container-removal";
 import { imageVolumeName } from "../docker-image-volumes";
 import { BareRuntime } from "../bare";
 import { CloudServerConnection } from "./server-connection";
@@ -851,6 +852,13 @@ export class CloudDockerRuntime extends DockerRuntime {
     assertDockerWorkspaceOwner(workspace, this.options.namespace, this.workspaceId);
     if (!isDockerWorkspaceRunning(workspace)) return;
     return super.stop(containerId);
+  }
+  protected override async inspectStopTarget(containerId: string) {
+    const owned = await this.inspectOwnedContainer(containerId);
+    // A stop must never fall back to a name or a shortened ID in a shared workspace.
+    if (owned && !isExactContainerId(owned.Id))
+      throw new AppError("Cannot verify the exact container identity", 404, "CONTAINER_NOT_FOUND");
+    return owned;
   }
   override async restart(containerId: string) {
     if (containerId === this.workspaceId)

@@ -4,7 +4,7 @@
  *   POST /api/system/migration/preflight    — read-only readiness check
  *   POST /api/system/migration/start        — kick off the migration
  *   POST /api/system/migration/start-cloud  — migrate to Openship Cloud
- *   POST /api/system/migration/start-tunnel — migrate behind a tunnel
+ *   POST /api/system/migration/start-tunnel — retired (410)
  *   POST /api/system/migration/switch-back  — reverse migration
  *
  * AUTHORIZATION: every endpoint requires an INSTANCE administrator, enforced
@@ -15,7 +15,7 @@
  * resolves a caller-selected org, and which every user passes as owner of their
  * personal org) does not gate them — GHSA-rwq6-r63g-3c8h.
  *
- * The four forward paths additionally refuse to run when
+ * The forward migration paths additionally refuse to run when
  * teamMode !== "single_user"; switch-back has the inverse precondition and
  * enforces it in switch-back.service.
  */
@@ -41,13 +41,6 @@ import {
   SwitchBackNotMigratedError,
   SwitchBackRemoteUnreachableError,
 } from "./switch-back.service";
-import {
-  migrateInstanceToTunnel,
-  TunnelSlugInvalidError,
-  TunnelSlugTakenError,
-  TunnelProvisionFailedError,
-  TunnelMustBeCloudConnectedError,
-} from "./migrate-to-tunnel.service";
 import { OpenshipReleaseDistMissingError } from "./openship-dist";
 import {
   MigrationAlreadyInProgressError,
@@ -238,74 +231,13 @@ export async function startCloud(c: Context) {
   }
 }
 
-/**
- * POST /api/system/migration/start-tunnel
- *
- * Path C — expose this instance via an Oblien edge tunnel. Body: { slug }.
- *
- * Provisions the tunnel record on Oblien, persists tunnelSlug + tunnelId
- * to instance_settings, flips teamMode → "tunneled", and starts the
- * long-lived TunnelClient so the public URL begins forwarding to the
- * local dashboard port. No data move, no SSH.
- */
+/** Keep the instance-admin gate for clients that still offer the retired hosted tunnel. */
 export async function startTunnel(c: Context) {
-  const ctx = getRequestContext(c);
-  await assertInstanceAdmin(ctx);
-
-  const settings = await repos.instanceSettings.get();
-  if ((settings?.teamMode ?? "single_user") !== "single_user") {
-    return c.json(
-      {
-        error:
-          "This instance is already in team mode. Switch back to single-user first to re-migrate.",
-      },
-      409,
-    );
-  }
-
-  const body = await c.req
-    .json<{ slug?: string }>()
-    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/system/migration/migration.controller"); return ({} as { slug?: string }); });
-  if (!body.slug || typeof body.slug !== "string") {
-    return c.json({ error: "Body must include a non-empty slug string." }, 400);
-  }
-
-  try {
-    const result = await migrateInstanceToTunnel({
-      slug: body.slug,
-      organizationId: ctx.organizationId,
-      userId: ctx.userId,
-      c,
-    });
-    return c.json({
-      ok: true,
-      tunnelId: result.tunnelId,
-      slug: result.slug,
-      migrationTargetUrl: result.migrationTargetUrl,
-    });
-  } catch (err) {
-    if (err instanceof TunnelSlugInvalidError) {
-      return c.json({ error: err.message, code: err.code }, 400);
-    }
-    if (err instanceof TunnelSlugTakenError) {
-      return c.json({ error: err.message, code: err.code, slug: err.slug }, 409);
-    }
-    if (err instanceof TunnelMustBeCloudConnectedError) {
-      return c.json({ error: err.message, code: err.code }, 412);
-    }
-    if (err instanceof TunnelProvisionFailedError) {
-      return c.json({ error: err.message, code: err.code }, 502);
-    }
-    if (err instanceof MigrationAlreadyInProgressError) {
-      return c.json({ error: err.message, code: err.code }, 409);
-    }
-    if (err instanceof MigrationLockAcquireError) {
-      return c.json({ error: err.message, code: err.code }, 503);
-    }
-    const message = err instanceof Error ? err.message : "Tunnel migration failed.";
-    errorDiagnostics.error("api/modules/system/migration/migration.controller", "[migration.startTunnel] failed:", err);
-    return c.json({ error: message }, 500);
-  }
+  await assertInstanceAdmin(getRequestContext(c));
+  return c.json({
+    code: "HOSTED_TUNNEL_RETIRED",
+    error: "Hosted Edge Tunnels have been retired. Open Settings → Instance → Instance location to move your instance.",
+  }, 410);
 }
 
 /**

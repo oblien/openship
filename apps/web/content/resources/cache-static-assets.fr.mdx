@@ -1,0 +1,31 @@
+---
+title: "Pourquoi le navigateur charge encore l’ancien JavaScript"
+description: "Contrôlez séparément le HTML et les ressources."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Revalidation du HTML et JavaScript immuable dans curl"
+author: "OpenShip Team"
+---
+
+Le HTML peut encore désigner l’ancien fichier. S’il a disparu, la page peut rester blanche.
+
+## Faire le test
+
+Demandez une revalidation du HTML avant réutilisation. Donnez aux scripts un nom calculé à partir du contenu.
+
+```text
+/index.html
+Cache-Control: no-cache
+ETag: "release-42"
+
+/assets/app.91a2f7.js
+Cache-Control: public, max-age=31536000, immutable
+```
+
+## Points à vérifier
+
+Chargez deux fois avec le cache actif et comparez les URL dans Réseau. Publiez les ressources avant le HTML. Gardez les anciens fichiers pour les onglets ouverts.
+
+[Guide OpenShip](/docs/guides/the-edge)
+
+Référence · [HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching)

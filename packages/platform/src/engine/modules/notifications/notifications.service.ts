@@ -16,6 +16,7 @@
  */
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { validChatWebhook, telegramToken, telegramChat, telegramTopic } from "@repo/core/notifications";
 import type { ExecutionContext } from "../../../context";
 import type { Static } from "@sinclair/typebox";
 import { CreateChannelBody, UpdateChannelBody, UpsertSubscriptionBody, UpsertNotificationDefaultBody, NotificationDeliveryQuery, ValidationError, NotFoundError } from "@repo/contracts";
@@ -522,7 +523,7 @@ function sanitizeChannelConfig(
       return { ok: true, value: {} };
     case "slack": {
       const webhookUrl = String(cfg.webhookUrl ?? "").trim();
-      if (!webhookUrl.startsWith("https://hooks.slack.com/")) {
+      if (!validChatWebhook("slack", webhookUrl, "provider")) {
         return { ok: false, error: "Invalid Slack webhook URL" };
       }
       const out: Record<string, unknown> = { webhookUrl: encrypt(webhookUrl) };
@@ -531,10 +532,7 @@ function sanitizeChannelConfig(
     }
     case "discord": {
       const webhookUrl = String(cfg.webhookUrl ?? "").trim();
-      if (
-        !webhookUrl.startsWith("https://discord.com/api/webhooks/") &&
-        !webhookUrl.startsWith("https://discordapp.com/api/webhooks/")
-      ) {
+      if (!validChatWebhook("discord", webhookUrl, "provider")) {
         return { ok: false, error: "Invalid Discord webhook URL" };
       }
       const out: Record<string, unknown> = { webhookUrl: encrypt(webhookUrl) };
@@ -572,14 +570,14 @@ function sanitizeChannelConfig(
       // wipe the stored token (the client never receives it back to resend).
       const provided = String(cfg.botToken ?? "").trim();
       const storedEnc = typeof existing?.botToken === "string" ? existing.botToken : null;
-      if (provided && !/^\d{4,}:[A-Za-z0-9_-]{20,}$/.test(provided)) {
+      if (provided && !telegramToken.test(provided)) {
         return { ok: false, error: "Invalid Telegram bot token (expected <id>:<secret>)" };
       }
       if (!provided && !storedEnc) return { ok: false, error: "Telegram bot token is required" };
 
       // Numeric ids (negative for groups/supergroups) or @publicchannelname.
       const chatId = String(cfg.chatId ?? "").trim();
-      if (!/^(-?\d+|@[A-Za-z][A-Za-z0-9_]{4,})$/.test(chatId)) {
+      if (!telegramChat.test(chatId)) {
         return { ok: false, error: "Invalid Telegram chat ID" };
       }
 
@@ -594,7 +592,7 @@ function sanitizeChannelConfig(
 
       const thread = String(cfg.messageThreadId ?? "").trim();
       if (thread) {
-        if (!/^\d+$/.test(thread)) return { ok: false, error: "Invalid Telegram topic ID" };
+        if (!telegramTopic.test(thread)) return { ok: false, error: "Invalid Telegram topic ID" };
         out.messageThreadId = thread;
       }
       return { ok: true, value: out };

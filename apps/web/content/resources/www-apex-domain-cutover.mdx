@@ -1,0 +1,37 @@
+---
+title: "Why does www fail when the root domain works?"
+description: "Check the first response, the certificate and the final URL for both names after a move."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Primary domain, target port and SSL status in OpenShip"
+author: "OpenShip Team"
+---
+
+A browser has to connect to `www.example.com` before it can follow a redirect to `example.com`. A missing DNS record or an invalid certificate on the first name stops the visit there. Testing only the final homepage misses both failures.
+
+## Test a real path on both hostnames
+
+Replace the example domain and path with a public page you control. The first request prints the response headers without following redirects. The second follows up to five hops and shows where the visitor lands. Use a harmless query value so you can spot a redirect that drops parameters.
+
+```sh
+for host in example.com www.example.com; do
+  url="https://$host/docs/start?ref=check"
+  curl -sS -o /dev/null -D - "$url"
+  curl -sSL --max-redirs 5 -o /dev/null \
+    -w '%{http_code} %{num_redirects} %{url_effective}\n' "$url"
+done
+```
+
+## Interpret the first failure
+
+If the hostname cannot resolve, check its A, AAAA or CNAME records. If certificate validation fails, check the exact hostname on the certificate served at the edge. If the first response is a 404, inspect the project’s domain mapping before changing the redirect rule.
+
+## Spot a loop between two correct-looking rules
+
+Suppose the CDN forwards `www` to the root, while the application forwards the root to `www`. Both hostnames resolve and each response looks like a valid redirect in isolation. Following the chain reveals the loop. Choose one preferred host and align the application, proxy and canonical page URLs.
+
+For a site that prefers the root, expect the root page to return 200 and the alternate to land on the same path on the root. A redirect that sends every visitor to the homepage breaks bookmarks even if the last response is 200.
+
+[Follow the DNS cutover checklist](/docs/cloud/dns-cutover)
+
+Reference · [curl](https://curl.se/docs/manpage.html#--location)

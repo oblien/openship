@@ -40,6 +40,8 @@ import {
   reconcileProjectRoutes,
   type RouteRegister,
   type RouteRemove,
+  type AppliedRoutes,
+  type WebhookRouteEdit,
 } from "../../lib/route-apply.service";
 import { observedLoopbackPublishFromUrl } from "../deployments/observed-host-port-claims";
 import { env } from "../../config/env";
@@ -299,6 +301,7 @@ export async function syncProjectRouteState(
  * deploy — they have no live upstream to point at here.
  */
 export interface ReapplyProjectLiveRoutesOptions {
+  webhookEdit?: WebhookRouteEdit;
   /** Observe a started replacement before its runtime identity is committed. */
   serviceRuntime?: ServiceRuntimeOverride;
   /**
@@ -377,7 +380,7 @@ export async function reapplyProjectLiveRoutes(
     Partial<Pick<Project, "compositeRoutes">>,
   previousHostnames: string[],
   opts: ReapplyProjectLiveRoutesOptions = {},
-): Promise<void> {
+): Promise<AppliedRoutes | void> {
   const warn = (message: string) => {
     errorDiagnostics.warn("platform/engine/modules/domains/project-route.service", message);
     opts.onWarning?.(message);
@@ -790,7 +793,8 @@ export async function reapplyProjectLiveRoutes(
 
     // The webhook-proxy location is re-attached automatically for the project's
     // webhookDomain inside reconcileProjectRoutes.
-    await reconcileProjectRoutes(project, {
+    const applied = await reconcileProjectRoutes(project, {
+      webhookEdit: opts.webhookEdit,
       onWarning: opts.onWarning,
       onLog: opts.onLog,
       routing,
@@ -822,6 +826,7 @@ export async function reapplyProjectLiveRoutes(
     // of the edit; dropped slugs were deregistered above). Per-route — unchanged
     // hostnames are not re-synced.
     await syncAddedManagedEdge();
+    return applied;
   } finally {
     disposePlatform(resolved);
   }

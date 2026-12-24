@@ -52,10 +52,6 @@ const DeployRepository: React.FC = () => {
     const reviewCompose = searchParams.get("reviewCompose") === "1";
     const projectId = searchParams.get("projectId") || undefined;
     const branch = searchParams.get("branch") || undefined;
-    // Folder-upload: the user picked the stack up front (no auto-detection);
-    // carry it (and the folder name) so the wizard seeds from the stack defaults.
-    const uploadStack = searchParams.get("stack") || undefined;
-    const uploadName = searchParams.get("name") || undefined;
     // Edit-from-Runtime-tab: hydrate from SAVED settings, skip repo re-detection.
     const isConfigEdit = searchParams.get("mode") === "config" && !!projectId;
     const configureFirst = isConfigEdit || reviewCompose;
@@ -208,11 +204,7 @@ const DeployRepository: React.FC = () => {
             } else if (decoded.kind === "local") {
                 result = await initializeFromLocal(decoded.path, { projectId });
             } else if (decoded.kind === "upload") {
-                result = await initializeFromUpload(decoded.sessionId, {
-                    projectId,
-                    stack: uploadStack,
-                    name: uploadName,
-                });
+                result = await initializeFromUpload(decoded.sessionId, { projectId });
             } else {
                 result = await initializeFromRepo(decoded.owner, decoded.repo, force, {
                     provider: decoded.provider,
@@ -272,7 +264,7 @@ const DeployRepository: React.FC = () => {
         };
 
         initialize();
-    }, [slug, initializeFromRepo, initializeFromLocal, initializeFromUpload, initializeFromProject, isConfigEdit, loadsSavedTarget, force, projectId, branch, config.serverId, scanAttempt, reviewCompose, uploadStack, uploadName, toast, t]);
+    }, [slug, initializeFromRepo, initializeFromLocal, initializeFromUpload, initializeFromProject, isConfigEdit, loadsSavedTarget, force, projectId, branch, config.serverId, scanAttempt, reviewCompose, toast, t]);
 
     // A branch or compose-path rescan that succeeds populates the config
     // (branches included); the stale first-scan error must go away so the

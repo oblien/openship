@@ -738,18 +738,22 @@ check retryable before starting the move.
   them. Exclude local hosts, Cloud allocations, OAuth-connected Oblien VMs and migration sources from that grid, using
   the shared destination inventory. An empty server list stays on the plan page. Add server
   opens the normal connection form while an allowance slot is available; at the limit it
-  opens a quantity-only dialog showing additional slots, the verified monthly total and
+  opens a quantity-only dialog showing additional slots, the verified total for the saved billing interval and
   amount due before checkout. Change plan compares the saved plan with proposed upgrades
   or downgrades. Both use the existing locked quote/confirmation path; never calculate
   prorated charges in the browser. Reuse the management quote,
   confirmation, pending-payment and cancellation flow; browsing never starts a purchase.
+  During a Manage trial, keep the expiry date and **Choose a plan** on the subscription
+  card. In the final week, the billing overview can offer a dismissible reminder when
+  there are no pending payments. Keep it out of checkout and server setup. Before a
+  customer pays, explain that confirmed payment immediately replaces the trial.
   Keep a plain Support link with the shared help icon in Billing, Plans and each plan's
   header. It opens the normal Support page without a filled button or separate card.
 - When no purchased plans are known and both inventory reads succeeded, replace bare
   `/billing` with the organization-scoped `/billing/plans` purchase route. Keep the loading
   skeleton during that handoff; plan selection lives only on the plans route. Failed or
   pending reads must never be treated as an empty account or trigger that redirect.
-  Included Basic management is a Cloud benefit, not an additional purchased subscription.
+  Legacy Cloud subscriptions can include Basic without a separate purchase.
   Unscoped `/billing/plans` always starts a new purchase with no Cloud space switcher.
   Omit a Back to billing button from new purchases; an empty overview redirects here.
   Explicit workspace URLs retain scoped upgrades, recovery and checkout verification.
@@ -809,7 +813,9 @@ check retryable before starting the move.
   For AWS deployments, show the included CloudFront address, DNS providers, and manual DNS
   in one radio group. Selecting a DNS provider checks workspace connections inline. The Connect button starts provider
   authorization. Use API token opens the shared token form. Both return to the selected account’s domains.
-  Cloudflare uses one workspace connection. Its token form offers DNS and Workers separately.
+  Cloudflare browser connections default to browsing resources when Worker OAuth is enabled.
+  Keep deployment and DNS consent separate. Its token form offers DNS and Workers separately.
+  Show discovered resource counts on the selected account, with an unavailable state for each denied category.
   If DNS is disabled on a saved token, offer to enable it in place. Keep a zone read refusal
   scoped to the selected domain. A manual token permission denial links to its Cloudflare
   policy settings. Check again retries the same connection and zone after a policy edit.
@@ -878,9 +884,11 @@ check retryable before starting the move.
   and age. Grid, list and filters share the same destination labels and provider logos.
   Keep the server name for a provider-backed VM and use the generic server icon when
   the provider is unknown.
-  For the main project icon, preserve explicit artwork and framework marks. Give
-  generic glyphs a soft tint seeded from the project ID so the grid and list agree.
-  Keep generic project icons neutral in the home overview.
+  Preserve uploaded icons, catalog logos and recognized framework marks. Use the
+  shared `ProjectIllustration` SVGs for the remaining projects across grid, list,
+  home and deployment history. Stacked panels represent services and a single
+  code window represents an app. Keep the original neutral tile and let the
+  illustration inherit the theme's foreground color.
   Below the project name and domain, group Services, Deployments and Logs as text links.
   Show counts and versions inline. Keep shortcut labels visible at all card widths.
   Drafts link to their saved setup and topology. Show deployment history and logs once
@@ -919,8 +927,9 @@ check retryable before starting the move.
   Expired compute coverage never presents an unlimited benefit as active access.
 - Plan comparisons lead with CPU, memory, storage and the offer’s support level. Show
   finite project, service and build-concurrency allowances when the offer defines them.
-  Omit per-service ceilings and repeated unlimited rows. Preserve saved plan terms. Keep build
-  time separate from runtime capacity; show minutes only when the offer defines a time
+  Omit per-service ceilings and repeated unlimited rows. Show included Mail only in the
+  account views for subscriptions that retain it. Keep build time separate from
+  runtime capacity. Show minutes only when the offer defines a time
   allowance. Summarize monthly coverage and shared capacity in the common checklist
   below the comparison, alongside shared capabilities. Keep additional transfer, backup
   and storage terms in a compact disclosure. Follow this with the catalog's Enterprise
@@ -981,32 +990,42 @@ check retryable before starting the move.
   Yearly cards display the full annual price per year, with the catalog's free-month savings below;
   checkout charges that full year. Custom totals, breakdowns and extra-resource rates use the
   same selected period. Custom resets its quote
-  on interval changes. Existing subscriptions keep their saved interval; Manage remains
-  monthly. Disable interval changes during checkout and never reuse a quote from another
-  interval. Do not add another product navigation or price calculator.
+  on interval changes. Existing subscriptions keep their saved interval. Manage offers
+  yearly billing when the catalog includes annual rates. Disable interval changes during
+  checkout and never reuse a quote from another interval. Do not add another product
+  navigation or price calculator.
   Keep referral entry in a quiet footer below the plans, using a small label,
   the shared filled input and a secondary Apply button. Do not place a native
   disclosure above the purchase header; keep applied terms and errors in that footer.
-- Manage uses standalone Basic and Priority pricing cards matching Cloud's card spacing,
-  icons and typography. Keep the native radio selection, with a neutral filled action
-  and checkmark inside each card; reserve the primary fill for checkout. Do not wrap the
-  comparison in another large card. Place the introduction above the comparison grid so
-  the right card starts level with the plan cards. Keep shared benefits, server count,
-  monthly total and the full-width checkout button together in that right card, stacking
+- Compute and Mail use the same plan cards. Align the illustration, description, price,
+  action and limits across each row. Use the catalog to determine the popular plan,
+  resource limits, available billing periods and support level. Use the shared currency
+  formatter for Manage, Compute, custom quotes and Mail. Keep legacy allowances on the
+  subscription that purchased them.
+- The Manage page and the purchase tab each own their heading and introduction. Show the
+  picker's introduction only in the Add server dialog. Place the Manage interval beside
+  the product tabs below Support, in the same position as the Mail switch. On the standalone
+  Manage page, keep it beside the heading. Give Basic and Priority their own cards with the
+  server and health check illustrations. Keep native radio selection and the neutral
+  filled action with a checkmark. Reserve the primary fill for checkout.
+  Align both cards with the summary. Group the shared benefits by deployment, monitoring
+  and backups. Put the server count, total and full-width checkout button in the summary, stacking
   it below the plans on narrow containers. Keep the total and checkout action in a sticky
   footer while the details scroll. On mobile, pin that one footer above the safe area and
-  reserve room below the content; short desktop windows use the stacked comparison so the
+  reserve room below the content. Short desktop windows use the stacked comparison so the
   footer remains visible. Keep checkout validation and pending-payment restrictions intact.
   Explain app deployments and image updates,
   health checks and alerts, resource
   monitoring, domains/HTTPS, scheduled backups and API access. Do not replace these benefits
   with a self-hosting pitch or promise unattended OS/app patching. Basic includes email
-  support and Priority includes priority support. Both use the same server allowance,
-  checkout recovery and paid subscription verification. Keep the selection distinct from
-  the verified paid support level. Paid Cloud includes Basic; Priority retains its support
-  fee. Use existing theme fills, selected checkmarks and controls, with no new product switch.
-  Show the infrastructure summary once an allowance is active; an unpaid first visit does
-  not need an empty server-usage card. Adapt comparison columns to the available container.
+  support and Priority includes priority support. Basic covers three servers
+  and Priority covers five. Both use the same checkout recovery and paid subscription
+  verification. Keep the selection distinct from the verified paid support level.
+  Only show a Basic discount when the account has verified legacy coverage. Use existing theme fills, selected checkmarks and controls, with no new product switch.
+  Place the Compute link and the dedicated server quote together in a full-width card
+  below the comparison. Omit it inside forms and subscription change dialogs.
+  Show the infrastructure summary once an allowance is active. Omit the empty server usage
+  card on the first visit. Adapt comparison columns to the available container.
 - Return Cloud, Manage and Mail subscribers to the purchased service in the original
   workspace. When checkout starts inside a form, open a separate tab and leave the
   form in place. Desktop offers a fixed link back to the app. Keep credentials and
@@ -1105,6 +1124,8 @@ check retryable before starting the move.
 - Plan cards respond to their container: one column on phones, two at intermediate widths,
   and four when readable. Offer links to each plan above a stacked comparison; never rely
   on hidden horizontal overflow to reveal additional plans.
+- Add Cloud space uses the shared frosted modal with the server connection action
+  in its header. Wrap the billing and configuration controls on narrow screens.
 - Deployment plan dialogs use compact title and action rows. Keep explanations in the
   scrollable content so the plans receive most of the available viewport height, including
   on short screens. Keep actions side by side on phones, allowing long labels to wrap.
@@ -1277,7 +1298,36 @@ Migration retries reuse the shared destination picker after a fresh scan, even w
 from an existing run. Keep loading, fetch errors and empty inventory distinct, and preserve
 the selected destination's validation and transfer review before enabling Migrate.
 
-Platform imports share three steps: Connect, Select services, and Review & import. Show
+Use equal-width source cards in **Import an existing project**. Let the container fit one,
+two or three columns. Cloudflare, AWS, Railway and Vercel share a saved connection picker.
+Place **Add connection** in the menu, or in a compact empty state when no accounts exist.
+Open the provider in **Settings → Connections** for credentials and return to the original
+import source after saving. Check the returned connection ID against the active workspace
+and provider before loading projects.
+
+For account discovery, show suggested applications first and keep the full inventory one
+tab away. Only deployments can be primary. Label infrastructure as supporting resources.
+If exactly one app uses a resource, let its row lead to that app for review. Explain detected
+and inferred links. Adding a reference alone never draws a traffic edge. Show selected resources in the topology preview.
+Group partial checks by scope with a retry action and use the shared disclosure control.
+
+For Cloudflare and AWS, filter deployments by account, type and applicable region.
+Open an existing link in the regular project shell. Reuse Overview, Apps & Services,
+Topology, Domains & Routes, Deployments and Settings, including mobile navigation.
+Show only supported tabs and controls. Older infrastructure-only imports offer a fresh
+application import from Overview and safe removal from Settings. Explain that refresh
+reads provider metadata and unlink removes the local project only. Offer **Manage deployment** for supported resources. Load live
+actions for one target, show the current setting and impact, and require explicit confirmation.
+Keep provider changes separate from creating a new Compose draft.
+
+For shared ECS clusters, start with an empty selection. Keep service search, bulk selection and
+resource assignments together. Let users adjust detected matches and inspect the selection with
+the shared topology viewer. Use the same service details in review and on a linked project.
+Offer **Convert to Compose** separately. Show the proposed task sizes, price estimate and settings
+to review before opening the private draft in the normal configuration wizard. Never imply that
+creating the draft moves traffic or copies a database.
+
+Railway and Vercel imports share the Connect, Select services and Review & import steps. Show
 one destination project when the source services share a compatible Git checkout. Environments
 with multiple repositories, branches or revisions create a project per service, connected privately
 on the same destination server. Show each destination name in review and the project count in its
@@ -1294,9 +1344,8 @@ heading and Change source action belong in one compact `bg-card p-5` sidebar
 throughout setup and review. Use the standard 340px right column across these steps, with
 the provider mark beside the title. Keep setup brief: the token action stays visible, while
 connection access, data-transfer guidance and secondary links sit under Import details.
-Keep the current step's primary action in this sidebar too: connect or save the connection,
-test access, choose services, check the import, then start it. The shared connection form
-owns submission and validation even when its native form buttons appear in the sidebar.
+Keep the current step's primary action in this sidebar too. Test access, choose services,
+check the import, then start it. The connection form in Settings owns submission and validation.
 API token inputs show the
 entered text with autocomplete, capitalization and correction disabled; they retain secret
 storage and never prefill saved token values. Keep service cards
@@ -1364,20 +1413,19 @@ management capability and the existing mail API; Cloud mail does not mount this 
 Cloud Emails opens a single mail plan directly. Workspaces with multiple mail plans first see a card for each plan. Each card opens its own mail service or setup, and a back link returns to the cards. Hosted mailbox subscriptions open on the Overview tab of the shared mail admin panel.
 Before a worker is assigned, Overview shows plan limits, sending usage, mailbox hosting status and sender domains.
 The first sender domain can be connected directly from Overview. Submitting
-the domain opens its DNS ownership records. The sender-domain detail shows verification and its
-sending cap. A **Sender domains** link returns to the list, where customers can connect another domain.
+the domain opens its DNS ownership records. Sending shows one domain at a time. Use the same compact domain picker as DNS, including active mailbox domains that still need sending setup. Keep the selection in the URL and clear it when switching plans. The verification status, cap, test action, SMTP settings, API keys and examples follow that selection. Usage and plan-wide SMTP relay credentials stay available across domains.
 Overview links each sender to the Sending tab. Before mailbox hosting is active, the Domains tab uses the same domain inventory as self-hosted Mail, with ownership status and monthly sending usage. Each domain opens its own DNS review. Verification updates the records in place. On mailbox plans, Sending follows the selected mailbox domain and links to that review. Customers can choose another sender explicitly. **Review DNS records** stays available in each domain’s row menu. Fetch DNS details only on that explicit view.
 A ready sending domain offers **Send test email** alongside its DNS review link. Place **API keys** below the sender details. Its table shows the key prefix, creation date and last use, with revocation in the row menu. Beside it, under workspace usage, **Send from your app** provides the copyable endpoint, a domain-specific cURL example and links to the OpenShip SDK and API reference. Show the masked, copyable OpenShip key once. After dismissal, display only the stored prefix. Mark previously issued Oblien keys so their owners can revoke them after migration.
 The test uses the selected plan’s sending allowance and shows the provider receipt with a delivery status refresh.
 Before a mailbox host is assigned, the Mailboxes tab shows a webmail preview that opens at full size.
 Customers with mailbox coverage can activate an available shared or reserved host here.
 After activation, keep the preview until the first mailbox domain is added. **Add domain** opens the
-same setup within the Domains tab from Overview, Mailboxes and Sending. The tab header, dashboard buttons, domain guide and DNS records panel use the same components as the rest of Mail. Place the DNS guide beside the domain fields on desktop and stack it below on phones. Collect the domain and sending choice first, with description and quota under Advanced. **Review DNS records** uses the selected sender’s tenant-specific ownership proof for both receiving and sending. Receive-only setup has its own service proof. Request the sender identity when the customer reviews sending setup. The provider can issue signing and bounce records after sender ownership is verified. Present the receiving MX as a separate cutover after mailbox creation. Back preserves the draft. When adding inboxes to an existing sender, open verification directly.
+same setup within the Domains tab from Overview, Mailboxes and Sending. The tab header, dashboard buttons, domain guide and DNS records panel use the same components as the rest of Mail. Place the DNS guide beside the domain fields on desktop and stack it below on phones. Collect the domain first. Default to sending and receiving when both are available. Keep the receive-only option, description and quota under **Advanced**. **Review DNS records** uses the selected sender’s tenant-specific ownership proof for both receiving and sending. Receive-only setup has its own service proof. Request the sender identity when the customer reviews sending setup. The provider can issue signing and bounce records after sender ownership is verified. Present the receiving MX as a separate cutover after mailbox creation. Back preserves the draft. When adding inboxes to an existing sender, open verification directly.
 Show the selected mailbox plan’s storage limit beside its quota fields. A domain default applies to new mailboxes, which share the tenant’s storage allowance.
 After ownership verification, open the saved domain’s DNS tab. Reuse the self-hosted Mail **Records for publishing** panel for setup and saved domains. Each card shows the DNS type, any priority or verification feedback, and copyable Name and Value fields. A successful copy highlights the field while the records are open. **Copy all** in the panel header includes MX priorities. Show signing and bounce records as the provider issues them. For new sender registrations OpenShip requests `openship-bounce.<sending-domain>` as the return path. Publish the provider’s MX and SPF records at this subdomain. The receiving MX stays on the mailbox domain. Reopening a previously registered sender reuses its existing identity and credentials. One verification action refreshes the domain’s checks. Show pending DNS as a muted line with a clock and the last check time. Use a compact inline alert when the verification request fails.
 For receive-only domains, offer sending setup beside the saved hostname. Sending-only plans retain the sender form.
 On an empty Domains tab, place a short DNS guide beside the setup action, stacking it below on narrow screens. Describe the records relevant to that mail service and show their actual values during setup.
-Mail and deployment screens share the DNS provider connection, change preview and apply controls. Manual records appear first in Mail. Domain setup offers manual entry and provider setup as tabs. Opening provider setup previews the records for the current step. The customer applies those changes explicitly.
+Mail and deployment screens share the DNS provider connection, change preview and apply controls. Keep the domain, ownership status and verification action in one responsive header. Use compact provider controls during hosted setup, with manual setup selected by default. Review sending and receiving records together for the selected domain. Sending-only domains include signing and return-path records only. During inbox setup, show the incoming MX with a reminder to create a mailbox first. Include it in the provider preview once the mailbox exists. Apply only the reviewed changes. When all checks pass, replace the provider controls with a compact, copyable record table. Recheck MX and any dedicated mail hostname alongside the sender checks.
 If capacity is unavailable, show the hosting status with **Check availability** and a link to Sending.
 Keep the same availability and activation actions compact in Overview. Sending-only subscribers
 land on Sending. Their Mailboxes tab shows a webmail preview and a link to mailbox pricing.
@@ -1404,7 +1452,7 @@ Sending has a collapsed **SMTP** section. Expand it to select a mailbox, copy it
 Load additional mailbox cards on demand.
 Hosted and self-hosted Mail use the same New mailbox dialog. Give the address and password a full row each. Place name and quota side by side when space permits and stack them on phones.
 In the Mailboxes table, use a labeled Manage menu for password changes, mailbox settings and deletion.
-A password change has its own form. Delete opens a confirmation with the mailbox address.
+The password dialog identifies the mailbox beside its avatar. Place Generate beside the label, with reveal and copy controls inside the full-width field. Delete opens a confirmation with the mailbox address.
 Show an unavailable count as a dash.
 Mail and project overviews share the same status card label and value typography. Mail quota rings round
 percentages down to whole numbers and show positive usage below one percent as `<1%`. The sending ring shows accepted
@@ -1425,8 +1473,11 @@ Use filled inputs without borders and a compact server summary with the next act
 Stack the summary below the form on narrow screens. Show provider credentials only for **Custom SMTP**.
 Keep **Direct delivery** available without linking a Cloud account.
 
-Use three product cards in Billing and on the public pricing pages. Shared mailboxes, dedicated
-mail servers and the Sending API use the compute pricing-card layout and the catalog’s popular tier.
+Use the shared pricing card skeleton while the Mail catalog loads in Billing and mail setup.
+Keep existing offers visible during a refresh. Use a compact switch for Shared mailboxes, Sending API and Dedicated mail server in Billing.
+Place it at the end of the product tabs below Support. On narrow screens, move the switch
+below the tabs and let the labels wrap. Keep the same order as public pricing. Use the selected product’s sending allowance and rate. Show mailbox and
+storage limits for inbox products. Dedicated mailbox capacity depends on the VM.
 Keep the pricing catalog focused on product selection and tier cards. Show the current tier on its card and keep dashboard and billing management actions in the plan detail view.
 Dedicated checkout reviews one monthly total, itemizing the new VM, usable mailbox storage and
 sending allowance. Each dedicated purchase opens an independent service in the same Emails panel.
@@ -1542,6 +1593,18 @@ values, preserve untouched secrets and drafts across local tabs, and retain impo
 text editing and download in the shared editor.
 
 Webhook delivery rows show a short, localized explanation below the repository when change analysis records a decision. Reuse the existing feed; keep unknown reason codes out of user-facing text.
+
+## Resource topology
+
+Use the shared topology canvas for projects, import and AWS review. Let service
+names wrap and measure the rendered cards before choosing a horizontal or vertical
+layout. Reserve space for route and binding labels. Keep repeated relationship
+details available on selection. Use a grid for unconnected resources.
+
+Open large diagrams at a readable zoom near the public entry point. Fit shows the
+entire graph. Arrange clears manual positions and recalculates the layout. Store
+manual positions only for saved projects. Workflow steps and expanded replicas
+keep their explicit coordinates.
 
 ## Topology scaling
 

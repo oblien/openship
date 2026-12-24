@@ -1,0 +1,22 @@
+---
+title: "Einem KI-Agenten Leserechte für ein einzelnes Projekt geben"
+description: "Untersuche ein fehlgeschlagenes Deployment über MCP, ohne SSH-Schlüssel oder Schreibrechte weiterzugeben."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "MCP-Client mit Lesezugriff auf ein ausgewähltes Testprojekt"
+author: "OpenShip Team"
+---
+
+Für eine erste Fehleranalyse reichen meist der Build-Status und die passenden Logzeilen.
+
+## Zugriff eingrenzen
+
+Öffne **Einstellungen → MCP** und folge der Anleitung für deinen Client. Prüfe im Browser den Arbeitsbereich und gewähre nur Lesezugriff auf das Testprojekt. Lass andere Server und Repositories außen vor. Jeder Aufruf ist durch deine eigenen Rechte und die Freigabe begrenzt.
+
+## Eine konkrete Frage stellen
+
+Bitte um den ersten fehlgeschlagenen Schritt, die relevante Logzeile und einen lokal testbaren Vorschlag. Fehlt eine Umgebungsvariable, genügt ihr Name. Trage den Wert selbst im Dashboard ein.
+
+Auch ein lesender Client kann Daten an den Modellanbieter senden. Halte Geheimnisse aus den Logs heraus. Trenne den Client nach der Untersuchung in den MCP-Einstellungen.
+
+[MCP-Client verbinden](/docs/mcp) · [Berechtigungen begrenzen](https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices)

@@ -107,7 +107,7 @@ export const WorkspaceMoveModal = ({ isOpen, onClose }: Props) => {
   }, [isOpen, target, mappings, projectId]);
 
   const targetName = workspaces?.find((org) => org.id === target)?.name ?? "";
-  const canMove = !!plan?.ok && !checking && !moving;
+  const canMove = !!plan?.ok && plan.targetOrganizationId === target && !checking && !moving;
 
   const handleMove = async () => {
     if (!canMove || !projectId) return;
@@ -120,7 +120,10 @@ export const WorkspaceMoveModal = ({ isOpen, onClose }: Props) => {
       });
       showToast(interpolate(c.toast.moved, { workspace: targetName }), "success", c.title);
       // The project now lives in the destination: switch there and reopen it.
-      const switched = await orgClient.setActive({ organizationId: target }).catch(() => ({ error: {} }));
+      const switched = await orgClient.setActive({ organizationId: target }).catch((err) => {
+        observeCaughtError(err, "dashboard/projects/WorkspaceMoveModal");
+        return { error: {} };
+      });
       if (!switched.error) setActiveOrganizationId(target);
       window.location.assign(switched.error ? "/projects" : `/projects/${encodeURIComponent(projectId)}`);
     } catch (err) {

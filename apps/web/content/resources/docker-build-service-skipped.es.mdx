@@ -1,0 +1,33 @@
+---
+title: "Docker terminó la compilación. ¿Por qué no arrancó mi API?"
+description: "Un experimento con PostgreSQL y Redis muestra la diferencia entre tener una imagen, ejecutar un contenedor y disponer de una dependencia lista."
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "Compose muestra Redis listo y el cliente con salida correcta"
+author: "OpenShip Team"
+---
+
+La última línea verde del registro puede corresponder a otro servicio. Si la siguiente indica que se omitió la API porque Redis carece de una comprobación de estado, volver a compilar la API te dará otra imagen con el mismo problema.
+
+## Tres eventos en un registro
+
+La imagen está lista cuando Docker puede crear un contenedor a partir de ella. El contenedor se ejecuta cuando arranca su proceso. Una dependencia cumple `service_healthy` cuando supera la comprobación configurada. Descargar Redis y compilar la API en paralelo solo cambia cuándo están disponibles las imágenes.
+
+## Una prueba que puedes repetir
+
+Ejecutamos el [ejemplo de Compose](/docs/cloud/compose-healthchecks) con PostgreSQL 17, Redis 7 y un cliente SQL que dependía de ambos. No publicamos ningún puerto en el host.
+
+```text
+redis   healthy
+db      healthy
+probe   SELECT 1 → 1
+probe   exit 0
+```
+
+Así fue la prueba, en resumen. Redis o PostgreSQL pueden terminar primero. Lo importante es que el cliente arrancó después de ambos. Salió con código cero porque había completado su única consulta. Si la API se cerrara en ese momento habría que investigar.
+
+## ¿Qué demuestra la prueba?
+
+El cliente pudo conectarse a PostgreSQL por la red privada y autenticarse. Quedan por comprobar los permisos del usuario real, la existencia de las tablas y la capacidad del proceso en segundo plano para consumir una tarea de Redis.
+
+Anota la **primera dependencia que menciona el error**. Compara la comprobación del contenedor con la [configuración de Compose importada por OpenShip](/docs/guides/compose-multi-service). Cuando arranque la API, prueba una ruta de solo lectura. Si falla la URL pública, [sigue la petición a través del proxy](/docs/cloud/diagnose-502).

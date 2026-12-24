@@ -20,7 +20,7 @@ import { authorization } from "../../lib/authorization";
  */
 
 import { repos } from "@repo/db";
-import { NotFoundError, AppError, safeErrorMessage } from "@repo/core";
+import { isGrantRestricted, NotFoundError, AppError, safeErrorMessage } from "@repo/core";
 import type { ResourceUsage } from "@repo/adapters";
 import { resolveDeploymentRuntimeForRead, disposeRuntime } from "@repo/platform/engine/lib/deployment-runtime";
 import { livePrimaryContainerId } from "@repo/platform/engine/modules/services/service-container";
@@ -677,7 +677,7 @@ export async function getContainerInfo(ctx: RequestContext, projectId: string) {
  */
 export async function getDashboardStats(ctx: RequestContext) {
   let projectIds: string[] | undefined;
-  if (ctx.tokenScope || ctx.role === "restricted") {
+  if (isGrantRestricted(ctx)) {
     projectIds = [];
     // Count only visible projects, before aggregation; a project grant is not
     // permission to discover the rest of an organization's deployment activity.

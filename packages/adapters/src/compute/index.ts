@@ -19,6 +19,8 @@ export {
 } from "./cloudflare/workers/analytics";
 export {
   buildCloudflare,
+  previewCloudflare,
+  WorkerOutputError,
   cancelCloudflareBuild,
   type CloudflareBuildRequest,
   type CloudflareBuildOutput,
@@ -33,6 +35,12 @@ export { azureMachineProvider } from "./azure/machine";
 export { awsDnsClient } from "./aws/dns";
 export { azureDnsClient } from "./azure/dns";
 export * from "./dns-record-sets";
+export {
+  assertLink as assertWorkerReplacement,
+  readExistingWorker,
+} from "./cloudflare/workers/link";
+export { cloudflareInventory } from "./cloudflare/workers/inventory";
+export { workerStorage as cloudflareWorkerStorage } from "./cloudflare/workers/storage";
 export { cloudflareManagedReleases } from "./cloudflare/workers/release";
 export { awsManagedReleases, type AwsReleaseRequest } from "./aws/release";
 export { cloudFrontTraffic } from "./aws/release/traffic";
@@ -51,3 +59,6 @@ import { awsReleasePricing } from "./aws/release/pricing";
 export const releasePricingAdapters: Partial<
   Record<CloudAccountProvider, (region: string, kind: HostingKind) => Promise<ReleasePricing>>
 > = { aws: awsReleasePricing };
+export { cloudflareImports } from "./cloudflare/import";
+export { awsImports } from "./aws/import";
+export type { ProviderImportDriver } from "./provider-import";

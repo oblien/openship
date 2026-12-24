@@ -11,14 +11,17 @@ const h = vi.hoisted(() => ({
   rerun: vi.fn(),
   enqueue: vi.fn(),
   sync: vi.fn(),
+  run: vi.fn(),
 }));
 vi.mock("@repo/db", () => ({
+  githubActionRunId: (org: string, id: string, attempt: number) => `${org}-${id}-${attempt}`,
   repos: {
     actions: {
       matchingWorkflows: h.workflows,
       workflowError: h.error,
       enqueueDelivery: h.enqueue,
       requestGitHubSync: h.sync,
+      run: h.run,
     },
     gitInstallation: { findByOrgAndOwner: h.installation },
   },
@@ -170,6 +173,24 @@ it("routes GitHub-owned events to the exact workflow without storing webhook pay
     "delivery",
   );
   expect(h.sync).toHaveBeenCalledExactlyOnceWith("org", "first");
+  expect(h.enqueue).not.toHaveBeenCalled();
+});
+
+it("refreshes only the workflow owning a queued OpenShip job, including reruns", async () => {
+  h.workflows.mockResolvedValue([
+    { ...target, id: "first", controller: "github" },
+    { ...target, id: "second", controller: "github" },
+  ]);
+  h.run.mockImplementation(async (_org, id) => id === "org-42-1" ? { workflowId: "second" } : null);
+  const queued = (labels: string[], run = 42) => enqueueActionWebhook("workflow_job", {
+    installation: { id: 99 }, repository: { full_name: "acme/app" }, action: "queued",
+    workflow_job: { run_id: run, run_attempt: 2, labels },
+  }, "delivery");
+  await queued(["ubuntu-latest"]);
+  await queued(["self-hosted", "openship"], 43);
+  expect(h.sync).not.toHaveBeenCalled();
+  await queued(["self-hosted", "openship"]);
+  expect(h.sync).toHaveBeenCalledExactlyOnceWith("org", "second");
   expect(h.enqueue).not.toHaveBeenCalled();
 });
 

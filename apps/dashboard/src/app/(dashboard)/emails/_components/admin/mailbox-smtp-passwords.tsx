@@ -13,17 +13,15 @@ import { mailboxSmtpApi } from "@/lib/api/managed-mail";
 import type { MailboxSmtpSettings } from "@repo/contracts/managed-mail";
 import { CredentialValue, MailCopyButton } from "./mail-api-keys";
 
-export function SendingSmtpSettings({ serverId, domains, loading, onRetry, initiallyOpen = false }: {
+export function SendingSmtpSettings({ serverId, domain, loading, onRetry, initiallyOpen = false }: {
   initiallyOpen?: boolean;
   serverId?: string;
-  domains: string[];
+  domain?: string;
   loading: boolean;
   onRetry?(): void;
 }) {
   const { t } = useI18n();
   const [opened, setOpened] = useState(initiallyOpen);
-  const [selected, setSelected] = useState("");
-  const domain = domains.includes(selected) ? selected : domains[0];
 
   return (
     <details id="smtp-settings" open={initiallyOpen || undefined} className="min-w-0 scroll-mt-6 rounded-2xl bg-card" onToggle={event => {
@@ -36,11 +34,8 @@ export function SendingSmtpSettings({ serverId, domains, loading, onRetry, initi
         <div className="space-y-4 px-5 pb-5">
           {onRetry ? <Button size="sm" variant="secondary" onClick={onRetry}>{t.actions.retry}</Button>
             : loading ? <div className="h-9 animate-pulse rounded-lg bg-muted" />
-            : serverId && domain ? <>
-              {domains.length > 1 && <CustomSelect aria-label={t.emailsAdmin.mailboxes.domainLabel}
-                value={domain} options={domains.map(value => ({ label: value, value }))} onChange={setSelected} />}
-              <DomainMailboxes key={domain} serverId={serverId} domain={domain} />
-            </> : <p className="text-sm text-muted-foreground">{t.emails.smtpPasswords.emptyMailboxes}</p>}
+            : serverId && domain ? <DomainMailboxes key={domain} serverId={serverId} domain={domain} />
+            : <p className="text-sm text-muted-foreground">{t.emails.smtpPasswords.emptyMailboxes}</p>}
         </div>
       )}
     </details>

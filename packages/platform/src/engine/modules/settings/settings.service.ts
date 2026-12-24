@@ -42,6 +42,7 @@ export function isValidDefaultDeployTarget(value: unknown): value is DefaultDepl
  */
 export async function getBuildMode(userId: string): Promise<BuildMode> {
   const settings = await repos.settings.findByUser(userId);
+  if (env.DEPLOY_MODE === "desktop" && settings?.buildMode === "local") return "server";
   return (settings?.buildMode as BuildMode) ?? "auto";
 }
 
@@ -204,8 +205,9 @@ export async function resolveStrategy(
   explicit?: BuildStrategy,
   opts?: { deployTarget?: import("@repo/core").DeployTarget },
 ): Promise<BuildStrategy> {
-  // In SaaS/Cloud mode, never allow building locally on the API host
-  if (env.CLOUD_MODE) return "server";
+  // Desktop must also use the target executor. Apply this before explicit
+  // preferences and legacy snapshots, including when a target was inferred.
+  if (env.CLOUD_MODE || env.DEPLOY_MODE === "desktop") return "server";
   if (opts?.deployTarget === "cluster") return "server";
 
   // 1. Per-deploy explicit value (source of truth)

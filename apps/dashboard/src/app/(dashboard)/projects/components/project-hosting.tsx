@@ -1,4 +1,4 @@
-import { COMPUTE_PROVIDERS, isHostedTarget } from "@repo/core";
+import { providerImportLabel, COMPUTE_PROVIDERS, isHostedTarget } from "@repo/core";
 import { Icon } from "@repo/ui/icons";
 import { Logo } from "@/components/logo";
 import { InfrastructureProviderLogo, hasInfrastructureLogo } from "@/components/servers/InfrastructureProviderLogo";
@@ -7,10 +7,16 @@ import type { Dictionary } from "@/i18n";
 
 /** Keep the project's own icon separate from the destination that runs it. */
 export function getHostingLabel(
-  { deployTarget, serverName, serverProvider }: Pick<Project, "deployTarget" | "serverName" | "serverProvider">,
+  { deployTarget, serverName, serverProvider, providerImport }: Pick<Project, "deployTarget" | "serverName" | "serverProvider" | "providerImport">,
   t: Dictionary,
 ) {
   const labels = t.projects.hosting;
+  if (providerImport) {
+    return {
+      icon: <InfrastructureProviderLogo providerId={providerImport.provider} className="size-5" />,
+      label: providerImportLabel(providerImport.kind),
+    };
+  }
   if (isHostedTarget(deployTarget)) {
     return {
       icon: <InfrastructureProviderLogo providerId={deployTarget} className="size-5" />,

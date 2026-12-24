@@ -1,6 +1,6 @@
 /** Real CLI lifecycle against candidate image digests, on a disposable Linux daemon. */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readlinkSync, writeFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
@@ -18,8 +18,11 @@ const payload = process.env.OPENSHIP_E2E_CLI_PAYLOAD;
 const version = payload
   ? JSON.parse(readFileSync(join(repo, "apps/cli/package.json"), "utf8")).version
   : "candidate";
-const baseline = process.env.OPENSHIP_E2E_OLD_VERSION ?? run("git", ["tag", "--merged", "HEAD", "--sort=-version:refname"], { cwd: repo })
-  .split("\n").find(tag => /^v\d+\.\d+\.\d+$/.test(tag) && tag !== `v${version}`)?.slice(1);
+const from = process.env.OPENSHIP_E2E_OLD_VERSION ?? "previous";
+const baseline = from === "previous"
+  ? run("git", ["tag", "--merged", "HEAD", "--sort=-version:refname"], { cwd: repo })
+    .split("\n").find(tag => /^v\d+\.\d+\.\d+$/.test(tag) && tag !== `v${version}`)?.slice(1)
+  : from;
 assert(baseline && /^\d+\.\d+\.\d+$/.test(baseline) && baseline !== version,
   "Supply a distinct published baseline release");
 const images = Object.fromEntries(["api", "dashboard", "edge"].map(component => {
@@ -61,16 +64,23 @@ function envFile(home) {
 }
 function invoke(entry, home, args) {
   const env = { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH}`,
-    OPENSHIP_HOME: home, OPENSHIP_ADMIN_PASSWORD: admin.password,
+    OPENSHIP_HOME: home,
     // Explicit candidate selection, including manual prerelease image workflows.
     ...(payload ? { NODE_EXTRA_CA_CERTS: cert } : { OPENSHIP_VERSION: version }),
   };
+  if (args[0] === "up" && args.includes("--admin-email")) env.OPENSHIP_ADMIN_PASSWORD = admin.password;
+  else delete env.OPENSHIP_ADMIN_PASSWORD;
   if (payload) delete env.OPENSHIP_VERSION;
   return run(entry.endsWith(".js") ? process.execPath : entry,
     [...(entry.endsWith(".js") ? [entry] : []), ...args], { env });
 }
-const upArgs = imageVersion => ["up", "--compose", "--yes", "--no-host-control", "--image-version", imageVersion,
-  "--port", "14810", "--dashboard-port", "14811", "--public-url", "http://127.0.0.1:14811",
+const dashboard = "http://127.0.0.1:14811";
+const proxyApi = `${dashboard}/api/proxy/api`;
+// --yes provisions the admin. Repeating it on a cold start resets the password
+// and intentionally revokes the very session that this test must verify.
+const upArgs = imageVersion => ["up", "--compose", "--no-host-control", "--image-version", imageVersion,
+  "--port", "14810", "--dashboard-port", "14811", "--public-url", dashboard];
+const firstBootArgs = imageVersion => [...upArgs(imageVersion), "--yes",
   "--domain-kind", "none", "--admin-name", admin.name, "--admin-email", admin.email];
 async function freePort() {
   const server = createServer();
@@ -83,12 +93,12 @@ async function ready(home) {
   let last;
   while (Date.now() < deadline) {
     try {
-      const login = await fetch("http://127.0.0.1:14811/login", { signal: AbortSignal.timeout(3000) });
-      const proxy = await fetch("http://127.0.0.1:14811/api/proxy/api/health", { signal: AbortSignal.timeout(3000) });
+      const login = await fetch(`${dashboard}/login`, { signal: AbortSignal.timeout(3000) });
+      const proxy = await fetch(`${proxyApi}/health`, { signal: AbortSignal.timeout(3000) });
       const html = await login.text();
       const health = await proxy.text();
       if (login.status === 200 && /<html/i.test(html) && !/<title>[^<]*(?:502|504|Bad Gateway)/i.test(html)
-        && proxy.ok && JSON.parse(health).status === "ok") return;
+        && proxy.ok && JSON.parse(health).status === "ok") return html;
       last = `login=${login.status}, proxy=${proxy.status}`;
     } catch (error) { last = error.message; }
     await new Promise(resolve => setTimeout(resolve, 1000));
@@ -106,15 +116,103 @@ function nativeImageId(ref) {
     ? docker("image", "inspect", "--platform", `${image.Os}/${image.Architecture}`, "--format", "{{.Id}}", ref)
     : image.Id;
 }
-async function login() {
-  const response = await fetch("http://127.0.0.1:14810/api/auth/sign-in/email", {
-    method: "POST", headers: { "content-type": "application/json", origin: "http://127.0.0.1:14811" },
+async function login(api) {
+  const response = await fetch(`${api}/auth/sign-in/email`, {
+    method: "POST", headers: { "content-type": "application/json", origin: dashboard },
     body: JSON.stringify({ email: admin.email, password: admin.password }), signal: AbortSignal.timeout(10_000),
   });
-  assert.equal(response.status, 200, "Existing admin must be able to sign in");
+  assert.equal(response.status, 200, `Existing admin must be able to sign in via ${api}`);
   const body = await response.json();
   assert.equal(body.user?.email, admin.email, "Login must authenticate the retained account");
   assert(body.token, "Login must establish a session");
+  return response.headers.getSetCookie().map(value => value.split(";", 1)[0]).join("; ");
+}
+
+async function checkSession(cookie, label) {
+  assert(cookie, `${label} must have a dashboard session cookie`);
+  // Bypass Better Auth's cookie cache so a stale signed cookie cannot hide a lost DB session.
+  const get = path => fetch(`${proxyApi}/${path}`, {
+    headers: { cookie }, redirect: "error", signal: AbortSignal.timeout(10_000),
+  });
+  const session = await get("auth/get-session?disableCookieCache=true");
+  assert.equal(session.status, 200, `${label} session lookup`);
+  assert.equal((await session.json())?.user?.email, admin.email, `${label} must still identify the admin`);
+  const projects = await get("projects");
+  assert.equal(projects.status, 200, `${label} must load the authenticated project list`);
+  assert(Array.isArray((await projects.json()).data), `${label} must receive project data`);
+}
+
+async function verifyAccess(home, savedCookie) {
+  const html = await ready(home);
+  if (savedCookie !== undefined) {
+    // A successful /login can also be the API-unavailable or desktop redirect page.
+    assert(html.includes('id="login-email"') && html.includes('id="login-password"'),
+      "The updated dashboard must render the local sign-in form");
+    await checkSession(savedCookie, "Pre-update session");
+  }
+  await login("http://127.0.0.1:14810/api");
+  const freshCookie = await login(proxyApi);
+  await checkSession(freshCookie, "Fresh dashboard sign-in");
+  return freshCookie;
+}
+
+// Only the skipped-release case needs fault injection. The other runners
+// exercise a normal first update through the same verified payload.
+async function verifyFailedCutover(entry, home, cookie, baselineImages) {
+  const dir = join(home, "compose");
+  const override = join(dir, "docker-compose.override.yml");
+  const env = readFileSync(join(dir, ".env"));
+  const original = state(home, "api");
+  // Recreate the exact pair left behind by older interrupted Compose runs.
+  const temp = docker("create", "--name", original.Id.slice(0, 12) + "_" + original.Name.slice(1),
+    ...["project", "service", "project.config_files"].flatMap(label => {
+      const key = "com.docker.compose." + label;
+      return ["--label", key + "=" + original.Config.Labels[key]];
+    }), original.Image);
+  // The operator override survives rollback. Only the candidate will fail.
+  writeFileSync(override, JSON.stringify({ services: { api: { healthcheck: {
+    test: ["CMD", "node", "-e", `process.exit(process.env.OPENSHIP_VERSION === "${version}" ? 1 : 0)`],
+    interval: "1s", timeout: "2s", retries: 2, start_period: "1s",
+  } } } }), { flag: "wx" });
+  try {
+    assert.throws(() => invoke(entry, home, ["update"]), /Restored the previous control plane/);
+    assert.equal(docker("ps", "-aq", "--filter", "id=" + temp), "");
+    assert(readFileSync(join(dir, ".env")).equals(env), "Rollback changed the original environment");
+    for (const [service, image] of Object.entries(baselineImages))
+      assert.equal(state(home, service).Image, image, service + " did not roll back");
+    await verifyAccess(home, cookie);
+  } finally {
+    rmSync(override, { force: true });
+  }
+}
+
+// Start the CLI in a new foreground process group on this disposable runner.
+// Losing that entire group during Compose replacement must leave the worker alive.
+async function verifyDisconnectedUpdate(entry, home) {
+  const dir = join(home, "compose");
+  const marker = join(dir, ".update-recovery.json");
+  const env = { ...process.env, OPENSHIP_HOME: home, NODE_EXTRA_CA_CERTS: cert,
+    PATH: `${dirname(process.execPath)}:${process.env.PATH}` };
+  delete env.OPENSHIP_VERSION;
+  const child = spawn(entry, ["update"], { env, detached: true, stdio: "ignore" });
+  const deadline = Date.now() + 360_000;
+  let disconnected = false;
+  while (Date.now() < deadline) {
+    if (disconnected) {
+      if (!existsSync(join(dir, ".update.pid"))) {
+        assert(!existsSync(marker), "Disconnected update left a recovery checkpoint");
+        return;
+      }
+    } else {
+      assert(child.pid && child.exitCode === null && child.signalCode === null, "Updater exited before cutover");
+      if (existsSync(marker) && JSON.parse(readFileSync(marker, "utf8")).replacing) {
+        process.kill(-child.pid, "SIGHUP");
+        disconnected = true;
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error("Timed out testing a disconnected update");
 }
 
 try {
@@ -201,8 +299,8 @@ try {
     assert.equal(invoke(installed, home, ["--version"]), baseline);
   }
   console.log(`Starting the ${baseline} stack`);
-  invoke(installed, home, upArgs(baseline));
-  await ready(home); await login();
+  invoke(installed, home, firstBootArgs(baseline));
+  const savedCookie = await verifyAccess(home);
   const before = envFile(home);
   const storage = ["postgres", "redis"].map(service => state(home, service).Id);
   compose(home, "exec", "-T", "redis", "redis-cli", "SET", "cli-upgrade-check", "preserved");
@@ -218,13 +316,23 @@ try {
     writeFileSync(join(root, "release-state.json"), "{}");
   }
   console.log(payload ? "Running plain openship update through the installed launcher" : "Running candidate CLI update reconciliation");
-  invoke(installed, home, ["--json", "update", ...(payload ? [] : ["--apply-only"])]);
+  if (payload && from === "2.0.0") {
+    console.log("Testing interrupted replacement cleanup, failed readiness, rollback and loss of terminal");
+    const baselineImages = Object.fromEntries(Object.keys(images).map(service => [service, state(home, service).Image]));
+    await verifyFailedCutover(installed, home, savedCookie, baselineImages);
+    await verifyDisconnectedUpdate(installed, home);
+  } else {
+    invoke(installed, home, payload ? ["update"] : ["--json", "update", "--apply-only"]);
+  }
   if (payload) {
     assert.equal(invoke(installed, home, ["--version"]), version);
     assert.equal(JSON.parse(readFileSync(join(home, "cli-install.json"), "utf8")).tag, `v${version}`);
     assert.equal(readlinkSync(join(home, "cli/current")), `v${version}`);
+    const binding = readFileSync(join(home, "cli/current/.runtime"), "utf8").trim();
+    const runtime = binding === "system" ? process.execPath : join(home, "runtime", binding, "bin/node");
+    run(runtime, ["-e", "const c = require('node:crypto'); if (!c.encapsulate || !c.decapsulate) process.exit(1)"]);
   }
-  await ready(home); await login();
+  await verifyAccess(home, savedCookie);
   const after = envFile(home);
   for (const key of secretKeys) {
     const hash = value => createHash("sha256").update(value ?? "").digest("hex");
@@ -246,18 +354,18 @@ try {
     console.log("Retrying plain update after the current-version API was stopped");
     compose(home, "stop", "api");
     invoke(installed, home, ["--json", "update"]);
-    await ready(home); await login();
+    await verifyAccess(home, savedCookie);
   }
   console.log("Checking cold restart and retained login");
   invoke(installed, home, ["stop"]);
   invoke(installed, home, upArgs(version));
-  await ready(home); await login();
+  await verifyAccess(home, savedCookie);
   compose(home, "down", "-v", "--remove-orphans");
   console.log("Checking fresh candidate install");
   const fresh = payload ? install(homes[1]) : cli;
-  invoke(fresh, homes[1], upArgs(version));
-  await ready(homes[1]); await login();
-  console.log(`PASS: ${payload ? "installed CLI download, checksum verification, re-exec, retry recovery" : "CLI reconciliation"}, cold restart, fresh install, login, dashboard→API proxy, exact images and retained state`);
+  invoke(fresh, homes[1], firstBootArgs(version));
+  await verifyAccess(homes[1]);
+  console.log(`PASS: ${payload ? "installed CLI download, checksum verification, re-exec, retry recovery" : "CLI reconciliation"}, cold restart, fresh install, sign-in and retained dashboard access, exact images and retained state`);
 } catch (error) {
   for (const home of homes) {
     try { console.error(compose(home, "ps", "-a")); console.error(compose(home, "logs", "--tail", "60", "api")); } catch {}

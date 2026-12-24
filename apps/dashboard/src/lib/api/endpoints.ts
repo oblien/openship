@@ -73,6 +73,7 @@ export const endpoints = {
     serverLogsStream: (id: string | number) => `projects/${id}/server-logs/stream`,
     ensure: "projects/ensure",
     folderSession: "projects/folder/session",
+    folderStatic: "projects/folder/static",
     folderScan: (sessionId: string) => `projects/folder/scan/${sessionId}`,
     // #336: POST { service, keys } — real (unmasked) values for one folder-scan
     // service's named keys.
@@ -489,8 +490,18 @@ export const endpoints = {
   },
 
   /* ---------------------------------------------------------------- */
-  /*  Docker migration (inspect + adopt an existing Docker server)    */
+  /*  Provider imports and Docker migration                           */
   /* ---------------------------------------------------------------- */
+  providerImport: {
+    discover: "migration/providers/discover",
+    inventory: "migration/providers/inventory",
+    review: "migration/providers/review",
+    import: "migration/providers/import",
+    controls: "migration/providers/controls",
+    change: "migration/providers/change",
+    refresh: "migration/providers/refresh",
+    unlink: "migration/providers/unlink",
+  },
   dockerMigration: {
     sources: "migration/sources",
     testSource: "migration/sources/test",

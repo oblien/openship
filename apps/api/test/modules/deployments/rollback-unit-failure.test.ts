@@ -1,5 +1,8 @@
 import { expect, it, vi } from "vitest";
 
+import { buildBackgroundContext } from "@repo/platform/engine/lib/background-context";
+const ctx = buildBackgroundContext({ userId: "requester", organizationId: "org" });
+
 const h = vi.hoisted(() => ({ makeActive: vi.fn(), setActive: vi.fn(), canRestore: true, inspectFails: false, bare: false, trigger: vi.fn() }));
 const target = {
   id: "old", projectId: "project", organizationId: "org", status: "ready", pinned: false,
@@ -14,7 +17,6 @@ vi.mock("@repo/db", () => ({
     deployment: { findById: async (id: string) => id === "old" ? target : active },
     project: { findById: async () => project, setActiveDeployment: h.setActive },
     service: { listByDeployment: async () => [] },
-    member: { listByOrganization: async () => [{ userId: "owner" }] },
   },
 }));
 vi.mock("@repo/platform/engine/modules/deployments/build.service", () => ({
@@ -40,15 +42,17 @@ import { resolveRestorePlan, rollback } from "@repo/platform/engine/modules/depl
 it("restores the previous unit if activating the target fails, without moving the database pointer", async () => {
   h.bare = false;
   h.makeActive.mockRejectedValueOnce(new Error("Target failed to start")).mockResolvedValueOnce({ containerId: "unit-live" });
-  await expect(rollback("old")).rejects.toThrow("Target failed to start");
+  await expect(rollback(ctx, "old")).rejects.toThrow("Target failed to start");
   expect(h.makeActive.mock.calls.map(([input]) => [input.from.id, input.to.id])).toEqual([["live", "old"], ["old", "live"]]);
   expect(h.setActive).not.toHaveBeenCalled();
 });
 
-it("plans a rebuild for bare hosts without a restorable supervisor unit", async () => {
+it("rebuilds a missing unit as the requesting user with the original credential scope", async () => {
   h.bare = true;
   h.canRestore = false;
-  expect((await resolveRestorePlan("old")).plan).toEqual({ mode: "rebuild", commitSha: "old-commit" });
+  const caller = { ...ctx, credential: { organizationId: "org", readOnly: false } };
+  await rollback(caller, "old");
+  expect(h.trigger).toHaveBeenCalledWith(caller, expect.objectContaining({ trigger: "rollback", commitSha: "old-commit" }));
 });
 
 it("does not promise a unit swap when inspecting the retained unit fails", async () => {

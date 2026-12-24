@@ -7,6 +7,7 @@ import {
   envForPhase,
   firstServicePort,
   parseComposeDurationNs,
+  parseVolumeMount,
   recommendedAwsComposeTarget,
   safeReleasePath,
   shellSplitWords,
@@ -19,6 +20,7 @@ import type { DeploymentConfigSnapshot } from "../../build.service";
 import { loadServiceDeployEnvironment } from "../required-env-preflight";
 import { deploymentExternalSecrets } from "../../../external-secrets/runtime";
 import {
+  composeBuildDirectory,
   resolveComposeBuildArgs,
   resolveComposeBuildContext,
   resolveComposeImage,
@@ -47,7 +49,12 @@ function seconds(
 }
 type ComposeInput = Pick<
   DeploymentConfigSnapshot,
-  "awsRelease" | "rootDirectory" | "composeServices" | "hostingDomains" | "hostingHostname"
+  | "awsRelease"
+  | "rootDirectory"
+  | "composePath"
+  | "composeServices"
+  | "hostingDomains"
+  | "hostingHostname"
 >;
 export function planAwsCompose(snapshot: ComposeInput): AwsComposePlan {
   const options = snapshot.awsRelease?.compose;
@@ -150,18 +157,23 @@ export function planAwsCompose(snapshot: ComposeInput): AwsComposePlan {
     }
     const volumes: AwsComposeService["volumes"] = [];
     for (const raw of row.volumes ?? []) {
-      const [volume, path, mode, extra] = raw.split(":");
+      const { source: volume, target: path, options: modes } = parseVolumeMount(raw);
       if (
-        !volume ||
         !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(volume) ||
-        !path?.startsWith("/") ||
-        path.split("/").includes("..") ||
-        extra ||
-        (mode && !["ro", "rw"].includes(mode))
+        !path.startsWith("/") ||
+        path.split("/").includes("..")
       )
         return invalid(
           name + " needs named volumes. Host paths and anonymous mounts cannot be transferred.",
         );
+      // EFS mounts an access point directly. There is no Docker volume
+      // initialization step for nocopy to suppress.
+      if (
+        modes.some((mode) => !["ro", "rw", "nocopy"].includes(mode)) ||
+        new Set(modes).size !== modes.length ||
+        (modes.includes("ro") && modes.includes("rw"))
+      )
+        return invalid(name + " has conflicting or unsupported options on volume " + volume + ".");
       if (!task) {
         if (
           !["/var/lib/postgresql/data", "/var/lib/postgresql", "/var/lib/mysql", "/data"].includes(
@@ -174,7 +186,7 @@ export function planAwsCompose(snapshot: ComposeInput): AwsComposePlan {
         continue;
       }
       if (!s.efs) return invalid("Enable EFS for the persistent volumes of " + name);
-      volumes.push({ name: volume, path, readOnly: mode === "ro" });
+      volumes.push({ name: volume, path, readOnly: modes.includes("ro") });
     }
     const ports = [
       ...new Set(
@@ -222,7 +234,7 @@ export function planAwsCompose(snapshot: ComposeInput): AwsComposePlan {
       ...(task && {
         image: row.image,
         build: row.build
-          ? resolveComposeBuildContext(snapshot.rootDirectory ?? "", row.build) || "."
+          ? resolveComposeBuildContext(composeBuildDirectory(snapshot), row.build) || "."
           : undefined,
         dockerfile: row.dockerfile,
         command: row.commandArgv ?? (row.command ? shellSplitWords(row.command) : undefined),

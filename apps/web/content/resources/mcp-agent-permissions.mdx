@@ -1,0 +1,30 @@
+---
+title: "Give an AI agent read-only access to one OpenShip project"
+description: "Let an MCP client investigate a failed deployment without handing it an SSH key or permission to redeploy production."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "A read-only MCP client connected to one selected project with a second project outside its scope"
+author: "OpenShip Team"
+---
+
+“Why did the last build fail?” is a small request. The agent needs the deployment status and relevant logs. Giving it a shell on the production server would let it do much more.
+
+## Authorize the investigation
+
+In **Settings → MCP**, copy the connection instructions for your client. When its authorization page opens, confirm the workspace, choose **Read-only** and select just the affected project. Leave unrelated servers and repositories out of the grant.
+
+OpenShip checks each request against the approved resources and your own permissions. A client can list a tool and still lack access to a particular project. The scope applies even if a log line or project file asks the agent to do something else.
+
+## Ask for evidence first
+
+Try this request in a staging project.
+
+> Find the first failing step in the latest deployment. Summarize the error, quote only the relevant line and suggest the smallest change I can test locally.
+
+If the build failed because of a missing environment variable, the agent can report the variable name. You can add the value through the dashboard. Keep secrets out of prompts, build output and support tickets. A read-only client can still pass information it can see to its model provider.
+
+## Close the connection
+
+After the investigation, open **Settings → MCP → Connected clients**. Check the workspace and access level, then disconnect the client if the task is finished. If a future task needs a write operation, authorize that work separately.
+
+[Connect an MCP client](/docs/mcp) · [MCP guidance on limiting access](https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices)

@@ -85,6 +85,7 @@ export function enrolledMailEngine(row: Service, fleet = dedicatedFleet()): Mail
     // Existing worker-owned installations keep their original login address.
     webmailUrl: customerOwnsWebmail(row.order) ? null : "https://webmail." + domain,
     customerDomain: customerDns?.domain,
+    customerIpv6: customerDns?.ipv6,
     placement: "dedicated",
     prepare: true,
     providerVmId: row.cloudServerId,

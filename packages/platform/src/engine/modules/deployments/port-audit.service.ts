@@ -38,8 +38,10 @@ export async function auditPorts(
   const inconclusive = (reason: PortCheckResult["skippedReason"]): PortCheckResult[] =>
     unique.map((port) => ({ port, listening: false, checked: false, skippedReason: reason }));
 
-  // Runtime can't exec inside the instance → no signal, stay silent.
-  if (!runtime.inContainerExecutor) return inconclusive("no-exec");
+  if (!runtime.inContainerExecutor) {
+    logger.log("Port check skipped because this runtime cannot run commands inside the workload.\n", "warn");
+    return inconclusive("no-exec");
+  }
 
   try {
     const executor = await runtime.inContainerExecutor(containerId);
@@ -62,11 +64,14 @@ export async function auditPorts(
         logger.log(`Port check: port ${port} is listening.\n`, "info");
       } else if (probe.checked) {
         logger.log(`Port check: nothing is listening on port ${port} inside the deployment.\n`, "warn");
+      } else {
+        logger.log(`Port check skipped for port ${port} because the deployment could not be inspected.\n`, "warn");
       }
       results.push({
         port,
         listening: probe.listening,
         checked: probe.checked,
+        ...(!probe.checked ? { skippedReason: "no-exec" as const } : {}),
         ...(loopbackOnly ? { loopbackOnly: true } : {}),
       });
     }

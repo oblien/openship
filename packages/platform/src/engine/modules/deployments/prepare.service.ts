@@ -5,8 +5,20 @@
  * No database writes, no deployment logic.
  */
 
-import { mapConcurrent, assertRuntimeVersionTarget, normalizeRuntimeImageOverride, runtimeProjectUpdate, resolveRuntimeImages, ValidationError } from "@repo/core";
-import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import {
+  mapConcurrent,
+  assertRuntimeVersionTarget,
+  normalizeRuntimeImageOverride,
+  runtimeProjectUpdate,
+  resolveRuntimeImages,
+  ValidationError,
+} from "@repo/core";
+import {
+  reportCaughtError as observeCaughtError,
+  diagnostics as errorDiagnostics,
+} from "@repo/core/diagnostics";
+import { WORKER_CONFIG_FILES } from "@repo/core";
+import { workerPlan } from "../compute/cloudflare/plan";
 import { gitRepository } from "../git/provider";
 import type { GitReadOptions, GitRepositoryRef } from "../git/types";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
@@ -55,6 +67,7 @@ import {
   type ComposeAdvanced,
   type WorkloadType,
   resolveTierResources,
+  COMPOSE_FILES,
   STACKS,
   resolveStackRoles,
   runtimeRoleDefinition,
@@ -62,10 +75,16 @@ import {
 } from "@repo/core";
 import { env } from "../../config/index";
 import { createGitReader, type ProjectReader } from "./project-reader";
+import {
+  ComposePathNotFoundError,
+  parseDeclaredComposePath,
+  type DeclaredComposeTarget,
+} from "./compose/path";
 import { ComposeConfigurationError } from "./compose-configuration-error";
 
 const PREPARE_FILE_CONTENTS = [
   ...MANIFEST_FILES,
+  ...WORKER_CONFIG_FILES,
   // Platform-config files (vercel.json / render.yaml / railway.{toml,json}) come
   // from the metadata parser registry, so adding a parser reads its file here too.
   ...METADATA_FILES,
@@ -74,13 +93,6 @@ const PREPARE_FILE_CONTENTS = [
   "nx.json",
   "rush.json",
 ] as const;
-const COMPOSE_FILES = [
-  "docker-compose.yml",
-  "docker-compose.yaml",
-  "compose.yml",
-  "compose.yaml",
-] as const;
-
 export type Source =
   | (({ source: "github" } | { source: "git"; provider: string }) & {
       serverId?: string;
@@ -150,50 +162,6 @@ export interface ResolveOptions extends GitReadOptions {
   expectCompose?: boolean;
 }
 
-/** Thrown when a declared `composePath` has no compose file behind it. */
-class ComposePathNotFoundError extends ComposeConfigurationError {
-  constructor(message: string) {
-    super(message);
-    this.name = "ComposePathNotFoundError";
-  }
-}
-
-/** Where a declared compose path points, before we've looked at the tree. */
-interface DeclaredComposeTarget {
-  /** Directory to snapshot, repo-relative ("" = the repo root). */
-  directory: string;
-  /** Filenames to accept in it, in priority order — exactly one for a file path. */
-  candidates: string[];
-}
-
-/**
- * Split a declared compose path into "which directory" and "which filenames".
- * Pure — the caller does the single directory listing.
- *
- * File-vs-directory is decided by the YAML extension, NOT by the standard
- * compose filenames: matching only `docker-compose.yml`/`compose.yml` would treat
- * `deploy/stack.yml` as a directory of that name, losing the non-standard
- * filename support that is half the point of accepting a file path.
- */
-function parseDeclaredComposePath(composePath: string): DeclaredComposeTarget {
-  const normalized = normalizeProjectRootDirectory(composePath);
-  const segments = normalized ? normalized.split("/") : [];
-
-  // `..` can't be resolved against a repo we only have a listing for, and would
-  // escape the checkout.
-  if (segments.some((segment) => segment === "..")) {
-    throw new ComposePathNotFoundError(
-      `Compose path "${composePath}" must be inside the repository (no "..").`,
-    );
-  }
-
-  const basename = segments.at(-1) ?? "";
-  if (/\.ya?ml$/i.test(basename)) {
-    return { directory: segments.slice(0, -1).join("/"), candidates: [basename] };
-  }
-  return { directory: normalized, candidates: [...COMPOSE_FILES] };
-}
-
 /** Pick the declared compose file out of its directory's listing, or explain why not. */
 function pickDeclaredComposeFile(
   files: RepoFile[],
@@ -218,6 +186,7 @@ function pickDeclaredComposeFile(
 }
 
 export interface ProjectInfo {
+  workerPlan?: import("@repo/contracts").WorkerPlan;
   repository: {
     name: string;
     full_name: string;
@@ -702,6 +671,7 @@ export function projectInfoToScanResponse(result: ProjectInfo, options: SourceSc
   return {
     name: publicInfo.repository.name,
     stack: publicInfo.stack,
+    ...(publicInfo.workerPlan && { workerPlan: publicInfo.workerPlan }),
     projectType: publicInfo.projectType,
     category: publicInfo.category,
     packageManager: publicInfo.packageManager,
@@ -1378,6 +1348,10 @@ function toProjectInfo(
     stack: stack.stack,
     projectType,
     category: stack.category,
+    workerPlan: workerPlan(projectRoot.files, projectRoot.fileContents),
+    // Workers handle HTTP without a process start command. They are not static
+    // sites or OpenShip's separate background-process workload.
+    ...(stack.stack === "cloudflare-worker" && { workloadType: "web" as const }),
     // detectPackageManager()'s "unknown" fallback (no manifest anywhere in this
     // root) is an internal sentinel, not a real package manager — PackageManagerEnum
     // (project.schema.ts) never included it, so echoing it back verbatim here let

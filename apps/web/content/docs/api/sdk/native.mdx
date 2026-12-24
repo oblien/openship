@@ -36,21 +36,22 @@ try {
   if (!ship.operator) throw new Error("Host administration is required for this example");
   const person = await ship.operator.ensureIdentity({
     issuer: "my-product",
-    subject: "customer-123",
-    email: "customer@example.com",
+    subject: "host-operator",
+    email: "operator@example.test",
+    instanceAdmin: true,
   });
   const assertion = randomUUID();
   sessions.set(assertion, { user: person.user, sessionId: assertion });
   await ship.start();
-  const customer = await ship.scope({
+  const operatorScope = await ship.scope({
     identity: assertion,
     organizationId: person.personalOrganizationId,
   });
-  const submitted = await customer.deploy({
+  const submitted = await operatorScope.deploy({
     name: "generated-app",
     source: { type: "files", files: { "index.html": "<h1>Hello</h1>" } },
   });
-  const outcome = await customer
+  const outcome = await operatorScope
     .deployment(submitted.deployment_id)
     .wait({ timeoutMs: 60_000 });
   if (!outcome.success) throw new Error(outcome.message ?? outcome.status);
@@ -59,6 +60,11 @@ try {
   await ship.close({ mode: "drain" });
 }
 ```
+
+Bare builds run directly on the host. Use a trusted operator account with
+`instanceAdmin: true` when creating its identity and explicitly enable
+`policy.allowHostExecution`. Existing identities keep their assigned role.
+Use isolated builds for code submitted by customers.
 
 This uses a demo session map. An embedding application should verify assertions through its own
 authentication service; see [identities and scopes](/docs/api/sdk/identity).

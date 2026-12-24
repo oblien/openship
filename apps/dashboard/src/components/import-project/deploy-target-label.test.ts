@@ -38,6 +38,9 @@ describe("build location", () => {
 
   it("keeps a local build where the runtime really builds on this machine", () => {
     const bare = { deployTarget: "server", buildStrategy: "local", runtimeMode: "bare" };
+    const desktop = { ...bare, deployMode: "desktop" };
+    expect(resolveBuildLocation(desktop)).toBe("target");
+    expect(describeBuildStrategy(desktop, baseDictionary)).toBe(dp.strategyServer);
     expect(resolveBuildLocation(bare)).toBe("local");
     expect(describeBuildStrategy(bare, baseDictionary)).toBe(dp.strategyLocal);
     expect(
@@ -53,6 +56,7 @@ describe("build location", () => {
     const summary = (runtimeMode: "docker" | "bare") =>
       renderToStaticMarkup(
         createElement(DeployTargetSummary, {
+          deployMode: "selfhosted",
           deployTarget: "server",
           buildStrategy: "local",
           runtimeMode,
@@ -115,6 +119,7 @@ describe("build location", () => {
       for (const variant of ["inline", "preview"] as const) {
         const html = renderToStaticMarkup(
           createElement(DeployTargetSummary, {
+            deployMode: "selfhosted",
             deployTarget: "server",
             buildStrategy: "local",
             runtimeMode: "bare",

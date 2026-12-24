@@ -1,0 +1,48 @@
+---
+title: "Cette requête PostgreSQL a-t-elle besoin d’un index ?"
+description: "Comparez les plans pour les dix dernières commandes."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "99 900 lignes écartées avant l’utilisation de l’index"
+author: "OpenShip Team"
+---
+
+Un client possède 100 commandes sur 100 000.
+
+## Faire le test
+
+Exécutez le bloc dans une seule session de test. Comparez lignes écartées, tri et tampons.
+
+```sql
+CREATE TEMP TABLE order_lab AS
+SELECT n AS id, n % 1000 AS customer
+FROM generate_series(1, 100000) AS g(n);
+ANALYZE order_lab;
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id FROM order_lab
+WHERE customer = 17 ORDER BY id DESC LIMIT 10;
+
+CREATE INDEX order_lookup ON order_lab (customer, id DESC);
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id FROM order_lab
+WHERE customer = 17 ORDER BY id DESC LIMIT 10;
+```
+
+```text
+PostgreSQL 17 · 100,000
+A    Seq Scan → Sort → Limit
+     Rows Removed by Filter: 99900
+     Buffers: local hit=448
+B    Index Only Scan using order_lookup → Limit
+     Buffers: local hit=10 read=2
+```
+
+## Points à vérifier
+
+L’index retrouve le client et donne le bon ordre. Vérifiez si la lecture s’arrête après dix résultats.
+
+[Guide OpenShip](/docs/cloud/postgres-connection-pools)
+
+Référence · [PostgreSQL · EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html)

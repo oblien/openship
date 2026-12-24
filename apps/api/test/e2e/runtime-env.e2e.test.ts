@@ -65,7 +65,7 @@ describeDockerE2E("secret environment through the real deployment pipeline (#801
     await requireDocker();
     runtime = await DockerRuntime.create({ transport: "socket" });
     await runtime.pullImage("busybox:1.37.0");
-    owner = await seedOrg();
+    owner = await seedOrg({ ownsHost: true });
     sourceDir = await mkdtemp(join(tmpdir(), "openship-env-801-"));
     await writeFile(
       join(sourceDir, "Dockerfile"),

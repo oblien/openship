@@ -11,7 +11,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
  */
 const BRAND_LOGO: Record<
   string,
-  { slug?: string; src?: string; catalogIcon?: IconName; fill?: boolean; darkInvert?: boolean }
+  {
+    slug?: string;
+    src?: string;
+    catalogIcon?: IconName;
+    fill?: boolean;
+    darkInvert?: boolean;
+    lightTile?: boolean;
+  }
 > = {
   github: { src: "/provider-logos/github.svg", darkInvert: true },
   gitlab: { src: "/icons/gitlab.png" },
@@ -81,9 +88,8 @@ const BRAND_LOGO: Record<
   qdrant: { slug: "qdrant" },
   // Neon's mark is brand green (#34D59A) — colored, stays visible everywhere.
   neon: { slug: "neon" },
-  // PostHog + Umami marks are near-black (#000000) → darkInvert flips them to
-  // white on the dark/dim tiles so they don't vanish. Meilisearch is brand pink.
-  posthog: { slug: "posthog", darkInvert: true },
+  // The full-color PostHog mark has a black face that needs a light surface.
+  posthog: { src: "/app-logos/posthog.svg", lightTile: true },
   meilisearch: { slug: "meilisearch" },
   umami: { slug: "umami", darkInvert: true },
   redis: { catalogIcon: "redis" },
@@ -165,7 +171,7 @@ export function AppLogo({
   icon?: IconName;
   className?: string;
   fallback?: ReactNode;
-  /** Disable on fixed light surfaces, even when the operating system prefers dark. */
+  /** Disable dark-theme adjustments on fixed light surfaces. */
   invertOnDark?: boolean;
 }) {
   const [failedSource, setFailedSource] = useState<string>();
@@ -211,9 +217,14 @@ export function AppLogo({
   // parent tile's radius) so they don't render as a hard square.
   // Non-fill marks: object-contain so a non-square brand SVG fits the box without
   // squishing (square favicons/simpleicons are unaffected).
-  const base = cfg?.fill
+  let imageClass = cfg?.fill
     ? "size-full object-cover rounded-[inherit]"
     : `${className} object-contain`;
+  if (invertOnDark && cfg?.darkInvert) imageClass += " dark:invert dim:invert";
+  if (invertOnDark && cfg?.lightTile && cfg.src === url) {
+    imageClass +=
+      " dark:bg-white dim:bg-white dark:rounded-[22%] dim:rounded-[22%] dark:p-0.5 dim:p-0.5";
+  }
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
@@ -222,7 +233,7 @@ export function AppLogo({
       alt=""
       loading="lazy"
       decoding="async"
-      className={cfg?.darkInvert && invertOnDark ? `${base} dark:invert dim:invert` : base}
+      className={imageClass}
       onError={() => setFailedSource(url)}
     />
   );

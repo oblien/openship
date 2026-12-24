@@ -133,6 +133,68 @@ describe("moving a project to another workspace", () => {
     expect((await call(actor, actor.orgId, path, { targetOrganizationId: actor.orgId })).status).toBe(409);
   });
 
+  it("rejects a changed SSH identity even after a successful preview", async () => {
+    const { actor, source, target } = await twoWorkspaces();
+    const server = await seedServer(source, "203.0.113.23", { sshHostKey: "test-key-a" });
+    const other = await seedServer(target, "203.0.113.23", { sshHostKey: "test-key-a" });
+    const project = await seedProject(source, { serverId: server.id });
+    const path = `/api/projects/${project.id}/transfer/workspace`;
+    const input = { targetOrganizationId: target };
+    expect(await (await call(actor, source, path + "/preview", input)).json()).toMatchObject({ ok: true });
+    await db.update(schema.servers).set({ sshHostKey: "test-key-b" }).where(eq(schema.servers.id, other.id));
+    const response = await call(actor, source, path, input);
+    expect(response.status).toBe(409);
+    expect(JSON.stringify(await response.json())).toContain("SERVER_MISSING");
+    expect(await repos.project.findById(project.id)).toMatchObject({ organizationId: source, serverId: server.id });
+  });
+
+  it("keeps archived environments with scoped clone credentials in their workspace", async () => {
+    const { actor, source, target } = await twoWorkspaces();
+    const project = await seedProject(source);
+    const archived = await seedProject(source, {
+      groupId: project.groupId, environmentSlug: "old", environmentName: "Old", environmentType: "preview",
+    });
+    await db.update(schema.project).set({ deletedAt: new Date(), cloneTokenEncrypted: "test-private-value" })
+      .where(eq(schema.project.id, archived.id));
+    const response = await call(actor, source, `/api/projects/${project.id}/transfer/workspace`, { targetOrganizationId: target });
+    expect(response.status).toBe(409);
+    const body = JSON.stringify(await response.json());
+    expect(body).toContain("WORKSPACE_BINDING");
+    expect(body).not.toContain("test-private-value");
+    expect(await repos.project.findById(project.id)).toMatchObject({ organizationId: source });
+  });
+
+  it("keeps rollback history on the source when a previous server has no mapping", async () => {
+    const { actor, source, target } = await twoWorkspaces();
+    const project = await seedProject(source);
+    await seedDeployment(project, { status: "ready", meta: { serverId: "old-server" } });
+    const response = await call(actor, source, `/api/projects/${project.id}/transfer/workspace`, { targetOrganizationId: target });
+    expect(response.status).toBe(409);
+    expect(JSON.stringify(await response.json())).toContain("DEPLOYMENT_TARGET");
+    expect(await repos.project.findById(project.id)).toMatchObject({ organizationId: source });
+  });
+
+  it("refuses a running deployment before changing the owner", async () => {
+    const { actor, source, target } = await twoWorkspaces();
+    const project = await seedProject(source);
+    await seedDeployment(project, { status: "building" });
+    const response = await call(actor, source, `/api/projects/${project.id}/transfer/workspace`, { targetOrganizationId: target });
+    expect(response.status).toBe(409);
+    expect(JSON.stringify(await response.json())).toContain("ACTIVE_WORK");
+    expect(await repos.project.findById(project.id)).toMatchObject({ organizationId: source });
+  });
+
+  it("rejects a token bound to the source workspace even if its owner administers both", async () => {
+    const actor = await seedOwner({ bound: true });
+    const { orgId: target } = await seedOwner();
+    await join(actor, target, "admin");
+    const project = await seedProject(actor.orgId);
+    const response = await call(actor, actor.orgId, `/api/projects/${project.id}/transfer/workspace`, { targetOrganizationId: target });
+    expect(response.status).toBe(409);
+    expect(JSON.stringify(await response.json())).toContain("CLOUD_SCOPE_UNAVAILABLE");
+    expect(await repos.project.findById(project.id)).toMatchObject({ organizationId: actor.orgId });
+  });
+
   it("reports links that would point back into the source workspace", async () => {
     const { actor, source, target } = await twoWorkspaces();
     const project = await seedProject(source, { slug: "shared-name" });

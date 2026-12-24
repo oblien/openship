@@ -7,6 +7,7 @@ import {
 } from "@repo/core";
 import {
   awsAccountAccess,
+  awsImports,
   awsBackupStorage,
   awsManagedReleases,
   awsReleaseDelivery,
@@ -82,6 +83,7 @@ export function awsAccount({
   return {
     verify: options.administratorAccess ? access.verify : machines.verify,
     compute: { kind: "vm" as const, ...machines },
+    imports: () => awsImports(options),
     backups: () => awsBackupStorage(options),
     delivery: awsReleaseDelivery(options),
     composeDelivery: awsComposeDelivery(options),

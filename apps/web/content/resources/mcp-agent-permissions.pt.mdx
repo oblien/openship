@@ -1,0 +1,22 @@
+---
+title: "Dê a um agente de IA acesso de leitura a um único projeto"
+description: "Investigue uma falha com MCP sem compartilhar uma chave SSH ou autorizar mudanças em produção."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Cliente MCP com acesso de leitura apenas ao projeto de testes"
+author: "OpenShip Team"
+---
+
+Para explicar uma falha de build, geralmente basta consultar o estado da implantação e os registros relevantes.
+
+## Limite o acesso
+
+Em **Configurações → MCP**, siga as instruções do cliente. No navegador, confira o espaço de trabalho, escolha somente leitura e selecione o projeto de testes. Deixe outros servidores e repositórios de fora. Cada solicitação respeita suas permissões e a autorização concedida.
+
+## Peça evidências
+
+Peça a primeira etapa que falhou, a linha do erro e uma correção mínima para testar localmente. Se faltar uma variável de ambiente, peça apenas o nome. Adicione o valor no painel.
+
+Mesmo com acesso de leitura, o cliente pode enviar dados ao provedor do modelo. Mantenha segredos fora dos registros e desconecte o cliente nas configurações de MCP ao terminar.
+
+[Conectar um cliente MCP](/docs/mcp) · [Limitar permissões](https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices)

@@ -9,7 +9,7 @@ import { getShipClient } from "../lib/ship-client";
 import { readJsonInput, positiveInteger, readSecret, timeoutMilliseconds } from "../lib/command-input";
 import { confirmOrExit, printResult } from "../lib/cmd-helpers";
 import { jsonCommand, jsonResourceCommand } from "../lib/json-command";
-import { printEvents } from "../lib/event-output";
+import { operationCompletion, printEvents } from "../lib/event-output";
 
 export const projectUpdateCommand = new Command("update")
   .description("Patch a project's build and runtime configuration")
@@ -186,7 +186,14 @@ projectRoutingCommand.command("retry").argument("<id>", "Project ID")
   .option("--timeout <ms>", "Stop following after this deadline", timeoutMilliseconds)
   .description("Retry the existing project routing workflow")
   .action(async (id: string, opts) => {
-    if (opts.follow) return printEvents(getShipClient().projects.retryRoutingStream(id, { signal: opts.timeout ? AbortSignal.timeout(opts.timeout) : undefined }));
+    if (opts.follow) {
+      return printEvents(
+        getShipClient().projects.retryRoutingStream(id, {
+          signal: opts.timeout ? AbortSignal.timeout(opts.timeout) : undefined,
+        }),
+        operationCompletion,
+      );
+    }
     await printResult(async () => {
       const result = await getShipClient().projects.retryRouting(id);
       if (!result.ok) process.exitCode = 1;

@@ -19,6 +19,7 @@ export function useTopologyData(
   activeDeploymentId?: string | null,
   managed = false,
   hasPublicRoutes = false,
+  imported = false,
 ) {
   const roles = useRuntimeRoles(projectId, activeDeploymentId, deployed && !clusterTarget && !managed);
   const [containers, setContainers] = useState<ServiceContainer[] | null>(null);
@@ -40,7 +41,7 @@ export function useTopologyData(
       deployed && !clusterTarget && !managed
         ? servicesApi.containers(projectId)
         : Promise.resolve({ success: true, containers: [] as ServiceContainer[] }),
-      connectionsApi.list(projectId),
+      imported ? Promise.resolve({ data: [] as ProjectConnection[] }) : connectionsApi.list(projectId),
       managed ? Promise.resolve() : refreshServices(),
       clusterTarget ? projectClusterApi.get(projectId) : Promise.resolve(null),
       deployed && (managed || hasPublicRoutes) && inspectDelivery ? projectsApi.deliveryTopology(projectId) : Promise.resolve(null),
@@ -81,7 +82,7 @@ export function useTopologyData(
     setLoading(false);
     setReady(true);
     inFlight.current = false;
-  }, [projectId, refreshServices, deployed, clusterTarget, activeDeploymentId, managed, hasPublicRoutes]);
+  }, [projectId, refreshServices, deployed, clusterTarget, activeDeploymentId, managed, hasPublicRoutes, imported]);
 
   useEffect(() => {
     setDelivery(null);

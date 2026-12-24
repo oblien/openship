@@ -4,7 +4,8 @@ import { projectEnvironmentHref } from "@/context/project-environments";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 
 import React from "react";
-import { CLOUD_ACCOUNTS, gitRepositoryLink, managedReleaseTarget, managedDestination, projectTrafficCapabilities } from "@repo/core";
+import { ProviderDeploymentCard, ProviderReferenceNotice } from "./ProviderProject";
+import { CLOUD_ACCOUNTS, providerProject, gitRepositoryLink, managedReleaseTarget, managedDestination, projectTrafficCapabilities } from "@repo/core";
 import Link from "next/link";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { workloadOf } from "@/context/deployment/types";
@@ -40,7 +41,9 @@ export const OverviewTab = () => {
   // Port-only apps and databases still need a tracked hostname.
   const { scope, provider, detailedTraffic, responseTime, bandwidth } = projectTrafficCapabilities(projectData);
   const hasDomain = !!(selectedDomain || domain) || (domainsData?.domains?.length ?? 0) > 0;
-  const hasTrafficSource = scope !== "none" && (scope !== "domain" || hasDomain);
+  const link = projectData.providerImport;
+  const imported = link && providerProject(link);
+  const hasTrafficSource = !link && scope !== "none" && (scope !== "domain" || hasDomain);
   const published = hasTrafficSource && !!projectData.activeDeploymentId;
 
   // Project info and analytics load independently. Analytics share one
@@ -61,11 +64,11 @@ export const OverviewTab = () => {
     ? (projectData.serviceCount ?? services.length)
     : services.length;
   const hasApplication = !servicesData.isLoading && !servicesData.error && hasSeparateApplication(projectData, services);
-  const applicationCount = serviceCount + (hasApplication ? 1 : 0);
+  const applicationCount = imported?.serviceCount ?? (serviceCount + (hasApplication ? 1 : 0));
 
   // deployTarget comes from API (active deployment's meta), not from global dashboard mode
   const deployTarget = projectData.deployTarget as string | null;
-  const managedRelease = managedReleaseTarget(projectData);
+  const managedRelease = link?.provider ?? managedReleaseTarget(projectData);
   const destination = managedDestination(projectData);
   const compose = projectData.awsRelease?.kind === "compose" ? projectData.awsRelease.compose : undefined;
   const platformLabel =
@@ -155,6 +158,7 @@ export const OverviewTab = () => {
   const trafficData = analyticsData?.trafficByHour || [];
   const topPaths = analyticsData?.topPaths || [];
 
+  if (link && !imported) return <ProviderReferenceNotice link={link} />;
   return (
     <div className="space-y-5">
       {/* Apps expose their connection details first. Projects share individual
@@ -169,11 +173,11 @@ export const OverviewTab = () => {
       )}
 
       {/* Databases/apps wired INTO this project (renders nothing when none). */}
-      {projectData.id && <ConnectedServicesCard projectId={projectData.id} />}
+      {!link && projectData.id && <ConnectedServicesCard projectId={projectData.id} />}
 
       {/* …and the mirror: projects consuming THIS one. A shared database backs many
           apps, so its own page has to show what depends on it. */}
-      {projectData.id && <UsedByCard projectId={projectData.id} />}
+      {!link && projectData.id && <UsedByCard projectId={projectData.id} />}
 
       {/* ── Info sections ─────────────────────────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -186,10 +190,11 @@ export const OverviewTab = () => {
           />
           <Item
             label={t.projects.overview.mode}
-            value={destination?.provider === "aws" ? CLOUD_ACCOUNTS.aws.hosting[destination.kind]
+            value={imported ? t.migration.accountDiscovery[imported.category] : destination?.provider === "aws" ? CLOUD_ACCOUNTS.aws.hosting[destination.kind]
               : destination ? CLOUD_ACCOUNTS.cloudflare.hosting[destination.kind] : modeLabel}
             loading={showProjectInfoSkeleton}
           />
+          {link?.region && <Item label={t.servers.providerPicker.region} value={link.region} loading={showProjectInfoSkeleton} />}
           {compose && destination?.region && (
             <Item label={t.servers.providerPicker.region} value={destination.region} loading={showProjectInfoSkeleton} />
           )}
@@ -229,7 +234,7 @@ export const OverviewTab = () => {
         </Card>
 
         {/* Source & CI/CD */}
-        <Card title={t.projects.overview.sourceCicd} icon={"git-branch"} iconColor="orange">
+        {link ? <ProviderDeploymentCard link={link} /> : <Card title={t.projects.overview.sourceCicd} icon={"git-branch"} iconColor="orange">
           <div className="flex flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between">
             <span className="text-[13px] text-muted-foreground">
               {t.projects.overview.repository}
@@ -275,7 +280,7 @@ export const OverviewTab = () => {
             loading={showProjectInfoSkeleton}
             t={t}
           />
-        </Card>
+        </Card>}
       </div>
 
       {/* Provider metrics and host-based traffic both start after publication. */}
@@ -336,7 +341,7 @@ export const OverviewTab = () => {
               {applicationCount}
             </span>
           )}
-          {applicationCount > 0 && (
+          {!link && applicationCount > 0 && (
             <div className="flex items-center gap-1 ms-1">
               {hasApplication && <div title={projectData.name} className="size-6 rounded-md bg-muted/50 flex items-center justify-center"><UiIcon name="window" className="size-3 text-muted-foreground" /></div>}
               {services.slice(0, hasApplication ? 3 : 4).map((svc) => (

@@ -433,7 +433,7 @@ describe("billing through the same SDK and HTTP application operations", () => {
     expect(noSession.status).toBe(401);
     expect(provider.resources).toHaveBeenCalledTimes(2);
   });
-  it("starts each customer with a distinct namespace, no subscription and zero included Cloud compute", async () => {
+  it("starts each customer with a distinct namespace, one static project slot and no subscription or compute", async () => {
     const owners = [await seedOwner(), await seedOwner()];
     const namespaces = new Set<string>();
     for (const owner of owners) {
@@ -442,7 +442,7 @@ describe("billing through the same SDK and HTTP application operations", () => {
         expect(await client.getState()).toMatchObject({
           tier: "free", plan: null, subscription: null, monthlyCreditLimit: 0,
           balance: { quotaLimit: 0, quotaUsed: 0, quotaRemaining: 0, unlimited: false },
-          capacity: { buildMinutes: { used: 0, max: 0 }, services: { max: 0 }, projects: { max: 0 } },
+          capacity: { buildMinutes: { used: 0, max: 0 }, services: { used: 0, max: 0 }, projects: { used: 0, max: 1 } },
           maxServiceMachine: null, topups: { available: false, status: "unavailable" },
         });
         for (const pack of CREDIT_PACKS)
@@ -450,7 +450,23 @@ describe("billing through the same SDK and HTTP application operations", () => {
             statusCode: 402, code: "CLOUD_PLAN_REQUIRED",
           });
       }
-      namespaces.add((await billingWorkspace(owner)).namespace!);
+      const space = await billingWorkspace(owner);
+      namespaces.add(space.namespace!);
+      const group = { organizationId: owner.orgId, name: "Portfolio", slug: "portfolio", gitProvider: "upload" };
+      await repos.project.createProjectWithRecords({
+        group,
+        project: {
+          ...group, workspaceId: space.id, serverId: (await repos.server.findByWorkspace(space.id, owner.orgId))!.id,
+          workloadType: "static", framework: "static", hasBuild: false, hasServer: false,
+          cloudStaticHosting: "pages", staticPublisherKey: "test-publisher",
+        },
+        services: [], envVars: [],
+      });
+      for (const client of [c.native, c.remote]) {
+        expect((await client.getState()).capacity).toMatchObject({
+          projects: { used: 1, max: 1 }, buildMinutes: { used: 0, max: 0 }, services: { used: 0, max: 0 },
+        });
+      }
     }
     expect(namespaces.size).toBe(2);
     expect(provider.namespaces).toHaveBeenCalledTimes(2);
@@ -772,7 +788,7 @@ describe("billing through the same SDK and HTTP application operations", () => {
     for (const [input] of provider.checkout.mock.calls) expect(input).toMatchObject({
       namespace: workspace.namespace, kind: "subscription", billingInterval: "yearly",
       offer: { reference: annual.reference, unitAmount: 12000, credits: 0, billingMode: "monthly" },
-      metadata: { openship_organization: owner.orgId, openship_namespace: workspace.namespace },
+      metadata: { openship_organization: owner.orgId, openship_namespace: workspace.namespace, openship_compute_mail: "separate" },
     });
   });
 

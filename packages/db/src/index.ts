@@ -88,6 +88,7 @@ export {
 // ─── Repositories (all DB access goes through here) ──────────────────────────
 export {
   repos,
+  repositoriesForTransaction,
   createUserRepo,
   createSessionRepo,
   createAccountRepo,

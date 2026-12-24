@@ -65,7 +65,7 @@ import {
 import type { LogEntry, ResourceConfig } from "@repo/adapters";
 import { decodeResources } from "../../lib/resources";
 import { resolveEnvDirtyServiceIds } from "./env-drift";
-import { withProjectStateLock } from "../../lib/project-runtime-lock";
+import { staticUploadProjectError, withProjectStateLock } from "../../lib/project-runtime-lock";
 import { resolveDeploymentEnvironment } from "./deployment-environment";
 import type { DeploymentHostingDomain, HostingDomainSetupPhase, HostingValidationRecord, TBuildAccessBody } from "@repo/contracts";
 import type { DeploymentDnsPlan } from "./deployment-dns";
@@ -75,6 +75,9 @@ import { decryptEnvMap, encrypt } from "../../lib/encryption";
 import { projectRepository, hasProjectRepository, assertProjectRepositoryAccess } from "../git/provider";
 import { resolveSmartRoute } from "./smart-route";
 import type { SecurityUpdateApproval } from "../updates/security-refresh-guard";
+import { assertRestoreSource } from "./rollback/restore-plan";
+import { composeCouldHaveChanged } from "./compose/path";
+import { freezeResolvedServicePipeline } from "./compose/project-services";
 import { snapshotNeedsGitSource, snapshotNeedsProjectSource, withoutPinnedArtifacts, strictRefreshImages } from "./pinned-artifacts";
 import { deploymentWorkload, projectToClass, snapshotToClass } from "./deployment-class";
 import { needsRunningApplication } from "./build-execution-plan";
@@ -105,6 +108,7 @@ import {
   assertPlanAllowsResourceTier,
   assertCloudDeploymentLimits,
 } from "../../lib/plan-guard";
+import { assertProjectSourceAccess } from "../../lib/local-source-authority";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 import { resolveEffectiveTarget, type PortCheckResult } from "../../lib/deployment-runtime";
 import { requireOrgServer } from "../../lib/server-target";
@@ -132,6 +136,7 @@ import {
   resolveProjectRouteState,
   syncProjectRouteState,
 } from "../domains/project-route.service";
+import { assertBuildRuntimeAccess, assertDirectRuntimeAccess } from "./runtime-access";
 import { kickoffBuild, resolveServicePipelineMode } from "./build-pipeline";
 import { createProvisionLock } from "../../lib/provision-lock";
 import { assertExactServiceTargets } from "./exact-service-targets";
@@ -209,7 +214,9 @@ export async function runDeploymentPreflight(
     if (routeState.publicEndpoints.length || routeState.primaryCustomDomain)
       throw new ValidationError("Set provider custom domains with hostingDomains, and leave server endpoints empty.");
     validateManagedRelease(snapshot, opts.multiService);
-    await requireManagedReleaseAccount(opts.ctx.organizationId, managedDestination(snapshot)!, opts.needsDomainAccess);
+    await requireManagedReleaseAccount(opts.ctx.organizationId, managedDestination(snapshot)!, {
+      needsDomainAccess: opts.needsDomainAccess,
+    });
     return;
   }
   assertRuntimeVersionTarget({ runtimeVersion: snapshot.runtimeVersion, runtimeImage: snapshot.runtimeImageOverride ? snapshot.runtimeImage : undefined, framework: snapshot.framework, runtimeMode: snapshot.runtimeMode, workloadType: snapshot.workload, buildKind: snapshot.build, sourceKind: snapshot.source, projectType: opts.multiService ? "compose" : null });
@@ -287,6 +294,8 @@ export interface DeploymentConfigSnapshot {
    *  what that deployment mounted, not what the project says today. */
   volumes: string[];
   rootDirectory: string;
+  /** The declared compose file or folder, repository-relative; see composeBuildDirectory. */
+  composePath?: string;
   port: number;
   startCommand: string;
   /**
@@ -346,7 +355,16 @@ export interface DeploymentConfigSnapshot {
   /** Deploy target: "local" (this machine), "server" (remote SSH), or "cloud" (Oblien) */
   deployTarget?: DeployTarget;
   cloudflareRelease?: import("@repo/core").CloudflareReleaseDestination;
-  cloudflarePublication?: { url: string; resource: string; revision: string; primaryHostname: string | null };
+  workerChange?: import("@repo/core").WorkerChange;
+  cloudflareProgress?: import("@repo/core").WorkerPublicationProgress;
+  cloudflareUpload?: { resource: string; revision: string };
+  cloudflarePublication?: {
+    url: string;
+    resource: string;
+    revision: string;
+    versionId?: string;
+    primaryHostname: string | null;
+  };
   awsRelease?: import("@repo/core").AwsReleaseDestination;
   hostingDomains?: DeploymentHostingDomain[];
   routingDnsPlan?: DeploymentDnsPlan;
@@ -575,6 +593,8 @@ export function buildConfigSnapshot(project: Project, branch?: string): Deployme
     productionPaths: parseProductionPaths(project.productionPaths, project.framework),
     volumes: resolveProjectVolumes(project.volumes as string[] | null, project.framework),
     rootDirectory: project.rootDirectory || "",
+    // Only when declared, so a snapshot without one stays byte-identical.
+    ...(project.composePath ? { composePath: project.composePath } : {}),
     port: project.port ?? 3000,
     startCommand: project.startCommand!,
     // Only carried when the project declared some: an absent key keeps the
@@ -920,37 +940,6 @@ function sameComposeSource(a: DeployableService[], b: DeployableService[]): bool
   });
 }
 
-/**
- * Re-parse the project's current docker-compose source and 3-way reconcile it against the
- * stored service rows (repos.service.reconcileFromCompose): source-owned fields
- * follow the repo while explicit service overrides are preserved. Declared or
- * previously imported Compose sources must remain valid before deployment.
- * Independently attached services do not require Compose in an app's repository.
- * GitHub and local-path sources converge on
- * resolveProjectInfo, so deploy has one parser and one 3-way merge policy.
- *
- * `changedPaths` (webhook only) is an optimization: when we have a definite,
- * non-empty changed-file list that does NOT include a compose file, skip drift
- * scans for an already-materialized project. Bootstrap always scans once: an
- * optimization must not leave a declared compose project with zero services.
- * When the list is absent (manual redeploy) or empty, reconcile runs to be safe.
- * Image-only Compose rows also always refresh: old rows cannot prove whether
- * their stored string was authored literally or produced by missing interpolation.
- */
-const COMPOSE_PATH_RE = /(^|\/)(docker-compose|compose)\.ya?ml$/i;
-function composeCouldHaveChanged(project: Project, changedPaths: string[]): boolean {
-  const declared = project.composePath?.trim().replace(/^\.\//, "").replace(/\/$/, "");
-  return changedPaths.some((rawPath) => {
-    const changed = rawPath.replace(/^\.\//, "");
-    // openship.json can itself declare the complete native service set and its
-    // buildArgs, so it is a Compose-source change even when no YAML changed.
-    if (/(^|\/)openship\.json$/i.test(changed)) return true;
-    if (COMPOSE_PATH_RE.test(changed)) return true;
-    if (!declared) return false;
-    return changed === declared || changed.startsWith(`${declared}/`);
-  });
-}
-
 /** A stored baseline written before a newly modeled compose field existed must
  * be normalized once even when the triggering push only changed application
  * code. `buildArgs` is the version marker here: every current `toComposeSpec`
@@ -975,6 +964,23 @@ function composeRowsNeedBaselineUpgrade(
   });
 }
 
+/**
+ * Re-parse the project's current docker-compose source and 3-way reconcile it against the
+ * stored service rows (repos.service.reconcileFromCompose): source-owned fields
+ * follow the repo while explicit service overrides are preserved. Declared or
+ * previously imported Compose sources must remain valid before deployment.
+ * Independently attached services do not require Compose in an app's repository.
+ * GitHub and local-path sources converge on
+ * resolveProjectInfo, so deploy has one parser and one 3-way merge policy.
+ *
+ * `changedPaths` (webhook only) is an optimization: when we have a definite,
+ * non-empty changed-file list that does NOT include a compose file, skip drift
+ * scans for an already-materialized project. Bootstrap always scans once: an
+ * optimization must not leave a declared compose project with zero services.
+ * When the list is absent (manual redeploy) or empty, reconcile runs to be safe.
+ * Image-only Compose rows also always refresh: old rows cannot prove whether
+ * their stored string was authored literally or produced by missing interpolation.
+ */
 async function reconcileComposeSource(
   ctx: RequestContext,
   project: Project,
@@ -1019,7 +1025,7 @@ async function reconcileComposeSource(
       options.changedPaths &&
       options.changedPaths.length > 0 &&
       !needsSourceRefresh &&
-      !composeCouldHaveChanged(project, options.changedPaths)
+      !composeCouldHaveChanged(project.composePath, options.changedPaths)
     ) {
       return; // this push didn't touch the compose file → no drift possible
     }
@@ -1174,22 +1180,6 @@ async function resolveLifecycleSourceEnv(
     }
     errorDiagnostics.warn("platform/engine/modules/deployments/build.service", `[source-env] refresh skipped for ${project.id}:`, err);
     return undefined;
-  }
-}
-
-/** Freeze an auto-discovered service shape into the release snapshot. This is
- * what makes a composePath bootstrap visible in deployment metadata and keeps a
- * later rollback self-contained. An explicit single-app choice never reaches
- * this helper because resolveServicePipelineMode returns false for it. */
-function freezeResolvedServicePipeline(
-  snapshot: DeploymentConfigSnapshot,
-  resolved: { useServicePipeline: boolean; servicePreflightServices: DeployableService[]; primaryApp?: { app: { name: string } } },
-): void {
-  snapshot.primaryAppServiceName = resolved.primaryApp?.app.name;
-  if (!resolved.useServicePipeline && !resolved.primaryApp) return;
-  snapshot.serviceDeploymentMode ??= "services";
-  if (!snapshot.composeServices?.length && resolved.servicePreflightServices.length > 0) {
-    snapshot.composeServices = resolved.servicePreflightServices;
   }
 }
 
@@ -1419,7 +1409,7 @@ function openshipEnvValue(value: OpenshipEnv[string]): { value: string; isSecret
  * can persist them without replacing unrelated project-owned rows.
  */
 async function mergeSourceEnvDefaults(
-  projectId: string,
+  project: Pick<Project, "id" | "cloudflareRelease">,
   environment: string,
   encryptedProjectEnv: Record<string, string> | null,
   sourceInfo: SourceEnvInfo | undefined,
@@ -1429,6 +1419,8 @@ async function mergeSourceEnvDefaults(
   encrypted: Record<string, string> | null;
   additions: PersistableProjectEnv[];
 }> {
+  const projectId = project.id;
+  const inherited = new Set(project.cloudflareRelease?.linkedWorker?.secrets ?? []);
   const encrypted = { ...(encryptedProjectEnv ?? {}) };
   const sourceDefaults = new Map<string, { value: string; isSecret: boolean }>();
 
@@ -1459,6 +1451,12 @@ async function mergeSourceEnvDefaults(
   const additions: PersistableProjectEnv[] = [];
   for (const [key, source] of sourceDefaults) {
     if (Object.hasOwn(encrypted, key) || linkedKeys.has(key)) continue;
+    // A source default must never become a linked secret, including one
+    // being retired. This runs before any caller can persist additions.
+    if (inherited.has(key))
+      throw new ValidationError(
+        "Remove the source default for the inherited Worker secret " + key + ".",
+      );
     const row = { key, value: encrypt(source.value), isSecret: source.isSecret };
     encrypted[key] = row.value;
     additions.push(row);
@@ -1523,6 +1521,7 @@ export async function createQueuedDeployment(opts: Parameters<typeof createQueue
 
 async function createQueuedDeploymentUnlocked(opts: {
   /** Explicit domain attachment belongs only to this deployment request. */
+  workerChange?: import("@repo/core").WorkerChange;
   hostingDomains?: DeploymentHostingDomain[];
   routingDnsPlan?: DeploymentDnsPlan;
   actionRequestId?: string;
@@ -1578,12 +1577,25 @@ async function createQueuedDeploymentUnlocked(opts: {
   // executor can find them without re-resolving from request scope.
   // Historical snapshots are configuration inputs for NEW releases. A worker receipt
   // belongs exclusively to the deployment that started that job.
-  const { awsBuildId: _oldJob, awsPublication: _oldPublication, cloudflarePublication: _oldWorker, hostingDomains: _oldDomains, hostingHostname: _oldHostname, hostingDnsCredentialId: _oldDns, hostingDnsReplacement: _oldReview, ...requestedMeta } = opts.meta;
+  const {
+    awsBuildId: _oldJob,
+    awsPublication: _oldPublication,
+    workerChange: _oldChange,
+    cloudflarePublication: _oldWorker,
+    cloudflareUpload: _oldUpload,
+    cloudflareProgress: _oldProgress,
+    hostingDomains: _oldDomains,
+    hostingHostname: _oldHostname,
+    hostingDnsCredentialId: _oldDns,
+    hostingDnsReplacement: _oldReview,
+    ...requestedMeta
+  } = opts.meta;
   let meta: DeploymentConfigSnapshot = { ...requestedMeta, buildPhaseStartedAt: null };
   // A retry, rollback or redeploy must never reuse an earlier DNS approval.
   delete meta.routingDnsPlan;
   delete meta.routingDnsWarning;
   if (opts.routingDnsPlan) meta.routingDnsPlan = opts.routingDnsPlan;
+  if (opts.workerChange) meta.workerChange = opts.workerChange;
   if (opts.hostingDomains?.length) meta.hostingDomains = opts.hostingDomains;
   if (isHostedTarget(meta.deployTarget)) {
     delete meta.deployWarning;
@@ -1591,6 +1603,28 @@ async function createQueuedDeploymentUnlocked(opts: {
     const owner = await repos.project.findByIdInOrganization(opts.projectId, opts.organizationId);
     if (!owner) throw new NotFoundError("Project", opts.projectId);
     assertReleaseCanPublish(owner);
+    // The new version may already serve traffic even if retiring an old
+    // subscription failed. Carry that exact approved transition forward
+    // from the active receipt only, never from client or historical metadata.
+    if (meta.cloudflareRelease && !meta.workerChange && owner.activeDeploymentId) {
+      const active = await findActiveDeployment(owner);
+      const saved = active?.meta as DeploymentConfigSnapshot | undefined;
+      const pending = saved?.workerChange;
+      const receipt = saved?.cloudflarePublication;
+      if (pending && saved?.cloudflareProgress?.stage === "incomplete") {
+        const { assertWorkerChange } = await import("../compute/cloudflare/change");
+        assertWorkerChange(meta.cloudflareRelease, { previous: pending.next, next: pending.next });
+        if (!receipt?.versionId || !receipt.revision)
+          throw new ValidationError("Confirm the live Worker version.");
+        meta.workerChange = {
+          ...pending,
+          activeId: owner.activeDeploymentId,
+          repair: true,
+          revision: receipt.revision,
+          versionId: receipt.versionId,
+        };
+      }
+    }
     validateManagedRelease(meta, !!opts.serviceIds?.length);
     if ((meta.awsRelease?.kind!=="compose" || meta.composeServices?.some(s=>s.enabled!==false && !!s.build)) && !/^[a-f0-9]{40}$/i.test(opts.commitSha ?? "")) throw new ValidationError("Select a resolved Git commit for this managed release.");
   }
@@ -1637,6 +1671,7 @@ async function createQueuedDeploymentUnlocked(opts: {
     if (env.CLOUD_MODE && resolveEffectiveTarget("cloud", meta) === "cloud") {
       const project = await repos.project.findByIdInOrganization(opts.projectId, opts.organizationId);
       if (!project) throw new AppError("Project not found", 404, "PROJECT_NOT_FOUND");
+      if (project.staticPublisherKey) throw staticUploadProjectError();
       const mode = await resolveServicePipelineMode(project, meta);
       if (mode.useServicePipeline) {
         // An exclusive migration/service deployment must not validate dormant
@@ -1838,8 +1873,61 @@ export async function requestBuildAccess(
     throw new NotFoundError("Project", projectId);
   }
   if (project.organizationId !== ctx.organizationId) throw new NotFoundError("Project", projectId);
+  await assertProjectSourceAccess(ctx, project);
   const deployEnvironment = resolveDeploymentEnvironment(project, environment);
-  const resolvedTarget = await resolveSnapshotTarget(project, { deployTarget, serverId, runtimeMode });
+  if (runtimeMode === "bare") await assertDirectRuntimeAccess(ctx);
+  const resolvedTarget = await resolveSnapshotTarget(project, {
+    deployTarget,
+    serverId,
+    runtimeMode,
+  });
+  let workerChange: DeploymentConfigSnapshot["workerChange"];
+  if (input.workerChange) {
+    const { requireOrganizationAdmin } = await import("../../lib/organization-authorization");
+    const { authorization } = await import("../../lib/authorization");
+    await requireOrganizationAdmin(ctx);
+    await authorization.authorize(
+      { ...ctx, scopeMode: "fixed" },
+      {
+        resourceType: "server",
+        resourceId: "*",
+        action: "admin",
+      },
+    );
+    const { assertWorkerChange } = await import("../compute/cloudflare/change");
+    assertWorkerChange(project.cloudflareRelease, input.workerChange);
+    const active = await findActiveDeployment(project);
+    const current = active?.meta as DeploymentConfigSnapshot | undefined;
+    // The client identifies the exact deployment it reviewed. Derive the
+    // immutable Cloudflare receipt from that row instead of trusting the client.
+    if (input.workerChange.activeId !== active?.id)
+      throw new AppError(
+        "The active Worker changed. Refresh and review it again.",
+        409,
+        "WORKER_CHANGE_CONFLICT",
+      );
+    const receipt = current?.cloudflarePublication;
+    if (
+      project.framework !== "cloudflare-worker" ||
+      !active ||
+      active.status !== "ready" ||
+      !receipt?.versionId ||
+      !receipt.revision ||
+      current?.cloudflareProgress?.stage !== "verified"
+    )
+      throw new ValidationError(
+        "Verify the active Worker deployment before changing its settings.",
+      );
+    assertWorkerChange(current.cloudflareRelease, input.workerChange);
+    workerChange = {
+      previous: project.cloudflareRelease!,
+      next: input.workerChange.next,
+      activeId: active.id,
+      ...(input.workerChange.secretActions && { secretActions: input.workerChange.secretActions }),
+      revision: receipt.revision,
+      versionId: receipt.versionId,
+    };
+  }
   if (input.hostingDomain && input.hostingDomains)
     throw new ValidationError("Submit custom domains in one list.");
   const requestedDomains = input.hostingDomains ?? (input.hostingDomain ? [input.hostingDomain] : []);
@@ -1912,7 +2000,25 @@ export async function requestBuildAccess(
     : [];
   const values = { ...savedEnv.values, ...Object.fromEntries(submittedProjectEnv.map(row => [row.key, row.value])) };
   let deploymentEnvVars = Object.keys(values).length ? values : null;
-  const composeInterpolationEnv = decryptEnvMap(envForPhase(deploymentEnvVars ?? {}, envPhases, "build"));
+  // Transfers belong to this deployment until the publication transaction
+  // promotes them. Do not leak a failed attempt into later ordinary builds.
+  const transfers = new Set(
+    workerChange?.secretActions?.filter((row) => row.action === "manage").map((row) => row.name),
+  );
+  for (const name of project.cloudflareRelease?.linkedWorker?.secrets ?? []) {
+    if (
+      Object.hasOwn(deploymentEnvVars ?? {}, name) &&
+      (!transfers.has(name) || envPhases[name] !== "runtime")
+    )
+      throw new ValidationError(
+        "Only approved transfers may set inherited Worker secrets. Use a runtime-only variable for " +
+          name +
+          ".",
+      );
+  }
+  const composeInterpolationEnv = decryptEnvMap(
+    envForPhase(deploymentEnvVars ?? {}, envPhases, "build"),
+  );
 
   // A folder scan happens before the wizard collects project env. Re-read the
   // exact staged source now, against the deployment's frozen env, so Compose's
@@ -2028,7 +2134,9 @@ export async function requestBuildAccess(
   // adapter already consumes deployment env as build args, but the declared
   // values previously never entered that snapshot.
   const sourceEnv = await mergeSourceEnvDefaults(
-    project.id, deployEnvironment, deploymentEnvVars,
+    project,
+    deployEnvironment,
+    deploymentEnvVars,
     sourceInfo,
     envVars,
     sourceEnvKeys,
@@ -2304,6 +2412,7 @@ export async function requestBuildAccess(
     snapshot,
   );
   const { useServicePipeline, servicePreflightServices } = serviceMode;
+  await assertBuildRuntimeAccess(ctx, snapshot, useServicePipeline || !!serviceMode.primaryApp);
   freezeResolvedServicePipeline(snapshot, serviceMode);
 
   // Keep the validated upload capability with the snapshot. Cloud transfers
@@ -2410,6 +2519,7 @@ export async function requestBuildAccess(
 
   const dep = await createQueuedDeployment({
     hostingDomains,
+    workerChange,
     routingDnsPlan,
     projectId: project.id,
     organizationId: project.organizationId,
@@ -2432,12 +2542,23 @@ export async function requestBuildAccess(
   });
 
   // Store env vars on project as "latest defaults"
-  if (submittedProjectEnv.length || Object.keys(input.envPhases ?? {}).length) {
-    // Imported .env defaults receive their phase in the insert below.
-    const additions = new Set(sourceEnv.additions.map(row => row.key));
-    const editedPhases = Object.fromEntries(Object.entries(input.envPhases ?? {}).filter(([key]) => !additions.has(key)));
-    await repos.project.mergeEnvVars(project.id, deployEnvironment, submittedProjectEnv, [], null, editedPhases);
-  }
+  const defaults = submittedProjectEnv.filter((row) => !transfers.has(row.key));
+  // Imported .env defaults receive their phase in the insert below.
+  const additions = new Set(sourceEnv.additions.map((row) => row.key));
+  const editedPhases = Object.fromEntries(
+    Object.entries(input.envPhases ?? {}).filter(
+      ([key]) => !additions.has(key) && !transfers.has(key),
+    ),
+  );
+  if (defaults.length || Object.keys(editedPhases).length)
+    await repos.project.mergeEnvVars(
+      project.id,
+      deployEnvironment,
+      defaults,
+      [],
+      null,
+      editedPhases,
+    );
   if (sourceEnv.additions.length > 0) {
     // Add only missing source defaults after the optional wizard overlay.
     // This preserves the ownership rule: a saved/operator value always wins,
@@ -2480,7 +2601,8 @@ export async function cancelBuildSession(
 ) {
   const { dep, project } = await loadDeployment(deploymentId);
 
-  if (isManagedReleasePublishing((dep.meta as DeploymentConfigSnapshot | null)?.deployTarget, dep.status))
+  if ((project.staticPublisherKey && dep.status === "deploying") ||
+      isManagedReleasePublishing((dep.meta as DeploymentConfigSnapshot | null)?.deployTarget, dep.status))
     throw new AppError("The provider has started publishing this release. Wait for the endpoint update to finish.", 409, "MANAGED_RELEASE_PUBLISHING");
 
   if (opts.automaticRequest && !["queued", "building"].includes(dep.status))
@@ -2626,6 +2748,7 @@ export async function redeployBuildSession(
 ) {
   const { dep: oldDep, project } = await loadDeployment(deploymentId);
   if (ctx.organizationId !== project.organizationId) throw new NotFoundError("Deployment", deploymentId);
+  await assertProjectSourceAccess(ctx, project, oldDep.meta as DeploymentConfigSnapshot | null);
   resolveDeploymentEnvironment(project, oldDep.environment);
   // The Openship control plane updates itself via the CLI — never a redeploy.
   // The apply-update endpoint (updates.service) reaches redeploy directly, and
@@ -2754,7 +2877,12 @@ export async function redeployBuildSession(
     });
   }
   currentSourceInfo ??= await resolveLifecycleSourceEnv(ctx, project, sourceRef);
-  const sourceEnv = await mergeSourceEnvDefaults(project.id, oldDep.environment, currentProjectEnv, currentSourceInfo);
+  const sourceEnv = await mergeSourceEnvDefaults(
+    project,
+    oldDep.environment,
+    currentProjectEnv,
+    currentSourceInfo,
+  );
   currentProjectEnv = sourceEnv.encrypted ?? {};
   if (sourceEnv.additions.length > 0) {
     await repos.project.fillMissingEnvVars(project.id, oldDep.environment, sourceEnv.additions);
@@ -2775,6 +2903,9 @@ export async function redeployBuildSession(
     envPhases: savedEnv.phases,
     composeServices: currentComposeServices.length > 0 ? currentComposeServices : undefined,
   };
+
+  const mode = await resolveServicePipelineMode(project, refreshedMeta);
+  await assertBuildRuntimeAccess(ctx, refreshedMeta, mode.useServicePipeline || !!mode.primaryApp);
 
   // ── Resolve rollback context (shared helper — single default) ─────────
   const { rollbackStrategy, commitShaBefore } = await resolveRollbackContext(project, branch);
@@ -2813,7 +2944,7 @@ export async function redeployBuildSession(
   };
 }
 
-export async function startBuild(deploymentId: string) {
+export async function startBuild(ctx: RequestContext, deploymentId: string) {
   const { dep, project } = await loadDeployment(deploymentId);
 
   // Idempotent for already-running / completed deployments. redeploy now
@@ -2847,6 +2978,15 @@ export async function startBuild(deploymentId: string) {
 
   if (!["queued"].includes(dep.status)) {
     throw new ForbiddenError(`Build session is in an unexpected state: ${dep.status}`);
+  }
+
+  // A queued session can outlive the role that originally authorized it.
+  if (ctx.organizationId !== project.organizationId) throw new NotFoundError("Deployment", deploymentId);
+  const snapshot = (dep.meta as DeploymentConfigSnapshot | null) ?? buildConfigSnapshot(project);
+  await assertProjectSourceAccess(ctx, project, snapshot);
+  if (snapshot.runtimeMode !== "docker" && !isHostedTarget(snapshot.deployTarget)) {
+    const mode = await resolveServicePipelineMode(project, snapshot);
+    await assertBuildRuntimeAccess(ctx, snapshot, mode.useServicePipeline || !!mode.primaryApp);
   }
 
   const buildSessionId = await kickoffBuild(project, dep);
@@ -3015,6 +3155,8 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   if (!project || project.organizationId !== ctx.organizationId) {
     throw new NotFoundError("Project", data.projectId);
   }
+  await assertProjectSourceAccess(ctx, project, data.reuseSnapshot?.meta);
+  if (project.providerImport) throw new AppError("This project is linked to an external deployment.", 409, "PROJECT_LINKED");
   if (data.previewAdmission && data.commitSha) {
     const existing = await repos.pullRequestPreview.admittedDeployment(data.previewAdmission.id, data.previewAdmission.token, data.commitSha);
     if (existing && existing.projectId === project.id) {
@@ -3065,23 +3207,18 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
       throw new ForbiddenError("Project has no git repository or local path configured");
     }
   }
-  // GitHub access gate (default-deny; webhook ctx is the org owner and
-  // passes). A reused snapshot that needs no Git source is an exact artifact
-  // replay, so it must not be judged against a repository linked *after* the
-  // target deployment was created. That is particularly important for a
-  // release-image rollback after the project has since been relinked to Git.
-  // Any replay that still clones source remains gated as usual.
-  const needsGitRepositoryAccess =
-    !data.reuseSnapshot || snapshotNeedsGitSource(data.reuseSnapshot.meta);
-  if (needsGitRepositoryAccess) {
-    await assertProjectRepositoryAccess(ctx, project);
-  }
+  // Keep artifact replays independent of today's linked repository. Even a
+  // default branch or an abbreviated commit can otherwise trigger a provider call.
+  const artifactOnly = data.reuseSnapshot && !snapshotNeedsGitSource(data.reuseSnapshot.meta);
+  if (!artifactOnly) await assertProjectRepositoryAccess(ctx, project);
 
-  const branch = await resolveProjectBranch(ctx, project, data.branch);
-  // Before the dedupe below and before anything stores it: one canonical sha, so
-  // the row a webhook compares against and the row the drift check reads are
-  // written in the same alphabet. See canonicalizeCommitRef.
-  const requestedCommitSha = await canonicalizeCommitRef(ctx, project, data.commitSha);
+  const branch = artifactOnly
+    ? data.branch?.trim() || data.reuseSnapshot?.meta.branch?.trim() || "main"
+    : await resolveProjectBranch(ctx, project, data.branch);
+  // Webhook dedupe and drift detection both compare the canonical commit.
+  let requestedCommitSha = artifactOnly
+    ? data.commitSha?.trim()
+    : await canonicalizeCommitRef(ctx, project, data.commitSha);
 
   if (data.trigger === "webhook" && !data.actionRequestId) {
     const request = await (await import("../actions/deployment-gate")).queueActionDeployment(ctx, project, { ...data, branch, commitSha: requestedCommitSha });
@@ -3145,7 +3282,12 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
       interpolationEnv: decryptEnvMap(envForPhase(encryptedEnvVars ?? {}, envPhases, "build")),
     });
     sourceInfo ??= await resolveLifecycleSourceEnv(ctx, project, sourceRef);
-    const sourceEnv = await mergeSourceEnvDefaults(project.id, environment, encryptedEnvVars, sourceInfo);
+    const sourceEnv = await mergeSourceEnvDefaults(
+      project,
+      environment,
+      encryptedEnvVars,
+      sourceInfo,
+    );
     encryptedEnvVars = sourceEnv.encrypted;
     if (sourceEnv.additions.length > 0) {
       await repos.project.fillMissingEnvVars(project.id, environment, sourceEnv.additions);
@@ -3177,6 +3319,9 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   const snapshot = reuse
     ? ({ ...reuse.meta } as DeploymentConfigSnapshot)
     : buildConfigSnapshot(project, branch);
+  // Completed changes remain in history for review. They cannot authorize
+  // another transition during rollback or invalidate its frozen settings.
+  delete snapshot.workerChange;
   snapshot.envPhases = envPhases;
   // This is an instruction for THIS run, not release configuration. In
   // particular, a rollback that reuses a snapshot from an incoming webhook
@@ -3237,7 +3382,14 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
     snapshot,
   );
   const { useServicePipeline, servicePreflightServices } = serviceMode;
+  await assertBuildRuntimeAccess(ctx, snapshot, useServicePipeline || !!serviceMode.primaryApp);
   freezeResolvedServicePipeline(snapshot, serviceMode);
+  // A legacy snapshot can look fully pinned until admission discovers a source
+  // service or reclassifies the primary. Authorize that repository before preflight.
+  if (artifactOnly && snapshotNeedsGitSource(snapshot)) {
+    await assertProjectRepositoryAccess(ctx, project);
+    requestedCommitSha = await canonicalizeCommitRef(ctx, project, requestedCommitSha);
+  }
   if (data.securityApproval) {
     const service = await repos.service.findById(data.securityApproval.serviceId);
     if (
@@ -3309,6 +3461,9 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   // project — and reaching for GitHub there would fail a rollback that has
   // everything it needs on disk).
   if (!commitSha && !data.refresh && snapshotNeedsGitSource(snapshot)) {
+    // Legacy snapshots resolve saved services at admission. They may have
+    // changed since rollback planning, so never substitute today's branch.
+    assertRestoreSource(data.trigger, commitSha);
     const head = await resolveLatestCommitInfo(ctx, project, branch);
     commitSha = head.commitSha;
     commitMessage = commitMessage ?? head.commitMessage;

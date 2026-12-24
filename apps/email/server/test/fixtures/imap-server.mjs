@@ -8,6 +8,7 @@ const key = readFileSync(join(dir, "key.pem"));
 const cert = readFileSync(join(dir, "cert.pem"));
 const emit = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
 const sockets = new Set();
+let inboxChecks = 0;
 
 function attach(socket, secure, greeting = true) {
   socket.on("error", () => {});
@@ -70,6 +71,15 @@ function attach(socket, secure, greeting = true) {
           `* CAPABILITY IMAP4rev1 AUTH=PLAIN${!secure && mode === "starttls" ? " STARTTLS" : ""}\r\n`,
         );
       if (command === "LIST") socket.write('* LIST (\\Noselect) "/" ""\r\n');
+      if (command === "EXAMINE") {
+        // One message predates the connection. The next arrives after logout.
+        const exists = ++inboxChecks === 1 ? 1 : 2;
+        socket.write(
+          `* ${exists} EXISTS\r\n* OK [UIDVALIDITY 1] Valid\r\n* OK [UIDNEXT ${exists + 1}] Next\r\n* FLAGS (\\Seen)\r\n`,
+        );
+      }
+      if (/ UID FETCH 2(?::2)? /.test(line))
+        socket.write('* 2 FETCH (UID 2 ENVELOPE (NIL "New invoice" (("Billing" NIL "accounts" "example.test")) NIL NIL NIL NIL NIL NIL "<new@example.test>"))\r\n');
       if (command === "SELECT")
         socket.write(
           "* 1 EXISTS\r\n* OK [UIDVALIDITY 1] Valid\r\n* OK [UIDNEXT 2] Next\r\n* FLAGS (\\Seen)\r\n",

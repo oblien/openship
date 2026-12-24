@@ -8,8 +8,18 @@ const h = vi.hoisted(() => ({
     update: vi.fn(),
   },
   verifyCredentialValues: vi.fn(),
+  locked: vi.fn(),
+  accounts: vi.fn(),
+  scripts: vi.fn(),
 }));
 
+vi.mock("@repo/platform/engine/modules/credentials/connection-authorization", () => ({
+  getLockedConnectionAccess: h.locked,
+}));
+vi.mock("@repo/platform/engine/lib/cloudflare-api", () => ({
+  cloudflareList: h.accounts,
+  cloudflareFetch: h.scripts,
+}));
 vi.mock("@repo/db", () => ({ repos: { credential: h.credentialRepo } }));
 vi.mock("@repo/platform/engine/lib/provision-lock", () => ({
   createProvisionLock: () => ({ run: (work: () => Promise<unknown>) => work() }),
@@ -56,6 +66,32 @@ beforeEach(() => {
 });
 
 describe("credential destination changes", () => {
+  it("pins a pending Cloudflare grant once and rejects later changes", async () => {
+    const account = { id: "a".repeat(32), name: "Selected" };
+    const pending = stored({
+      provider: "cloudflare",
+      selector: null,
+      publicFields: { authorization: "oauth", workerAccess: "deploy", manageWorkers: "off" },
+    });
+    h.credentialRepo.findById.mockResolvedValue(pending);
+    h.locked.mockResolvedValue({ secrets: { apiToken: "current" } });
+    h.accounts.mockResolvedValue([account]);
+    h.scripts.mockResolvedValue([]);
+    const select = (accountId: string) =>
+      updateCredential("org_1", "cred_1", { values: { accountId } });
+    await expect(select("b".repeat(32))).rejects.toThrow(/authorized/);
+    expect(h.credentialRepo.update).not.toHaveBeenCalled();
+    const result = await select(account.id);
+    expect(result.publicFields).toMatchObject({
+      accountId: account.id,
+      manageWorkers: "on",
+      manageDns: "off",
+    });
+    h.credentialRepo.findById.mockResolvedValue({ ...pending, publicFields: result.publicFields });
+    await expect(select("c".repeat(32))).rejects.toThrow(/Reconnect/);
+    expect(h.credentialRepo.update).toHaveBeenCalledTimes(1);
+  });
+
   it("never forwards a stored secret to a replacement registry", async () => {
     await expect(
       updateCredential("org_1", "cred_1", {

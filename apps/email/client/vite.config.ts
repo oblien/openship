@@ -52,9 +52,9 @@ export default defineConfig({
     port: 3000,
     // Keep browser requests same-origin in development, as they are in the shipped app.
     proxy: Object.fromEntries(
-      ['/api', '/auth', '/mail/idle', '/mcp', '/branding.json', '/branding/assets'].map((path) => [
+      ['/api', '/auth', '/mail/idle', '/mcp', '/.well-known/oauth-', '/oauth/', '/branding.json', '/branding/assets'].map((path) => [
         path,
-        { target: process.env.MAIL_DEV_API_URL ?? 'http://127.0.0.1:3030', changeOrigin: true },
+        { target: process.env.MAIL_DEV_API_URL ?? 'http://127.0.0.1:3030', changeOrigin: false },
       ]),
     ),
     warmup: {

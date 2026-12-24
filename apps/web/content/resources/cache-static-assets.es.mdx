@@ -1,0 +1,31 @@
+---
+title: "Por qué se carga JavaScript antiguo tras desplegar"
+description: "Comprueba por separado la página y sus recursos."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Revalidación de HTML y JavaScript inmutable en curl"
+author: "OpenShip Team"
+---
+
+El HTML puede seguir apuntando al archivo anterior. Si desapareció, la página puede quedar en blanco.
+
+## Haz la prueba
+
+Pide revalidar el HTML antes de reutilizarlo. Asigna un nombre nuevo según el contenido de cada versión del script.
+
+```text
+/index.html
+Cache-Control: no-cache
+ETag: "release-42"
+
+/assets/app.91a2f7.js
+Cache-Control: public, max-age=31536000, immutable
+```
+
+## Qué comprobar
+
+Carga dos veces con caché y compara las URL en Red. Publica primero los recursos y después el HTML. Conserva los archivos anteriores para pestañas abiertas.
+
+[Guía de OpenShip](/docs/guides/the-edge)
+
+Referencia · [HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching)

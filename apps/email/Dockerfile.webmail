@@ -27,7 +27,7 @@
 #
 # Context is the repo root only because .github/workflows/docker-images.yml
 # builds every image with `context: .`; the COPYs below take only the mail app
-# and its pinned UI dependency.
+# and its build-time dependencies.
 # ─────────────────────────────────────────────────────────────────────────────
 
 FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS builder
@@ -35,10 +35,9 @@ WORKDIR /src/apps/email
 
 # apps/email/{client,server} are NOT workspace members — the root package.json's
 # "workspaces" is ["apps/*", "packages/*"], which matches apps/email but not its
-# subdirectories — and they carry no @repo/* dependency. So there are no root
-# manifests to copy and no monorepo install. Preserve the repository layout so
-# the client's relative file: dependency resolves to /src/vendor.
+# subdirectories. Preserve relative file: dependencies without a monorepo install.
 # (node_modules and dist are excluded by the root .dockerignore.)
+COPY packages/core/ /src/packages/core/
 COPY vendor/ /src/vendor/
 COPY patches/ /src/patches/
 COPY apps/email/package.json ./package.json

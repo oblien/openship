@@ -1,0 +1,33 @@
+---
+title: "迁移到云端需要停机多久？"
+description: "用一个 80 GiB 的数据库，判断 45 分钟的维护窗口是否够用。"
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Railway 迁移确认页中的网页服务、PostgreSQL 和 Redis"
+author: "OpenShip Team"
+---
+
+网店的停机时间从停止最后一笔写入算起，到新环境成功完成测试订单为止。
+
+## 逐步计时
+
+本例演练的实际传输速度是 64 MiB/s。复制完毕才开始恢复，还要加上暂停写入和验证的时间。
+
+```text
+80 GiB = 81,920 MiB
+81,920 MiB ÷ 64 MiB/s = 1,280 s
+
+00:00  pause writes
+00:40  start copy        +21:20
+22:00  restore           +09:00
+31:00  verify            +04:00
+35:00  reopen
+```
+
+## 什么时候应该暂停迁移？
+
+如果前 8 GiB 用了 4 分 16 秒，实际速度就只有 32 MiB/s。仅传输就要 42 分 40 秒，总计需要 56 分 20 秒。若目标端仍为只读，可先恢复原店铺服务，再安排新的维护窗口。
+
+[准备 DNS 切换和验证](/docs/cloud/dns-cutover)
+
+[回滚后新订单会丢失吗？](/blog/cloud-migration-rollback)

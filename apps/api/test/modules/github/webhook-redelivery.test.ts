@@ -105,7 +105,7 @@ async function fixture() {
         .from(schema.webhookDelivery)
         .where(eq(schema.webhookDelivery.deliveryId, deliveryId))
     )[0];
-  return { organizationId, userId, fields, project, body, send, deliveryId, anchor };
+  return { organizationId, userId, secret, fields, project, body, send, deliveryId, anchor };
 }
 
 describe("GitHub blocked deployment redelivery (#847)", () => {
@@ -437,4 +437,25 @@ describe("single-root workspace push decisions (#1339)", () => {
         expect(dispatch.mock.calls[0]![1]).toMatchObject({ forceAll: true });
     },
   );
+});
+
+it("authenticates GitHub's repository ping with the saved project key and never deploys it", async () => {
+  const f = await fixture();
+  const ping = async (repository: unknown, secret: string) => {
+    const body = JSON.stringify({ zen: "test ping", repository });
+    return app.request("/api/webhooks/github", {
+      method: "POST",
+      body,
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": "ping",
+        "x-github-delivery": crypto.randomUUID(),
+        "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`,
+      },
+    });
+  };
+  expect((await ping(f.body.repository, "wrong")).status).toBe(401);
+  expect((await ping({ full_name: "unrelated/repo" }, f.secret)).status).toBe(401);
+  expect((await ping(f.body.repository, f.secret)).status).toBe(200);
+  expect(dispatch).not.toHaveBeenCalled();
 });

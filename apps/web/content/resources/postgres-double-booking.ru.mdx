@@ -1,0 +1,40 @@
+---
+title: "Как предотвратить двойное бронирование места"
+description: "Ограничение PostgreSQL для нескольких копий API."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "PostgreSQL сохраняет только одну бронь места B12"
+author: "OpenShip Team"
+---
+
+Оба клиента видят свободное B12. Включите в составной ключ номер сеанса и место.
+
+## Проверка
+
+Выполните пример в одной тестовой сессии. Только первая вставка вернёт строку.
+
+```sql
+CREATE TEMP TABLE booking (
+  show_id integer,
+  seat text,
+  PRIMARY KEY (show_id, seat)
+);
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+SELECT count(*) FROM booking;
+```
+
+## Что проверить
+
+Подтверждайте бронь после фиксации транзакции. На сеанс 43 место B12 можно забронировать снова.
+
+[Руководство OpenShip](/docs/guides/database-migrations)
+
+Источник · [PostgreSQL · INSERT](https://www.postgresql.org/docs/current/sql-insert.html)

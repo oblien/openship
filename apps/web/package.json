@@ -1,6 +1,6 @@
 {
   "name": "@repo/web",
-  "version": "2.0.0",
+  "version": "2.1.2",
   "license": "Apache-2.0",
   "private": true,
   "scripts": {
@@ -21,7 +21,6 @@
     "fumadocs-mdx": "^14",
     "fumadocs-ui": "^16.10.7",
     "gsap": "^3.12.7",
-    "lucide-react": "0.474.0",
     "marked": "^15.0.0",
     "motion": "12.4.7",
     "next": "^16.4.6",

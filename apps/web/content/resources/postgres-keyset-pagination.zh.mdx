@@ -1,0 +1,41 @@
+---
+title: "PostgreSQL 中如何对相同时间戳的记录分页？"
+description: "测试由时间和编号组成的双列游标。"
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "订单 14 至 11 分两页返回，没有遗漏"
+author: "OpenShip Team"
+---
+
+只比较时间可能跳过同一秒的订单。用时间和唯一编号共同排序。
+
+## 动手验证
+
+前三笔订单时间相同。第一页返回 14 和 13。将最后一行的精确时间和编号作为下一页游标。
+
+```sql
+CREATE TEMP TABLE orders_demo (
+  id integer PRIMARY KEY,
+  placed_at timestamptz NOT NULL
+);
+INSERT INTO orders_demo VALUES
+  (14, '2026-01-05 09:00:00+00'),
+  (13, '2026-01-05 09:00:00+00'),
+  (12, '2026-01-05 09:00:00+00'),
+  (11, '2026-01-05 08:59:59+00');
+
+SELECT id, placed_at FROM orders_demo
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+
+SELECT id, placed_at FROM orders_demo
+WHERE (placed_at, id) < ('2026-01-05 09:00:00+00', 13)
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+```
+
+## 检查要点
+
+第二页返回 12 和 11。缺少编号比较就会漏掉 12。保留时间精度，每次查询都要验证权限。
+
+[OpenShip 指南](/docs/guides/database-migrations)
+
+参考资料 · [PostgreSQL LIMIT](https://www.postgresql.org/docs/current/queries-limit.html) · [Row comparisons](https://www.postgresql.org/docs/current/functions-comparisons.html)

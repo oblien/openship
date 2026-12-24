@@ -2,6 +2,7 @@ import type { ReferralPlanSelection, ReferralOverview } from "@repo/contracts";
 import type { ApiPlan } from "@/components/billing/PricingCards";
 import { PlanIcon } from "@/components/billing/PlanIcon";
 import { useI18n } from "@/components/i18n-provider";
+import { Icon } from "@repo/ui/icons";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { referralEstimate, referralMoney } from "./referral-presentation";
@@ -75,9 +76,10 @@ export function ReferralPlanPicker({
             size="sm"
             disabled={disabled}
             aria-pressed={selection === null}
-            variant={selection === null ? "secondary" : "ghost"}
-            onClick={() => onChange(null)}
+            variant={selection === null ? "default" : "ghost"}
+            onClick={() => selection !== null && onChange(null)}
           >
+            {selection === null && <Icon name="check" size="14" />}
             {copy.allPlans}
           </Button>
           <Button
@@ -85,9 +87,10 @@ export function ReferralPlanPicker({
             size="sm"
             disabled={disabled}
             aria-pressed={selection !== null}
-            variant={selection !== null ? "secondary" : "ghost"}
-            onClick={() => onChange(selected)}
+            variant={selection !== null ? "default" : "ghost"}
+            onClick={() => selection === null && onChange(selected)}
           >
+            {selection !== null && <Icon name="check" size="14" />}
             {copy.selectedPlans}
           </Button>
         </div>

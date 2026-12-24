@@ -3,10 +3,11 @@ import { useCommandPalette } from '../context/command-palette-context.js';
 import { LabelDialog } from '@/components/labels/label-dialog';
 import { useActiveConnection } from '@/hooks/use-connections';
 import { useMutation } from '@tanstack/react-query';
-import { MessageSquare } from '../icons/icons';
+import { AssistantIcon } from '../icons/mail-icons';
+import { useAISidebar } from './ai-sidebar';
 import { useSidebar } from '../context/sidebar-context';
 import { useTRPC } from '@/providers/query-provider';
-import { type NavItem } from '@/config/navigation';
+import { utilityNavItems, type NavItem } from '@/config/navigation';
 import type { Label as LabelType } from '@/types';
 import { Link, useLocation } from 'react-router';
 import { m } from '../../paraglide/messages.js';
@@ -59,10 +60,8 @@ export function NavMain({ items }: NavMainProps) {
 
   const { userLabels, refetch } = useLabels();
 
-  const { state } = useSidebar();
-
-  // Check if these are bottom navigation items by looking at the first section's title
-  const isBottomNav = items[0]?.title === '';
+  const { state, setOpenMobile } = useSidebar();
+  const assistant = useAISidebar();
 
   /**
    * Validates URLs to prevent open redirect vulnerabilities.
@@ -172,18 +171,6 @@ export function NavMain({ items }: NavMainProps) {
   return (
     <SidebarGroup className={`${state !== 'collapsed' ? '' : 'mt-1'} space-y-2.5 py-0 md:px-0`}>
       <SidebarMenu>
-        {isBottomNav ? (
-          <SidebarMenuItem key={'feedback'}>
-            <NavItem
-              isActive={isUrlActive('https://github.com/oblien/openship/issues')}
-              href={'https://github.com/oblien/openship/issues'}
-              url={'https://github.com/oblien/openship/issues'}
-              icon={MessageSquare}
-              target={'_blank'}
-              title={m['navigation.sidebar.feedback']()}
-            />
-          </SidebarMenuItem>
-        ) : null}
         {items.map((section) => (
           <SidebarMenuItem key={section.title}>
             {state !== 'collapsed' ? (
@@ -210,7 +197,6 @@ export function NavMain({ items }: NavMainProps) {
           </SidebarMenuItem>
         ))}
         {!pathname.includes('/settings') &&
-          !isBottomNav &&
           state !== 'collapsed' &&
           // Keep Google's add-label action available before the first label exists.
           (userLabels.length > 0 || activeAccount?.providerId === 'google') && (
@@ -239,6 +225,31 @@ export function NavMain({ items }: NavMainProps) {
               {activeAccount ? <SidebarLabels data={userLabels} /> : null}
             </SidebarMenuItem>
           )}
+        {assistant.available && (
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              data-mail-assistant-trigger
+              tooltip="Assistant"
+              isActive={assistant.open}
+              aria-label="Open mail assistant"
+              aria-expanded={assistant.open}
+              aria-controls={assistant.open ? 'mail-assistant' : undefined}
+              className="hover:bg-subtleWhite dark:hover:bg-[#202020]"
+              onClick={() => {
+                setOpenMobile(false);
+                assistant.toggleOpen();
+              }}
+            >
+              <AssistantIcon className="mr-2" />
+              <span className="text-[13px]">Assistant</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        )}
+        {utilityNavItems.map((item) => (
+          <SidebarMenuItem key={item.url}>
+            <NavItem {...item} href={getHref(item)} isActive={isUrlActive(item.url)} />
+          </SidebarMenuItem>
+        ))}
       </SidebarMenu>
     </SidebarGroup>
   );

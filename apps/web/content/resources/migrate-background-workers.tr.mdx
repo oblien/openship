@@ -1,0 +1,26 @@
+---
+title: "Makbuzları iki kez göndermeden iş kuyruğunu taşıma"
+description: "Geçişi farklı durumdaki üç siparişle deneyin."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Tek projede uygulama ve PostgreSQL"
+author: "OpenShip Team"
+---
+
+Kuyruk boş görünse de bir makbuz gönderiliyor olabilir. Sipariş ve teslimat kimliklerini kaydedin.
+
+## Deneyin
+
+Bir işi bekletin, birini işlemde tutun ve üçüncüsü için yeniden deneme planlayın. Zamanlanmış görevleri ve webhook kaynaklarını inceleyin.
+
+```text
+order-41   ready       → worker B   → receipt-41
+order-42   worker A    → finish     → receipt-42
+order-43   retry 14:05 → worker B   → receipt-43
+```
+
+## Neyi kontrol etmeli?
+
+Ortak kalıcı kuyrukta eski sunucunun yeni iş almasını durdurun. Devam eden işler bitince hedefte tek işçi başlatın. Sayıyı artırmadan önce üç makbuzu teslimat kaydıyla karşılaştırın.
+
+[OpenShip rehberi](/docs/guides/server-to-server-migration)

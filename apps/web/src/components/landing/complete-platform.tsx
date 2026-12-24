@@ -1,36 +1,100 @@
-import { useCopy } from "@/i18n/use-copy";
-
+import { Icon } from "@repo/ui/icons";
+import { FeatureIllustration } from "@repo/ui/illustrations";
 import { Link } from "@/i18n/Link";
-import { ArrowRight } from "lucide-react";
-import { FeatureIllustration, type FeatureIllustrationName } from "@repo/ui/illustrations";
-import { FEATURES } from "@/lib/features";
+import { useCopy } from "@/i18n/use-copy";
+import { FEATURES, getFeature } from "@/lib/features";
+import { DEPLOYMENT_FLOW } from "@/lib/product";
+import { PreviewTabs } from "@/components/marketing/preview-tabs";
 import { DarkSection } from "./dark-section";
+import { RepositoryLabel } from "./repository-label";
 
-const GROUPS = (
-  [
+const highlights = [
+  "compose-multi-service",
+  "preview-deployments",
+  "logs-monitoring",
+  "instant-rollbacks",
+  "ai-mcp",
+];
+
+function DeploymentPreview() {
+  const copy = useCopy();
+  const branches = [
+    { name: "main", label: copy("Production"), url: "storefront.example.com" },
+    { name: "dev", label: copy("Preview"), url: "dev.storefront.example.com" },
+  ];
+  const steps = [
     {
-      title: "Deploy your stack",
-      description: "Applications, databases, and public endpoints in the same project.",
-      slugs: ["compose-multi-service", "managed-databases", "domains-ssl"],
+      label: copy("Build the app"),
+      icon: "layers",
+      slug: "build-performance",
+      detail: "npm run build",
     },
     {
-      title: "Automate the work",
-      description: "Build delivery pipelines, schedule tasks, and connect your AI tools.",
-      slugs: ["actions-ci", "jobs-triggers", "ai-mcp"],
+      label: copy("Check service health"),
+      icon: "activity",
+      slug: "deployment-health-checks",
+      detail: "GET /health 200",
     },
     {
-      title: "Stay in control",
-      description: "Follow service health, protect your data, and recover a previous release.",
-      slugs: ["logs-monitoring", "backups-restore", "instant-rollbacks"],
+      label: copy("Route traffic over HTTPS"),
+      icon: "lock",
+      slug: "domains-ssl",
+      detail: "TLS 1.3",
     },
-  ] satisfies { title: string; description: string; slugs: FeatureIllustrationName[] }[]
-).map((group) => ({
-  ...group,
-  features: group.slugs.flatMap((slug) => {
-    const feature = FEATURES.find((entry) => entry.slug === slug);
-    return feature ? [feature] : [];
-  }),
-}));
+  ] as const;
+
+  return (
+    <div className="cp-demo">
+      <div className="cp-repo" dir="ltr">
+        <RepositoryLabel />
+        <PreviewTabs
+          name="deploy-branch"
+          legend={copy("Choose a branch to preview a deployment")}
+          options={branches.map(({ name }) => ({
+            value: name,
+            label: name,
+            icon: "git-branch",
+            controls: "branch-preview",
+          }))}
+        />
+      </div>
+      <div id="branch-preview">
+        <div className="cp-command">
+          <Icon name="terminal" size={18} aria-hidden="true" />
+          <code dir="ltr">
+            git push origin{" "}
+            {branches.map(({ name }) => (
+              <b key={name}>{name}</b>
+            ))}
+          </code>
+        </div>
+        <ol className="cp-steps">
+          {steps.map(({ label, slug, icon, detail }) => (
+            <li key={slug}>
+              <Link href={`/features/${slug}`}>
+                <span className="cp-step-icon">
+                  <Icon name={icon} size={19} />
+                </span>
+                <span>{label}</span>
+                <code dir="ltr">{detail}</code>
+                <Icon name="check-circle" size={16} />
+              </Link>
+            </li>
+          ))}
+        </ol>
+        <div aria-live="polite" aria-atomic="true">
+          {branches.map(({ name, label, url }) => (
+            <div className="cp-result" key={name}>
+              <Icon name="globe" size={21} />
+              <bdi>{url}</bdi>
+              <small>{label}</small>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function CompletePlatform() {
   const copy = useCopy();
@@ -39,51 +103,35 @@ export function CompletePlatform() {
     <section id="features" className="cp-outer" aria-labelledby="platform-title">
       <DarkSection>
         <div className="site-container cp-container">
-          <header className="cp-head">
-            <div>
-              <h2 id="platform-title" className="cp-title">
-                {copy("Apps, data, and automation.")}
+          <div className="cp-showcase">
+            <header>
+              <h2 id="platform-title" className="spotlight-title">
+                {copy("Push your code.")}
                 <br />
-                <span>{copy("Run it all from OpenShip.")}</span>
+                <em>{copy("Get a live URL.")}</em>
               </h2>
-              <p className="cp-sub">
-                {copy(
-                  "Deploy code, run services, and manage the infrastructure behind them. Use OpenShip Cloud or connect your own servers.",
-                )}
-              </p>
-            </div>
-            <Link href="/features" className="cp-all-link">
-              {copy("Explore all {count} features", { count: FEATURES.length })}{" "}
-              <ArrowRight className="size-4" aria-hidden="true" />
-            </Link>
-          </header>
-
-          <div className="cp-stack">
-            {GROUPS.map((group) => (
-              <div key={group.title} className="cp-group">
-                <div className="cp-group-intro">
-                  <h3>{copy(group.title)}</h3>
-                  <p>{copy(group.description)}</p>
-                </div>
-                <div className="cp-grid">
-                  {group.features.map((feature) => (
-                    <Link key={feature.slug} href={`/features/${feature.slug}`} className="cp-item">
-                      <FeatureIllustration name={feature.illustration} className="cp-item-art" />
-                      <h4>{copy(feature.title)}</h4>
-                      <p>{copy(feature.tagline)}</p>
-                      <ArrowRight className="cp-item-arrow" aria-hidden="true" />
-                    </Link>
-                  ))}
-                </div>
-              </div>
-            ))}
+              <p>{copy(DEPLOYMENT_FLOW)}</p>
+              <Link href="/features" className="spotlight-cta">
+                {copy("Explore all {count} features", { count: FEATURES.length })}
+                <Icon name="arrow-right" size={17} aria-hidden="true" />
+              </Link>
+            </header>
+            <DeploymentPreview />
           </div>
-
-          <div className="cp-interfaces">
-            <span>{copy("Your workflow, your interface.")}</span>
-            <Link href="/features/dashboard-cli-desktop">{copy("Dashboard, desktop & CLI")}</Link>
-            <Link href="/features/api-sdk">API & SDK</Link>
-            <Link href="/features/ai-mcp">AI & MCP</Link>
+          <div className="cp-highlights">
+            {highlights.map((slug) => {
+              const feature = getFeature(slug);
+              return (
+                feature && (
+                  <Link key={slug} href={`/features/${slug}`}>
+                    <FeatureIllustration name={feature.illustration} className="cp-art" />
+                    <span>
+                      {copy(feature.title)} <Icon name="arrow-right" size={14} aria-hidden="true" />
+                    </span>
+                  </Link>
+                )
+              );
+            })}
           </div>
         </div>
       </DarkSection>

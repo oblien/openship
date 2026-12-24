@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { getShipClient, ApiError } from "../lib/ship-client";
 import { exitCommand, rethrowCommandExit } from "../lib/command-exit";
 import type { CreateBackupDestinationInput, UpdateBackupDestinationInput, PreflightBackupDestinationInput, UpdateBackupPolicyInput, PrepareBackupRestoreInput } from "@repo/sdk";
-import { err, info, isJsonMode, ok, printJson, printTable } from "../lib/output";
+import { err, info, isJsonMode, ok, printJson, printJsonLine, printTable } from "../lib/output";
 import { positiveInteger } from "../lib/command-input";
 import { printResult } from "../lib/cmd-helpers";
 
@@ -46,6 +46,15 @@ function pick(row: Row, keys?: string[]): Row {
   return out;
 }
 
+function retentionValue(value: string | undefined, label: string): number | undefined {
+  if (value === undefined) return undefined;
+  const n = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(n)) {
+    throw new Error(`${label} must be a non-negative integer`);
+  }
+  return n;
+}
+
 function toInt(v: string | undefined, label: string): number | undefined {
   if (v === undefined) return undefined;
   const n = Number.parseInt(v, 10);
@@ -66,17 +75,16 @@ function fmtBytes(n: number | null | undefined): string {
 }
 
 /**
- * Follow a run/restore SSE channel to a terminal state. The API emits
- * `snapshot` first, then `transition`/`progress`, then `complete`
- * (backup.controller.ts streamRun / streamRestore). Returns the final
- * status; the caller decides the exit code.
+ * Follow snapshots through completion or preparation. Also accept servers
+ * that send individual transitions and progress events.
  */
-async function followStream(id: string, label: "backup" | "restore", untilPrepared = false): Promise<string> {
+async function followStream(id: string, kind: "backup" | "restore" | "batch", untilPrepared = false): Promise<string> {
+  const label = kind === "batch" ? `backup ${id}` : kind;
   const spinner = isJsonMode() ? null : ora(`${label}: connecting…`).start();
   let status = "unknown";
   try {
     const operations = getShipClient().backups;
-    const events = label === "backup" ? operations.streamRun(id) : operations.streamRestore(id);
+    const events = kind === "restore" ? operations.streamRestore(id) : operations.streamRun(id);
     for await (const ev of events) {
       let payload: Record<string, unknown>;
       try {
@@ -84,12 +92,15 @@ async function followStream(id: string, label: "backup" | "restore", untilPrepar
       } catch {
         continue;
       }
-      if (isJsonMode()) printJson(payload);
+      if (isJsonMode()) {
+        if (kind === "batch") printJsonLine({ ...payload, runId: id });
+        else printJson(payload);
+      }
 
       const type = (payload.type as string) ?? ev.event;
+      const row = type === "snapshot" ? (payload.run ?? payload.restore) as Row | undefined : payload;
       if (type === "snapshot") {
-        const rec = (payload.run ?? payload.restore) as Row | undefined;
-        status = (rec?.status as string) ?? status;
+        status = (row?.status as string) ?? status;
         if (spinner) spinner.text = `${label}: ${status}`;
       } else if (type === "transition") {
         status = (payload.status as string) ?? status;
@@ -107,7 +118,17 @@ async function followStream(id: string, label: "backup" | "restore", untilPrepar
         break;
       }
       if (untilPrepared && status === "prepared") {
-        spinner?.succeed("Restore prepared; waiting for apply confirmation");
+        // A late subscriber can miss the warning. The prepared row records
+        // the weakest check performed across all artifacts.
+        const integrity = (row?.meta as Row | undefined)?.integrity;
+        const ready = "Restore prepared; waiting for apply confirmation";
+        if (integrity === "size-only") {
+          spinner?.warn(`${ready}. At least one artifact was checked by size only.`);
+        } else if (integrity === "deferred") {
+          spinner?.warn(`${ready}. Checksum verification was deferred by the backup policy.`);
+        } else {
+          spinner?.succeed(integrity === "sha256" ? `${ready}. SHA-256 verified.` : ready);
+        }
         break;
       }
     }
@@ -174,8 +195,8 @@ policyCmd
         serviceId: opts.service ?? null,
         cronExpression: opts.cron,
         triggerOnPreDeploy: opts.preDeploy || undefined,
-        retainCount: toInt(opts.retainCount, "--retain-count"),
-        retainDays: toInt(opts.retainDays, "--retain-days"),
+        retainCount: retentionValue(opts.retainCount, "--retain-count"),
+        retainDays: retentionValue(opts.retainDays, "--retain-days"),
         payloadKind: opts.payloadKind,
         payloadConfig,
         preHook: opts.preHook,
@@ -191,12 +212,34 @@ policyCmd
 policyCmd
   .command("run")
   .description("Trigger a policy's backup now")
-  // POST /api/backup-policies/:policyId/run  → { runId }
+  // POST /api/backup-policies/:policyId/run
   .argument("<policyId>", "Backup policy ID")
   .option("--follow", "Stream the run to completion")
   .action((policyId, opts) =>
     guard(async () => {
       const data = await getShipClient().backups.run(policyId);
+      const ids = [...new Set([data.runId, ...(data.runIds ?? [])])];
+      if (opts.follow && ids.length > 1) {
+        ok(`\n  Backup started: runs ${ids.join(", ")}\n`);
+        // Each stream starts with a durable snapshot, including runs that
+        // finished while we followed a sibling. Keep one connection open at a time.
+        const failures: string[] = [];
+        for (const id of ids) {
+          try {
+            const status = await followStream(id, "batch");
+            if (status !== "succeeded") failures.push(`${id} (${status})`);
+          } catch (error) {
+            rethrowCommandExit(error);
+            failures.push(`${id} (stream error)`);
+            err(`Could not follow backup ${id}: ${error instanceof Error ? error.message : String(error)}`, error);
+          }
+        }
+        if (failures.length) {
+          err(`Backup runs without confirmed success: ${failures.join(", ")}`);
+          exitCommand(1);
+        }
+        return;
+      }
       ok(`\n  Backup started: run ${data.runId}\n`);
       if (opts.follow) {
         const status = await followStream(data.runId, "backup");

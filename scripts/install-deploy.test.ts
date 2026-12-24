@@ -139,3 +139,58 @@ describe("deploy link installer handoff", () => {
     expect(result.stderr).not.toContain("UNEXPECTED_DOWNLOAD");
   });
 });
+
+// Exercise the ordinary installer, including its checksum and generated launcher.
+// Redirect both PATH links and legacy Bun cleanup into a throwaway home.
+function localInstall() {
+  const { directory, env } = fixture();
+  const sandbox = join(directory, "install.sh");
+  writeFileSync(sandbox, readFileSync(installer, "utf8").replaceAll("/usr/local/bin", join(directory, "local")));
+  const bin = join(directory, "bin");
+  const asset = join(directory, "cli.tar.gz");
+  mkdirSync(join(directory, "dist"));
+  writeFileSync(join(directory, "dist", "index.js"), "");
+  expect(spawnSync("tar", ["-czf", asset, "-C", directory, "dist"]).status).toBe(0);
+  const hash = new Bun.CryptoHasher("sha256").update(readFileSync(asset)).digest("hex");
+  writeFileSync(join(bin, "curl"), `#!/bin/sh
+case "$2" in
+  *.sha256) echo "${hash}" ;;
+  *) cp "$OPENSHIP_HOME/cli.tar.gz" "$4" ;;
+esac
+`, { mode: 0o755 });
+  writeFileSync(join(bin, "bun"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  writeFileSync(join(bin, "node"), `#!/bin/sh
+case "$1" in
+  -e) case "$2" in *encapsulate*) exit 0 ;; esac
+      PATH="$TEST_REAL_PATH" exec node "$@" ;;
+  --version) exit 0 ;;
+  */dist/index.js) if [ "$2" = "--version" ]; then echo 2.1.0; exit 0; fi
+     [ -t 0 ] && [ "$#" -eq 1 ] && echo CLI_OPENED || exit 91 ;;
+  *) exit 92 ;;
+esac
+`, { mode: 0o755 });
+  return {
+    sandbox,
+    env: { ...env, HOME: directory, TEST_REAL_PATH: process.env.PATH, OPENSHIP_VERSION: "2.1.0", CI: "", OPENSHIP_NO_LAUNCH: "" },
+  };
+}
+
+describe("interactive install", () => {
+  test.each([["", "", true], ["1", "", false], ["", "true", false]] as const)(
+    "launches only on an interactive terminal (opt out %s, CI %s)", (optOut, ci, launch) => {
+      const { sandbox, env } = localInstall();
+      const result = spawnSync("python3", ["-c", pipedTerminal, sandbox], {
+        env: { ...env, OPENSHIP_NO_LAUNCH: optOut, CI: ci }, encoding: "utf8", timeout: 10000,
+      });
+      const { status, output } = JSON.parse(result.stdout);
+      expect(status).toBe(0);
+      expect(output.includes("CLI_OPENED")).toBe(launch);
+    },
+  );
+  test("does not wait for input in an unattended install", () => {
+    const { sandbox, env } = localInstall();
+    const result = spawnSync("/bin/sh", [sandbox], { env, encoding: "utf8", timeout: 10000 });
+    expect(result.status).toBe(0);
+    expect(result.stdout).not.toContain("CLI_OPENED");
+  });
+});

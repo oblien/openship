@@ -64,6 +64,7 @@ import {
   runReleasePhase,
 } from "../release-phase";
 import { createBuildConfig } from "../build-config";
+import { assertRestoreSource } from "../rollback/restore-plan";
 import { snapshotNeedsGitSource, strictRefreshImages } from "../pinned-artifacts";
 import { snapshotToClass } from "../deployment-class";
 import { resolveClonePlan } from "../clone-plan";
@@ -175,6 +176,9 @@ export async function executeRuntimeRelease({
   if (!snapshot) {
     throw new Error("Deployment has no config snapshot (meta is empty)");
   }
+  // A worker must not expand an artifact-only rollback into a repository build
+  // after admission. Only a fresh request can authorize the additional source.
+  const artifactOnlyRollback = dep.trigger === "rollback" && !snapshotNeedsGitSource(snapshot);
   if (!snapshot.roleConfiguration) delete snapshot.webOwnerDeploymentId;
   const routeState = await resolveProjectRouteState(project);
 
@@ -226,6 +230,10 @@ export async function executeRuntimeRelease({
     // leak it). Cloud static + Docker-less desktop-local static keep their own mode.
     const serviceMode = await resolveServicePipelineMode(project, snapshot);
     snapshot.primaryAppServiceName = serviceMode.primaryApp?.app.name;
+    // Check before persisting a changed primary or provisioning a workspace.
+    if (artifactOnlyRollback && snapshotNeedsGitSource(snapshot, serviceMode.servicePreflightServices)) {
+      assertRestoreSource(dep.trigger, dep.commitSha, artifactOnlyRollback);
+    }
     const willRunServices = serviceMode.useServicePipeline || !!serviceMode.primaryApp;
     const managedTarget = resolveEffectiveTarget(plat.target, snapshot) === "cloud";
     await assertCloudDeploymentLimits(dep.organizationId, {
@@ -501,6 +509,7 @@ export async function executeRuntimeRelease({
 
     // Pinned artifacts, image-only stacks and local uploads have no Git credential path.
     const needsGitSource = snapshotNeedsGitSource(snapshot, servicePreflightServices);
+    if (needsGitSource) assertRestoreSource(dep.trigger, dep.commitSha, artifactOnlyRollback);
     const gitProvider = needsGitSource ? projectGitProvider(project) : null;
 
     // Projects created before a GitHub Enterprise source was connected may

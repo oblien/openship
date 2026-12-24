@@ -1,0 +1,31 @@
+---
+title: "Warum nach dem Deployment altes JavaScript geladen wird"
+description: "Prüfe HTML und Skripte getrennt."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "HTML-Revalidierung und unveränderliches JavaScript in curl"
+author: "OpenShip Team"
+---
+
+Die gespeicherte HTML-Seite kann noch auf die alte Datei verweisen. Fehlt diese, bleibt die Seite womöglich leer.
+
+## Ausprobieren
+
+Lass HTML vor der Wiederverwendung prüfen. Gib Skripten bei jeder Änderung einen neuen Dateinamen mit Inhalts-Hash.
+
+```text
+/index.html
+Cache-Control: no-cache
+ETag: "release-42"
+
+/assets/app.91a2f7.js
+Cache-Control: public, max-age=31536000, immutable
+```
+
+## Worauf es ankommt
+
+Lade zweimal mit aktivem Cache und vergleiche die Skriptadressen im Netzwerk-Tab. Veröffentliche zuerst die Dateien, dann HTML. Behalte alte Pakete für offene Tabs.
+
+[OpenShip-Anleitung](/docs/guides/the-edge)
+
+Quelle · [HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching)

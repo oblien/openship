@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useAppRotation } from "@repo/ui/app-rotation";
 import Link from "next/link";
 import { AppLogo } from "@/components/AppLogo";
 import type { AppCatalogEntry } from "@/lib/api/apps";
@@ -36,55 +36,11 @@ export default function HomeAppsIllustration({
   suggestions?: readonly Pick<AppCatalogEntry, "id" | "name">[];
   loading?: boolean;
 }) {
-  const rootRef = useRef<HTMLDivElement>(null);
   const interactive = suggestions !== undefined;
-  // The first render stays deterministic for SSR; later swaps happen only on screen.
-  const [apps, setApps] = useState(() => FEATURED_APPS.slice(0, TILES.length));
-
-  useEffect(() => {
-    // Clickable recommendations stay in place so choosing a logo never changes its target.
-    if (interactive) return;
-    const element = rootRef.current;
-    if (!element || typeof IntersectionObserver === "undefined") return;
-    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    let visible = false;
-    let previousSlot = -1;
-    let timer: ReturnType<typeof setInterval> | undefined;
-    const stop = () => {
-      clearInterval(timer);
-      timer = undefined;
-    };
-    const sync = () => {
-      stop();
-      if (!visible || document.hidden || motion.matches) return;
-      timer = setInterval(() => {
-        // One different slot per turn, with no duplicate logos in the composition.
-        const slot =
-          (previousSlot + 1 + Math.floor(Math.random() * (TILES.length - 1))) % TILES.length;
-        const choice = Math.random();
-        previousSlot = slot;
-        setApps((current) => {
-          const available = FEATURED_APPS.filter((app) => !current.includes(app));
-          return current.map((app, index) =>
-            index === slot ? available[Math.floor(choice * available.length)] : app,
-          );
-        });
-      }, 5_000);
-    };
-    const observer = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
-      sync();
-    });
-    observer.observe(element);
-    document.addEventListener("visibilitychange", sync);
-    motion.addEventListener("change", sync);
-    return () => {
-      stop();
-      observer.disconnect();
-      document.removeEventListener("visibilitychange", sync);
-      motion.removeEventListener("change", sync);
-    };
-  }, [interactive]);
+  // Keep the dashboard's clickable recommendations fixed.
+  const { rootRef, visibleApps: apps } = useAppRotation(FEATURED_APPS, TILES.length, {
+    paused: interactive,
+  });
 
   if (interactive && !loading && suggestions.length === 0) return null;
 
