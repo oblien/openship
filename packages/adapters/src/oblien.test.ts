@@ -135,6 +135,22 @@ describe("Oblien SDK transport", () => {
     expect(error.details).toEqual(expected ? { retryAfterSeconds: expected } : undefined);
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
+  it.each([
+    [429, "mail_quota_exhausted", "2026-12-01T00:00:00.000Z", true],
+    [429, "mail_quota_exhausted", "2026-02-30T00:00:00.000Z", false],
+    [429, "mail_quota_exhausted", "private", false],
+    [429, "mail_throttled", "2026-12-01T00:00:00.000Z", false],
+    [403, "mail_quota_exhausted", "2026-12-01T00:00:00.000Z", false],
+  ] as const)("filters the mail reset timestamp on %i %s (%s)", async (status, code, resetAt, keep) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      code, details: { resetAt, scope: "private" },
+    }, { status })));
+    const error = await new Oblien({ token: "test" }).mail.messages.send("tenant-a", {
+      from: "news@example.org", to: ["user@example.org"], subject: "Test", text: "Message",
+    }, { idempotencyKey: "same-message" }).catch(error => error);
+    expect(error.details).toEqual(keep ? { resetAt } : undefined);
+    expect(error.message).not.toContain("private");
+  });
   it("stops during backoff when the caller aborts", async () => {
     const controller = new AbortController();
     const fetcher = vi.fn(async () => {

@@ -10,7 +10,7 @@ import { cloudRuntimeTarget } from "@repo/platform/engine/config/env";
 import { encrypt } from "@repo/platform/engine/lib/encryption";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { db, repos, schema } from "@repo/db";
-import { initPlatform, resetPlatform, OblienError } from "@repo/adapters";
+import { initPlatform, resetPlatform, Oblien, OblienError } from "@repo/adapters";
 import { hashPatToken, PAT_PREFIX } from "@repo/platform/engine/lib/pat";
 import { eq } from "drizzle-orm";
 import { presentCloudPlans, subscriptionOffer, subscriptionMetadata } from "@repo/platform/engine/modules/billing/billing-catalog";
@@ -1200,8 +1200,14 @@ it.each([false, true])("repairs an expired allowance before the renewal sweep an
   });
   h.mail.tenants.getPolicy.mockResolvedValue(current);
   h.mail.tenants.updatePolicy.mockClear().mockImplementation(async (_, input) => ({ ...input, revision: 13 }));
-  h.mail.messages.send.mockRejectedValueOnce(new OblienError("Expired", 429, "mail_quota_exhausted", { resetAt: periodStart }))
-    .mockResolvedValueOnce({ id: "renewed", state: "queued", createdAt: new Date().toISOString(), recipients: 1 });
+  // Exercise the application's provider error filtering and the SDK's idempotency header.
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ success: false, code: "mail_quota_exhausted", details: { resetAt: periodStart } }, { status: 429 }))
+    .mockResolvedValueOnce(Response.json({ success: true, data: {
+      id: "renewed", state: "queued", createdAt: new Date().toISOString(), recipients: 1,
+    } }));
+  vi.stubGlobal("fetch", fetcher);
+  h.mail.messages.send.mockImplementation(new Oblien({ token: "test" }).mail.messages.send);
   const message = attachment ? { ...newsletter, attachments: [{ filename: "issue.pdf", contentType: "application/pdf", content: "AAEC" }] } : newsletter;
   const response = await submit(message);
   expect(response.status).toBe(202);
@@ -1211,8 +1217,12 @@ it.each([false, true])("repairs an expired allowance before the renewal sweep an
     ...current, periodEnd: new Date(Math.min(nextMonth, Date.parse(deadline))).toISOString(),
   });
   expect(h.mail.tenants.resume).not.toHaveBeenCalled();
-  expect(h.mail.messages.send).toHaveBeenCalledTimes(2);
-  expect(h.mail.messages.send.mock.calls[1]).toEqual(h.mail.messages.send.mock.calls[0]);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  const [first, retry] = fetcher.mock.calls;
+  const key = (init?: RequestInit) => new Headers(init?.headers).get("Idempotency-Key");
+  expect(key(first![1])).toBeTruthy();
+  expect(key(retry![1])).toEqual(key(first![1]));
+  expect(retry![1]?.body).toEqual(first![1]?.body);
 });
 
 it("never retries a real sending limit even if its suggested reset time passed", async () => {
