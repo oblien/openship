@@ -5,8 +5,8 @@
  * For a server it:
  *   1. Lists all known domains (from the totals endpoint)
  *   2. Flushes minute-bucket data for each domain (read + delete from OpenResty)
- *   3. Fetches today's daily rollup for each domain (countries, visitors, paths,
- *      statuses — one call, they share a key prefix)
+ *   3. Fetches the daily rollup of today and yesterday for each domain (countries,
+ *      visitors, paths, statuses — one call per day, they share a key prefix)
  *   4. Upserts everything into the analytics tables
  *
  * ── Two triggers, two jobs ──────────────────────────────────────────────────
@@ -30,9 +30,10 @@
  * They overlap freely by construction, which is what makes adding the job cheap:
  *   - minute buckets: `POST /analytics/collect` reads and DELETES atomically, so a
  *     bucket is handed to exactly one caller. Deltas, never re-counted.
- *   - daily rollup: the edge keeps running TOTALS for the day and the upsert is
- *     last-write-wins, so re-reading is idempotent. It is deliberately NOT a
- *     flush — deleting would lose the totals for every later scrape of the day.
+ *   - daily rollup: the edge keeps running TOTALS for the day and the upsert
+ *     overwrites unless the day shrank, so re-reading is idempotent. It is
+ *     deliberately NOT a flush — deleting would lose the totals for every later
+ *     scrape of the day.
  *   - `scrapeServerIfStale` is staleness-gated (cacheStore, cross-process) and
  *     in-flight deduped, so a job tick landing next to a page view collapses into
  *     one scrape rather than two.
@@ -75,11 +76,13 @@ interface CollectDomain {
   };
 }
 
+/** "YYYYMMDD" in UTC, the day key site_logger.lua writes. */
+const dayKey = (ms: number) => new Date(ms).toISOString().slice(0, 10).replace(/-/g, "");
+
 /**
  * Collect one server's analytics into Postgres.
  *
- * ONE round trip and ONE shared-dict scan for the whole box, via
- * `POST /analytics/collect`.
+ * ONE round trip per day for the whole box, via `POST /analytics/collect`.
  *
  * It used to loop the single-domain endpoints — a flush plus a rollup read per
  * domain — which cost 2N+1 unbounded `get_keys` scans of a 256 MB zone and 2N+1
@@ -115,20 +118,40 @@ async function scrapeServer(serverId: string): Promise<void> {
   //    that the edge capped before reaching any live counters, stalling forever.
   //    Already-drained counters return nothing, so this also repairs retained gaps
   //    without recounting them. Keep the current, still-accumulating minute live.
-  const now = Math.floor(Date.now() / 60_000);
+  const nowMs = Date.now();
+  const now = Math.floor(nowMs / 60_000);
   const requested = domains.map(({ domain }) => ({ domain, from: now - 1440, to: now - 1 }));
 
-  // 4. One call: flushes every domain's minute buckets (read + delete, atomic per
-  //    key) and reads every domain's daily rollup, off a single dict scan.
-  const today = new Date().toISOString().slice(0, 10).replace(/-/g, ""); // YYYYMMDD
+  // 4. Yesterday kept counting after its last scrape, and the edge holds it for 48
+  //    hours. Its minutes were just drained, so ask for an empty window: walking 1440
+  //    minutes per domain again would block the nginx worker for nothing.
+  await collectDay(serverId, dayKey(nowMs), requested);
+  await collectDay(
+    serverId,
+    dayKey(nowMs - 86_400_000),
+    requested.map(({ domain, from }) => ({ domain, from, to: from - 1 })),
+  );
+
+  debug(`scrape:done server=${serverId} domains=${requested.length} (${formatDuration(startedAt)})`);
+}
+
+/**
+ * Flush the requested minute buckets (read + delete, atomic per key) and read every
+ * domain's rollup for one day.
+ */
+async function collectDay(
+  serverId: string,
+  day: string,
+  requested: { domain: string; from: number; to: number }[],
+): Promise<void> {
   const collected = await postMgmtJson(serverId, "/analytics/collect", {
-    day: today,
+    day,
     domains: requested,
   }) as { domains?: Record<string, CollectDomain> } | null;
 
   const byDomain = collected?.domains;
   if (!byDomain) {
-    debug(`scrape:done server=${serverId} - collect returned nothing (${formatDuration(startedAt)})`);
+    debug(`scrape:collect server=${serverId} day=${day} - returned nothing`);
     return;
   }
 
@@ -177,16 +200,13 @@ async function scrapeServer(serverId: string): Promise<void> {
       visitors > 0;
     if (hasData) {
       await repos.analytics.upsertGeo([
-        { serverId, domain, day: rollup.day ?? today, countries, visitors, paths, statuses },
+        { serverId, domain, day: rollup.day ?? day, countries, visitors, paths, statuses },
       ]);
       rollupRows += 1;
     }
   }
 
-  debug(
-    `scrape:done server=${serverId} domains=${requested.length} ` +
-      `buckets=${bucketRows} rollups=${rollupRows} (${formatDuration(startedAt)})`,
-  );
+  debug(`scrape:collect server=${serverId} day=${day} buckets=${bucketRows} rollups=${rollupRows}`);
 }
 
 // ── Read-triggered scrape ────────────────────────────────────────────────────

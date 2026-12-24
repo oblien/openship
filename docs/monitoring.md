@@ -214,12 +214,14 @@ rollups). A scheduled job moves them out before they expire.
 **`analytics:scrape`**, every 30 minutes (`13,43 * * * *`):
 
 1. One connection per server — not per project, not per domain.
-2. One `POST /analytics/collect` covering **every** domain on that box, served from a
-   single shared-dict scan. (This used to be 2N+1 unbounded scans for N domains; on a
+2. One `POST /analytics/collect` per day, for today and yesterday, covering **every**
+   domain on that box, each served from a single shared-dict scan. (This used to be 2N+1 unbounded scans for N domains; on a
    50-domain box that was 101 full scans of a 256 MB zone per sweep.)
 3. Minute buckets are flushed — read and deleted atomically — and bulk-upserted.
 4. The daily rollup is *not* flushed: the edge keeps running totals for the day, so each
    scrape re-reads the whole day and the upsert overwrites. Re-scraping is idempotent.
+   Yesterday is read again for what it counted after its last scrape, and a total that
+   shrank because the edge restarted does not replace the stored one.
 
 Servers are processed **serially**. Each one means an SSH connect or a `docker exec`, and
 hammering fifty boxes at once is how a metrics sweep becomes an outage. Nothing is waiting
