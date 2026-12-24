@@ -42,7 +42,7 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { repos } from "@repo/db";
 import { env } from "@repo/platform/engine/config/index";
-import { cacheStore } from "@repo/platform/engine/lib/cache-store/index";
+import { cacheStore, type CacheStore } from "@repo/platform/engine/lib/cache-store/index";
 import { systemDebug, formatDuration } from "@repo/platform/engine/lib/system-debug";
 import { fetchMgmt, postMgmtJson, probeMgmt } from "@repo/platform/engine/lib/edge-management";
 import { safeErrorMessage } from "@repo/core";
@@ -90,7 +90,7 @@ const dayKey = (ms: number) => new Date(ms).toISOString().slice(0, 10).replace(/
  * dict lock against every nginx worker while it does, so on a 50-domain box that
  * was 101 full scans, on a schedule, to collect what a single pass already had.
  */
-async function scrapeServer(serverId: string): Promise<void> {
+async function scrapeServer(serverId: string, store: CacheStore<number>): Promise<void> {
   const startedAt = Date.now();
   debug(`scrape:start server=${serverId}`);
 
@@ -126,11 +126,18 @@ async function scrapeServer(serverId: string): Promise<void> {
   //    hours. Its minutes were just drained, so ask for an empty window: walking 1440
   //    minutes per domain again would block the nginx worker for nothing.
   await collectDay(serverId, dayKey(nowMs), requested);
-  await collectDay(
-    serverId,
-    dayKey(nowMs - 86_400_000),
-    requested.map(({ domain, from }) => ({ domain, from, to: from - 1 })),
-  );
+  const previous = dayKey(nowMs - 86_400_000);
+  const key = `finalized:${serverId}:${previous}`;
+  if (!(await store.get(key))) {
+    const complete = await collectDay(
+      serverId,
+      previous,
+      requested.map(({ domain }) => ({ domain, from: now, to: now - 1 })),
+    );
+    // Avoid a second round trip on every dashboard read. A missing day or a
+    // failed write is safe to retry on the next scheduled or on-demand scrape.
+    if (complete) await store.set(key, nowMs, 86_400);
+  }
 
   debug(`scrape:done server=${serverId} domains=${requested.length} (${formatDuration(startedAt)})`);
 }
@@ -143,7 +150,7 @@ async function collectDay(
   serverId: string,
   day: string,
   requested: { domain: string; from: number; to: number }[],
-): Promise<void> {
+): Promise<boolean> {
   const collected = await postMgmtJson(serverId, "/analytics/collect", {
     day,
     domains: requested,
@@ -152,17 +159,16 @@ async function collectDay(
   const byDomain = collected?.domains;
   if (!byDomain) {
     debug(`scrape:collect server=${serverId} day=${day} - returned nothing`);
-    return;
+    return false;
   }
 
+  let complete = true;
   let bucketRows = 0;
   let rollupRows = 0;
 
-  for (const { domain } of requested) {
+  for (const { domain, from, to } of requested) {
     const result = byDomain[domain];
-    if (!result) continue;
-
-    const buckets = Array.isArray(result.buckets) ? result.buckets : [];
+    const buckets = from <= to && Array.isArray(result?.buckets) ? result.buckets : [];
     if (buckets.length > 0) {
       await repos.analytics.upsertBuckets(
         buckets.map((b) => ({
@@ -183,8 +189,11 @@ async function collectDay(
     // The daily rollup is NOT a flush: the edge holds running totals for the day
     // (48h TTL), so each scrape re-reads the full day and the upsert overwrites.
     // Deleting would lose the totals for every later scrape of the same day.
-    const rollup = result.rollup;
-    if (!rollup) continue;
+    const rollup = result?.rollup;
+    if (!rollup || (rollup.day ?? day) !== day || (from > to && !rollup.day)) {
+      complete = false;
+      continue;
+    }
     const countries = rollup.countries ?? {};
     const paths = rollup.paths ?? {};
     const statuses = rollup.statuses ?? {};
@@ -200,13 +209,14 @@ async function collectDay(
       visitors > 0;
     if (hasData) {
       await repos.analytics.upsertGeo([
-        { serverId, domain, day: rollup.day ?? day, countries, visitors, paths, statuses },
+        { serverId, domain, day, countries, visitors, paths, statuses },
       ]);
       rollupRows += 1;
     }
   }
 
   debug(`scrape:collect server=${serverId} day=${day} buckets=${bucketRows} rollups=${rollupRows}`);
+  return complete;
 }
 
 // ── Read-triggered scrape ────────────────────────────────────────────────────
@@ -258,7 +268,7 @@ export function scrapeServerIfStale(serverId: string): Promise<void> {
       // Presence of the key = scraped within the window → throttled, skip.
       if (await store.get(key)) return;
       try {
-        await scrapeServer(serverId);
+        await scrapeServer(serverId, store);
       } catch (err) {
         observeCaughtError(err, "platform/engine/modules/system/analytics-scraper");
         debug(`scrape-on-demand:error server=${serverId} ${safeErrorMessage(err)}`);

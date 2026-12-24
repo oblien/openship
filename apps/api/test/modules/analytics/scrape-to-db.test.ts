@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * What the edge measures must arrive in Postgres unchanged.
@@ -67,6 +67,7 @@ const h = vi.hoisted(() => ({
   geoUpserts: [] as Array<Record<string, unknown>>,
   bucketUpserts: [] as Array<Record<string, unknown>>,
   lastMinute: null as number | null,
+  finalized: new Map<string, number>(),
   totals: { domains: [{ domain: "shop.example.com" }] } as unknown,
   collected: null as unknown,
   collectedByDay: {} as Record<string, unknown>,
@@ -110,15 +111,21 @@ vi.mock("@repo/platform/engine/lib/edge-management", () => ({
  */
 vi.mock("@repo/platform/engine/lib/cache-store/index", () => ({
   cacheStore: vi.fn(async () => ({
-    get: vi.fn(async () => undefined),
-    set: vi.fn(async () => {}),
+    get: async (key: string) => h.finalized.get(key),
+    set: async (key: string, value: number) => {
+      if (key.startsWith("finalized:")) h.finalized.set(key, value);
+    },
   })),
 }));
 
 const { scrapeServerIfStale } = await import("@repo/platform/engine/modules/system/analytics-scraper");
 const scrapeServer = scrapeServerIfStale;
 
+afterEach(() => { vi.useRealTimers(); });
+
 beforeEach(() => {
+  vi.useFakeTimers({ now: new Date("2026-08-03T15:00:00Z"), toFake: ["Date"] });
+  h.finalized.clear();
   h.geoUpserts = [];
   h.bucketUpserts = [];
   h.lastMinute = null;
@@ -239,33 +246,51 @@ describe("retained minute history", () => {
 });
 
 describe("a day that ended since the last scrape", () => {
+  it("retries incomplete reads across New Year and closes each server once", async () => {
+    vi.setSystemTime(new Date("2027-01-01T00:13:00Z"));
+    const domain = "shop.example.com";
+    const yesterday = "20261231";
+    const today = { day: "20270101", visitors: 3 };
+    h.collected = { domains: { [domain]: { rollup: today } } };
+    await scrapeServer("s1");
+    h.collectedByDay[yesterday] = h.collected; // stale response from the wrong day
+    await scrapeServer("s1");
+    h.collectedByDay[yesterday] = {
+      domains: {
+        [domain]: { buckets: COLLECTED.domains[domain].buckets, rollup: { day: yesterday, visitors: 7 } },
+      },
+    };
+    await scrapeServer("s1");
+    await scrapeServer("s1");
+    await scrapeServer("s2");
+    expect(h.geoUpserts.filter(row => row.day === yesterday).map(row => row.serverId)).toEqual(["s1", "s2"]);
+    expect(h.geoUpserts.filter(row => row.day === today.day)).toHaveLength(5);
+    expect(h.bucketUpserts).toHaveLength(0);
+  });
+
   it("replaces its stored totals with the final ones", async () => {
     const { postMgmtJson } = await import("@repo/platform/engine/lib/edge-management");
-    vi.useFakeTimers({ now: new Date("2026-12-24T00:13:00Z"), toFake: ["Date"] });
-    try {
-      // Read at 23:43. The edge kept counting that day for 17 more minutes.
-      const rollup = (day: string, requests: number) => ({
-        domains: {
-          "shop.example.com": {
-            rollup: { day, countries: { DE: requests }, visitors: 1, statuses: { "200": requests } },
-          },
+    vi.setSystemTime(new Date("2026-12-24T00:13:00Z"));
+    // Read at 23:43. The edge kept counting that day for 17 more minutes.
+    const rollup = (day: string, requests: number) => ({
+      domains: {
+        "shop.example.com": {
+          rollup: { day, countries: { DE: requests }, visitors: 1, statuses: { "200": requests } },
         },
-      });
-      h.collectedByDay["20261223"] = rollup("20261223", 27_979);
-      h.collected = rollup("20261224", 310);
+      },
+    });
+    h.collectedByDay["20261223"] = rollup("20261223", 27_979);
+    h.collected = rollup("20261224", 310);
 
-      await scrapeServer("s1");
+    await scrapeServer("s1");
 
-      const stored = Object.fromEntries(h.geoUpserts.map((row) => [row.day, row.statuses]));
-      expect(stored).toEqual({ "20261223": { "200": 27_979 }, "20261224": { "200": 310 } });
-      // The minutes were flushed with today, so yesterday must not walk them again.
-      const [window] = (vi.mocked(postMgmtJson).mock.lastCall![2] as {
-        domains: { from: number; to: number }[];
-      }).domains;
-      expect(window!.to).toBeLessThan(window!.from);
-    } finally {
-      vi.useRealTimers();
-    }
+    const stored = Object.fromEntries(h.geoUpserts.map((row) => [row.day, row.statuses]));
+    expect(stored).toEqual({ "20261223": { "200": 27_979 }, "20261224": { "200": 310 } });
+    // The minutes were flushed with today, so yesterday must not walk them again.
+    const [window] = (vi.mocked(postMgmtJson).mock.lastCall![2] as {
+      domains: { from: number; to: number }[];
+    }).domains;
+    expect(window!.to).toBeLessThan(window!.from);
   });
 });
 

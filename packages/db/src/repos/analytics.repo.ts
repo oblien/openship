@@ -11,7 +11,11 @@ export type NewServerAnalyticsGeo = typeof serverAnalyticsGeo.$inferInsert;
 
 /** Every request adds one to a status, so their sum is the day's request count. */
 const requestTotal = (statuses: SQLWrapper) =>
-  sql`(select coalesce(sum(value::bigint), 0) from jsonb_each_text(${statuses}))`;
+  sql`(
+    select coalesce(sum(value::numeric), 0)
+    from jsonb_each(case when jsonb_typeof(${statuses}) = 'object' then ${statuses} else '{}'::jsonb end)
+    where jsonb_typeof(value) = 'number'
+  )`;
 
 // ─── Repository ──────────────────────────────────────────────────────────────
 

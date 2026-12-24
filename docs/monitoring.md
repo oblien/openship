@@ -214,9 +214,9 @@ rollups). A scheduled job moves them out before they expire.
 **`analytics:scrape`**, every 30 minutes (`13,43 * * * *`):
 
 1. One connection per server — not per project, not per domain.
-2. One `POST /analytics/collect` per day, for today and yesterday, covering **every**
-   domain on that box, each served from a single shared-dict scan. (This used to be 2N+1 unbounded scans for N domains; on a
-   50-domain box that was 101 full scans of a 256 MB zone per sweep.)
+2. Each scrape reads today's counters for all domains in one batch. The first successful
+   scrape after UTC midnight reads yesterday's final totals in a second batch. An
+   incomplete response is retried on the next scrape.
 3. Minute buckets are flushed — read and deleted atomically — and bulk-upserted.
 4. The daily rollup is *not* flushed: the edge keeps running totals for the day, so each
    scrape re-reads the whole day and the upsert overwrites. Re-scraping is idempotent.
