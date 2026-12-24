@@ -292,7 +292,12 @@ export function createRemoteProjectOperations(
       setOptions: { method: "POST", path: (id) => path(id) + "/options", envelope: "data" },
       setBranch: { method: "POST", path: (id) => path(id) + "/branch" },
       enable: { method: "POST", path: (id) => path(id) + "/enable" },
-      disable: { method: "POST", path: (id) => path(id) + "/disable" },
+      disable: {
+        method: "POST",
+        path: (id) => path(id) + "/disable",
+        // Optional input defaults to {}. Keep ordinary stop requests bodyless.
+        body: (_id, input) => isRecord(input) && input.expectedDeploymentId !== undefined ? input : undefined,
+      },
       retryRouting: { method: "POST", path: (id) => path(id) + "/routing/retry" },
       runtimeLogs: { method: "GET", path: (id) => path(id) + "/logs", envelope: "data" },
       getRuntimeRoles: { method: "GET", path: (id) => path(id) + "/roles", envelope: "data" },
