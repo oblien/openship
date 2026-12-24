@@ -1,5 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { clusterWorkloadUnsupportedReason } from "./cluster-workload";
+import {
+  clusterWorkloadUnsupportedReason,
+  isValidClusterReplicaCount,
+  MAX_CLUSTER_REPLICAS,
+  validateClusterWorkload,
+} from "./cluster-workload";
+
+describe("cluster instance count", () => {
+  it.each([1, MAX_CLUSTER_REPLICAS])("accepts %s", (replicas) => {
+    expect(isValidClusterReplicaCount(replicas)).toBe(true);
+    expect(() => validateClusterWorkload({ replicas })).not.toThrow();
+  });
+
+  it.each([0, -1, 1.5, MAX_CLUSTER_REPLICAS + 1, NaN, Infinity])("rejects %s", (replicas) => {
+    expect(isValidClusterReplicaCount(replicas)).toBe(false);
+    expect(() => validateClusterWorkload({ replicas })).toThrow(/application instances/);
+  });
+});
 
 describe("workload replication eligibility", () => {
   it("allows independent applications and workers", () => {

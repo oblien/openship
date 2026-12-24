@@ -1,0 +1,28 @@
+/* Custom disclosure icons replace the native marker, including on Safari. */
+summary:is(.disclosure-summary, .list-none)::-webkit-details-marker {
+  display: none;
+}
+
+:where(.disclosure-summary) {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.disclosure-summary > .disclosure-chevron {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex-shrink: 0;
+}
+
+details[open] > .disclosure-summary > .disclosure-chevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .disclosure-chevron {
+    transition: transform 150ms;
+  }
+}
