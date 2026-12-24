@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { createTranslator } from "next-intl";
 import { APP_LOCALES } from "@repo/core/locale";
@@ -33,6 +33,7 @@ import { COMPARISONS, comparisonRows, comparisonName } from "../src/lib/comparis
 import {
   CLOUD_DESCRIPTION,
   CLOUD_QUESTIONS,
+  FREE_STATIC_HOSTING,
   HOME_QUESTIONS,
   PRODUCT_ADVANTAGES,
   PRODUCT_SUMMARY,
@@ -41,6 +42,7 @@ import {
   CONTROL_PLANE_MODES,
 } from "../src/lib/product";
 import { PRODUCT_MARKDOWN_PATHS, productMarkdown } from "../src/lib/product-markdown";
+import { SELF_HOSTED_COMPARISON_PATH } from "../src/lib/self-hosted-comparison";
 import { GET } from "../src/app/product-raw/[locale]/[...slug]/route";
 import robots from "../src/app/robots";
 
@@ -121,6 +123,21 @@ describe("public product content", () => {
         readFileSync(new URL(`../src/i18n/messages/${locale}.json`, import.meta.url), "utf8"),
       );
       const copy = createCopy(createTranslator({ locale, messages, namespace: "Copy" }));
+      for (const path of ["/", "/features/static-sites-workers"]) {
+        const offer = copy(FREE_STATIC_HOSTING.answer);
+        expect(productMarkdown(path, copy, locale, false)).not.toContain(offer);
+        expect(productMarkdown(path, copy, locale, true)).toContain(offer);
+      }
+      for (const item of COMPARISONS) {
+        const label = copy("Free static hosting");
+        const path = `/compare/${item.slug}`;
+        expect(productMarkdown(path, copy, locale, false)).not.toContain(label);
+        expect(productMarkdown(path, copy, locale, true)).toContain(label);
+      }
+      for (const label of ["OpenShip Cloud Free", copy("Free hosted static site"), copy("Which can host a static site for free?")]) {
+        expect(productMarkdown(SELF_HOSTED_COMPARISON_PATH, copy, locale, false)).not.toContain(label);
+        expect(productMarkdown(SELF_HOSTED_COMPARISON_PATH, copy, locale, true)).toContain(label);
+      }
       const sources = [
         PRODUCT_SUMMARY,
         AGENTS_TITLE,
@@ -180,12 +197,12 @@ describe("public product content", () => {
         ...COMPARISONS.flatMap((item) => [
           item.summary,
           item.reason,
-          ...comparisonRows(item).flatMap((row) => [row.label, row.ours, row.theirs]),
+          ...comparisonRows(item, true).flatMap((row) => [row.label, row.ours, row.theirs]),
         ]),
       ];
       for (const source of sources) expect(messages.Copy[messageKey(source)]).toBeTruthy();
       for (const path of PRODUCT_MARKDOWN_PATHS) {
-        const text = productMarkdown(path, copy, locale)!;
+        const text = productMarkdown(path, copy, locale, true)!;
         expect(text.startsWith("# ")).toBe(true);
         expect(text).not.toContain("undefined");
         expect(text).not.toContain("{name}");
@@ -236,10 +253,10 @@ describe("public product content", () => {
         }
       }
       for (const { answer } of HOME_QUESTIONS) {
-        expect(productMarkdown("/", copy, locale)).toContain(copy(answer));
+        expect(productMarkdown("/", copy, locale, true)).toContain(copy(answer));
       }
       for (const item of COMPARISONS) {
-        const text = productMarkdown(`/compare/${item.slug}`, copy, locale)!;
+        const text = productMarkdown(`/compare/${item.slug}`, copy, locale, true)!;
         expect(text).toContain(copy(item.reason));
         if (item.slug === "vercel") {
           const number = new Intl.NumberFormat(locale);
@@ -275,9 +292,12 @@ describe("public product content", () => {
       expect(response.status).toBe(404);
       expect(response.headers.get("x-robots-tag")).toBe("noindex");
     }
+    const catalog = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ data: {
+      provider: "oblien", locale: "ar", annual: { enabled: false, monthsFree: 0 }, ui: {}, plans: [],
+    } }));
     const response = await GET(new Request("https://openship.io/ar/compare/dokploy.md"), {
       params: Promise.resolve({ locale: "ar", slug: ["compare", "dokploy"] }),
-    });
+    }).finally(() => catalog.mockRestore());
     expect(response.headers.get("content-type")).toContain("text/markdown");
     expect(response.headers.get("content-language")).toBe("ar");
     expect(response.headers.get("link")).toContain(

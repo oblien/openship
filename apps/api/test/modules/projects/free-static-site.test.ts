@@ -5,6 +5,7 @@ import { installFakeRunner, seedOwner, type SeededOwner } from "../jobs/_harness
 import { projectRoutes } from "../../../src/modules/projects/project.routes";
 import { handleApiError } from "../../../src/middleware/error-handler";
 import { env } from "@repo/platform/engine/config/env";
+import { presentCloudPlans } from "@repo/platform/engine/modules/billing/billing-catalog";
 import { auth } from "@repo/platform/engine/lib/auth";
 import { takeAllFolderSessions } from "@repo/platform/engine/modules/projects/folder/session-store";
 import {
@@ -481,6 +482,23 @@ it("refuses cross-namespace usage and rechecks billing after upload without bloc
   expect((await removeProject(project.id)).status).toBe(200);
   expect(h.entitlement).not.toHaveBeenCalled();
   expect(h.ensure).toHaveBeenCalledOnce();
+});
+
+it("publishes the free upload allowance only when the publisher is available", async () => {
+  const catalog = presentCloudPlans();
+  expect(catalog.plans.find(plan => plan.id === "free")?.limits.maxProjects).toBe(1);
+  expect(catalog.freeStaticHosting).toEqual({
+    maxFiles: 1000, maxBytes: 25_000_000, monthlyDeployments: 100,
+    monthlyUploadBytes: 1_000_000_000, maxPendingUploads: 2,
+  });
+  expect(await (await request()).json()).toMatchObject({ available: true });
+  env.OPENSHIP_STATIC_UPLOADS_ENABLED = false;
+  expect(presentCloudPlans().freeStaticHosting).toBeUndefined();
+  expect(await (await request()).json()).toMatchObject({ available: false });
+  env.OPENSHIP_STATIC_UPLOADS_ENABLED = true;
+  env.OBLIEN_CLIENT_SECRET = undefined;
+  expect(presentCloudPlans().freeStaticHosting).toBeUndefined();
+  expect(await (await request()).json()).toMatchObject({ available: false });
 });
 
 it("accepts a 25 MB manifest and records its exact sizes without receiving a file", async () => {

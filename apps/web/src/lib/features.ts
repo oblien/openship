@@ -1,5 +1,5 @@
 import type { FeatureIllustrationName } from "@repo/ui/illustrations";
-import { CLOUD_DESCRIPTION, DEPLOYMENT_FLOW, FREE_STATIC_HOSTING } from "./product";
+import { CLOUD_DESCRIPTION, DEPLOYMENT_FLOW, FREE_STATIC_HOSTING, visibleProductContent } from "./product";
 
 /**
  * Features catalog — one source of truth for the `/features` grid and each
@@ -50,7 +50,15 @@ export interface Feature {
   overview?: { href: string; label: string };
   availability?: string;
   /** Questions in the words people search with, answered from documented behavior. */
-  faq?: { q: string; a: string }[];
+  faq?: { q: string; a: string; requiresFreeHosting?: true }[];
+}
+
+export function featureUsesPricing(feature?: Feature) {
+  return feature?.faq?.some(item => item.requiresFreeHosting) ?? false;
+}
+
+export function featureQuestions(feature: Feature, freeStatic: boolean) {
+  return feature.faq?.filter(visibleProductContent(freeStatic));
 }
 
 export const FEATURES: Feature[] = [
@@ -230,7 +238,7 @@ export const FEATURES: Feature[] = [
     ],
     guide: "/docs/architecture/runtime-model",
     screenshot: null,
-    faq: [{ q: FREE_STATIC_HOSTING.question, a: FREE_STATIC_HOSTING.answer }],
+    faq: [{ q: FREE_STATIC_HOSTING.question, a: FREE_STATIC_HOSTING.answer, requiresFreeHosting: true }],
   },
   {
     slug: "traffic-analytics",

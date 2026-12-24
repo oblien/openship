@@ -16,6 +16,7 @@ import {
 import type { BillingPlans, CustomSubscriptionSelection } from "@repo/contracts";
 import type { OblienOffer, OblienSubscription } from "../../lib/oblien-billing-api";
 import { cloudNamespaceLimits } from "../../lib/cloud-resource-limits";
+import { staticUploadsEnabled } from "../cloud/static-publishing-config";
 import { fromOblienCredits, toOblienCredits } from "./billing-credit-units";
 import type { ResolvedPlanGrant } from "./billing-plan-grants";
 import { CUSTOM_OFFER_VERSION, validCustomOffer, customSubscriptionOffer, isCustomOfferVersion } from "./billing-custom-offer";
@@ -244,8 +245,12 @@ export function presentCloudPlans(requestedLocale?: string, capacityCatalog?: Ob
       contactSales: plan.contactSales ?? null,
     };
   });
+  const { maxFiles, maxBytes, monthlyDeployments, monthlyUploadBytes, maxPendingUploads } = PRICING.oblien.freeStaticHosting;
   return {
     provider: "oblien",
+    ...(staticUploadsEnabled() && {
+      freeStaticHosting: { maxFiles, maxBytes, monthlyDeployments, monthlyUploadBytes, maxPendingUploads },
+    }),
     management: managementPricing(annualEnabled),
     mail: resolveMailPricing(locale),
     locale,

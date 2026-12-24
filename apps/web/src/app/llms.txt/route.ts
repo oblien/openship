@@ -36,7 +36,7 @@ export function GET() {
     `- [Migration guides](${SITE_URL}/migrate): guided platform imports, Docker server imports and repository/data migration.`,
     `- [App deployments](${SITE_URL}/deployments): GitHub and Docker Compose hosting on your own VPS or OpenShip Cloud.`,
     `- [Pricing](${SITE_URL}/pricing.md): current self-hosted, OpenShip Cloud and server-management prices.`,
-    `- [Free static site hosting](${SITE_URL}/docs/guides/free-static-hosting.md): upload a built folder to OpenShip Cloud and get an HTTPS .opsh.io address. One site, up to 25 MB and 1,000 files, no payment card.`,
+    `- [Free static site hosting](${SITE_URL}/docs/guides/free-static-hosting.md): check availability, prepare a static export and review upload limits.`,
     `- [OpenShip Mail](${SITE_URL}/email.md): Sending API, shared and dedicated mailboxes, prices and AI agent access.`,
     `- [Cloud SLA](${SITE_URL}/sla): coverage, service credits and claim requirements.`,
     "",
