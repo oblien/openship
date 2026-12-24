@@ -119,9 +119,9 @@ r.delete("/sources/:serverId", { tag: "server:write", mcp: { description: "Remov
 r.post("/scan", { tag: "server:write", collection: true, mcp: { description: "Inspect Docker workloads on body.serverId, returning groups, container IDs, volumes and detected routes with secrets masked. Does not adopt or stop workloads. Use container IDs when selecting services shared across Compose projects." }, body: MigrationRequestSchemas.scan }, migration.scanServer);
 // Streaming variant (SSE): step progress + result, no fixed timeout.
 r.get("/scan/stream", { tag: "server:write", collection: true, mcpExcluded: "SSE transport for live progress. Use the resource’s JSON status/log tools over MCP, or an authenticated HTTP client for streaming." }, migration.scanServerStream);
-// On-demand reveal of ONE discovered container's real env (scan masks it). Write-
-// gated: the masked scan is a read, revealing the real secret is a write (#336).
-r.post("/reveal-env", { tag: "server:write", collection: true, mcpExcluded: "Explicit dashboard secret reveal. Migration rediscovers real source environment server-side; MCP passes selected container IDs." }, migration.revealServiceEnv);
+// Plaintext reveals require administration of the selected server.
+// The discovery scan keeps values masked and retains its existing permissions.
+r.post("/reveal-env", { tag: "server:admin", collection: true, mcpExcluded: "Explicit dashboard secret reveal. Migration rediscovers real source environment server-side; MCP passes selected container IDs." }, migration.revealServiceEnv);
 // Create an Openship project from the selected discovered services (records only).
 r.post("/adopt", { localOnly: true, tag: "server:write", collection: true, mcp: { description: "Register selected discovered Docker services as an Openship project while preserving running containers and volumes. Rediscovers values on the server; do not send masked secrets as replacements. Deployment and cutover are separate." }, body: MigrationRequestSchemas.adopt }, migration.adoptServer);
 // Re-import an orphaned Openship project (DR / cross-instance), preserving its id.

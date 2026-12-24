@@ -26,6 +26,7 @@ export type VolumeStrategy = "reuse" | "copy";
 interface MigrationServiceReviewProps {
   service: DiscoveredService;
   sourceServerId: string | null;
+  flatDocker?: boolean;
   routes: PublicEndpoint[] | undefined;
   envOverride: Record<string, string> | undefined;
   sameServer: boolean;
@@ -45,6 +46,7 @@ interface MigrationServiceReviewProps {
 export function MigrationServiceReview({
   service,
   sourceServerId,
+  flatDocker,
   routes,
   envOverride,
   sameServer,
@@ -102,9 +104,9 @@ export function MigrationServiceReview({
     if (!sourceServerId || !containerId) return undefined;
     return (keys: string[]) =>
       dockerMigrationApi
-        .revealEnv({ serverId: sourceServerId, containerId, keys })
+        .revealEnv({ serverId: sourceServerId, containerId, keys, flatDocker })
         .then((result) => result.environment);
-  }, [sourceServerId, service.containerId]);
+  }, [sourceServerId, service.containerId, flatDocker]);
   const modes = ["custom", "free", "none"] as const;
   const selectedMode = routeMode === "keep" ? "custom" : routeMode;
   const modeLabels = {
