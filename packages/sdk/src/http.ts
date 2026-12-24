@@ -1,3 +1,4 @@
+import { SOURCE_UPLOAD } from "@repo/core";
 import { reportError } from "@repo/core/diagnostics";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { SDK_CAPABILITIES, SDK_SCOPE_HEADER } from "@repo/contracts";
@@ -181,17 +182,17 @@ export class HttpClient {
   async upload(target: { url: string; method?: string; headers?: Record<string, string> }, body: NonNullable<RequestInit["body"]>, options: HttpRequestOptions = {}): Promise<void> {
     const headers = new Headers(target.headers);
     if (!headers.has("Content-Type")) headers.set("Content-Type", "application/gzip");
-    const { timeoutMs = this.options.timeoutMs, ...request } = options;
-    const signal = requestSignal(request.signal, timeoutMs);
-    const init = { ...request, signal, method: target.method ?? "POST", headers, body, redirect: "error" as const };
+    const { timeoutMs = this.options.timeoutMs ?? SOURCE_UPLOAD.timeoutMs, ...request } = options;
+    const init = { ...request, method: target.method ?? "POST", headers, body, redirect: "error" as const };
     let response: Response;
     if (/^https?:\/\//i.test(target.url)) {
       const url = new URL(target.url);
       if (url.username || url.password || url.hash) throw new TypeError("Invalid upload URL");
+      const signal = requestSignal(request.signal, timeoutMs);
       signal?.throwIfAborted();
-      response = await this.fetcher(url.href, init);
+      response = await this.fetcher(url.href, { ...init, signal });
     } else {
-      response = await this.raw(target.url, init);
+      response = await this.raw(target.url, { ...init, timeoutMs });
     }
     if (!response.ok) throw await responseError(response);
     await response.body?.cancel();

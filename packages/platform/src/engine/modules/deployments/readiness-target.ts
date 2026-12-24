@@ -6,12 +6,13 @@ interface ReadinessTargetOptions {
   containerId: string;
   primaryPort: number;
   probePort?: number;
+  requireContainerAddress?: boolean;
 }
 
 /** Resolve the address the deployment host can actually dial for readiness. */
 export async function resolveReadinessTarget(
   options: ReadinessTargetOptions,
-): Promise<{ host: string; port: number }> {
+): Promise<{ host: string; port: number } | null> {
   const containerPort = options.probePort ?? options.primaryPort;
   if (options.runtime.name === "bare") {
     return { host: "127.0.0.1", port: containerPort };
@@ -33,5 +34,7 @@ export async function resolveReadinessTarget(
     // The readiness gate reports the exact fallback address if this also fails.
   }
 
+  // An unrelated process can listen on the same numeric port on the host.
+  if (options.requireContainerAddress) return null;
   return { host: "127.0.0.1", port: containerPort };
 }

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Readable, Transform } from "node:stream";
-import { AppError } from "@repo/core";
+import { AppError, MAX_ACTION_CHUNK_BYTES } from "@repo/core";
 import type { BackupDestination } from "@repo/adapters";
 import type { ActionJob, ActionRun, ActionStorageObject, createActionStorageRepo } from "@repo/db";
 import { ActionRuntimeTokens, type ActionRuntimeIdentity } from "./runtime-identity";
@@ -19,7 +19,6 @@ export interface ActionStoragePorts {
   reportError(error: unknown, objectId: number): void;
 }
 const MAX_OBJECT = 1024 * 1024 * 1024;
-const MAX_CHUNK = 64 * 1024 * 1024;
 const ORG_QUOTA = 20 * MAX_OBJECT;
 const DAY = 24 * 60 * 60_000;
 const invalid = (message: string) => new AppError(message, 400, "ACTIONS_STORAGE_INVALID");
@@ -432,7 +431,7 @@ export class ActionStorageProtocol {
         );
       } else if (comp === "block" || !comp) {
         const block = comp ? `azure:${string(url.searchParams.get("blockid"), 128)}` : "single";
-        const size = bytes(request.headers.get("content-length"), MAX_CHUNK);
+        const size = bytes(request.headers.get("content-length"), MAX_ACTION_CHUNK_BYTES);
         await this.uploadChunk(object, block, request, size);
         if (!comp) await this.assemble(object, [block]);
       } else throw invalid("Unsupported blob operation");
@@ -493,7 +492,7 @@ export class ActionStorageProtocol {
     request: Request,
     size: number,
   ) {
-    bytes(size, MAX_CHUNK);
+    bytes(size, MAX_ACTION_CHUNK_BYTES);
     const row = await this.ports.repo.addChunk(object.organizationId, object.id, name, size);
     const store = await this.ports.store(object.organizationId, object.destinationId);
     const input = request.body ? Readable.fromWeb(request.body as never) : Readable.from([]);

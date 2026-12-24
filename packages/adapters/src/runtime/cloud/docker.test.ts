@@ -12,6 +12,7 @@ import { CloudDockerRuntime } from "./docker";
 import { DockerRuntime } from "../docker";
 import { generateDockerfile } from "../docker-build-plan";
 import { BuildLogger } from "../build-pipeline";
+import type { BuildConfig } from "../../types";
 import type { MultiServiceDeployConfig, MultiServiceDeployResult } from "../types";
 import { CLOUD_DOCKER_BRIDGE_VERSION } from "./docker-bridge-source";
 import * as dockerTransport from "./docker-transport";
@@ -688,6 +689,31 @@ describe("containers on one Oblien Docker workspace", () => {
       runtime.routingScope().staticReleaseRoot!.replace(/\/releases$/, "/.builds/build-pages"),
     );
     expect(() => runtime.staticBuildPath("../sibling")).toThrow("Invalid build session");
+  });
+  it("discards a failed upload and stages the source once for concurrent services on retry", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "openship-cloud-upload-"));
+    try {
+      await writeFile(join(dir, "index.html"), "<h1>Site</h1>");
+      const upload = vi.fn()
+        .mockResolvedValueOnce({ success: false, files_extracted: 1 })
+        .mockResolvedValueOnce({ success: true, files_extracted: 1 });
+      ws.runtime.mockResolvedValue({ transfer: { upload } });
+      const source = {
+        projectId: "project-a", sessionId: "build-a", repoUrl: "",
+        sourceTransfer: (executor, path, log) => executor.transferIn(dir, path, log),
+      } as BuildConfig;
+      const prepare = () => runtime.prepareComposeSource(source);
+
+      await expect(prepare()).rejects.toThrow(/upload/i);
+      await Promise.all([prepare(), prepare()]);
+      expect(upload).toHaveBeenCalledTimes(2);
+      expect(upload).toHaveBeenLastCalledWith({
+        body: expect.any(Buffer),
+        dest: expect.stringMatching(/^\/tmp\/openship-cloud-source-[a-f0-9]+$/),
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
   it("stages inline source remotely and invokes the shared Docker builder with the cloud executor", async () => {
     const sharedBuild = vi.spyOn(DockerRuntime.prototype, "buildImages").mockResolvedValue([]);

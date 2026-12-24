@@ -1449,6 +1449,9 @@ async function stepDeleteRow(
     // `domain.projectId` has ON DELETE CASCADE (schema/domain.ts:23), so
     // `deleteHard` sweeps domain rows for free. No explicit pre-delete.
     await repos.project.deleteHard(projectId);
+    await import("../deployments/publish-retention")
+      .then(({ reclaimDeletedPublishes }) => reclaimDeletedPublishes(projectId))
+      .catch(error => observeCaughtError(error, "platform/publish-retention"));
 
     // If the only environment for this app is gone, soft-delete the
     // app row too. We don't hard-delete the app — sibling environments

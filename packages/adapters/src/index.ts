@@ -665,6 +665,7 @@ export {
 } from "./actions/worker";
 
 export {
+  assertLinuxDockerPlatform,
   ensureDockerEmulation,
   probeDockerExecutionPlatforms,
   DOCKER_BINFMT_IMAGE,

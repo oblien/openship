@@ -189,3 +189,15 @@ test("resolves only shared public route constants, including renamed imports", (
   assert.equal(routes[0].path, "/api/system/:id/hosting/routes");
   assert.throws(() => parse('import { ProjectHostingPaths as paths } from "other";' + route));
 });
+
+test("reads the shared upload route without resolving private or unrelated imports", () => {
+  const uploads = httpSurface().filter(r => r.path === "/api/projects/folder/upload/:sessionId");
+  assert.equal(uploads.length, 1);
+  assert.equal(uploads[0].method, "POST");
+  assert.equal(uploads[0].access, "project:write");
+  assert.ok(uploads[0].mcpExcluded);
+  const route = 'r.post(upload.route, { tag: "project:write" }, handler);';
+  assert.throws(() => parse('import { SOURCE_UPLOAD as upload } from "@repo/contracts";' + route), /Unresolved route path/);
+  const privateRoute = 'import { folderRoute } from "@repo/core"; r.post(folderRoute, { tag: "project:write" }, handler);';
+  assert.throws(() => parse(privateRoute), /Unresolved route path/);
+});
