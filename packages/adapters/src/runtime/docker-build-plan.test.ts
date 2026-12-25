@@ -1,5 +1,9 @@
 import { dockerBuildSecrets, BUILD_ENV_SOURCE } from "./docker-build-secrets";
 import { describe, it, expect } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { generateDockerfile } from "./docker-build-plan";
 import type { BuildConfig } from "../types";
 
@@ -590,5 +594,104 @@ describe("installing tools in generated runtime images", () => {
     expect(final.indexOf(instruction)).toBeLessThan(final.search(/^COPY .*\/workspace(?: |$)/m));
     if (user) expect(final.indexOf(`USER ${user}`)).toBeGreaterThan(final.indexOf(instruction));
     expect(generateDockerfile({ ...base, runtimeInstallCommand: "  " })).toBe(generateDockerfile(base));
+  });
+});
+
+describe("generateDockerfile: workspace install does not move the build", () => {
+  function generatedStepsBody(df: string): string {
+    const run = df
+      .split("\n")
+      .find((line) => line.startsWith("RUN ") && line.includes("step=install") && line.includes("step=build"));
+    expect(run).toBeDefined();
+    return run!.replace(/^RUN /, "").replace(/^--mount=type=secret,\S+ /, "");
+  }
+
+  function runGeneratedSteps(opts: {
+    installCommand: string;
+    buildCommand: string;
+    rootDirectory?: string;
+    isStatic?: boolean;
+    stack?: string;
+  }): { status: number | null; output: string; log: string[]; root: string; app: string } {
+    const dir = mkdtempSync(join(tmpdir(), "openship-ws-build-"));
+    const root = realpathSync(dir);
+    const app = join(root, "apps/web");
+    mkdirSync(app, { recursive: true });
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    const logFile = join(root, "pm.log");
+    writeFileSync(
+      join(bin, "pnpm"),
+      `#!/bin/sh\nprintf 'cwd=%s args=%s secret=%s\\n' "$(pwd -P)" "$*" "\${OPENSHIP_TEST_SECRET-}" >> "${logFile}"\n`,
+      { mode: 0o755 },
+    );
+    try {
+      const cfg = config({
+        stack: opts.stack ?? "nextjs",
+        isStatic: opts.isStatic,
+        rootDirectory: opts.rootDirectory,
+        installCommand: opts.installCommand,
+        buildCommand: opts.buildCommand,
+        envVars: { OPENSHIP_TEST_SECRET: "from-secret" },
+      });
+      const secretFile = join(root, "build-env");
+      writeFileSync(secretFile, [...dockerBuildSecrets(cfg).values()][0]!);
+      const body = generatedStepsBody(generateDockerfile(cfg)).replaceAll(
+        "/run/secrets/openship-build-env",
+        secretFile,
+      );
+      const result = spawnSync("/bin/sh", ["-c", body], {
+        cwd: opts.rootDirectory ? app : root,
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` },
+        encoding: "utf8",
+      });
+      const log = readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean);
+      return {
+        status: result.status,
+        output: `${result.stdout}${result.stderr}`,
+        log,
+        root,
+        app: realpathSync(app),
+      };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("runs a workspace app build in the app directory after installing from the repo root", () => {
+    const result = runGeneratedSteps({
+      rootDirectory: "apps/web",
+      installCommand: "cd ../.. && pnpm install",
+      buildCommand: "pnpm build",
+    });
+    expect(result.status, result.output).toBe(0);
+    expect(result.log).toEqual([
+      `cwd=${result.root} args=install secret=from-secret`,
+      `cwd=${result.app} args=build secret=from-secret`,
+    ]);
+  });
+
+  it("keeps a static workspace app build in the app directory", () => {
+    const result = runGeneratedSteps({
+      stack: "vite",
+      isStatic: true,
+      rootDirectory: "apps/web",
+      installCommand: "cd ../.. && pnpm install",
+      buildCommand: "pnpm build",
+    });
+    expect(result.status, result.output).toBe(0);
+    expect(result.log.at(-1)).toBe(`cwd=${result.app} args=build secret=from-secret`);
+  });
+
+  it("still builds in the project directory when install does not change directory", () => {
+    const result = runGeneratedSteps({
+      installCommand: "pnpm install",
+      buildCommand: "pnpm build",
+    });
+    expect(result.status, result.output).toBe(0);
+    expect(result.log).toEqual([
+      `cwd=${result.root} args=install secret=from-secret`,
+      `cwd=${result.root} args=build secret=from-secret`,
+    ]);
   });
 });
