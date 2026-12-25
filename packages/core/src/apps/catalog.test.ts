@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { buildCatalog, compileAppArticle } from "../../scripts/gen-catalog";
 import { appTemplateSchema, isValidAppTemplate, parseAppTemplate, templateEngineOk } from "./schema";
 import { APP_TEMPLATES, getAppTemplate } from "../app-templates";
+import { servicePortPairs } from "../service-routing";
 
 const committed = JSON.parse(
   readFileSync(fileURLToPath(new URL("./catalog.json", import.meta.url)), "utf8"),
@@ -17,6 +18,24 @@ describe("app catalog (JSON)", () => {
   it("every bundled app validates against the shape schema", () => {
     for (const app of APP_TEMPLATES) {
       expect(isValidAppTemplate(app), `${app.id} failed schema`).toBe(true);
+    }
+  });
+
+  it("gives each app its own host ports", () => {
+    const owners = new Map<number, string>();
+    for (const app of APP_TEMPLATES) {
+      for (const { host } of (app.services ?? []).flatMap((s) => servicePortPairs(s.ports))) {
+        expect(owners.get(host), `${app.id} reuses host port ${host}`).toBeUndefined();
+        owners.set(host, app.id);
+      }
+    }
+  });
+
+  it("persists a value for every once step, or it runs again on each deploy", () => {
+    for (const app of APP_TEMPLATES) {
+      for (const step of (app.prepare ?? []).filter((s) => s.once)) {
+        expect(step.persistAs, `${app.id}: "${step.capture}" needs persistAs`).toBeDefined();
+      }
     }
   });
 
