@@ -50,7 +50,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
-async function clickForward() {
+async function renderCard() {
   await act(async () =>
     root.render(
       <I18nProvider>
@@ -60,7 +60,12 @@ async function clickForward() {
   );
   const button = host.querySelector<HTMLButtonElement>('button[aria-label="Forward to localhost"]');
   expect(button).not.toBeNull();
-  await act(async () => button!.click());
+  return button!;
+}
+
+async function clickForward() {
+  const button = await renderCard();
+  await act(async () => button.click());
 }
 
 it("forwards a private driver port to its running service and copies only the local address", async () => {
@@ -84,4 +89,57 @@ it("does not silently forward to the server's own port when the private service 
   expect(api.save).not.toHaveBeenCalled();
   expect(api.clipboard).not.toHaveBeenCalled();
   expect(api.toast).toHaveBeenCalledWith(expect.any(String), "error");
+});
+
+it("keeps keyboard focus and prevents repeated activation until the private target is resolved", async () => {
+  let resolve!: (value: {
+    containers: { serviceId: string; ip: string; status: string }[];
+  }) => void;
+  api.containers.mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    }),
+  );
+  const button = await renderCard();
+  button.focus();
+  await act(async () => {
+    button.click();
+    button.click();
+    button.click();
+  });
+  expect(document.activeElement).toBe(button);
+  expect(button.disabled).toBe(false);
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(api.containers).toHaveBeenCalledTimes(1);
+  await act(async () =>
+    resolve({
+      containers: [{ serviceId: "db-01", ip: "172.21.0.5", status: "running" }],
+    }),
+  );
+  expect(api.save).toHaveBeenCalledTimes(1);
+  expect(api.start).toHaveBeenCalledTimes(1);
+  expect(api.clipboard).toHaveBeenCalledTimes(1);
+  expect(button.hasAttribute("aria-disabled")).toBe(false);
+  expect(document.activeElement).toBe(button);
+});
+
+it("reports a clipboard failure without claiming the already-open tunnel failed and allows retry", async () => {
+  api.containers.mockResolvedValue({
+    containers: [{ serviceId: "db-01", ip: "172.21.0.5", status: "running" }],
+  });
+  api.clipboard
+    .mockRejectedValueOnce(new Error("Clipboard permission denied"))
+    .mockResolvedValueOnce(undefined);
+  const button = await renderCard();
+  await act(async () => button.click());
+  expect(api.start).toHaveBeenCalledWith("ssh-01", "forward-01");
+  expect(api.toast).toHaveBeenCalledWith("Couldn't copy to the clipboard", "error");
+  expect(api.toast.mock.calls.some(([, type]) => type === "success")).toBe(false);
+  expect(api.toast).not.toHaveBeenCalledWith("Could not open the tunnel to localhost.", "error");
+  await act(async () => button.click());
+  expect(api.clipboard).toHaveBeenNthCalledWith(2, "localhost:49100");
+  expect(api.toast).toHaveBeenLastCalledWith(
+    expect.stringContaining("Copied localhost:49100"),
+    "success",
+  );
 });

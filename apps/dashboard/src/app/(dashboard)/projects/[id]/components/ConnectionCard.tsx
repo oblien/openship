@@ -3,7 +3,7 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { hasUnresolvedPlaceholder, resolveLocalized } from "@repo/core";
 import { appsApi, type AppConnectionOutput, type AppConnectionView } from "@/lib/api/apps";
 import { useI18n } from "@/components/i18n-provider";
@@ -247,6 +247,7 @@ function OutputRow({
   const [revealed, setRevealed] = useState(false);
   const [copied, setCopied] = useState(false);
   const [forwarding, setForwarding] = useState(false);
+  const activeForward = useRef(false);
   const masked = !!output.secret && !revealed;
   const canForwardThis = !!onForward && portOf(value) != null;
   // One word on the chip, the full phrase in the tooltip + accessible name. The
@@ -272,11 +273,15 @@ function OutputRow({
   };
 
   const doForward = async () => {
-    if (!onForward) return;
+    // Keep the focused action available to keyboard users while guarding
+    // repeated activation synchronously, before the busy state is rendered.
+    if (!onForward || activeForward.current) return;
+    activeForward.current = true;
     setForwarding(true);
     try {
       await onForward(value, output);
     } finally {
+      activeForward.current = false;
       setForwarding(false);
     }
   };
@@ -350,7 +355,12 @@ function OutputRow({
             machine is not something anyone guesses from an icon, and it's the one
             action here that reaches out and does something rather than reading. */}
         {canForwardThis && value && (
-          <FieldAction onClick={doForward} disabled={forwarding} label={forwardLabel} text={forwardText}>
+          <FieldAction
+            onClick={doForward}
+            busy={forwarding}
+            label={forwardLabel}
+            text={forwardText}
+          >
             {forwarding ? (
               <UiIcon name="spinner" className="size-4 animate-spin" />
             ) : (
@@ -395,13 +405,13 @@ function FieldAction({
   onClick,
   label,
   text,
-  disabled,
+  busy,
   children,
 }: {
   onClick: () => void;
   label: string;
   text?: string;
-  disabled?: boolean;
+  busy?: boolean;
   children: ReactNode;
 }) {
   // Built as one string per branch on purpose: two competing text-* / bg-*
@@ -422,10 +432,10 @@ function FieldAction({
     <button
       type="button"
       onClick={onClick}
-      disabled={disabled}
+      aria-disabled={busy || undefined}
       aria-label={!text || text !== label ? label : undefined}
       title={label}
-      className={`flex h-9 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 ${shape}`}
+      className={`flex h-9 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 ${shape}`}
     >
       {children}
       {text && <span className="whitespace-nowrap">{text}</span>}

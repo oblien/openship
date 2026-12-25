@@ -3,6 +3,7 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { useCallback } from "react";
 import { copyText } from "@/lib/clipboard";
+import { useI18n } from "@/components/i18n-provider";
 import { systemApi } from "@/lib/api";
 import { usePlatform } from "@/context/PlatformContext";
 import { useToast } from "@/context/ToastContext";
@@ -29,6 +30,8 @@ export function useLocalhostForward({
 }) {
   const { deployMode } = usePlatform();
   const { showToast } = useToast();
+  const { t } = useI18n();
+  const copyFailed = t.projectSettings.advanced.projectMenu.copyFailed;
 
   const canForward = deployMode === "desktop" && deployTarget === "server" && !!serverId;
 
@@ -60,7 +63,14 @@ export function useLocalhostForward({
           showToast(`Forwarding remote port ${remotePort} → ${localLabel}`, "success");
         } else {
           // A driver is not an HTTP client. Copy the endpoint, never a credential-bearing DSN.
-          await copyText(localLabel);
+          try {
+            await copyText(localLabel);
+          } catch (diagnosticFailure) {
+            observeCaughtError(diagnosticFailure, "dashboard/hooks/useLocalhostForward");
+            // The tunnel is still open; only the clipboard operation failed.
+            showToast(copyFailed, "error");
+            return url;
+          }
           showToast(`Copied ${localLabel} (forwarding remote port ${remotePort})`, "success");
         }
         return url;
@@ -70,7 +80,7 @@ export function useLocalhostForward({
         return null;
       }
     },
-    [canForward, serverId, showToast],
+    [canForward, serverId, showToast, copyFailed],
   );
 
   return { canForward, forward };
