@@ -244,6 +244,9 @@ describe("instance move setup", () => {
     expect(button(copy.pairDesktop)).toBeDefined();
     expect(button(copy.moveToAnotherServer)).toBeDefined();
     await click(button(copy.moveToDesktop));
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      transfer.encryptedBackupRecovery,
+    );
     expect(button(transfer.createMoveCode).disabled).toBe(true);
     expect(h.offer).not.toHaveBeenCalled();
     await click(visible<HTMLElement>('[role="checkbox"]')[0]!);
@@ -506,6 +509,7 @@ describe("instance move setup", () => {
     await render(<InstanceLocation initial={state} />);
     await click(button(copy.pairDesktop));
     expect(document.body.textContent).toContain(copy.pairOwnDevice);
+    expect(document.body.textContent).not.toContain(transfer.encryptedBackupRecovery);
     expect(h.pair).not.toHaveBeenCalled();
     await click(button("Create connection code"));
     expect(h.pair).toHaveBeenCalledOnce();

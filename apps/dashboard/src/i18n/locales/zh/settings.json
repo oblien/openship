@@ -718,6 +718,7 @@
       "moveCodeHint": "在接收方 Desktop 上打开设置 → 实例 → {more} → {receive}。选择{paste}并粘贴此代码。",
       "receiveCodeHint": "在源实例中打开设置 → 实例 → {move}或{another}，然后选择{existing}。粘贴在这里创建的接收代码。",
       "codeExpiry": "10 分钟后过期。请勿泄露此代码。",
+      "encryptedBackupRecovery": "如果使用了加密备份，请保留备份历史记录，并单独保管原始的 BETTER_AUTH_SECRET。密钥会留在源实例上。",
       "replaceDestinationConfirmation": "将所有工作区、用户和凭据迁移到目标实例。保存恢复快照后，目标实例的现有数据将被替换。"
     },
     "title": "实例",

@@ -718,6 +718,7 @@
       "moveCodeHint": "Öffne auf dem empfangenden Desktop Einstellungen → Instanz → {more} → {receive}. Wähle {paste} und füge diesen Code ein.",
       "receiveCodeHint": "Öffne an der Quelle Einstellungen → Instanz → {move} oder {another}, dann {existing}. Füge den hier erstellten Empfangscode ein.",
       "codeExpiry": "Läuft nach 10 Minuten ab. Halte diesen Code geheim.",
+      "encryptedBackupRecovery": "Für verschlüsselte Backups brauchst du den Backup-Verlauf und das ursprüngliche BETTER_AUTH_SECRET. Bewahre den Schlüssel separat auf. Er wird beim Umzug nicht übertragen.",
       "replaceDestinationConfirmation": "Alle Arbeitsbereiche, Benutzer und Zugangsdaten zum Ziel übertragen. Die vorhandenen Zieldaten werden nach einem Wiederherstellungssnapshot ersetzt."
     },
     "title": "Instanz",

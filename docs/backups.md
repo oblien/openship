@@ -258,6 +258,12 @@ object keys along with the instance secret. The physical bucket prefix is separa
 Moving an object under a different logical key or into another organization prevents
 decryption. Previously unencrypted copies remain readable until they expire.
 
+Before moving an instance or importing a project elsewhere, test a restore on
+the source. The transfer includes selected backup history. It does not move
+the backup key or re-encrypt the stored objects. Keep the original secret
+separate from the export and retain the original run metadata. After the move,
+take a fresh backup on the destination and test it before retiring the source.
+
 For offline recovery of a downloaded object, use a trusted checkout of this version
 with its dependencies installed. Load the original `BETTER_AUTH_SECRET` privately
 into the environment. Use a new output file on a trusted disk.
