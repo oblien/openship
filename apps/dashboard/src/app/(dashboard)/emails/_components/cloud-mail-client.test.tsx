@@ -904,6 +904,50 @@ it("publishes the self-hosted install records without automatically resuming ins
   expect(resume).toHaveBeenCalledTimes(1);
 });
 
+it("keeps a Cloudflare conflict copyable through a partial apply and checks again without another write", async () => {
+  const service = { id: "managed-mail-shared", placement: "standard", hostname: "mail.pool.test" };
+  const domain = "studio.test";
+  const mx = { name: domain, type: "MX", priority: 10, desired: service.hostname };
+  const txt = { name: domain, type: "TXT", desired: "v=spf1 mx ~all" };
+  const plan = { status: "matched", credentialId: "cred_1", zoneName: domain, provider: "cloudflare" };
+  h.summary.mockResolvedValue({ plan: "team", service });
+  h.mailboxDomains.mockResolvedValue({ domains: [{ domain, active: true, mailboxes: 1 }] });
+  h.mailboxDns.mockResolvedValue({ records: { mx: { ...mx, value: service.hostname } } });
+  h.sendingDomains.mockResolvedValue({ data: [] });
+  h.mailboxPlan.mockResolvedValueOnce({ data: { ...plan, planId: "mixed", records: [
+    { ...mx, action: "create" },
+    { ...txt, action: "conflict", current: "v=spf1 -all" },
+  ] } }).mockResolvedValueOnce({ data: { ...plan, planId: "checked", records: [
+    { ...mx, action: "in-sync" }, { ...txt, action: "in-sync" },
+  ] } });
+  h.mailboxApply.mockResolvedValueOnce({ data: { provisioned: false, records: [
+    { name: domain, type: "MX", action: "create", outcome: "applied" },
+    { name: domain, type: "TXT", action: "conflict", outcome: "failed" },
+  ] } });
+  await renderView("tab=dns&serviceId=" + service.id + "&domain=" + domain);
+  await chooseDnsMethod(container);
+  expect(h.mailboxApply).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("v=spf1 -all");
+  await act(async () => buttonNamed("Apply other changes").click());
+  expect(h.mailboxApply).toHaveBeenCalledExactlyOnceWith(service.id, domain, "mixed");
+  expect(container.textContent).toContain("Applied");
+  expect(container.textContent).toContain("Conflict");
+  expect(container.textContent).not.toContain("Apply other changes");
+  const copy = vi.spyOn(clipboard, "copyText").mockResolvedValue(undefined);
+  try {
+    await act(async () => container.querySelector<HTMLElement>('button[aria-label="Copy · Required value"]')!.click());
+    expect(copy).toHaveBeenCalledWith(txt.desired);
+  } finally {
+    copy.mockRestore();
+  }
+  await act(async () => buttonNamed("Check again").click());
+  expect(h.mailboxPlan).toHaveBeenCalledTimes(2);
+  expect(h.mailboxApply).toHaveBeenCalledTimes(1);
+  expect(container.textContent).not.toContain("Conflict");
+  expect(container.textContent).toContain("All records in place");
+  expect(container.querySelector("details:has(summary)")?.hasAttribute("open")).toBe(false);
+});
+
 it("discards late DNS previews when changing providers and only applies the selected account’s review", async () => {
   const service = { id: "managed-mail-shared", placement: "standard", hostname: "mail.pool.test" };
   const domain = "studio.test";
