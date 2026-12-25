@@ -1,8 +1,11 @@
 import net from "node:net";
 import { execFile } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { CommandExecutor } from "../types";
-import { probeListeningPort } from "./port-conflict";
+import { probeListeningPort, probeListeningPortOwners } from "./port-conflict";
 
 /**
  * Real integration tests — no mocked executor. They open actual sockets and run
@@ -49,6 +52,27 @@ function listenOnEphemeral(): Promise<{ server: net.Server; port: number }> {
 }
 
 describe.skipIf(process.platform === "win32")("probeListeningPort — real sockets", () => {
+  test("BusyBox lsof output does not make a free port look occupied", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "openship-busybox-"));
+    writeFileSync(join(bin, "ss"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    writeFileSync(
+      join(bin, "lsof"),
+      "#!/bin/sh\nprintf '1\\t/bin/busybox\\t0\\t/dev/null\\n77\\t/bin/busybox\\t1\\tpipe:[42]\\n'\n",
+      { mode: 0o755 },
+    );
+    const busybox = {
+      exec: (command: string) => shExecutor.exec(`PATH='${bin}':"$PATH"; ${command}`),
+    } as unknown as CommandExecutor;
+    const { server, port } = await listenOnEphemeral();
+    await new Promise((resolve) => server.close(resolve));
+    try {
+      expect(await probeListeningPort(busybox, port)).toBeNull();
+      expect((await probeListeningPortOwners(busybox, port)).occupants).toEqual([]);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
   test("detects a real listener on a bound port", async () => {
     const { server, port } = await listenOnEphemeral();
     try {
