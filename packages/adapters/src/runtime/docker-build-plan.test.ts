@@ -683,6 +683,16 @@ describe("generateDockerfile: workspace install does not move the build", () => 
     expect(result.log.at(-1)).toBe(`cwd=${result.app} args=build secret=from-secret`);
   });
 
+  it("keeps variables exported by install available to the build", () => {
+    const result = runGeneratedSteps({
+      rootDirectory: "apps/web",
+      installCommand: "cd ../.. && export TOOL_MODE=from-install && pnpm install",
+      buildCommand: 'pnpm build "$TOOL_MODE"',
+    });
+    expect(result.status, result.output).toBe(0);
+    expect(result.log.at(-1)).toBe(`cwd=${result.app} args=build from-install secret=from-secret`);
+  });
+
   it("still builds in the project directory when install does not change directory", () => {
     const result = runGeneratedSteps({
       installCommand: "pnpm install",

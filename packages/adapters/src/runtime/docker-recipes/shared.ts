@@ -120,9 +120,12 @@ export function stepsRunLine(
   }
   if (install) {
     steps.push(`printf '${formatDockerBuildEvent("install", "running")}\\n'`);
-    // Install may `cd` to the workspace root. Keep that in a subshell so the
-    // following build still runs in the Dockerfile WORKDIR (the app directory).
-    steps.push(`${BUILD_ENV_SOURCE}(${install})`);
+    // A workspace install does `cd ../.. && <pm> install`. Return to the app
+    // directory before the build. Not a subshell: a PATH exported by install
+    // must still reach the build.
+    if (build) steps.push(`openship_app_dir="$PWD"`);
+    steps.push(`${BUILD_ENV_SOURCE}${install}`);
+    if (build) steps.push(`cd "$openship_app_dir"`);
     steps.push(`printf '${formatDockerBuildEvent("install", "completed")}\\n'`);
   }
   if (build) {
