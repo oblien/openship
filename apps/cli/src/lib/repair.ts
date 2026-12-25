@@ -458,6 +458,17 @@ async function bringUp(): Promise<boolean> {
   return waitApiHealthy(60);
 }
 
+/** Put the service back when a stopped repair fails before its normal restart. */
+export async function restartAfterRepairFailure(detail: string): Promise<string> {
+  try {
+    if (await bringUp()) return detail;
+    return `${detail} The service did not become healthy after the failed repair.`;
+  } catch (error) {
+    observeCaughtError(error, "cli/lib/repair");
+    return `${detail} The service could not be restarted: ${(error as Error).message}`;
+  }
+}
+
 export interface RepairResult {
   healed: boolean;
   backupDir: string | null;
@@ -500,10 +511,16 @@ export async function runRepair(): Promise<RepairResult> {
       }).`,
     );
     return null;
+  }).catch((error) => {
+    observeCaughtError(error, "cli/lib/repair");
+    return { blocked: `Repair failed: ${(error as Error).message}` };
   });
   if ("blocked" in light) {
     sp.stop(light.blocked, 1);
-    return { healed: false, backupDir: null, detail: light.blocked };
+    const detail = light.blocked.startsWith("Repair failed:")
+      ? await restartAfterRepairFailure(light.blocked)
+      : light.blocked;
+    return { healed: false, backupDir: null, detail };
   }
   if (light.value) {
     await bringUp();
@@ -551,7 +568,10 @@ export async function runRepair(): Promise<RepairResult> {
     });
     if ("blocked" in result) {
       recovery.stop(result.blocked, 1);
-      return { healed: false, backupDir, detail: result.blocked };
+      const detail = result.blocked.startsWith("Recovery failed:")
+        ? await restartAfterRepairFailure(result.blocked)
+        : result.blocked;
+      return { healed: false, backupDir, detail };
     }
     recovery.stop(choice === "fresh" ? `Corrupt data parked at ${chalk.dim(result.value)}` : "Recovery step completed.");
 

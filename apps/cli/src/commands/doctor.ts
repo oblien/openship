@@ -36,6 +36,7 @@ import {
   waitApiHealthy,
   withStoppedDatabase,
   lastServiceError,
+  restartAfterRepairFailure,
   type DoctorStatus,
   type CheckState,
 } from "../lib/repair";
@@ -220,9 +221,15 @@ async function autoFix(): Promise<void> {
     const heal = healDataDir(dataDir);
     out(`Repaired (${heal.removedPostmasterPid ? "cleared lock; " : ""}${heal.trimmedWalSegment ? `trimmed WAL ${heal.trimmedWalSegment}` : "no WAL tail"}).`);
     return backup;
+  }).catch((error) => {
+    observeCaughtError(error, "cli/commands/doctor");
+    return { blocked: `Repair failed: ${(error as Error).message}` };
   });
   if ("blocked" in repair) {
-    finish(false, null, repair.blocked, true);
+    const detail = repair.blocked.startsWith("Repair failed:")
+      ? await restartAfterRepairFailure(repair.blocked)
+      : repair.blocked;
+    finish(false, null, detail, true);
     return;
   }
 

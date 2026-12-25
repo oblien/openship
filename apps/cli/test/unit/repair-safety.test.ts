@@ -149,3 +149,20 @@ it.each(["normal stop", "crash"])("guided repair continues after a %s", async (s
   expect(snapshot(data)).toEqual([["/pg_wal", null]]);
   expect(startService).toHaveBeenCalledTimes(1);
 });
+
+it("restarts the service when deep repair throws", async () => {
+  const { runRepair } = await import("../../src/lib/repair");
+  deepHeal.mockImplementation(() => { throw new Error("pg_resetwal failed"); });
+  select.mockResolvedValue("deep");
+  healthy = false;
+  stop.mockImplementationOnce(() => ({ detail: "fixture stop" }))
+    .mockImplementationOnce(() => {
+      reachable = false;
+      return { detail: "fixture stop" };
+    });
+
+  const result = await run(runRepair);
+
+  expect(result).toMatchObject({ healed: false, detail: expect.stringMatching(/pg_resetwal failed/) });
+  expect(startService).toHaveBeenCalledTimes(2);
+});
