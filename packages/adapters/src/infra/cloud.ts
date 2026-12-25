@@ -1,5 +1,5 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import type { Oblien, DomainRoute, RoutesInput } from "oblien";
+import type { Oblien, DomainRoute, FirewallState, PortRange, RoutesInput } from "oblien";
 import { posix } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { AppError, SYSTEM } from "@repo/core";
@@ -32,6 +32,18 @@ interface PageDomainInfo {
 }
 
 const normalizeHostname = (hostname: string) => hostname.trim().toLowerCase();
+
+function allowsEdge(state: FirewallState, port: number): boolean {
+  const covers = ({ start, end }: PortRange) => start <= port && port <= end;
+  // Even an empty Edge list is authoritative, including a projected legacy policy.
+  if (state.edge_port_ranges !== undefined) return state.edge_port_ranges.some(covers);
+  return (
+    state.private_ports.includes(-2) ||
+    state.private_ports.includes(port) ||
+    !!state.private_port_ranges?.some(covers)
+  );
+}
+
 const disconnected = () =>
   new AppError(
     "This domain has no Cloud route for this project. Retry routing from Domains & Routes, then verify HTTPS.",
@@ -348,7 +360,7 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
       if (routes.static) throw new Error("Path-only routes cannot have a static fallback");
       routes = { ...routes, spa: false };
     }
-    await this.assertRouteTargets(routes, hostPort, staticRoot ? slug : undefined);
+    const ports = await this.validatedProxyPorts(routes, hostPort, staticRoot ? slug : undefined);
     const publisher = this.projectPage(slug);
     const previous = await publisher.current();
     const path = publisher.exportPath();
@@ -389,14 +401,7 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
         if (page.custom_domain !== hostname)
           await this.pages.connectDomain(slug, { domain: hostname });
       }
-      const ports = (routes.routes ?? []).flatMap((rule) =>
-        rule.action.kind === "proxy" &&
-        rule.action.vm === this.workspaceId &&
-        rule.action.port
-          ? [rule.action.port]
-          : [],
-      );
-      await this.ensureIngressPorts(ports);
+      await this.ensureEdgePorts(ports);
       if (!(await this.pages.enable(slug)).success)
         throw new Error("Could not enable the managed route");
       await this.writeRoutes(hostname, routes);
@@ -454,21 +459,13 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     return this.scope.lock.run(async () => {
       if (!(await this.listProjectRouteHostnames()).includes(hostname.trim().toLowerCase()))
         throw new AppError("Domain does not belong to this project", 404, "DOMAIN_NOT_FOUND");
-      await this.assertRouteTargets(input);
-      await this.ensureIngressPorts(
-        (input.routes ?? []).flatMap((route) =>
-          route.action.kind === "proxy" &&
-          route.action.vm === this.workspaceId &&
-          route.action.port
-            ? [route.action.port]
-            : [],
-        ),
-      );
+      const ports = await this.validatedProxyPorts(input);
+      await this.ensureEdgePorts(ports);
       return this.writeRoutes(hostname, input);
     });
   }
 
-  private async assertRouteTargets(
+  private async validatedProxyPorts(
     input: RoutesInput,
     publishedPort?: number,
     staticPage?: string,
@@ -483,39 +480,54 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
         );
     }
     const ports = new Set<number>();
-    if (publishedPort !== undefined) ports.add(publishedPort);
-    for (const route of input.routes ?? []) {
+    for (const { action } of input.routes ?? []) {
+      if (action.kind !== "proxy" || action.origin) continue;
       if (
-        route.action.kind === "proxy" &&
-        !route.action.origin &&
-        (route.action.vm !== this.workspaceId ||
-          typeof route.action.port !== "number")
+        action.vm !== this.workspaceId ||
+        typeof action.port !== "number" ||
+        action.port === CLOUD_DOCKER_BRIDGE_PORT
       )
         throw new AppError(
           "Routing target does not belong to this project",
           409,
           "CLOUD_ROUTE_TARGET_INVALID",
         );
-      if (route.action.kind === "proxy" && !route.action.origin) ports.add(route.action.port!);
+      ports.add(action.port);
     }
+    // A redirect may replace the root proxy. Validate the original target without opening it.
+    if (publishedPort !== undefined && !ports.has(publishedPort))
+      await this.scope.resolveUrl(`http://127.0.0.1:${publishedPort}`);
     for (const port of ports) {
       if (!Number.isInteger(port) || port < 1 || port > 65535)
         throw new AppError("Invalid routing port", 409, "CLOUD_ROUTE_TARGET_INVALID");
       await this.scope.resolveUrl(`http://127.0.0.1:${port}`);
     }
+    return ports;
   }
 
-  /** Keep provider-configured and neighboring listeners intact. This operation
-   * only ensures the project's validated route ports can receive edge traffic. */
-  private async ensureIngressPorts(add: number[]) {
-    if (!add.length) return;
-    const workspace = this.client.vm(this.scope.workspaceId);
-    const network = await workspace.network.get();
-    const current = Array.isArray(network.ingress_ports) ? (network.ingress_ports as number[]) : [];
-    const next = [...new Set([...current, ...add])];
-    if (next.length !== current.length || next.some((port) => !current.includes(port))) {
-      const result = await workspace.network.update({ ingress_ports: next });
-      if (!result.success) throw new Error("Could not update the managed server's ingress ports");
+  private async ensureEdgePorts(ports: ReadonlySet<number>) {
+    if (!ports.size) return;
+    const { network } = this.client.vm(this.scope.workspaceId);
+    let state: FirewallState = await network.getFirewall();
+    const combined = state.edge_port_ranges === undefined;
+    // Opening the source gate would also expose unrelated ports on a combined host.
+    if (combined && (state.edge_separated || (await network.get()).public_access !== true))
+      throw new Error("The managed server firewall does not allow Oblien Edge access");
+
+    for (const port of ports) {
+      if (allowsEdge(state, port)) continue;
+      const revision = state.revision;
+      state = await network.addFirewallRule({
+        expected_revision: revision,
+        port,
+        exposure: combined ? ["private", "edge"] : ["edge"],
+      });
+      if (
+        state.revision !== revision + 1 ||
+        (state.edge_port_ranges === undefined) !== combined ||
+        !allowsEdge(state, port)
+      )
+        throw new Error("Could not confirm Edge access to the managed server port");
     }
   }
 
