@@ -120,6 +120,9 @@ local function is_id(s)
         or s:gsub("%%40", "@"):find("[^@]@[^@]+%.%a") then
         return true
     end
+    -- Mixed case with at most 4 characters outside its words (3+ lowercase letters, with or
+    -- without a capital in front) is a name, like getUserNotificationSettings.
+    if s:find("%u") and #s:gsub("%u?%l%l%l+", "") <= 4 then return false end
     -- Random letters and digits (cuid, ULID, PocketBase), but not a word that ends in a
     -- number, like blackfriday2026.
     if #id >= 14 and id:find("^%w+$") then
