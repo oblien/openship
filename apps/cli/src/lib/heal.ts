@@ -10,10 +10,8 @@
  * — a partial WAL record written when the API process was killed mid-write
  * (OOM / kill -9 / lock collision) aborts the WASM Postgres on replay.
  *
- * INVARIANT: every mutating function here assumes the API service is STOPPED.
- * The running API holds the single-instance PGlite lock and keeps the data dir
- * open; touching `pg_wal` under a live server would itself corrupt it. Callers
- * (repair.ts) MUST `stop()` the service first.
+ * Callers must stop the API and hold the PGlite data directory lock for
+ * each backup or mutation. CLI repair uses withStoppedDatabase in repair.ts.
  */
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
