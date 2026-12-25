@@ -121,10 +121,15 @@ export function ConnectionCard({
     if (output.service && new URL(value).hostname === output.service) {
       try {
         const { containers } = await servicesApi.containers(projectId);
-        const target = containers.find((c) => c.serviceId === output.sourceServiceId && c.status === "running");
+        const target = containers.find(
+          (c) => c.serviceId === output.sourceServiceId && c.status === "running",
+        );
         if (target?.ip) return forward(port, "copy", target.ip);
       } catch (diagnosticFailure) {
-        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/ConnectionCard");
+        observeCaughtError(
+          diagnosticFailure,
+          "dashboard/app/(dashboard)/projects/[id]/components/ConnectionCard",
+        );
       }
       showToast(t.servers.form.toastConnectionFailed, "error");
       return;
