@@ -475,14 +475,26 @@ export async function serviceHeldPorts(): Promise<number[]> {
   return held.filter((port): port is number => port !== null);
 }
 
-/** Stop AND disable the service — it won't restart or return on reboot. */
+/** Whether a process was started by this install, read from its environment. */
+function startedByThisInstall(pid: number): boolean {
+  const marker = `OPENSHIP_INSTANCE_LOG=${join(LOG_DIR, "instance.log")}`;
+  if (process.platform === "linux") {
+    try {
+      return readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").includes(marker);
+    } catch {
+      return false; // Gone, or another user's.
+    }
+  }
+  return ` ${run("ps", ["eww", "-o", "command=", "-p", String(pid)]).out} `.includes(` ${marker} `);
+}
+
 /**
- * Best-effort reaper for processes still holding our canonical API/dashboard
- * ports. The supervisor stop should tear down the tree, but a previously
- * hard-killed `openship up` (kill -9 / OOM / an old build that leaked the
- * reaper) can orphan the API + dashboard onto the port — leaving `stop`
- * reporting success while `lsof -i :4000` still shows live processes. Scoped to
- * OUR ports (from ports.json) so it never touches an unrelated app. POSIX only.
+ * Best-effort reaper for our own processes still holding our canonical
+ * API/dashboard ports. The supervisor stop should tear down the tree, but a
+ * previously hard-killed `openship up` (kill -9 / OOM / an old build that leaked
+ * the reaper) can orphan the API + dashboard onto the port. A port number does
+ * not prove ownership: anything else listening there is left running and its port
+ * returned. POSIX only.
  *
  * Reads through readStoredPorts (OS_DIR), NOT a hardcoded `~/.openship`: this used
  * to inline its own path, so a from-source install (OPENSHIP_HOME=~/.openship-dev)
@@ -490,26 +502,31 @@ export async function serviceHeldPorts(): Promise<number[]> {
  * SIGKILL the production API and dashboard. Every other part of this file already
  * derives from OS_DIR precisely so the two installs can't fight.
  */
-function sweepOrphanPorts(): void {
-  if (process.platform === "win32") return;
+function sweepOrphanPorts(): number[] {
+  if (process.platform === "win32") return [];
   const stored = readStoredPorts();
   const ports = [stored.api, stored.dashboard].filter((n): n is number => typeof n === "number");
-  if (ports.length === 0) return; // no remembered ports → nothing scoped to sweep
-  const self = process.pid;
-  for (const port of ports) {
-    const q = run("lsof", ["-ti", `tcp:${port}`]);
-    if (!q.ok) continue;
-    for (const token of q.out.split(/\s+/).filter(Boolean)) {
-      const pid = Number(token);
-      if (Number.isInteger(pid) && pid > 1 && pid !== self) {
-        try { process.kill(pid, "SIGKILL"); } catch (diagnosticFailure) {
-          observeCaughtError(diagnosticFailure, "cli/lib/service");
- /* already gone */ }
+  return ports.filter((port) => {
+    // Without the state filter, lsof also lists clients. BusyBox ignores every
+    // argument and lists all open files, so accept only lines that are a bare PID.
+    const pids = run("lsof", ["-ti", `tcp:${port}`, "-sTCP:LISTEN"])
+      .out.split("\n")
+      .filter((line) => /^\d+$/.test(line))
+      .map(Number)
+      .filter((pid) => pid > 1 && pid !== process.pid);
+    const ours = pids.filter(startedByThisInstall);
+    for (const pid of ours) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch (diagnosticFailure) {
+        observeCaughtError(diagnosticFailure, "cli/lib/service"); // Already gone.
       }
     }
-  }
+    return ours.length < pids.length;
+  });
 }
 
+/** Stop AND disable the service — it won't restart or return on reboot. */
 export function stop(): ServiceResult {
   const kind = detectKind();
   let result: ServiceResult;
@@ -536,6 +553,7 @@ export function stop(): ServiceResult {
   }
 
   // Reap any leftovers on our ports so `stop` genuinely frees them.
-  sweepOrphanPorts();
+  const held = sweepOrphanPorts();
+  if (held.length) result.detail += `. Port ${held.join(" and ")} is still in use`;
   return result;
 }

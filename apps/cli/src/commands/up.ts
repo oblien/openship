@@ -1078,6 +1078,7 @@ async function runForeground(opts: UpOpts, source?: FromSourceRun): Promise<void
             // `localhost` still reaches the 127.0.0.1-bound API. In proxy mode this
             // is just a fallback (sameOriginProxyOrigin wins for remote browsers).
             OPENSHIP_LOCAL_API_URL: `http://localhost:${port}`,
+            OPENSHIP_INSTANCE_LOG: instanceLogPath,
             ...(publicUrl ? { OPENSHIP_PUBLIC_URL: publicUrl } : {}),
           },
           stdio: ["ignore", "pipe", "pipe"],
