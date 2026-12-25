@@ -215,21 +215,23 @@ async function autoFix(): Promise<void> {
     return;
   }
   out("Stopping the service...");
+  let backupDir: string | null = null;
   const repair = await withStoppedDatabase((dataDir) => {
-    const backup = backupDataDir(dataDir);
-    out(`Backup saved at ${backup}`);
+    backupDir = backupDataDir(dataDir);
+    out(`Backup saved at ${backupDir}`);
     const heal = healDataDir(dataDir);
     out(`Repaired (${heal.removedPostmasterPid ? "cleared lock; " : ""}${heal.trimmedWalSegment ? `trimmed WAL ${heal.trimmedWalSegment}` : "no WAL tail"}).`);
-    return backup;
-  }).catch((error) => {
-    observeCaughtError(error, "cli/commands/doctor");
-    return { blocked: `Repair failed: ${(error as Error).message}` };
+    return backupDir;
   });
-  if ("blocked" in repair) {
-    const detail = repair.blocked.startsWith("Repair failed:")
-      ? await restartAfterRepairFailure(repair.blocked)
-      : repair.blocked;
-    finish(false, null, detail, true);
+  if (repair.kind === "blocked") {
+    finish(false, backupDir, repair.detail, true);
+    return;
+  }
+  if (repair.kind === "failed") {
+    const detail = await restartAfterRepairFailure(
+      `Repair failed: ${repair.error instanceof Error ? repair.error.message : String(repair.error)}`,
+    );
+    finish(false, backupDir, detail, true);
     return;
   }
 

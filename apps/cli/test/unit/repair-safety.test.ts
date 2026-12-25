@@ -150,7 +150,7 @@ it.each(["normal stop", "crash"])("guided repair continues after a %s", async (s
   expect(startService).toHaveBeenCalledTimes(1);
 });
 
-it("restarts the service when deep repair throws", async () => {
+it("keeps the service stopped when deep repair throws", async () => {
   const { runRepair } = await import("../../src/lib/repair");
   deepHeal.mockImplementation(() => { throw new Error("pg_resetwal failed"); });
   select.mockResolvedValue("deep");
@@ -163,6 +163,105 @@ it("restarts the service when deep repair throws", async () => {
 
   const result = await run(runRepair);
 
-  expect(result).toMatchObject({ healed: false, detail: expect.stringMatching(/pg_resetwal failed/) });
+  expect(result).toMatchObject({ healed: false, detail: expect.stringMatching(/pg_resetwal failed.*service remains stopped/i) });
+  expect(result.backupDir).toMatch(new RegExp(`${home}.*backup-`));
+  expect(startService).toHaveBeenCalledTimes(1);
+});
+
+it("restarts the service when fresh start fails before moving the data", async () => {
+  const heal = await import("../../src/lib/heal");
+  vi.spyOn(heal, "freshStart").mockImplementation(() => { throw new Error("rename failed"); });
+  const { runRepair } = await import("../../src/lib/repair");
+  select.mockResolvedValue("fresh");
+  healthy = false;
+  stop.mockImplementationOnce(() => ({ detail: "fixture stop" }))
+    .mockImplementationOnce(() => {
+      reachable = false;
+      return { detail: "fixture stop" };
+    });
+
+  const result = await run(runRepair);
+
+  expect(result.detail).toMatch(/rename failed/);
   expect(startService).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the service stopped when restore copy fails and reports both paths", async () => {
+  const heal = await import("../../src/lib/heal");
+  const { RestoreBackupError } = heal;
+  vi.spyOn(heal, "restoreBackup").mockImplementation((backupDir, dataDir) => {
+    throw new RestoreBackupError("copy failed", backupDir, dataDir, `${dataDir}.discarded-fixture`);
+  });
+  const { runRepair } = await import("../../src/lib/repair");
+  select.mockResolvedValue("restore");
+  healthy = false;
+  stop.mockImplementationOnce(() => ({ detail: "fixture stop" }))
+    .mockImplementationOnce(() => {
+      reachable = false;
+      return { detail: "fixture stop" };
+    });
+
+  const result = await run(runRepair);
+
+  expect(result.detail).toMatch(/Restore failed.*Backup preserved at .*discarded-fixture.*service remains stopped/i);
+  expect(result.detail).not.toMatch(/original data path/i);
+  expect(result.backupDir).toMatch(new RegExp(`${home}.*backup-`));
+  expect(startService).toHaveBeenCalledTimes(1);
+});
+
+it("restarts the service when restore fails before moving the data", async () => {
+  const heal = await import("../../src/lib/heal");
+  vi.spyOn(heal, "restoreBackup").mockImplementation((backupDir) => {
+    throw new Error(`Backup not found: ${backupDir}`);
+  });
+  const { runRepair } = await import("../../src/lib/repair");
+  select.mockResolvedValue("restore");
+  healthy = false;
+  stop.mockImplementationOnce(() => ({ detail: "fixture stop" }))
+    .mockImplementationOnce(() => {
+      reachable = false;
+      return { detail: "fixture stop" };
+    });
+
+  const result = await run(runRepair);
+
+  expect(result.detail).toMatch(/Restore failed: Backup not found/);
+  expect(result.detail).not.toMatch(/Backup preserved at|parked at|service remains stopped/i);
+  expect(result.backupDir).toMatch(new RegExp(`${home}.*backup-`));
+  expect(startService).toHaveBeenCalledTimes(2);
+});
+
+it("preserves the backup path when light repair throws and restarts safely", async () => {
+  const heal = await import("../../src/lib/heal");
+  vi.spyOn(heal, "healDataDir").mockImplementation(() => { throw new Error("trim failed"); });
+  const { runRepair } = await import("../../src/lib/repair");
+  healthy = false;
+
+  const result = await run(runRepair);
+
+  expect(result.detail).toMatch(/Repair failed: trim failed/);
+  expect(result.backupDir).toMatch(new RegExp(`${home}.*backup-`));
+  expect(startService).toHaveBeenCalledTimes(1);
+});
+
+it("doctor --fix keeps the backup path in JSON when repair throws", async () => {
+  const heal = await import("../../src/lib/heal");
+  vi.spyOn(heal, "healDataDir").mockImplementation(() => { throw new Error("trim failed"); });
+  const { doctorCommand } = await import("../../src/commands/doctor");
+  const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  const consoleLog = vi.spyOn(console, "log").mockImplementation((line) => { process.stdout.write(`${line}\n`); });
+  reachable = false;
+  healthy = false;
+
+  try {
+    await expect(run(() => doctorCommand.parseAsync(["--fix"], { from: "user" }))).rejects.toMatchObject({ code: 1 });
+  } finally {
+    consoleLog.mockRestore();
+  }
+
+  const raw = stdout.mock.calls.map(([chunk]) => chunk).join("");
+  stdout.mockRestore();
+  const output = JSON.parse(raw);
+  expect(output).toMatchObject({ healed: false, detail: expect.stringMatching(/trim failed/) });
+  expect(output.backupDir).toMatch(new RegExp(`${home}.*backup-`));
 });

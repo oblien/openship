@@ -16,6 +16,7 @@ import {
   backupDataDir,
   healDataDir,
   restoreBackup,
+  RestoreBackupError,
   freshStart,
 } from "../../src/lib/heal";
 
@@ -108,6 +109,31 @@ describe("restoreBackup", () => {
     expect(existsSync(join(dataDir, "pg_wal", WAL_NEW))).toBe(true);
     // The discarded copy is parked, not deleted.
     expect(readdirSync(root).some((n) => n.startsWith("data.discarded-"))).toBe(true);
+  });
+
+  it("reports the parked directory when copying the backup fails", () => {
+    const backup = backupDataDir(dataDir);
+    rmSync(backup, { recursive: true, force: true });
+    writeFileSync(backup, "not-a-directory");
+    let failure: unknown;
+
+    try {
+      restoreBackup(backup, dataDir);
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure).toBeInstanceOf(RestoreBackupError);
+    expect((failure as RestoreBackupError).backupDir).toBe(backup);
+    expect((failure as RestoreBackupError).discardedDir).toMatch(/data\.discarded-/);
+    expect(existsSync((failure as RestoreBackupError).discardedDir!)).toBe(true);
+  });
+
+  it("leaves the data directory in place when the backup is missing", () => {
+    const missing = join(root, "missing-backup");
+    expect(() => restoreBackup(missing, dataDir)).toThrow(`Backup not found: ${missing}`);
+    expect(existsSync(join(dataDir, "base", "committed"))).toBe(true);
+    expect(readdirSync(root).some((n) => n.startsWith("data.discarded-"))).toBe(false);
   });
 });
 

@@ -77,6 +77,19 @@ export interface HealResult {
   trimmedWalSegment: string | null;
 }
 
+export class RestoreBackupError extends Error {
+  constructor(
+    message: string,
+    readonly backupDir: string,
+    readonly dataDir: string,
+    readonly discardedDir: string | null,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = "RestoreBackupError";
+  }
+}
+
 /**
  * In-place heal of an already-backed-up dir:
  *   1. remove a stale `postmaster.pid` control file
@@ -114,8 +127,19 @@ export function healDataDir(dataDir = resolveDataDir()): HealResult {
  *  things no better). Moves the current dir aside first so nothing is lost. */
 export function restoreBackup(backupDir: string, dataDir = resolveDataDir()): void {
   if (!existsSync(backupDir)) throw new Error(`Backup not found: ${backupDir}`);
-  if (existsSync(dataDir)) renameSync(dataDir, `${dataDir}.discarded-${stamp()}`);
-  copyDirRecursive(backupDir, dataDir);
+  const discardedDir = existsSync(dataDir) ? `${dataDir}.discarded-${stamp()}` : null;
+  if (discardedDir) renameSync(dataDir, discardedDir);
+  try {
+    copyDirRecursive(backupDir, dataDir);
+  } catch (error) {
+    throw new RestoreBackupError(
+      `Could not copy the backup into ${dataDir}.`,
+      backupDir,
+      dataDir,
+      discardedDir,
+      { cause: error },
+    );
+  }
 }
 
 /**

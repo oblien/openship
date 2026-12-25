@@ -43,6 +43,7 @@ import {
   freshStart,
   hasResetwal,
   deepHeal,
+  RestoreBackupError,
 } from "./heal";
 
 /** Narrow clack's cancel symbol; Ctrl-C/Esc exits cleanly. Copied from wizard.ts
@@ -415,14 +416,18 @@ export async function gatherStatus(): Promise<DoctorStatus> {
 /** Hold the same lock as PGlite throughout each offline repair step. */
 export async function withStoppedDatabase<T>(
   action: (dataDir: string, stopDetail: string) => T,
-): Promise<{ value: T } | { blocked: string }> {
+): Promise<
+  | { kind: "value"; value: T }
+  | { kind: "blocked"; detail: string }
+  | { kind: "failed"; error: unknown }
+> {
   const stopped = stopService();
   const retry = "Stop the remaining Openship instance and retry.";
   if (!(await waitApiDown())) {
-    return { blocked: `The API is still answering on port ${apiPort()}. ${retry}` };
+    return { kind: "blocked", detail: `The API is still answering on port ${apiPort()}. ${retry}` };
   }
   if (serviceStatus().running) {
-    return { blocked: `The Openship service is still running. ${retry}` };
+    return { kind: "blocked", detail: `The Openship service is still running. ${retry}` };
   }
 
   const dataDir = resolve(resolveDataDir());
@@ -439,11 +444,14 @@ export async function withStoppedDatabase<T>(
         continue;
       }
       observeCaughtError(error, "cli/lib/repair");
-      return { blocked: `Repair did not start. ${(error as Error).message}` };
+      return { kind: "blocked", detail: `Repair did not start. ${(error as Error).message}` };
     }
   }
   try {
-    return { value: action(dataDir, stopped.detail) };
+    return { kind: "value", value: action(dataDir, stopped.detail) };
+  } catch (error) {
+    observeCaughtError(error, "cli/lib/repair");
+    return { kind: "failed", error };
   } finally {
     lock.release();
   }
@@ -467,6 +475,21 @@ export async function restartAfterRepairFailure(detail: string): Promise<string>
     observeCaughtError(error, "cli/lib/repair");
     return `${detail} The service could not be restarted: ${(error as Error).message}`;
   }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function restoreFailureDetail(error: RestoreBackupError): string {
+  if (error.discardedDir) {
+    return `Restore failed. Backup preserved at ${error.backupDir}. Previous data is parked at ${error.discardedDir}. The service remains stopped.`;
+  }
+  return `Restore failed. Backup preserved at ${error.backupDir}. The data directory may be incomplete. The service remains stopped.`;
+}
+
+function stoppedRecoveryDetail(error: unknown, backupDir: string | null): string {
+  return `Recovery failed: ${errorMessage(error)}. Backup preserved at ${backupDir}. The service remains stopped.`;
 }
 
 export interface RepairResult {
@@ -511,20 +534,19 @@ export async function runRepair(): Promise<RepairResult> {
       }).`,
     );
     return null;
-  }).catch((error) => {
-    observeCaughtError(error, "cli/lib/repair");
-    return { blocked: `Repair failed: ${(error as Error).message}` };
   });
-  if ("blocked" in light) {
-    sp.stop(light.blocked, 1);
-    const detail = light.blocked.startsWith("Repair failed:")
-      ? await restartAfterRepairFailure(light.blocked)
-      : light.blocked;
-    return { healed: false, backupDir: null, detail };
+  if (light.kind === "blocked") {
+    sp.stop(light.detail, 1);
+    return { healed: false, backupDir, detail: light.detail };
+  }
+  if (light.kind === "failed") {
+    const detail = await restartAfterRepairFailure(`Repair failed: ${errorMessage(light.error)}`);
+    sp.stop(detail, 1);
+    return { healed: false, backupDir, detail };
   }
   if (light.value) {
     await bringUp();
-    return { healed: false, backupDir: null, detail: light.value };
+    return { healed: false, backupDir, detail: light.value };
   }
 
   // 4. Bring it back up and verify the DB actually answers.
@@ -562,15 +584,24 @@ export async function runRepair(): Promise<RepairResult> {
         return null;
       }
       return freshStart(dataDir);
-    }).catch((error) => {
-      observeCaughtError(error, "cli/lib/repair");
-      return { blocked: `Recovery failed: ${(error as Error).message}` };
     });
-    if ("blocked" in result) {
-      recovery.stop(result.blocked, 1);
-      const detail = result.blocked.startsWith("Recovery failed:")
-        ? await restartAfterRepairFailure(result.blocked)
-        : result.blocked;
+    if (result.kind === "blocked") {
+      recovery.stop(result.detail, 1);
+      return { healed: false, backupDir, detail: result.detail };
+    }
+    if (result.kind === "failed") {
+      let detail: string;
+      if (choice === "restore") {
+        detail = result.error instanceof RestoreBackupError
+          ? restoreFailureDetail(result.error)
+          : await restartAfterRepairFailure(`Restore failed: ${errorMessage(result.error)}`);
+      } else if (choice === "deep" || !dataDirExists()) {
+        // pg_resetwal can fail after it has already rewritten WAL.
+        detail = stoppedRecoveryDetail(result.error, backupDir);
+      } else {
+        detail = await restartAfterRepairFailure(`Recovery failed: ${errorMessage(result.error)}`);
+      }
+      recovery.stop(detail, 1);
       return { healed: false, backupDir, detail };
     }
     recovery.stop(choice === "fresh" ? `Corrupt data parked at ${chalk.dim(result.value)}` : "Recovery step completed.");
