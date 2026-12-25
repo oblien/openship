@@ -482,7 +482,7 @@ function startedByThisInstall(pid: number): boolean {
     try {
       return readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").includes(marker);
     } catch {
-      return false; // Gone, or another user's.
+      return false; // diagnostics-ignore: the process is gone or belongs to another user.
     }
   }
   return ` ${run("ps", ["eww", "-o", "command=", "-p", String(pid)]).out} `.includes(` ${marker} `);
