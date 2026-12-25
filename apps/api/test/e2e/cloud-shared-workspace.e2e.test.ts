@@ -36,6 +36,7 @@ import type { ServiceHandle } from "../../../../packages/adapters/src/backup/typ
 import type { MultiServiceDeployConfig } from "../../../../packages/adapters/src/runtime/types";
 import * as transport from "../../../../packages/adapters/src/runtime/cloud/docker-transport";
 import { CLOUD_DOCKER_BRIDGE_VERSION } from "../../../../packages/adapters/src/runtime/cloud/docker-bridge-source";
+import { managedRouteNetwork } from "../../../../packages/adapters/test/managed-routing-fixture";
 import { createProvisionLock } from "@repo/platform/engine/lib/provision-lock";
 import { describeDockerE2E, requireDocker, dockerSocketPath } from "../helpers/docker-e2e";
 
@@ -67,7 +68,7 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
   const routes = new Map<string, any>();
   const providerDelete = vi.fn();
   const providerResize = vi.fn();
-  let ingress: number[] = [];
+  const network = managedRouteNetwork();
   const hostExec = async (script: string) =>
     (
       await command("docker", ["exec", helperId, "chroot", "/host", "/bin/sh", "-c", script], {
@@ -164,13 +165,7 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
         workloads: { list: async () => [] },
         delete: providerDelete,
         resources: { update: providerResize },
-        network: {
-          get: async () => ({ ingress_ports: ingress }),
-          update: async (input: { ingress_ports: number[] }) => {
-            ingress = input.ingress_ports;
-            return { success: true };
-          },
-        },
+        network,
       }),
       pages: {
         get: async (slug: string) => {
@@ -348,6 +343,13 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
   it("serves separate routes/ports with independent volumes and enforceable Micro container caps", async () => {
     const [first, second] = await Promise.all([a.getContainerInfo(aId), b.getContainerInfo(bId)]);
     expect(first.hostPortByContainerPort?.[8080]).not.toBe(second.hostPortByContainerPort?.[8080]);
+    for (const app of [first, second]) {
+      expect(network.addFirewallRule).toHaveBeenCalledWith({
+        expected_revision: expect.any(Number),
+        port: app.hostPortByContainerPort![8080],
+        exposure: ["edge"],
+      });
+    }
     expect(await exec(aId, "wget -qO- http://127.0.0.1:8080")).toBe("one");
     expect(await exec(bId, "wget -qO- http://127.0.0.1:8080")).toBe("sibling");
     const info = await a.docker.getContainer(aId).inspect();
@@ -661,7 +663,10 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
     expect(routes.has(`${ids[1]}.opsh.io`)).toBe(true);
     // Provider network settings belong to the host; deleting an application
     // removes its route and listener without resetting the server's allowlist.
-    expect(ingress).toContain(siblingPort);
+    expect((await network.getFirewall()).edge_port_ranges).toContainEqual({
+      start: siblingPort,
+      end: siblingPort,
+    });
     expect(
       await local.docker.listContainers({
         all: true,
