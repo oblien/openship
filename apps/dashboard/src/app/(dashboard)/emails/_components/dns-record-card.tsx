@@ -1,8 +1,10 @@
 "use client";
 
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { copyText } from "@/lib/clipboard";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 
 interface DnsRecord {
@@ -15,11 +17,25 @@ interface DnsRecord {
 export function DnsRecordCard({ label, record }: { label: string; record: DnsRecord }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(resetTimer.current), []);
 
-  const copyValue = () => {
-    navigator.clipboard.writeText(record.value);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const copyValue = async () => {
+    clearTimeout(resetTimer.current);
+    try {
+      await copyText(record.value);
+      setCopyError(false);
+      setCopied(true);
+      resetTimer.current = setTimeout(() => setCopied(false), 2000);
+    } catch (diagnosticFailure) {
+      observeCaughtError(
+        diagnosticFailure,
+        "dashboard/app/(dashboard)/emails/_components/dns-record-card",
+      );
+      setCopied(false);
+      setCopyError(true);
+    }
   };
 
   return (
@@ -54,6 +70,9 @@ export function DnsRecordCard({ label, record }: { label: string; record: DnsRec
           )}
         </button>
       </div>
+      <span role="status" className={copyError ? "mt-2 block text-xs text-danger" : "sr-only"}>
+        {copyError ? t.settings.accountSecurity.copyFailed : copied ? t.settings.common.copied : ""}
+      </span>
     </div>
   );
 }
