@@ -4,6 +4,12 @@ All notable changes to OpenShip. Versions follow [semver](https://semver.org).
 The in-app updater shows recommended and critical advisories from `release-advisories.json`.
 Runtime security notices use the signed feed published from `security-advisories.json`.
 
+## Unreleased
+
+- **Preserve project environment secrets**. API and CLI edits keep masked
+  values and existing secrecy flags unless explicitly changed. A stale save
+  can no longer undo a concurrent secret rotation or replace a new external link.
+
 ## 2.1.2
 
 ### Backups and restores
