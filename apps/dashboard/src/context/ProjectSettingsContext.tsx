@@ -232,8 +232,6 @@ const BUILD_OPTION_DEFAULTS = {
 
 interface TerminalLogsData {
   logs: string[];
-  /** Counts appended lines even after older entries leave the retained window. */
-  totalLines: number;
   isStreaming: boolean;
   sseConnection: { disconnect: () => void } | null;
   xtermInstance: any | null;
@@ -296,6 +294,7 @@ interface ProjectSettingsContextType {
   // Terminal Logs
   terminalLogsData: TerminalLogsData;
   addTerminalLog: (log: string) => void;
+  subscribeTerminalLogs: (listener: (log: string) => void) => () => void;
   clearTerminalLogs: () => void;
   setTerminalStreaming: (isStreaming: boolean) => void;
   setTerminalXtermInstance: (instance: any) => void;
@@ -403,11 +402,13 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
 
   const [terminalLogsData, setTerminalLogsData] = useState<TerminalLogsData>({
     logs: [],
-    totalLines: 0,
     isStreaming: false,
     sseConnection: null,
     xtermInstance: null,
   });
+
+  const terminalLogHistory = useRef<string[]>([]);
+  const terminalLogListeners = useRef(new Set<(log: string) => void>());
 
   const [serverLogsData, setServerLogsData] = useState<ServerLogsData>({
     logs: [],
@@ -979,14 +980,26 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
   const MAX_TERMINAL_LOGS = 1000;
 
   const addTerminalLog = useCallback((log: string) => {
-    setTerminalLogsData((prev) => ({
-      ...prev,
-      logs: [...prev.logs, log].slice(-MAX_TERMINAL_LOGS),
-      totalLines: prev.totalLines + 1,
-    }));
+    const logs = [...terminalLogHistory.current, log].slice(-MAX_TERMINAL_LOGS);
+    terminalLogHistory.current = logs;
+    setTerminalLogsData((prev) => ({ ...prev, logs }));
+    // The retained window is for history/export, not live delivery. A batch
+    // can exceed it before React renders, so notify attached terminals now.
+    for (const listener of terminalLogListeners.current) listener(log);
+  }, []);
+
+  const subscribeTerminalLogs = useCallback((listener: (log: string) => void) => {
+    const listeners = terminalLogListeners.current;
+    listeners.add(listener);
+    // Replay the current history once, even if React has not rendered it yet.
+    for (const line of terminalLogHistory.current) listener(line);
+    return () => {
+      listeners.delete(listener);
+    };
   }, []);
 
   const clearTerminalLogs = useCallback(() => {
+    terminalLogHistory.current = [];
     setTerminalLogsData((prev) => ({
       ...prev,
       logs: [],
@@ -1177,6 +1190,7 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
 
       terminalLogsData,
       addTerminalLog,
+      subscribeTerminalLogs,
       clearTerminalLogs,
       setTerminalStreaming,
       setTerminalXtermInstance,
@@ -1226,6 +1240,7 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
       updateBuild,
       terminalLogsData,
       addTerminalLog,
+      subscribeTerminalLogs,
       clearTerminalLogs,
       setTerminalStreaming,
       setTerminalXtermInstance,

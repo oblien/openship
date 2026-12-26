@@ -70,6 +70,7 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
     const {
         terminalLogsData,
         addTerminalLog,
+        subscribeTerminalLogs,
         clearTerminalLogs,
         setTerminalStreaming,
         setTerminalXtermInstance
@@ -86,7 +87,6 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
     const searchAddonRef = useRef<any>(null);
     const streamIntervalRef = useRef<NodeJS.Timeout | null>(null);
     const searchDebounceRef = useRef<NodeJS.Timeout | null>(null);
-    const writtenThrough = useRef(0);
     const terminalLogCountRef = useRef(0);
     const effectShows = useRef(false);
     const getTerminalTheme = () => readTerminalTheme(terminalRef.current);
@@ -194,23 +194,19 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
         }
     }, []);
 
-    // The retained window stops growing at 1,000 entries, but the stream keeps
-    // moving. Use its absolute line count, not its length or the text of a line.
+    // Replay retained history once, then deliver every live line directly.
+    // Rendering from the capped array would discard lines during large batches.
     useEffect(() => {
         const term = xtermRef.current?.xterm;
         if (!terminalReady || !term) return;
-        const { logs, totalLines } = terminalLogsData;
-        const pending = Math.min(totalLines - writtenThrough.current, logs.length);
-        if (pending <= 0) return;
-        for (const line of logs.slice(-pending)) {
+        return subscribeTerminalLogs(line => {
             try {
                 term.write(line + '\r\n');
             } catch (error) {
                 errorDiagnostics.error("dashboard/app/(dashboard)/projects/[id]/components/logs/TerminalLogs", 'Error writing log to terminal:', error);
             }
-        }
-        writtenThrough.current = totalLines;
-    }, [terminalLogsData.logs, terminalLogsData.totalLines, terminalReady]);
+        });
+    }, [subscribeTerminalLogs, terminalReady]);
 
     // Update terminal theme when global theme changes
     useEffect(() => {
@@ -361,12 +357,11 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
     // Clean SSE connection using the hook!
     const logStream = useLogStream({
         terminalRef: xtermInstanceRef,
-        autoWriteToTerminal: false, // Don't write to terminal, only to context
+        autoWriteToTerminal: false, // Context delivers each line to the terminal
         callbacks: {
             onLog: (message, rawText, rawBytes) => {
                 if (rawText) {
                     const logText = rawText.trim();
-                    // ONLY save to context - let the effect above handle terminal writing
                     addTerminalLog(logText);
                 }
             },
@@ -443,7 +438,6 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
                     streamIntervalRef.current = setInterval(() => {
                         const timestamp = new Date().toISOString().replace('T', ' ').substring(0, 19);
                         const newLog = `[${timestamp}] Request processed: ${Math.random().toString(36).substring(7)}`;
-                        // ONLY write to context - let effect handle terminal display
                         addTerminalLog(newLog);
                     }, 1500);
                 }
@@ -467,7 +461,8 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
 
         clearTerminalLogs();
         if (xtermRef.current?.xterm) {
-            xtermRef.current.xterm.reset();
+            // Queue the full reset behind any earlier writes, before new logs.
+            xtermRef.current.xterm.write('\x1bc');
         }
 
         if (!wasStreaming) {
@@ -555,7 +550,8 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
         effectShows.current = true;
         if (xtermRef.current?.xterm) {
             // Clear the terminal display first
-            xtermRef.current.xterm.reset();
+            // Queue the full reset behind any earlier writes, before new logs.
+            xtermRef.current.xterm.write('\x1bc');
             // showOblienHeader(xtermRef);
         }
     };
