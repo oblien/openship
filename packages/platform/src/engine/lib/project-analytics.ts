@@ -42,9 +42,9 @@ async function resolveTrafficRuntime(project: Project) {
   let serverId: string | null = project.serverId;
   let hosted: Extract<ProjectTrafficSource, { kind: "cloudfront" | "worker" }> | undefined;
 
-  if (project.activeDeploymentId) {
-    const dep = await findActiveDeployment(project);
-    const meta = dep?.meta as { deployTarget?: DeployTarget; serverId?: string; awsRelease?: AwsReleaseDestination; cloudflareRelease?: CloudflareReleaseDestination } | null;
+  const dep = await findActiveDeployment(project);
+  if (dep) {
+    const meta = dep.meta as { deployTarget?: DeployTarget; serverId?: string; awsRelease?: AwsReleaseDestination; cloudflareRelease?: CloudflareReleaseDestination } | null;
     deployTarget = meta?.deployTarget ?? null;
     if (meta?.serverId) serverId = meta.serverId;
     const urls = managedReleaseUrls(dep);
@@ -58,7 +58,7 @@ async function resolveTrafficRuntime(project: Project) {
     }
   }
 
-  return { deployTarget: deployTarget ?? managedReleaseTarget(project) ?? (project.workspaceId ? "cloud" : serverId ? "server" : null), serverId, hosted };
+  return { deployment: dep, deployTarget: deployTarget ?? managedReleaseTarget(project) ?? (project.workspaceId ? "cloud" : serverId ? "server" : null), serverId, hosted };
 }
 
 async function resolveProjectTrackedDomains(project: Project): Promise<string[]> {
@@ -145,67 +145,50 @@ async function buildTrafficSourcesForDomains(
   }));
 }
 
-/**
- * Resolve where request traffic is observed for ONE of the project's domains: a
- * validated `domain` override (route switch), else the primary tracked route.
- */
+/** Resolve the release and its traffic sources from the same active deployment.
+ * Single-domain views must validate the requested hostname against this project.
+ * A missing or unknown selection falls back to the primary domain. */
+export async function resolveProjectTraffic(
+  project: Project,
+  opts?: { domain?: string; primaryOnly?: boolean },
+) {
+  const runtime = await resolveTrafficRuntime(project);
+  const { deployment, hosted, deployTarget } = runtime;
+  if (isHostedTarget(deployTarget)) return { deployment, sources: hosted ? [hosted] : [] };
+
+  let domains: string[];
+  if (opts?.domain || opts?.primaryOnly) {
+    const requested = opts.domain?.trim();
+    const normalized = requested && normalizeTrackedDomain(requested);
+    if (normalized && (await resolveProjectTrackedDomains(project)).includes(normalized)) {
+      domains = [normalized];
+    } else {
+      const primary = await repos.domain.getPrimaryByProject(project.id);
+      domains = primary?.hostname ? [normalizeTrackedDomain(primary.hostname)] : [];
+    }
+  } else {
+    domains = await resolveProjectTrackedDomains(project);
+  }
+  return { deployment, sources: await buildTrafficSourcesForDomains(project, domains, runtime) };
+}
+
+/** One validated route, or the primary tracked route. */
 export async function resolveProjectTrafficSource(
   projectId: string,
-  opts?: {
-    /** Restrict traffic to ONE of the project's domains (route switch). Validated
-     *  against the project's tracked domains — an unknown value is ignored and we
-     *  fall back to the primary, so a client can never fetch logs for an arbitrary
-     *  (cross-tenant) host. */
-    domain?: string;
-  },
+  opts?: { domain?: string },
 ): Promise<ProjectTrafficSource | null> {
   const project = await repos.project.findById(projectId);
   if (!project) return null;
-  const runtime = await resolveTrafficRuntime(project);
-  if (isHostedTarget(runtime.deployTarget)) return runtime.hosted ?? null;
-
-  // Domain: a validated override (route switch), else the primary tracked route.
-  let domain: string | null = null;
-  const requested = opts?.domain?.trim();
-  if (requested) {
-    const normalized = normalizeTrackedDomain(requested);
-    const tracked = (await resolveProjectTrackedDomains(project)).map(normalizeTrackedDomain);
-    if (tracked.includes(normalized)) domain = normalized;
-  }
-  if (!domain) {
-    const primaryDomain = await repos.domain.getPrimaryByProject(projectId);
-    domain = primaryDomain?.hostname ? normalizeTrackedDomain(primaryDomain.hostname) : null;
-  }
-  if (!domain) return null;
-
-  const [source] = await buildTrafficSourcesForDomains(project, [domain], runtime);
-  return source ?? null;
+  const { sources } = await resolveProjectTraffic(project, { domain: opts?.domain, primaryOnly: true });
+  return sources[0] ?? null;
 }
 
-/**
- * Resolve all domains that should contribute to project-level overview analytics.
- * Normal apps usually have one domain; compose/service apps can have one domain
- * per exposed service, so the overview aggregates them.
- */
+/** Aggregate every tracked domain unless a single route is requested. */
 export async function resolveProjectTrafficSources(
   projectId: string,
-  opts?: {
-    /** Scope to ONE tracked domain (route switch). Validated + primary fallback,
-     *  identical to resolveProjectTrafficSource, returned as a one-element array.
-     *  Omit to aggregate every tracked domain. */
-    domain?: string;
-  },
+  opts?: { domain?: string },
 ): Promise<ProjectTrafficSource[]> {
-  if (opts?.domain) {
-    const source = await resolveProjectTrafficSource(projectId, { domain: opts.domain });
-    return source ? [source] : [];
-  }
-
   const project = await repos.project.findById(projectId);
   if (!project) return [];
-  const runtime = await resolveTrafficRuntime(project);
-  if (isHostedTarget(runtime.deployTarget)) return runtime.hosted ? [runtime.hosted] : [];
-
-  const domains = await resolveProjectTrackedDomains(project);
-  return buildTrafficSourcesForDomains(project, domains, runtime);
+  return (await resolveProjectTraffic(project, opts)).sources;
 }

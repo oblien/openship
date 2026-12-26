@@ -124,6 +124,27 @@ If the line is visible but there's no alert, check the following:
 - Check the last alert for that project and failure. A new deployment keeps the same reminder
   schedule. Multiple failures due in one scan appear together in a single project alert.
 
+## Slow response alerts
+
+For apps behind a self-hosted OpenShip edge, turn on **Top Paths** for your project.
+In **Settings → Notifications**, enable **Slow responses** on a verified channel.
+You can also [subscribe to a single project](/docs/api/notifications#slow-response-subscriptions).
+Both switches start off.
+
+The edge measures how long your app takes to send the first response headers. A stream
+that starts right away can stay open for hours without triggering an alert. An upload
+can count toward the wait if you disable request buffering.
+
+- `openship edge analytics -p prj_123` lists today's slow routes, starting at one second.
+- Production routes that take at least 10 seconds can trigger an alert once per week.
+  The scheduled scrape runs every 30 minutes and groups alerts by project.
+- Timings cover verified domains on the updated self-hosted edge. Static files served
+  directly by the edge and managed Cloud traffic have no upstream timing here.
+
+The route label includes the HTTP method and masked path. Keep secrets out of URLs.
+For a response that stalls after the first headers, report an
+[application failure](#application-failure-alerts) from your app.
+
 ## Request logs — the **Server** sub-tab
 
 The **Server** sub-tab (titled **HTTP Request Logs**) shows one line for every web request that reached your app.

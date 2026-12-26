@@ -19,6 +19,8 @@
 --   g:{domain}:{YYYYMMDD}:v         distinct visitors           (TTL 48h)
 --   g:{domain}:{YYYYMMDD}:p:{path}  path hit count              (TTL 48h)
 --   g:{domain}:{YYYYMMDD}:s:{code}  status-code count           (TTL 48h)
+--   g:{domain}:{YYYYMMDD}:{project}:w:{route} slow requests, by "METHOD /path"  (TTL 48h)
+--   g:{domain}:{YYYYMMDD}:{project}:wm:{route} slowest of them, in ms     (TTL 48h)
 --
 -- Shared dict key schema (visitors zone):
 --   vsalt:{YYYYMMDD}                per-day hash salt           (TTL 48h)
@@ -110,6 +112,30 @@ local function is_static_asset(u)
     return false
 end
 
+-- Is this path segment an id rather than part of the route? Always judged whole: matching
+-- a prefix turned /2fa into /:idfa and left most of a UUID that starts with a digit.
+local function is_id(s)
+    -- A type prefix is not part of the id: cus_, org_, user_.
+    local id = s:gsub("^%a+_", "")
+    -- Numbers, hex ids and UUIDs, email addresses (but not /@scope or /react@18.2.0).
+    if s:find("^%d+$") or id:find("^%x%x%x%x%x%x%x%x[%x-]*$")
+        or s:gsub("%%40", "@"):find("[^@]@[^@]+%.%a") then
+        return true
+    end
+    -- Mixed case with at most 4 characters outside its words (3+ lowercase letters, with or
+    -- without a capital in front) is a name, like getUserNotificationSettings.
+    if s:find("%u") and #s:gsub("%u?%l%l%l+", "") <= 4 then return false end
+    -- Random letters and digits (cuid, ULID, PocketBase), but not a word that ends in a
+    -- number, like blackfriday2026.
+    if #id >= 14 and id:find("^%w+$") then
+        if id:find("%d") and not id:find("^%a+%d+$") then return true end
+        if #id < #s and id:find("%u") and id:find("%l") then return true end
+    end
+    -- Mixed-case nanoids and JWTs do not necessarily contain digits.
+    return #s >= 20 and s:find("%u") and s:find("%l")
+        and (s:find("^[%w_-]+$") or s:find("^eyJ[%w_-]+%.[%w_-]+%.[%w_-]+$"))
+end
+
 -- Collapse a request URI into a low-cardinality bucket suitable as a dict key.
 -- Without this, "top paths" is unbounded: every ?token=, every /orders/48219, and
 -- every 404 a scanner probes mints a permanent key, and the analytics zone
@@ -118,10 +144,15 @@ local function normalize_path(u)
     -- Query string carries ids/tokens and never identifies the route.
     local path = u:match("^([^?#]*)") or u
     if path == "" then return "/" end
-    -- Numeric and UUID/hex segments are ids, not routes: /orders/48219 and
-    -- /orders/48220 are one path.
-    path = path:gsub("/%d+", "/:id")
-    path = path:gsub("/%x%x%x%x%x%x%x%x%-?%x*%-?%x*%-?%x*%-?%x*", "/:id")
+    -- /orders/48219 and /orders/48220 are one path, and so are /orders/48219.html and
+    -- /orders/48220.html.
+    path = path:gsub("[^/]+", function(segment)
+        -- Short names without digits or an address cannot be ids.
+        if #segment < 8 and not segment:find("[%d@]") then return end
+        if is_id(segment) then return ":id" end
+        local stem, suffix = segment:match("^([^.:]+)([.:]%a+)$")
+        return stem and is_id(stem) and ":id" .. suffix
+    end)
     -- Bound the key itself — a long URI must not become a long key.
     if #path > 120 then path = path:sub(1, 120) .. "…" end
     return path
@@ -160,9 +191,10 @@ end
 --
 -- The write only happens on a member's FIRST sighting, so steady state costs nothing: the
 -- millionth request from Germany today takes the plain `incr` path and touches no index.
-local function index_add(counter_key, slot_prefix, member, ttl)
+local function index_add(counter_key, slot_prefix, member, ttl, cap)
     local n = analytics:incr(counter_key, 1, 0, ttl)
-    if n then analytics:set(slot_prefix .. n, member, ttl) end
+    if not n or (cap and n > cap) then return false end
+    return analytics:set(slot_prefix .. n, member, ttl)
 end
 
 --- Add 1 to a counter, creating it (with TTL) and indexing it on first sighting.
@@ -172,14 +204,17 @@ end
 -- rather than passed to `incr`: shdict rejects `init_ttl` without `init`, and that raises a
 -- Lua error which aborts the whole log handler (it has silently zeroed every counter below
 -- it before).
-local function bump_indexed(key, ttl, counter_key, slot_prefix, member)
-    if analytics:incr(key, 1) then return end
-    if analytics:safe_add(key, 1, ttl) then
-        index_add(counter_key, slot_prefix, member, ttl)
-    else
+local function bump_indexed(key, ttl, counter_key, slot_prefix, member, cap)
+    if analytics:incr(key, 1) then return true end
+    if not analytics:safe_add(key, 1, ttl) then
         -- Another worker created it between our probe and our add; our +1 still counts.
-        analytics:incr(key, 1)
+        return analytics:incr(key, 1)
     end
+    if index_add(counter_key, slot_prefix, member, ttl, cap) then return true end
+    -- Concurrent workers can each pass the initial capacity check. Only
+    -- members that claimed an index slot may retain a counter.
+    analytics:delete(key)
+    return false
 end
 
 local RING   = 1000
@@ -191,6 +226,10 @@ local D1H    = 3600
 -- "other" rather than growing the zone — a URL-fuzzing bot is capped at one
 -- extra key, not thousands.
 local PATH_CARDINALITY_CAP = 2000
+
+-- Requests the app needs this long to start answering are kept per route.
+local SLOW_SECONDS = 1
+local SLOW_ROUTE_CAP = 200
 
 -- ── Capture ──────────────────────────────────────────────────────────────────
 
@@ -338,13 +377,14 @@ end)
 -- the API re-pushes, which is the safe direction: no data beats data nobody asked to pay
 -- for. The DB is the source of truth and re-pushes on every route apply.
 local collect_paths = rules_dict and rules_dict:get("cfg:" .. host .. ":paths")
+local norm
 
 pcall(function()
 if collect_paths and not is_static_asset(uri) then
     -- Hoisted: normalize_path is the single most expensive call in this handler (~1.4 us
     -- of string work), so it runs exactly once even though both the counter key and the
     -- index slot need its result.
-    local norm = normalize_path(uri)
+    norm = normalize_path(uri)
     local path_key = gpfx .. "p:" .. norm
     -- incr-then-add: the hot path is ONE hash hit on an existing key. `incr` with
     -- no init returns nil for an absent key, which doubles as the existence probe,
@@ -355,15 +395,10 @@ if collect_paths and not is_static_asset(uri) then
     -- which aborts the whole log handler — taking the status counters below down
     -- with it. The TTL is set by the safe_add on the creating request instead.
     if not analytics:incr(path_key, 1) then
-        local distinct = analytics:incr(gpfx .. "pn", 1, 0, D48H) or 0
-        if distinct > PATH_CARDINALITY_CAP then
+        if (analytics:get(gpfx .. "pn") or 0) >= PATH_CARDINALITY_CAP then
             analytics:incr(gpfx .. "p:other", 1, 0, D48H)
         else
-            -- `pn` was already the distinct-path counter, so the slots just give it an
-            -- enumerable side. Stored WITHOUT the "p:" prefix; the reader adds it back.
-            if analytics:safe_add(path_key, 1, D48H) then
-                analytics:set(gpfx .. "pi:" .. distinct, norm, D48H)
-            end
+            bump_indexed(path_key, D48H, gpfx .. "pn", gpfx .. "pi:", norm)
         end
     end
 end
@@ -373,6 +408,37 @@ end)
 pcall(function()
     bump_indexed(gpfx .. "s:" .. status, D48H, gpfx .. "sn", gpfx .. "si:", status)
 end)
+
+-- 3e. Slow routes share the path switch and normalization. Scoping the keys
+-- by project prevents a reassigned hostname from inheriting another app's data.
+--
+-- `rt` alone cannot tell slow from open: it includes the life of an event stream or a
+-- websocket and the client's own transfer time. The time until the upstream sent its
+-- headers leaves those out. nginx lists one value per attempt, separated by ", " or
+-- " : ", and "-" where no header arrived, which is when the attempt's full time counts.
+local function upstream_wait()
+    local next_header = (ngx.var.upstream_header_time or ""):gmatch("[^,: ]+")
+    local wait = 0
+    for t in (ngx.var.upstream_response_time or ""):gmatch("[^,: ]+") do
+        wait = wait + (tonumber(next_header() or "") or tonumber(t) or 0)
+    end
+    return wait
+end
+
+if rt >= SLOW_SECONDS and type(collect_paths) == "string" then
+    pcall(function()
+        local wait = upstream_wait()
+        if wait < SLOW_SECONDS then return end
+        local prefix = gpfx .. collect_paths .. ":"
+        local route = method .. " " .. (norm or normalize_path(uri))
+        local key = prefix .. "w:" .. route
+        if not analytics:get(key) and (analytics:get(prefix .. "wn") or 0) >= SLOW_ROUTE_CAP then return end
+        if not bump_indexed(key, D48H, prefix .. "wn", prefix .. "wi:", route, SLOW_ROUTE_CAP) then return end
+        local ms = math.floor(wait * 1000 + 0.5)
+        local max_key = prefix .. "wm:" .. route
+        if ms > (analytics:get(max_key) or 0) then analytics:set(max_key, ms, D48H) end
+    end)
+end
 
 -- ── 4. Raw request ring buffer (also the live SSE source) ────────────────────
 --

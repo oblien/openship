@@ -5,8 +5,8 @@
  * For a server it:
  *   1. Lists all known domains (from the totals endpoint)
  *   2. Flushes minute-bucket data for each domain (read + delete from OpenResty)
- *   3. Fetches today's daily rollup for each domain (countries, visitors, paths,
- *      statuses — one call, they share a key prefix)
+ *   3. Fetches the daily rollup of today and yesterday for each domain (countries,
+ *      visitors, paths, statuses — one call per day, they share a key prefix)
  *   4. Upserts everything into the analytics tables
  *
  * ── Two triggers, two jobs ──────────────────────────────────────────────────
@@ -30,9 +30,10 @@
  * They overlap freely by construction, which is what makes adding the job cheap:
  *   - minute buckets: `POST /analytics/collect` reads and DELETES atomically, so a
  *     bucket is handed to exactly one caller. Deltas, never re-counted.
- *   - daily rollup: the edge keeps running TOTALS for the day and the upsert is
- *     last-write-wins, so re-reading is idempotent. It is deliberately NOT a
- *     flush — deleting would lose the totals for every later scrape of the day.
+ *   - daily rollup: the edge keeps running TOTALS for the day and the upsert
+ *     overwrites unless the day shrank, so re-reading is idempotent. It is
+ *     deliberately NOT a flush — deleting would lose the totals for every later
+ *     scrape of the day.
  *   - `scrapeServerIfStale` is staleness-gated (cacheStore, cross-process) and
  *     in-flight deduped, so a job tick landing next to a page view collapses into
  *     one scrape rather than two.
@@ -41,11 +42,12 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { repos } from "@repo/db";
 import { env } from "@repo/platform/engine/config/index";
-import { cacheStore } from "@repo/platform/engine/lib/cache-store/index";
+import { cacheStore, type CacheStore } from "@repo/platform/engine/lib/cache-store/index";
 import { systemDebug, formatDuration } from "@repo/platform/engine/lib/system-debug";
 import { fetchMgmt, postMgmtJson, probeMgmt } from "@repo/platform/engine/lib/edge-management";
 import { safeErrorMessage } from "@repo/core";
 import { reconcileAnalyticsConfig } from "@repo/platform/engine/modules/analytics/analytics-config.service";
+import { alertSlowRoutes, type EdgeSlowRoutes } from "@repo/platform/engine/modules/monitoring/slow-routes";
 
 function debug(msg: string): void {
   systemDebug("analytics-scraper", msg);
@@ -72,14 +74,17 @@ interface CollectDomain {
     visitors?: number;
     paths?: Record<string, number>;
     statuses?: Record<string, number>;
+    slow_routes?: EdgeSlowRoutes;
   };
 }
+
+/** "YYYYMMDD" in UTC, the day key site_logger.lua writes. */
+const dayKey = (ms: number) => new Date(ms).toISOString().slice(0, 10).replace(/-/g, "");
 
 /**
  * Collect one server's analytics into Postgres.
  *
- * ONE round trip and ONE shared-dict scan for the whole box, via
- * `POST /analytics/collect`.
+ * ONE round trip per day for the whole box, via `POST /analytics/collect`.
  *
  * It used to loop the single-domain endpoints — a flush plus a rollup read per
  * domain — which cost 2N+1 unbounded `get_keys` scans of a 256 MB zone and 2N+1
@@ -87,7 +92,7 @@ interface CollectDomain {
  * dict lock against every nginx worker while it does, so on a 50-domain box that
  * was 101 full scans, on a schedule, to collect what a single pass already had.
  */
-async function scrapeServer(serverId: string): Promise<void> {
+async function scrapeServer(serverId: string, store: CacheStore<number>): Promise<void> {
   const startedAt = Date.now();
   debug(`scrape:start server=${serverId}`);
 
@@ -115,31 +120,62 @@ async function scrapeServer(serverId: string): Promise<void> {
   //    that the edge capped before reaching any live counters, stalling forever.
   //    Already-drained counters return nothing, so this also repairs retained gaps
   //    without recounting them. Keep the current, still-accumulating minute live.
-  const now = Math.floor(Date.now() / 60_000);
+  const nowMs = Date.now();
+  const now = Math.floor(nowMs / 60_000);
   const requested = domains.map(({ domain }) => ({ domain, from: now - 1440, to: now - 1 }));
 
-  // 4. One call: flushes every domain's minute buckets (read + delete, atomic per
-  //    key) and reads every domain's daily rollup, off a single dict scan.
-  const today = new Date().toISOString().slice(0, 10).replace(/-/g, ""); // YYYYMMDD
+  // 4. Yesterday kept counting after its last scrape, and the edge holds it for 48
+  //    hours. Its minutes were just drained, so ask for an empty window: walking 1440
+  //    minutes per domain again would block the nginx worker for nothing.
+  const slowRoutes: [string, EdgeSlowRoutes][] = [];
+  await collectDay(serverId, dayKey(nowMs), requested, slowRoutes);
+  const previous = dayKey(nowMs - 86_400_000);
+  const key = `finalized:${serverId}:${previous}`;
+  let complete = false;
+  if (!(await store.get(key))) {
+    complete = await collectDay(
+      serverId,
+      previous,
+      requested.map(({ domain }) => ({ domain, from: now, to: now - 1 })),
+      slowRoutes,
+    );
+  }
+
+  // Both days are durable before dispatch. Retry an incomplete day on the next scrape.
+  await alertSlowRoutes(serverId, slowRoutes, nowMs);
+  if (complete) await store.set(key, nowMs, 86_400);
+
+  debug(`scrape:done server=${serverId} domains=${requested.length} (${formatDuration(startedAt)})`);
+}
+
+/**
+ * Flush the requested minute buckets (read + delete, atomic per key) and read every
+ * domain's rollup for one day.
+ */
+async function collectDay(
+  serverId: string,
+  day: string,
+  requested: { domain: string; from: number; to: number }[],
+  slowRoutes: [string, EdgeSlowRoutes][],
+): Promise<boolean> {
   const collected = await postMgmtJson(serverId, "/analytics/collect", {
-    day: today,
+    day,
     domains: requested,
   }) as { domains?: Record<string, CollectDomain> } | null;
 
   const byDomain = collected?.domains;
   if (!byDomain) {
-    debug(`scrape:done server=${serverId} - collect returned nothing (${formatDuration(startedAt)})`);
-    return;
+    debug(`scrape:collect server=${serverId} day=${day} - returned nothing`);
+    return false;
   }
 
+  let complete = true;
   let bucketRows = 0;
   let rollupRows = 0;
 
-  for (const { domain } of requested) {
+  for (const { domain, from, to } of requested) {
     const result = byDomain[domain];
-    if (!result) continue;
-
-    const buckets = Array.isArray(result.buckets) ? result.buckets : [];
+    const buckets = from <= to && Array.isArray(result?.buckets) ? result.buckets : [];
     if (buckets.length > 0) {
       await repos.analytics.upsertBuckets(
         buckets.map((b) => ({
@@ -160,8 +196,12 @@ async function scrapeServer(serverId: string): Promise<void> {
     // The daily rollup is NOT a flush: the edge holds running totals for the day
     // (48h TTL), so each scrape re-reads the full day and the upsert overwrites.
     // Deleting would lose the totals for every later scrape of the same day.
-    const rollup = result.rollup;
-    if (!rollup) continue;
+    const rollup = result?.rollup;
+    if (!rollup || (rollup.day ?? day) !== day || (from > to && !rollup.day)) {
+      complete = false;
+      continue;
+    }
+    if (rollup.slow_routes) slowRoutes.push([domain, rollup.slow_routes]);
     const countries = rollup.countries ?? {};
     const paths = rollup.paths ?? {};
     const statuses = rollup.statuses ?? {};
@@ -177,16 +217,14 @@ async function scrapeServer(serverId: string): Promise<void> {
       visitors > 0;
     if (hasData) {
       await repos.analytics.upsertGeo([
-        { serverId, domain, day: rollup.day ?? today, countries, visitors, paths, statuses },
+        { serverId, domain, day, countries, visitors, paths, statuses },
       ]);
       rollupRows += 1;
     }
   }
 
-  debug(
-    `scrape:done server=${serverId} domains=${requested.length} ` +
-      `buckets=${bucketRows} rollups=${rollupRows} (${formatDuration(startedAt)})`,
-  );
+  debug(`scrape:collect server=${serverId} day=${day} buckets=${bucketRows} rollups=${rollupRows}`);
+  return complete;
 }
 
 // ── Read-triggered scrape ────────────────────────────────────────────────────
@@ -238,7 +276,7 @@ export function scrapeServerIfStale(serverId: string): Promise<void> {
       // Presence of the key = scraped within the window → throttled, skip.
       if (await store.get(key)) return;
       try {
-        await scrapeServer(serverId);
+        await scrapeServer(serverId, store);
       } catch (err) {
         observeCaughtError(err, "platform/engine/modules/system/analytics-scraper");
         debug(`scrape-on-demand:error server=${serverId} ${safeErrorMessage(err)}`);

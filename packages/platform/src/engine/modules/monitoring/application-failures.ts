@@ -14,6 +14,8 @@ import {
 const WINDOW_MS = 5 * 60_000;
 const BACKOFF_MS = [15 * 60_000, 60 * 60_000, 4 * 60 * 60_000] as const;
 const STREAK_RESET_MS = 8 * 60 * 60_000;
+/** Longest quiet period any alert policy relies on. */
+export const REMINDER_RETENTION_MS = 7 * 24 * 60 * 60_000;
 const WARN_THRESHOLD = 3;
 const MAX_FUTURE_SKEW_MS = 60_000;
 const MAX_LINE_LENGTH = 512;
@@ -33,12 +35,14 @@ const CODE_RE = /^[a-z][a-z0-9_]{0,47}$/;
 
 export type { ApplicationFailureGroup };
 export type ParsedApplicationFailure = Pick<ApplicationFailureGroup, "level" | "journey" | "code">;
-export type ApplicationFailureProjectTarget = {
+export type AlertTarget = {
   organizationId: string;
   projectId: string;
-  projectSlug?: string;
   projectName?: string;
   deploymentId: string;
+};
+export type ApplicationFailureProjectTarget = AlertTarget & {
+  projectSlug?: string;
   environmentType?: string | null;
   deploymentEnvironment?: string | null;
   containerIds: string[];
@@ -56,6 +60,11 @@ export function parseLogTimestampMs(timestamp: unknown): number | null {
   if (typeof timestamp !== "string" || !RFC3339_RE.test(timestamp)) return null;
   const ms = Date.parse(timestamp);
   return Number.isFinite(ms) ? ms : null;
+}
+
+/** Route labels can reach chat, webhooks and HTML mail. Only accept bounded plain labels. */
+export function isSafeApplicationJourney(value: string): boolean {
+  return !value.includes("://") && JOURNEY_RE.test(value);
 }
 
 export function parseApplicationFailureLine(message: unknown): ParsedApplicationFailure | null {
@@ -82,7 +91,7 @@ export function parseApplicationFailureLine(message: unknown): ParsedApplication
   if (row.openship !== "application.failure" || (row.level !== "warn" && row.level !== "error"))
     return null;
   if (typeof row.journey !== "string" || typeof row.code !== "string") return null;
-  if (row.journey.includes("://") || !JOURNEY_RE.test(row.journey) || !CODE_RE.test(row.code))
+  if (!isSafeApplicationJourney(row.journey) || !CODE_RE.test(row.code))
     return null;
   return { level: row.level, journey: row.journey, code: row.code };
 }
@@ -134,7 +143,7 @@ export function collectApplicationFailures(
 }
 
 export async function pruneApplicationFailureReminders(nowMs: number) {
-  await repos.notificationDelivery.deleteExpiredFailureReminders(new Date(nowMs - STREAK_RESET_MS));
+  await repos.notificationDelivery.deleteExpiredFailureReminders(new Date(nowMs - REMINDER_RETENTION_MS));
 }
 
 // The parser excludes "|" in all three fields. The upgrade migration uses the same key.
@@ -142,56 +151,77 @@ function failureKey({ level, journey, code }: ParsedApplicationFailure): string 
   return [level, journey, code].join("|");
 }
 
-async function processFailures(
-  target: ApplicationFailureProjectTarget,
-  groups: ApplicationFailureGroup[],
+/** When a group repeats its alert, and what the alert says. */
+export interface AlertPolicy<Group extends { latestEventAtMs: number }> {
+  backoffMs: readonly number[];
+  resetMs: number;
+  key: (group: Group) => string;
+  prepare: (
+    target: AlertTarget,
+    due: Group[],
+    nowMs: number,
+  ) => ReturnType<typeof prepareApplicationFailure>;
+}
+
+const FAILURE_POLICY: AlertPolicy<ApplicationFailureGroup> = {
+  backoffMs: BACKOFF_MS,
+  resetMs: STREAK_RESET_MS,
+  key: failureKey,
+  prepare: ({ organizationId, projectId, projectName, deploymentId }, [primary, ...additionalFailures], nowMs) =>
+    prepareApplicationFailure({
+      organizationId, projectId, projectName, deploymentId, scannedAtMs: nowMs,
+      ...primary,
+      ...(additionalFailures.length ? { additionalFailures } : {}),
+    }),
+};
+
+/** Send one alert for every group that is due, and remember when each was last sent. */
+export async function sendDueAlerts<Group extends { latestEventAtMs: number }>(
+  target: AlertTarget,
+  groups: Group[],
+  policy: AlertPolicy<Group>,
   nowMs: number,
-  abandoned: () => boolean,
+  abandoned: () => boolean = () => false,
 ): Promise<void> {
-  const { organizationId, projectId, projectName, deploymentId } = target;
+  const { organizationId, projectId } = target;
   // Resolve recipients outside the transaction, but serialize the entire decision
   // across workers so two scans cannot both claim the same reminder.
   const lock = createProvisionLock(`application-failure:${organizationId}:${projectId}`);
   await lock.run(async () => {
     if (abandoned()) return;
     const rows = await repos.notificationDelivery.listFailureReminders(
-      organizationId, projectId, groups.map(failureKey), new Date(nowMs - STREAK_RESET_MS),
+      organizationId, projectId, groups.map(policy.key), new Date(nowMs - policy.resetMs),
     );
     if (abandoned()) return;
 
     const previous = new Map(rows.map(row => [row.failureKey, row]));
     const updates = new Map<string, ApplicationFailureReminder>();
-    const due: ApplicationFailureGroup[] = [];
+    const due: Group[] = [];
     for (const group of groups) {
-      const key = failureKey(group);
+      const key = policy.key(group);
       const prior = previous.get(key);
       if (prior) {
         if (group.latestEventAtMs > prior.lastEventAt.getTime()) {
           updates.set(key, { ...prior, lastEventAt: new Date(group.latestEventAtMs) });
         }
-        const delay = BACKOFF_MS[prior.streak - 1] ?? BACKOFF_MS[BACKOFF_MS.length - 1]!;
+        const delay = policy.backoffMs[prior.streak - 1] ?? policy.backoffMs[policy.backoffMs.length - 1]!;
         if (nowMs - prior.lastNotifiedAt.getTime() < delay) continue;
       }
       // Limit the outbound batch only. Suppressed groups cannot crowd out a new failure.
       if (due.length < MAX_GROUPS_PER_PROJECT) due.push(group);
     }
 
-    const [primary, ...additionalFailures] = due;
-    const save = primary && await prepareApplicationFailure({
-      organizationId, projectId, projectName, deploymentId, scannedAtMs: nowMs,
-      ...primary,
-      ...(additionalFailures.length ? { additionalFailures } : {}),
-    });
+    const save = due.length ? await policy.prepare(target, due, nowMs) : undefined;
     if (abandoned()) return;
     if (save?.count) {
       for (const group of due) {
-        const key = failureKey(group);
+        const key = policy.key(group);
         const prior = previous.get(key);
         updates.set(key, {
           organizationId, projectId, failureKey: key,
           lastNotifiedAt: new Date(nowMs),
           lastEventAt: new Date(Math.max(prior?.lastEventAt.getTime() ?? 0, group.latestEventAtMs)),
-          streak: Math.min((prior?.streak ?? 0) + 1, BACKOFF_MS.length),
+          streak: Math.min((prior?.streak ?? 0) + 1, policy.backoffMs.length),
         });
       }
     }
@@ -283,7 +313,7 @@ export async function scanServerGroupApplicationFailures(opts: {
       entries.length = 0;
       if (groups.length === 0) return;
       try {
-        await processFailures(target, groups, nowMs, () => abandoned);
+        await sendDueAlerts(target, groups, FAILURE_POLICY, nowMs, () => abandoned);
       } catch (err) {
         reportFailure(`notification failed for ${target.projectSlug ?? target.projectId}`, err);
       }

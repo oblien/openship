@@ -332,6 +332,16 @@ export function createDomainRepo(db: Database) {
       });
     },
 
+    /** An alias owned by another project must disqualify the shared edge key.
+     * Read just the ownership fields for the complete set in a single query. */
+    async listHostnameOwners(hostnames: string[]) {
+      if (!hostnames.length) return [];
+      return db.query.domain.findMany({
+        columns: { hostname: true, projectId: true, verified: true, status: true },
+        where: inArray(domain.hostname, hostnames.map(host => host.toLowerCase())),
+      });
+    },
+
     /**
      * Every hostname Openship tracks, instance-wide.
      *

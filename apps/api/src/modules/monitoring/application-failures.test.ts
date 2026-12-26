@@ -7,14 +7,13 @@ import {
   parseApplicationFailureLine,
   parseLogTimestampMs,
   pruneApplicationFailureReminders,
+  REMINDER_RETENTION_MS,
   scanServerGroupApplicationFailures,
   type ApplicationFailureProjectTarget,
 } from "@repo/platform/engine/modules/monitoring/application-failures";
 
 const BASE_MS = Date.parse("2026-12-21T01:30:00.000Z");
 const WINDOW_MS = 5 * 60_000;
-const HOUR_MS = 60 * 60_000;
-const STREAK_RESET_MS = 8 * HOUR_MS;
 const isoAt = (offsetMs: number) => new Date(BASE_MS + offsetMs).toISOString();
 
 function failureLine(
@@ -438,7 +437,7 @@ describe("scanServerGroupApplicationFailures", () => {
     await scan(975);
     await scan(990);
     expect(notify).toHaveBeenCalledTimes(4);
-    await pruneApplicationFailureReminders(BASE_MS + 990 * 60_000 + STREAK_RESET_MS);
+    await pruneApplicationFailureReminders(BASE_MS + 990 * 60_000 + REMINDER_RETENTION_MS);
     expect(await db.select().from(schema.applicationFailureReminder)).toHaveLength(0);
   });
 
