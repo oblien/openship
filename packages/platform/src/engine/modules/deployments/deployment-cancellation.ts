@@ -168,10 +168,6 @@ export async function completeDeploymentExecution(
   }
 }
 
-export function deploymentCancellationRequested(signal?: AbortSignal): boolean {
-  return signal?.aborted === true;
-}
-
 export function deploymentCancellationKeepsProvisioned(signal?: AbortSignal): boolean {
   if (!signal) return false;
   for (const execution of executions.values()) {

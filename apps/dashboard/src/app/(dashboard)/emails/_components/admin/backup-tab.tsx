@@ -1,5 +1,6 @@
 "use client";
 
+import { formatBytes } from "@/lib/formatBytes";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
@@ -614,16 +615,4 @@ function runPresentation(status: BackupRun["status"]) {
   if (status === "failed" || status === "server_error" || status === "cancelled")
     return { Icon: "x-circle" as const, bg: "bg-danger-bg", color: "text-danger", spin: false };
   return { Icon: "spinner" as const, bg: "bg-info-bg", color: "text-info", spin: true };
-}
-
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let v = n / 1024;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(1)} ${units[i]}`;
 }
