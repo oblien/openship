@@ -34,6 +34,7 @@ const ZERO: Summary = { pending: 0, opened: 0, errors: 0 };
 
 const h = vi.hoisted(() => ({
   run: vi.fn(),
+  repair: vi.fn(),
   resolve: vi.fn(),
   retain: vi.fn(),
   release: vi.fn(),
@@ -42,6 +43,9 @@ const h = vi.hoisted(() => ({
   tracked: true,
 }));
 
+vi.mock("@repo/platform/engine/modules/domains/project-edge.service", () => ({
+  repairRestartedUpstreams: h.repair,
+}));
 vi.mock("@repo/platform/engine/modules/monitoring/health-watch", () => ({
   runHealthWatch: h.run,
   isTrackedHealthContainer: () => h.tracked,
@@ -80,7 +84,7 @@ vi.mock("@repo/platform/engine/lib/ssh-manager", () => ({
 
 interface Stream {
   /** Push one transition. Its contents are deliberately irrelevant. */
-  fire: (containerId?: string) => void;
+  fire: (containerId?: string, action?: string) => void;
   /** The daemon (or the SSH bridge under it) hung up. */
   end: (err?: Error | null) => void;
   stopped: boolean;
@@ -115,8 +119,8 @@ function makeBox(opts: { supportsEvents?: boolean; failConnect?: boolean } = {})
             if (opts.failConnect) throw new Error("bridge refused");
             const stream: Stream = {
               stopped: false,
-              fire: (containerId = "container00001") =>
-                handlers.onEvent({ containerId, action: "die", atSeconds: 1 }),
+              fire: (containerId = "container00001", action = "die") =>
+                handlers.onEvent({ containerId, action, atSeconds: 1 }),
               end: (err = null) => handlers.onClose(err),
             };
             box.streams.push(stream);
@@ -174,6 +178,7 @@ beforeEach(async () => {
   h.target = "selfhosted";
   h.disabled = false;
   h.tracked = true;
+  h.repair.mockClear();
   h.run.mockReset();
   h.run.mockResolvedValue(ZERO);
   h.retain.mockClear();
@@ -204,7 +209,31 @@ describe("subscribing", () => {
     // A connect is itself a reason to read state — anything that changed while we
     // weren't listening has no event left to replay.
     expect(h.run).toHaveBeenCalledTimes(1);
-    expect(h.run.mock.calls[0]?.[0]).toEqual({ onlyServerKeys: new Set([key("srv1")]) });
+    expect(h.run.mock.calls[0]?.[0]).toMatchObject({ onlyServerKeys: new Set([key("srv1")]) });
+  });
+
+  it("checks every running bridge project on reconnect and only restarted ones thereafter", async () => {
+    h.run.mockImplementation(({ onRunningContainer }) => {
+      onRunningContainer({ id: "a", routeStrategy: "container-ip" }, "a1", "c1");
+      onRunningContainer({ id: "a", routeStrategy: "container-ip" }, "a1", "c2");
+      onRunningContainer({ id: "b", routeStrategy: "container-ip" }, "b1", "c3");
+      onRunningContainer({ id: "c", routeStrategy: "loopback-port" }, "c9", "c4");
+      return ZERO;
+    });
+    await renew([key("srv1")]);
+    await advance(DEBOUNCE_MS);
+    expect(h.repair).toHaveBeenCalledExactlyOnceWith("org1", "srv1",
+      new Map([["a", "a1"], ["b", "b1"]]), expect.any(Function));
+    h.repair.mockClear();
+
+    const stream = box("srv1").live();
+    stream.fire("c1", "start");
+    stream.fire("c2", "healthy");
+    stream.fire("c3", "die");
+    stream.fire("c4", "start");
+    await advance(MIN_RUN_GAP_MS);
+    expect(h.repair).toHaveBeenCalledExactlyOnceWith("org1", "srv1",
+      new Map([["a", "a1"]]), expect.any(Function));
   });
 
   it("treats a second renewal as a lease renewal, not a second stream", async () => {
@@ -264,7 +293,7 @@ describe("one sweep per burst", () => {
     expect(h.run).toHaveBeenCalledTimes(1);
     // Same request whichever container moved — there is no container→workload index
     // here on purpose; the sweep re-reads the whole box anyway.
-    expect(h.run.mock.calls[0]?.[0]).toEqual({ onlyServerKeys: new Set([key("srv1")]) });
+    expect(h.run.mock.calls[0]?.[0]).toMatchObject({ onlyServerKeys: new Set([key("srv1")]) });
   });
 
   it("holds a continuously flapping box to the floor", async () => {
