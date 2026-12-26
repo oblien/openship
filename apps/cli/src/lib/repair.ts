@@ -10,9 +10,10 @@
  */
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { createPgliteLock } from "@repo/db/lock";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { LOG_DIR, OS_DIR } from "./paths";
 import chalk from "chalk";
@@ -42,6 +43,7 @@ import {
   freshStart,
   hasResetwal,
   deepHeal,
+  RestoreBackupError,
 } from "./heal";
 
 /** Narrow clack's cancel symbol; Ctrl-C/Esc exits cleanly. Copied from wizard.ts
@@ -97,10 +99,9 @@ export async function waitApiHealthy(seconds = 60): Promise<boolean> {
   return false;
 }
 
-/** Poll until the API STOPS answering (post-stop) so the DB lock is released
- *  before we touch the data dir. */
-async function waitApiDown(seconds = 20): Promise<boolean> {
-  for (let i = 0; i < seconds; i++) {
+/** Allow the API time to stop answering after service shutdown. */
+async function waitApiDown(attempts = 20): Promise<boolean> {
+  for (let i = 0; i < attempts; i++) {
     if (!(await apiReachable())) return true;
     await new Promise((r) => setTimeout(r, 500));
   }
@@ -412,6 +413,50 @@ export async function gatherStatus(): Promise<DoctorStatus> {
 
 /* ── Repair ───────────────────────────────────────────────────────────────── */
 
+/** Hold the same lock as PGlite throughout each offline repair step. */
+export async function withStoppedDatabase<T>(
+  action: (dataDir: string, stopDetail: string) => T,
+): Promise<
+  | { kind: "value"; value: T }
+  | { kind: "blocked"; detail: string }
+  | { kind: "failed"; error: unknown }
+> {
+  const stopped = stopService();
+  const retry = "Stop the remaining Openship instance and retry.";
+  if (!(await waitApiDown())) {
+    return { kind: "blocked", detail: `The API is still answering on port ${apiPort()}. ${retry}` };
+  }
+  if (serviceStatus().running) {
+    return { kind: "blocked", detail: `The Openship service is still running. ${retry}` };
+  }
+
+  const dataDir = resolve(resolveDataDir());
+  const lock = createPgliteLock();
+  // Poll here because the lock's own wait prints to stdout, which would break --json.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await lock.acquire(dataDir, { waitMs: 0, takeover: false });
+      break;
+    } catch (error) {
+      if (attempt < 5) {
+        // diagnostics-ignore: a stopping API may still be closing the database.
+        await new Promise((r) => setTimeout(r, 500));
+        continue;
+      }
+      observeCaughtError(error, "cli/lib/repair");
+      return { kind: "blocked", detail: `Repair did not start. ${(error as Error).message}` };
+    }
+  }
+  try {
+    return { kind: "value", value: action(dataDir, stopped.detail) };
+  } catch (error) {
+    observeCaughtError(error, "cli/lib/repair");
+    return { kind: "failed", error };
+  } finally {
+    lock.release();
+  }
+}
+
 /** Reinstall + start the service, preserving a real public URL if one was set
  *  (a local/localhost URL means a private box → defaults are correct). */
 async function bringUp(): Promise<boolean> {
@@ -419,6 +464,32 @@ async function bringUp(): Promise<boolean> {
   const publicUrl = url && !/^https?:\/\/localhost/i.test(url) ? url : undefined;
   await startService(publicUrl ? { publicUrl } : {}, { quiet: true } as { quiet?: boolean });
   return waitApiHealthy(60);
+}
+
+/** Put the service back when a stopped repair fails before its normal restart. */
+export async function restartAfterRepairFailure(detail: string): Promise<string> {
+  try {
+    if (await bringUp()) return detail;
+    return `${detail} The service did not become healthy after the failed repair.`;
+  } catch (error) {
+    observeCaughtError(error, "cli/lib/repair");
+    return `${detail} The service could not be restarted: ${(error as Error).message}`;
+  }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function restoreFailureDetail(error: RestoreBackupError): string {
+  if (error.discardedDir) {
+    return `Restore failed. Backup preserved at ${error.backupDir}. Previous data is parked at ${error.discardedDir}. The service remains stopped.`;
+  }
+  return `Restore failed. Backup preserved at ${error.backupDir}. The data directory may be incomplete. The service remains stopped.`;
+}
+
+function stoppedRecoveryDetail(error: unknown, backupDir: string | null): string {
+  return `Recovery failed: ${errorMessage(error)}. Backup preserved at ${backupDir}. The service remains stopped.`;
 }
 
 export interface RepairResult {
@@ -437,36 +508,46 @@ export async function runRepair(): Promise<RepairResult> {
     return { healed: false, backupDir: null, detail: "No embedded database at " + resolveDataDir() + " — nothing to repair (external/Postgres DBs are managed by the database server)." };
   }
 
-  // 1. Stop the service so the DB lock is released before we touch the dir.
   const sp = spinner();
   sp.start("Stopping the service");
-  const stopped = stopService();
-  await waitApiDown(20);
-  sp.stop(`Service stopped (${stopped.detail}).`);
-
-  // 2. Back up the whole data dir FIRST — nothing destructive runs before this.
   let backupDir: string | null = null;
-  const bk = spinner();
-  bk.start("Backing up the database");
-  try {
-    backupDir = backupDataDir();
-    bk.stop(`Backup saved → ${chalk.dim(backupDir)}`);
-  } catch (err) {
-    observeCaughtError(err, "cli/lib/repair");
-    bk.stop("Backup failed — aborting to protect your data.", 1);
-    await bringUp();
-    return { healed: false, backupDir: null, detail: `Backup failed: ${(err as Error).message}` };
-  }
+  const light = await withStoppedDatabase((dataDir, stopDetail) => {
+    sp.stop(`Service stopped (${stopDetail}).`);
 
-  // 3. In-place heal (clear stale lock + trim the corrupt WAL tail).
-  const hp = spinner();
-  hp.start("Repairing the database");
-  const healRes = healDataDir();
-  hp.stop(
-    `Repaired (${healRes.removedPostmasterPid ? "cleared stale lock; " : ""}${
-      healRes.trimmedWalSegment ? `trimmed WAL ${healRes.trimmedWalSegment}` : "no WAL tail to trim"
-    }).`,
-  );
+    const bk = spinner();
+    bk.start("Backing up the database");
+    try {
+      backupDir = backupDataDir(dataDir);
+      bk.stop(`Backup saved: ${chalk.dim(backupDir)}`);
+    } catch (err) {
+      observeCaughtError(err, "cli/lib/repair");
+      bk.stop("Backup failed. Repair aborted to protect your data.", 1);
+      return `Backup failed: ${(err as Error).message}`;
+    }
+
+    const hp = spinner();
+    hp.start("Repairing the database");
+    const healRes = healDataDir(dataDir);
+    hp.stop(
+      `Repaired (${healRes.removedPostmasterPid ? "cleared stale lock; " : ""}${
+        healRes.trimmedWalSegment ? `trimmed WAL ${healRes.trimmedWalSegment}` : "no WAL tail to trim"
+      }).`,
+    );
+    return null;
+  });
+  if (light.kind === "blocked") {
+    sp.stop(light.detail, 1);
+    return { healed: false, backupDir, detail: light.detail };
+  }
+  if (light.kind === "failed") {
+    const detail = await restartAfterRepairFailure(`Repair failed: ${errorMessage(light.error)}`);
+    sp.stop(detail, 1);
+    return { healed: false, backupDir, detail };
+  }
+  if (light.value) {
+    await bringUp();
+    return { healed: false, backupDir, detail: light.value };
+  }
 
   // 4. Bring it back up and verify the DB actually answers.
   const up = spinner();
@@ -475,7 +556,7 @@ export async function runRepair(): Promise<RepairResult> {
   let verified = healthy && !!(await internalGet("/api/system/health"))?.db?.ok;
   up.stop(verified ? chalk.green("Database is healthy again.") : "Still not healthy after the light repair.", verified ? 0 : 1);
   if (verified) {
-    return { healed: true, backupDir, detail: "In-place repair succeeded — your data is intact." };
+    return { healed: true, backupDir, detail: "In-place repair succeeded. The database reports healthy." };
   }
 
   // 5. Escalate — offer a deeper heal (if pg_resetwal is present), then
@@ -490,55 +571,57 @@ export async function runRepair(): Promise<RepairResult> {
     await select({ message: "The light repair didn't fully recover it. What next?", options }),
   );
 
-  if (choice === "deep") {
-    stopService();
-    await waitApiDown(20);
-    const d = spinner();
-    d.start("Running deep repair (pg_resetwal)");
-    try {
-      deepHeal();
-      d.stop("Deep repair done.");
-    } catch (err) {
-      observeCaughtError(err, "cli/lib/repair");
-      d.stop(`Deep repair failed: ${(err as Error).message}`, 1);
+  if (choice === "deep" || choice === "restore" || choice === "fresh") {
+    const recovery = spinner();
+    recovery.start("Stopping the service for further recovery");
+    const result = await withStoppedDatabase((dataDir) => {
+      if (choice === "deep") {
+        deepHeal(dataDir);
+        return null;
+      }
+      if (choice === "restore") {
+        restoreBackup(backupDir!, dataDir);
+        return null;
+      }
+      return freshStart(dataDir);
+    });
+    if (result.kind === "blocked") {
+      recovery.stop(result.detail, 1);
+      return { healed: false, backupDir, detail: result.detail };
     }
+    if (result.kind === "failed") {
+      let detail: string;
+      if (choice === "restore") {
+        detail = result.error instanceof RestoreBackupError
+          ? restoreFailureDetail(result.error)
+          : await restartAfterRepairFailure(`Restore failed: ${errorMessage(result.error)}`);
+      } else if (choice === "deep" || !dataDirExists()) {
+        // pg_resetwal can fail after it has already rewritten WAL.
+        detail = stoppedRecoveryDetail(result.error, backupDir);
+      } else {
+        detail = await restartAfterRepairFailure(`Recovery failed: ${errorMessage(result.error)}`);
+      }
+      recovery.stop(detail, 1);
+      return { healed: false, backupDir, detail };
+    }
+    recovery.stop(choice === "fresh" ? `Corrupt data parked at ${chalk.dim(result.value)}` : "Recovery step completed.");
+
     healthy = await bringUp();
+    if (choice === "restore") {
+      return { healed: false, backupDir, detail: `Restored to the pre-repair state (${backupDir}).` };
+    }
     verified = healthy && !!(await internalGet("/api/system/health"))?.db?.ok;
+    if (choice === "fresh") {
+      return {
+        healed: verified,
+        backupDir,
+        detail: verified
+          ? `Fresh database started. Your old data is at ${result.value} (and a backup at ${backupDir}).`
+          : "Started a fresh database but could not verify database health. Check the logs.",
+      };
+    }
     if (verified) return { healed: true, backupDir, detail: "Deep repair succeeded." };
     log.warn("Deep repair didn't recover it either.");
-  }
-
-  if (choice === "restore") {
-    stopService();
-    await waitApiDown(20);
-    const r = spinner();
-    r.start("Restoring the backup");
-    try {
-      restoreBackup(backupDir!);
-      r.stop("Backup restored.");
-    } catch (err) {
-      observeCaughtError(err, "cli/lib/repair");
-      r.stop(`Restore failed: ${(err as Error).message}`, 1);
-    }
-    await bringUp();
-    return { healed: false, backupDir, detail: `Restored to the pre-repair state (${backupDir}).` };
-  }
-
-  if (choice === "fresh") {
-    stopService();
-    await waitApiDown(20);
-    const f = spinner();
-    f.start("Starting a fresh database");
-    const aside = freshStart();
-    f.stop(`Corrupt data parked → ${chalk.dim(aside)}`);
-    const ok = await bringUp();
-    return {
-      healed: ok,
-      backupDir,
-      detail: ok
-        ? `Fresh database started. Your old data is at ${aside} (and a backup at ${backupDir}).`
-        : "Started a fresh database but the API still isn't healthy — check the logs.",
-    };
   }
 
   return { healed: false, backupDir, detail: `Left unrepaired. Backup preserved at ${backupDir}.` };
