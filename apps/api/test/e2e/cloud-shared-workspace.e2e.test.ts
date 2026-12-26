@@ -68,7 +68,7 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
   const routes = new Map<string, any>();
   const providerDelete = vi.fn();
   const providerResize = vi.fn();
-  const network = managedRouteNetwork();
+  const vmNetwork = managedRouteNetwork();
   const hostExec = async (script: string) =>
     (
       await command("docker", ["exec", helperId, "chroot", "/host", "/bin/sh", "-c", script], {
@@ -165,7 +165,7 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
         workloads: { list: async () => [] },
         delete: providerDelete,
         resources: { update: providerResize },
-        network,
+        network: vmNetwork,
       }),
       pages: {
         get: async (slug: string) => {
@@ -344,7 +344,7 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
     const [first, second] = await Promise.all([a.getContainerInfo(aId), b.getContainerInfo(bId)]);
     expect(first.hostPortByContainerPort?.[8080]).not.toBe(second.hostPortByContainerPort?.[8080]);
     for (const app of [first, second]) {
-      expect(network.addFirewallRule).toHaveBeenCalledWith({
+      expect(vmNetwork.addFirewallRule).toHaveBeenCalledWith({
         expected_revision: expect.any(Number),
         port: app.hostPortByContainerPort![8080],
         exposure: ["edge"],
@@ -663,7 +663,7 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
     expect(routes.has(`${ids[1]}.opsh.io`)).toBe(true);
     // Provider network settings belong to the host; deleting an application
     // removes its route and listener without resetting the server's allowlist.
-    expect((await network.getFirewall()).edge_port_ranges).toContainEqual({
+    expect((await vmNetwork.getFirewall()).edge_port_ranges).toContainEqual({
       start: siblingPort,
       end: siblingPort,
     });
