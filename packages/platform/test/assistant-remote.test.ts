@@ -3,7 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile, rename, rm, cp, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { connect } from "node:net";
+import { connect, createServer } from "node:net";
 import { Server, type Connection } from "ssh2";
 import { SshExecutor } from "../../adapters/src/system/ssh-executor";
 import type { CommandExecutor } from "@repo/adapters";
@@ -378,6 +378,46 @@ describe.skipIf(process.env.OPENSHIP_ASSISTANT_E2E !== "1")(
         expect(JSON.parse(await readFile(path, "utf8"))).toEqual(first);
       } finally {
         host.startupDelay = false;
+      }
+    }, 120000);
+
+    it("starts on another port when the chosen one is taken", async () => {
+      const row = connection("taken-port");
+      rows.push(row);
+      const other = createServer((socket) => socket.destroy());
+      const reads = vi.spyOn(host.executor!, "readFile");
+      let takenPort: number | undefined;
+      const write = host.executor!.writeFile;
+      const writes = vi.spyOn(host.executor!, "writeFile").mockImplementation(async (...args) => {
+        const port = /ADDR=127\.0\.0\.1:(\d+)/.exec(String(args[1]))?.[1];
+        if (port && takenPort === undefined) {
+          // Race the first launch after its preflight check.
+          takenPort = Number(port);
+          await new Promise<void>((resolve, reject) => {
+            other.once("error", (error: NodeJS.ErrnoException) =>
+              error.code === "EADDRINUSE" ? resolve() : reject(error),
+            );
+            other.listen(Number(port), "127.0.0.1", resolve);
+          });
+        }
+        await write(...args);
+      });
+      try {
+        clients.push(await createRemoteAssistantClient(row));
+        const path = join(
+          directory,
+          ".openship/assistants",
+          assistantProfileKey(row),
+          "service.json",
+        );
+        const { port } = JSON.parse(await readFile(path, "utf8"));
+        expect(takenPort).toBeDefined();
+        expect(port).not.toBe(takenPort);
+        expect(reads.mock.calls.some(([file]) => file.endsWith("/service.log"))).toBe(false);
+      } finally {
+        reads.mockRestore();
+        writes.mockRestore();
+        if (other.listening) other.close();
       }
     }, 120000);
 
