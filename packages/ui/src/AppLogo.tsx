@@ -131,6 +131,8 @@ const BRAND_LOGO: Record<
   mindwire: { src: "/app-logos/mindwire.svg", fill: true },
   // Beszel is not on simpleicons; vendor its official gradient B mark.
   beszel: { src: "/app-logos/beszel.svg" },
+  // Zeqqat is not on simpleicons; vendor its own full-bleed square mark.
+  zeqqat: { src: "/app-logos/zeqqat.svg", fill: true },
 };
 
 // The Valkey app retains the historical "redis" template ID. Keep that alias

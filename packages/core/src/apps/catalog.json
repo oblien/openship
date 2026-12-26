@@ -11088,6 +11088,239 @@
         ],
         "article": "## Calendars and contacts for your mailboxes\n\nRadicale adds CalDAV calendars and CardDAV address books alongside OpenShip Mail. It is an optional app: install it on the mail server or another server, then manage its deployments, settings, and storage under Apps.\n\nIt uses Radicale's built-in IMAP authentication. Users sign in with their **full mailbox email address and mailbox password**, including mailboxes on additional domains hosted by that IMAP server. There is no second account database or administrator password to synchronize. Each mailbox can access only its own collections.\n\n## Install\n\n1. Set up Mail and create your mailboxes first. Copy the hostname from **Mail → Overview**, for example `mail.example.com`.\n2. Install Radicale and enter that hostname as **IMAP hostname**. The app must be able to reach it on port **993**, and the mail server must present a valid, trusted TLS certificate for that hostname. Authentication fails if the certificate is invalid or the server is unreachable.\n3. Give Radicale its own HTTPS hostname, such as `dav.example.com`, using the standard app domain settings. Wait for the domain and certificate to be ready before connecting clients. Keep the existing mail, MX, and webmail DNS records unchanged.\n4. Open the HTTPS address and sign in with a mailbox account. Use Radicale's collection manager to create a calendar and an address book, or import existing `.ics` and `.vcf` files.\n\nThe app can also use an existing external IMAPS server. That server must allow password authentication; OAuth-only mail providers are not supported by this template. When hosting the app in Cloud, the IMAPS hostname must be reachable from Cloud.\n\n## Connect native clients\n\nAdd a **CalDAV account** for calendars and a **CardDAV account** for contacts. Enter the Radicale server hostname, enable SSL/TLS, use port **443**, and supply your full mailbox email address and password. In DAVx⁵, use “Login with URL and user name” and enter the full HTTPS URL. For clients that require a collection URL, copy it from Radicale's collection manager.\n\nRadicale serves `/.well-known/caldav` and `/.well-known/carddav` on its own hostname. OpenShip's standard HTTPS routing passes these requests and DAV methods to the app. Entering the DAV hostname lets compatible clients discover the collections without a custom path.\n\nFor clients that discover a server from the **email domain alone**, publish these optional DNS records for each mailbox domain (replace the target with your DAV hostname):\n\n```text\n_caldavs._tcp.example.com.  SRV  0 1 443 dav.example.com.\n_carddavs._tcp.example.com. SRV  0 1 443 dav.example.com.\n_caldavs._tcp.example.com.  TXT  \"path=/\"\n_carddavs._tcp.example.com. TXT  \"path=/\"\n```\n\nDNS discovery support varies by client. The explicit HTTPS server address works without these records. If a client instead checks the mailbox domain's website for well-known URLs, configure redirects for those two paths on that website to the DAV HTTPS address; installing this app does not change another site's routes.\n\n## Passwords and stored data\n\nSuccessful logins are not cached. Changing a mailbox password or disabling its IMAP access applies to the next DAV request. Update the password in your calendar and contacts clients when it changes in Mail.\n\nCollections live in the app's persistent `radicale_data` volume under `/var/lib/radicale/collections`, and survive deployments and container replacement. Include that volume in your backup plan. Removing a mailbox does not erase its stored collections; deleting and recreating the same mailbox address gives it access to those collections again. Renaming an address does not move its collections. Export or remove the old collections before reassigning an address.\n\nThe included web page manages collections and imports/exports. Calendar and contacts views inside OpenShip Webmail are a separate feature; this app does not add JMAP or change email delivery.\n\nSee the [Radicale documentation](https://radicale.org/v3.html) for client setup and collection management."
       }
+    },
+    {
+      "$schema": "https://openship.io/app.schema.json",
+      "available": true,
+      "minEngine": "0.6.6",
+      "id": "zeqqat",
+      "name": "Zeqqat",
+      "description": "One connection from your AI to your apps. Your API keys stay on your server, you decide what the AI may do, and every call is logged.",
+      "repository": "https://github.com/zeqqat/zeqqat",
+      "kind": "template",
+      "logo": "zeqqat",
+      "category": "automation",
+      "tags": [
+        "ai",
+        "agents",
+        "mcp",
+        "integrations",
+        "loops"
+      ],
+      "framework": "docker-compose",
+      "services": [
+        {
+          "name": "zeqqat",
+          "image": "ghcr.io/zeqqat/zeqqat:0.16.2",
+          "ports": [
+            "8231:3000"
+          ],
+          "exposedPort": 3000,
+          "exposed": true,
+          "routes": [
+            {
+              "port": 3000
+            }
+          ],
+          "dependsOn": [
+            "zeqqat-db"
+          ],
+          "environment": {
+            "ZEQQAT_PUBLIC_URL": "{{publicUrl:zeqqat}}",
+            "ZEQQAT_EDITION": "self-hosted",
+            "DATABASE_URL": "postgresql://zeqqat:{{config:POSTGRES_PASSWORD}}@zeqqat-db:5432/zeqqat"
+          },
+          "secretEnv": [
+            "DATABASE_URL",
+            "BETTER_AUTH_SECRET",
+            "OPENSHIP_ENCRYPTION_KEY",
+            "SMTP_URL"
+          ],
+          "commandArgv": [
+            "sh",
+            "-c",
+            "until nc -z zeqqat-db 5432 2>/dev/null; do sleep 1; done; export ZEQQAT_ENCRYPTION_KEY=\"${ZEQQAT_ENCRYPTION_KEY:-$(printf %s \"$OPENSHIP_ENCRYPTION_KEY\" | xxd -r -p | base64)}\"; exec node server.js"
+          ],
+          "healthcheck": {
+            "test": [
+              "CMD",
+              "wget",
+              "-qO-",
+              "http://127.0.0.1:3000/api/health"
+            ],
+            "interval": "10s",
+            "timeout": "5s",
+            "retries": 12,
+            "startPeriod": "60s"
+          },
+          "restart": "unless-stopped"
+        },
+        {
+          "name": "zeqqat-db",
+          "image": "postgres:17-alpine",
+          "environment": {
+            "POSTGRES_USER": "zeqqat",
+            "POSTGRES_DB": "zeqqat"
+          },
+          "secretEnv": [
+            "POSTGRES_PASSWORD"
+          ],
+          "volumes": [
+            "zeqqat_db:/var/lib/postgresql/data"
+          ],
+          "healthcheck": {
+            "test": [
+              "CMD-SHELL",
+              "pg_isready -U zeqqat -d zeqqat"
+            ],
+            "interval": "10s",
+            "timeout": "5s",
+            "retries": 5,
+            "startPeriod": "10s"
+          },
+          "restart": "unless-stopped"
+        }
+      ],
+      "configFields": [
+        {
+          "key": "POSTGRES_PASSWORD",
+          "service": "zeqqat-db",
+          "label": "Database password",
+          "help": "Auto-generated. The password for Zeqqat's Postgres database.",
+          "generate": "secret",
+          "secret": true
+        },
+        {
+          "key": "BETTER_AUTH_SECRET",
+          "service": "zeqqat",
+          "label": "Session secret",
+          "help": "Auto-generated. Signs sign-in sessions.",
+          "generate": "secret",
+          "secret": true
+        },
+        {
+          "key": "OPENSHIP_ENCRYPTION_KEY",
+          "service": "zeqqat",
+          "label": "Encryption key",
+          "help": "Auto-generated. Encrypts the API keys you store in Zeqqat. Keep it: with a new key, stored API keys can't be read.",
+          "generate": "secret",
+          "secret": true
+        }
+      ],
+      "management": {
+        "kind": "schema"
+      },
+      "settings": [
+        {
+          "id": "privacy",
+          "label": "Privacy",
+          "fields": [
+            {
+              "key": "ZEQQAT_TELEMETRY",
+              "service": "zeqqat",
+              "label": "Anonymous install ping",
+              "help": "Tells zeqqat.com on startup and daily that this install exists: a random-looking id, the version, whether it started, which kinds of apps are connected, whether an agent is, and a rough range of calls. No names, emails, addresses, keys or call contents.",
+              "type": "boolean",
+              "trueValue": "1",
+              "falseValue": "0",
+              "default": "1",
+              "installStep": true,
+              "requiresRedeploy": true
+            }
+          ]
+        },
+        {
+          "id": "email",
+          "label": "Email",
+          "description": "Optional. Lets Zeqqat email password reset links. Without it, the owner makes them on the Members page.",
+          "fields": [
+            {
+              "key": "MAIL_FROM",
+              "service": "zeqqat",
+              "label": "Sender address",
+              "type": "text",
+              "placeholder": "zeqqat@example.com",
+              "requiresRedeploy": true
+            },
+            {
+              "key": "SMTP_URL",
+              "service": "zeqqat",
+              "label": "SMTP URL",
+              "help": "For example smtps://user:password@smtp.example.com:465",
+              "type": "password",
+              "secret": true,
+              "requiresRedeploy": true
+            }
+          ]
+        }
+      ],
+      "endpoints": [
+        {
+          "service": "zeqqat",
+          "port": 3000,
+          "label": "Dashboard and AI connection",
+          "kind": "http",
+          "defaultMode": "domain",
+          "allowedModes": [
+            "domain",
+            "port"
+          ]
+        },
+        {
+          "service": "zeqqat-db",
+          "port": 5432,
+          "label": "Database",
+          "kind": "tcp",
+          "scope": "internal",
+          "defaultMode": "internal",
+          "allowedModes": [
+            "internal"
+          ]
+        }
+      ],
+      "connection": {
+        "title": "Set up Zeqqat",
+        "description": "Open Zeqqat and create the first account. It owns this install, and everyone after it needs an invite.",
+        "guide": {
+          "defaultMode": "public",
+          "intro": "Your project gets its own Zeqqat, with a private Postgres database.",
+          "useHint": "Connect an app in Zeqqat, then add the MCP URL it gives you to Claude, ChatGPT, Cursor or any other MCP client."
+        },
+        "outputs": [
+          {
+            "id": "url",
+            "label": "Zeqqat",
+            "source": "publicUrl:zeqqat",
+            "kind": "url",
+            "recommended": true,
+            "help": "The first visit asks you to create the owner account."
+          }
+        ],
+        "firstLogin": {
+          "note": "Create the owner account as soon as it deploys: until then, anyone who opens the address can. Use a domain with HTTPS, because AI apps such as Claude only connect over https."
+        }
+      },
+      "marketplace": {
+        "features": [
+          {
+            "title": "One connection",
+            "description": "Your AI adds one URL and reaches every app you connect."
+          },
+          {
+            "title": "Keys stay out of the AI",
+            "description": "API keys are encrypted on your server and never shown to the model."
+          },
+          {
+            "title": "Your rules, on record",
+            "description": "Allow reading, creating, editing or deleting per connection, and see every call."
+          },
+          {
+            "title": "Loops",
+            "description": "Jobs your AI repeats across your apps to move one number, learning from each run."
+          }
+        ],
+        "article": "## One connection from your AI to your apps\n\nConnect your apps to Zeqqat once, then give your AI a single URL. It works with Claude, ChatGPT, Cursor, Gemini and any other MCP client. Your AI finds the tool it needs, and Zeqqat checks your rules, makes the call and records it.\n\nAPI keys are encrypted in your own database and never sent to the model. Passwords and tokens in an app's response are removed before the AI sees it.\n\nZeqqat comes with apps such as Openship, Coolify, GitHub and Umami. You can add any other app that has an OpenAPI spec or its own MCP server.\n\n## After deployment\n\n1. Open the address and create the first account. It owns the install, and everyone else joins with an invite.\n2. Connect an app and choose what your AI may do with it: read, create, edit or delete.\n3. Copy the MCP URL that Zeqqat gives you into your AI app and sign in when it asks.\n\nUse a domain with HTTPS. AI apps such as Claude only connect over `https`.\n\n## Loops\n\nA loop is a job your AI repeats to move one number, across as many apps as it needs. For example: every week, find the pages that Google shows but nobody clicks, rewrite their titles and check the clicks. Each run starts with what the last one learned.\n\nZeqqat doesn't start loops by itself. Run one by pasting a line into your AI, or put that line in your AI's own schedule.\n\n## Backups and the install ping\n\nBack up the `zeqqat_db` volume together with the **Encryption key** from the app's environment. Without that key, the API keys you stored can't be read.\n\nZeqqat sends an anonymous ping to zeqqat.com on startup and daily: an install id, the version, whether it started, which kinds of apps are connected, whether an agent is connected, and a rough range of calls. Turn it off during install or later in the app's settings.\n\nThe [Zeqqat documentation](https://zeqqat.com/i/docs) covers permissions, loops and every setting."
+      }
     }
   ]
 }
