@@ -2,6 +2,9 @@ import type { RemoveProjectInput } from "@repo/contracts";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 import React, { useEffect, useId, useState } from "react";
+import Link from "next/link";
+import { scopedBillingHref } from "@/lib/billing-links";
+import { getActiveOrganizationId } from "@/lib/api/client";
 import { projectsApi } from "@/lib/api";
 import { connectionsApi, type ConnectionConsumer } from "@/lib/api/connections";
 import { Checkbox } from "@/components/ui/Checkbox";
@@ -32,6 +35,7 @@ interface ServicePreview {
 
 interface Preview {
   selfHosted: boolean;
+  renewalWorkspaceId?: string;
   services: ServicePreview[];
   deploymentVolumes: string[];
   networks: string[];
@@ -108,6 +112,7 @@ const DeletionModalContent = ({
         if (res?.success && res.preview) {
           setPreview({
             selfHosted: res.preview.selfHosted,
+            renewalWorkspaceId: res.preview.renewalWorkspaceId,
             services: res.preview.services,
             deploymentVolumes: res.preview.deploymentVolumes,
             networks: res.preview.networks,
@@ -202,6 +207,19 @@ const DeletionModalContent = ({
           <p className="text-sm text-muted-foreground">
             {t.projectSettings.deletion.aboutToPrefix}<strong className="text-foreground">{projectName}</strong>{t.projectSettings.deletion.aboutToSuffix}
           </p>
+
+          {preview?.renewalWorkspaceId && (
+            <div className="rounded-xl border border-warning-border bg-warning-bg px-3 py-2.5 text-xs leading-relaxed text-warning">
+              <p>{t.projectSettings.deletion.expiredCloudPlan}</p>
+              <Link
+                href={scopedBillingHref("/billing/plans", { workspaceId: preview.renewalWorkspaceId, organizationId: getActiveOrganizationId() })}
+                prefetch={false}
+                className="mt-1.5 inline-block font-medium underline"
+              >
+                {t.projectSettings.deletion.reviewCloudPlan}
+              </Link>
+            </div>
+          )}
 
           {/* Linked projects. Not a choice: the link can't outlive the app, so
               deleting it unlinks them. They keep running — this says so. */}

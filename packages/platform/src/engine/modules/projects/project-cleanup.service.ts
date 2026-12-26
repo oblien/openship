@@ -18,6 +18,7 @@ import {
   BareRuntime,
   CloudDockerRuntime,
   CloudInfraProvider,
+  cloudWorkspaceStatus,
   edgeProxyFor,
   ownsBuiltImage,
   type EdgeProxyApi,
@@ -43,6 +44,8 @@ import type { HostPortTargetIdentity } from "../../lib/host-port-target";
 import { connectionHostPortTargetKey } from "../../lib/host-port-target";
 import { convergeTargetHostPortClaims } from "../deployments/pinned-host-ports";
 import { cloudDockerWorkspaceForCleanup } from "../../lib/cloud-docker-workspace";
+import { readCloudWorkspaceHost } from "../../lib/cloud-workspace-host";
+import { getOblienBillingApi } from "../../lib/oblien-client";
 
 /** Identity keys a DELETE may act on: each one proves the container is this
  *  project's. Deliberately excludes `compose` (see ResolveLiveStateInput.tiers). */
@@ -163,6 +166,7 @@ export interface DeletionPreview {
   projectName: string;
   /** Self-hosted (docker / bare / ssh) or cloud? Cloud teardown is always complete. */
   selfHosted: boolean;
+  renewalWorkspaceId?: string;
   services: DeletionPreviewService[];
   /** Named volumes attached to the main deployment container, if any. */
   deploymentVolumes: string[];
@@ -905,6 +909,19 @@ export async function collectProjectManifest(
   };
 }
 
+/** Verify the stopped VM and expired subscription before offering Billing. */
+async function deletionRenewalWorkspace(project: Project): Promise<string | undefined> {
+  if (!project.workspaceId) return;
+  const owner = await repos.cloudWorkspace.findByIdInOrganization(project.workspaceId, project.organizationId);
+  if (!owner?.namespace || owner.remote || !["canceled", "credit_exhausted"].includes(owner.subscriptionStatus)) return;
+  const { provider } = await readCloudWorkspaceHost(project.organizationId, owner.id);
+  if (!provider || !["stopped", "paused", "suspended"].includes(cloudWorkspaceStatus(provider.workspace))) return;
+  const { subscription } = await getOblienBillingApi().getSubscription(owner.namespace);
+  const ended = owner.subscriptionStatus === "canceled" ||
+    (owner.currentPeriodEnd !== null && owner.currentPeriodEnd.getTime() <= Date.now());
+  if (subscription?.status === "canceled" || (!subscription && ended)) return owner.id;
+}
+
 export async function projectCustomHostnames(projectId: string): Promise<string[]> {
   const domains = await repos.domain.listByProject(projectId);
   return [...new Set(domains.filter(d => d.domainType === "custom").map(d => d.hostname.toLowerCase()))];
@@ -924,6 +941,12 @@ export async function previewProjectDeletion(project: Project): Promise<Deletion
       customDomains: await projectCustomHostnames(project.id),
       deploymentVolumes: [], networks: [], totalVolumes: 0 };
   }
+
+  const renewal = withTimeout(deletionRenewalWorkspace(project), 5_000, "Check the Cloud plan for project deletion")
+    .catch((error) => {
+      observeCaughtError(error, "platform/engine/modules/projects/project-cleanup.service");
+      return undefined;
+    });
   const services = await repos.service.listByProject(project.id, { includeArchived: true }).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-cleanup.service"); return []; });
   const { rows: allDeps } = await repos.deployment.listByProject(project.id, { perPage: 1000 });
 
@@ -1052,11 +1075,13 @@ export async function previewProjectDeletion(project: Project): Promise<Deletion
     observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-cleanup.service");
     return [] as string[];
   });
+  const renewalWorkspaceId = await renewal;
 
   return {
     projectId: project.id,
     projectName: project.name,
     selfHosted,
+    ...(renewalWorkspaceId && { renewalWorkspaceId }),
     services: previewServices,
     deploymentVolumes: Array.from(new Set(deploymentVolumes)),
     networks: Array.from(networkSlugs).map((slug) => `openship-${slug}`),
