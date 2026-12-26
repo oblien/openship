@@ -170,6 +170,7 @@ describe("Docker build diagnostics", () => {
     });
     expect(error.message).toContain("no output for 10 minutes and was cancelled");
     expect(error.message).toContain("memory pressure is one possible cause");
+    expect(error.message).toContain("OPENSHIP_BUILD_IDLE_TIMEOUT_MS on the API");
   });
 });
 
