@@ -12,6 +12,8 @@ export const routeProtection = pgTable(
     hostname: text("hostname").notNull(),
     /** Lock intent survives secret-free exports. Missing credentials never unlock. */
     enabled: boolean("enabled").notNull().default(true),
+    /** Independent of the password and its session lifecycle. */
+    cloudflareOnly: boolean("cloudflare_only").notNull().default(false),
     /** AES-GCM sealed verifier and signing key. */
     secret: text("secret"),
     revision: text("revision").notNull(),

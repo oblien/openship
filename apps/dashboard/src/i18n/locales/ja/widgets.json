@@ -509,6 +509,11 @@
       "dnsPropagation": "DNS の変更が反映されるまで最大 48 時間かかることがあります。"
     },
     "protection": {
+      "cloudflareOnly": "Cloudflare 経由のアクセスのみ許可",
+      "cloudflareHint": "まずこのホスト名で Cloudflare プロキシを有効にしてください。HTTP 証明書の検証を除き、直接のリクエストには 403 を返します。",
+      "cloudflareActive": "Cloudflare のオリジン保護が有効です",
+      "keepCloudflare": "パスワードを削除し、Cloudflare の制限を維持しますか？",
+      "removePassword": "パスワードを削除",
       "unknown": "保護の状態を確認できませんでした。",
       "title": "パスワード保護",
       "chooseHostname": "先にホスト名を選択してください",

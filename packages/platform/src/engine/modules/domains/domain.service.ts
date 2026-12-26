@@ -283,8 +283,8 @@ async function saveDomain(
   // Passwords can be saved before the domain exists. Serialize the transition
   // with changeRouteProtection so an enabled policy remains enforceable.
   if ((data.operatorManagedOrigin || (data.externalIngress && !existing?.externalIngress)) &&
-      (await repos.routeProtection.list(project.id)).some(policy => policy.hostname === hostname && policy.enabled)) {
-    throw new ValidationError("Remove password protection before handing this route to your own proxy.");
+      (await repos.routeProtection.list(project.id)).some(policy => policy.hostname === hostname && (policy.enabled || policy.cloudflareOnly))) {
+    throw new ValidationError("Remove Cloudflare and password protection before handing this route to your own proxy.");
   }
   if (existing) {
 

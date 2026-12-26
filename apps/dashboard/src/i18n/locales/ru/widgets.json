@@ -509,6 +509,11 @@
       "dnsPropagation": "Изменения DNS могут занять до 48 часов."
     },
     "protection": {
+      "cloudflareOnly": "Разрешить трафик только от Cloudflare",
+      "cloudflareHint": "Сначала включите прокси Cloudflare для этого домена. Прямые запросы получат ответ 403, кроме проверки сертификатов по HTTP.",
+      "cloudflareActive": "Защита сервера через Cloudflare включена",
+      "keepCloudflare": "Убрать пароль и сохранить ограничение Cloudflare?",
+      "removePassword": "Убрать пароль",
       "unknown": "Не удалось проверить состояние защиты.",
       "title": "Защита паролем",
       "chooseHostname": "Сначала выберите имя хоста",

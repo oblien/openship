@@ -6,7 +6,7 @@ import { AppError, resolveProjectEdgePages } from "@repo/core";
 /** Project-owned routes apply saved policies on deploy, retry, and live edits. */
 export async function registerProjectRoute(
   project: Pick<Project, "id">,
-  routing: Pick<RoutingProvider, "registerRoute">,
+  routing: Pick<RoutingProvider, "registerRoute" | "setRouteProtection">,
   route: RouteConfig,
 ): Promise<void> {
   await withRouteProtectionLock(project.id, async () => {
@@ -23,6 +23,9 @@ export async function registerProjectRoute(
       project.id,
       route.domain,
     );
+    // A restored policy must never be acknowledged by a provider that ignores it.
+    if (routeOptions.cloudflareOnly && !routing.setRouteProtection)
+      throw new AppError("The target cannot enforce this origin lock.", 409, "ROUTE_PROTECTION_UNSUPPORTED");
     await routing.registerRoute({
       ...route,
       ...routeOptions,
@@ -35,7 +38,7 @@ export async function registerProjectRoute(
 /** Adapt project registration to consumers that only need to publish routes. */
 export function createProjectRouteRegistrar(
   project: Pick<Project, "id">,
-  routing?: Pick<RoutingProvider, "registerRoute">,
+  routing?: Pick<RoutingProvider, "registerRoute" | "setRouteProtection">,
   onRegistered?: (hostname: string) => void,
 ): Pick<RoutingProvider, "registerRoute"> | undefined {
   if (!routing) return undefined;

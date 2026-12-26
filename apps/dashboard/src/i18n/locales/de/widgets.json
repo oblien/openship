@@ -509,6 +509,11 @@
       "dnsPropagation": "DNS-Änderungen können bis zu 48 Stunden dauern."
     },
     "protection": {
+      "cloudflareOnly": "Nur Datenverkehr von Cloudflare zulassen",
+      "cloudflareHint": "Aktiviere zuerst den Cloudflare-Proxy für diesen Hostnamen. Direkte Anfragen erhalten den Status 403, außer bei der HTTP-Zertifikatsprüfung.",
+      "cloudflareActive": "Der Cloudflare-Ursprungsschutz ist aktiv",
+      "keepCloudflare": "Passwort entfernen und die Cloudflare-Beschränkung beibehalten?",
+      "removePassword": "Passwort entfernen",
       "unknown": "Der Schutzstatus konnte nicht geprüft werden.",
       "title": "Passwortschutz",
       "chooseHostname": "Zuerst einen Hostnamen auswählen",
