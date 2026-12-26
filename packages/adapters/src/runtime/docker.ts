@@ -4838,6 +4838,21 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     await gracefulStopBeforeRemoval(container, undefined, inspected && containerStopGraceSeconds(inspected));
   }
 
+  async roleHasShellInit(containerId: string, signal: AbortSignal): Promise<boolean> {
+    if (!this.supports("roles")) return false;
+    await this.assertContainerAccess(containerId);
+    const container = this.docker.getContainer(containerId);
+    // Docker top reports host PIDs, in no particular order. Never request argv or env.
+    const { State } = await container.inspect({ abortSignal: signal });
+    if (!State.Running || !(State.Pid > 0)) return false;
+    const { Processes }: { Processes?: string[][] } = await container.top({
+      ps_args: "-o pid,comm", abortSignal: signal,
+    });
+    return !!Processes?.some(([pid, name]) =>
+      pid === String(State.Pid) && /^(?:sh|ash|bash|dash|ksh|zsh)$/.test(name ?? ""),
+    );
+  }
+
   async start(containerId: string): Promise<void> {
     await this.assertContainerAccess(containerId);
     const container = this.docker.getContainer(containerId);

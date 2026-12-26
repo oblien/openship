@@ -5,7 +5,7 @@
  */
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { safeErrorMessage, withTimeout, type StackRole } from "@repo/core";
+import { mapConcurrent, safeErrorMessage, withTimeout, type StackRole } from "@repo/core";
 import {
   toStopConfig,
   type BuildLogger,
@@ -185,6 +185,28 @@ export function runtimeRoleRolloutDeps(input: {
           observeCaughtError(err, ROLE_RUNTIME_SOURCE);
           return `Role "${c.role}" replica ${c.replica} health command failed: ${safeErrorMessage(err)}`;
         }
+      }
+      // Wait until startup has settled so an entrypoint that execs the worker
+      // is not flagged during boot. Share one short budget across all replicas.
+      const probe = runtime.roleHasShellInit?.bind(runtime);
+      if (probe) {
+        const timeout = AbortSignal.timeout(1_500);
+        const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
+        await mapConcurrent(containers, 4, async (c) => {
+          if (signal.aborted) return;
+          try {
+            // Ownership checks and older adapters can outlive an aborted Docker request.
+            const shell = await withTimeout(probe(c.containerId, signal), undefined, "Role inspection timed out", signal);
+            if (shell) {
+              logger.log(
+                `Role "${c.role}" replica ${c.replica} has a shell as PID 1. Stop signals may not reach the worker before the grace period ends. Use exec in the role command and exec "$@" in the entrypoint, or forward signals explicitly.\n`,
+                "warn",
+              );
+            }
+          } catch {
+            // diagnostics-ignore: Docker top is optional. Never log process data or block rollout on a failed probe.
+          }
+        });
       }
       return null;
     },
