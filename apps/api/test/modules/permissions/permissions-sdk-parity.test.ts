@@ -55,7 +55,10 @@ describe("permissions and invitations shared by native SDK and HTTP", () => {
     expect(await repos.resourceGrant.listByMember(owner.orgId, member.userId)).toEqual([]);
     expect((await repos.member.find(owner.orgId, member.userId))?.role).toBe("restricted");
     await flushAudit();
-    expect(await db.select().from(schema.auditEvent).where(eq(schema.auditEvent.organizationId, owner.orgId))).toEqual([]);
+    // Only the token's refused grant change is recorded.
+    expect(await db.select().from(schema.auditEvent).where(eq(schema.auditEvent.organizationId, owner.orgId))).toEqual([
+      expect.objectContaining({ eventType: "api.request", after: { route: "/api/permissions/grants", method: "POST", status: 403 } }),
+    ]);
   });
   it("keeps the dashboard's legacy lifecycle URLs on the same authorized implementation", async () => {
     const owner = await seedOwner(), invitee = await seedOwner({ bound: false }), c = await clients(owner);
