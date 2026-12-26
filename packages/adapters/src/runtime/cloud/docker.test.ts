@@ -16,6 +16,7 @@ import type { BuildConfig } from "../../types";
 import type { MultiServiceDeployConfig, MultiServiceDeployResult } from "../types";
 import { CLOUD_DOCKER_BRIDGE_VERSION } from "./docker-bridge-source";
 import * as dockerTransport from "./docker-transport";
+import { managedRouteNetwork } from "../../../test/managed-routing-fixture";
 import { CloudInfraProvider } from "../../infra/cloud";
 import { resolveExecutor } from "../../backup/registry";
 import { DockerBackupExecutor } from "../../backup/executors/docker";
@@ -44,7 +45,7 @@ beforeEach(async () => {
     start: vi.fn(async () => { status = "running"; }), resume: vi.fn(async () => { status = "running"; }),
     stop: vi.fn(), delete: vi.fn(), restart: vi.fn(),
     invalidateRuntime: vi.fn(),
-    network: { get: vi.fn(async () => ({ ingress_ports: [] })), update: vi.fn(async () => ({ success: true })) },
+    network: { ...managedRouteNetwork(), update: vi.fn() },
     workloads: { list: vi.fn(async () => []), get: vi.fn(async () => { throw Object.assign(new Error("missing"), { status: 404 }); }) },
     runtime: vi.fn(async () => ({ proxy: () => ({ fetch: async () => new Response(CLOUD_DOCKER_BRIDGE_VERSION) }) })),
   };

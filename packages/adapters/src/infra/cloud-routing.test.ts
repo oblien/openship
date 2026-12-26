@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppError } from "@repo/core";
+import { CLOUD_DOCKER_BRIDGE_PORT } from "../runtime/cloud/docker-bridge-source";
 import { managedRoutingFixture } from "../../test/managed-routing-fixture";
 let h: ReturnType<typeof managedRoutingFixture>;
 beforeEach(() => { h = managedRoutingFixture(); });
@@ -10,6 +11,7 @@ describe("project routes on a managed server", () => {
     const redirect = { ...route, redirectHost: { target: "primary.example.com", statusCode } };
     await h.infra.registerRoute(redirect);
     await h.infra.registerRoute(redirect);
+    expect(h.workspace.network.getFirewall).not.toHaveBeenCalled();
     expect(h.routes.set).toHaveBeenLastCalledWith(route.domain, {
       routes: [{ match: { path: "/(.*)", type: "wildcard" }, action: { kind: "redirect", status: statusCode, to: "https://primary.example.com/$1" } }],
     });
@@ -35,7 +37,7 @@ describe("project routes on a managed server", () => {
     expect(h.pages.create).toHaveBeenCalledOnce();
     expect(h.routes.set).toHaveBeenCalledTimes(2);
     expect(h.routes.set).toHaveBeenLastCalledWith(route.domain, { routes: [{ match: { path: "/", type: "prefix" }, action: { kind: "proxy", vm: h.workspaceId, port: 3000 } }] });
-    expect(h.workspace.network.update).toHaveBeenCalledWith({ ingress_ports: [443, 3000] });
+    expect(h.workspace.network.addFirewallRule).toHaveBeenCalledOnce();
   });
   it.each(["namespace", "source_vm_id", "exported_path"])("refuses a changed %s before mutating the route", async field => {
     await h.infra.registerRoute(route);
@@ -67,14 +69,85 @@ describe("project routes on a managed server", () => {
   it("validates every composite backend, not only the root", async () => {
     await h.infra.registerRoute(route);
     h.routes.set.mockClear();
+    h.workspace.network.getFirewall.mockClear();
     await expect(h.infra.setDomainRoutes(route.domain, { routes: [{ match: { path: "/admin", type: "prefix" }, action: { kind: "proxy", vm: "another-vm", port: 3000 } }] })).rejects.toThrow("does not belong");
     await expect(h.infra.setDomainRoutes(route.domain, { routes: [{ match: { path: "/admin", type: "prefix" }, action: { kind: "proxy", vm: h.workspaceId, port: 4000 } }] })).rejects.toThrow("unowned");
     expect(h.routes.set).not.toHaveBeenCalled();
+    expect(h.workspace.network.getFirewall).not.toHaveBeenCalled();
   });
-  it("keeps unrelated ingress ports when adding an application", async () => {
-    h.workspace.network.get.mockResolvedValue({ ingress_ports: [22, 443, 8080] });
+  it("respects an existing Edge range even with no private rule", async () => {
+    h.workspace.network.getFirewall.mockResolvedValue({
+      private_ports: [],
+      edge_port_ranges: [{ start: 2999, end: 3010 }],
+      revision: 5,
+    });
     await h.infra.registerRoute(route);
-    expect(h.workspace.network.update).toHaveBeenCalledWith({ ingress_ports: [22, 443, 8080, 3000] });
+    expect(h.workspace.network.addFirewallRule).not.toHaveBeenCalled();
+    expect(h.routes.set).toHaveBeenCalledOnce();
+  });
+
+  it("uses each confirmed revision for distinct ports on a route edit", async () => {
+    await h.infra.registerRoute({
+      ...route,
+      redirectHost: { target: "primary.example.com", statusCode: 301 },
+    });
+    vi.mocked(h.scope.resolveUrl).mockResolvedValueOnce(3000).mockResolvedValueOnce(3001);
+    await h.infra.setDomainRoutes(route.domain, {
+      routes: [3000, 3001, 3000].map((port, i) => ({
+        match: { path: `/v${i}`, type: "prefix" },
+        action: { kind: "proxy", vm: h.workspaceId, port },
+      })),
+    });
+    expect(h.workspace.network.addFirewallRule.mock.calls).toEqual([
+      [{ expected_revision: 1, port: 3000, exposure: ["edge"] }],
+      [{ expected_revision: 2, port: 3001, exposure: ["edge"] }],
+    ]);
+  });
+
+  it("rejects a Docker bridge target before granting any of the route's ports", async () => {
+    vi.mocked(h.scope.resolveUrl).mockImplementation(async (url) => Number(new URL(url).port));
+    await expect(
+      h.infra.registerRoute({
+        ...route,
+        proxyLocations: [
+          { pathPrefix: "/api", targetUrl: `http://127.0.0.1:${CLOUD_DOCKER_BRIDGE_PORT}` },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "CLOUD_ROUTE_TARGET_INVALID" });
+    expect(h.workspace.network.addFirewallRule).not.toHaveBeenCalled();
+    expect(h.routes.set).not.toHaveBeenCalled();
+  });
+
+  it("preserves combined firewalls and refuses to switch on the shared source gate", async () => {
+    const network = h.workspace.network;
+    network.getFirewall.mockResolvedValue({ revision: 3, private_ports: [443] });
+    network.get.mockResolvedValueOnce({ public_access: false });
+    await expect(h.infra.registerRoute(route)).rejects.toThrow("Edge access");
+    expect(network.addFirewallRule).not.toHaveBeenCalled();
+    expect(h.routes.set).not.toHaveBeenCalled();
+
+    network.addFirewallRule.mockResolvedValueOnce({ revision: 4, private_ports: [443, 3000] });
+    await h.infra.registerRoute(route);
+    expect(network.addFirewallRule).toHaveBeenCalledWith({
+      expected_revision: 3,
+      port: 3000,
+      exposure: ["private", "edge"],
+    });
+  });
+
+  it("does not publish after a conflict or a private-only acknowledgement", async () => {
+    const conflict = new Error("stale revision");
+    h.workspace.network.addFirewallRule.mockRejectedValueOnce(conflict).mockResolvedValueOnce({
+      revision: 2,
+      private_ports: [3000],
+      edge_port_ranges: [],
+    });
+    await expect(h.infra.registerRoute(route)).rejects.toBe(conflict);
+    await expect(h.infra.registerRoute(route)).rejects.toThrow("confirm Edge access");
+    expect(h.pages.enable).not.toHaveBeenCalled();
+    expect(h.routes.set).not.toHaveBeenCalled();
+    await h.infra.registerRoute(route);
+    expect(h.routes.set).toHaveBeenCalledOnce();
   });
 });
 
@@ -82,5 +155,6 @@ describe("project routes on a managed server", () => {
 it.each([true, false])("publishes the static SPA policy through the existing owned Page: %s", async (spaFallback) => {
   await h.infra.registerRoute({ domain: route.domain, tls: true,
     staticRoot: `${h.scope.staticReleaseRoot}/release-one`, spaFallback });
+  expect(h.workspace.network.getFirewall).not.toHaveBeenCalled();
   expect(h.routes.set).toHaveBeenLastCalledWith(route.domain, { routes: [], static: { page: "app" }, spa: spaFallback });
 });
