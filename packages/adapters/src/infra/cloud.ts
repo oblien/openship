@@ -389,9 +389,11 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
           `set -eu\n${staticExportCopyCommand(real, next)}\nif [ -e ${sq(path)} ]; then mv ${sq(path)} ${sq(staged.previous)}; fi\nif ! mv ${sq(next)} ${sq(path)}; then if [ -e ${sq(staged.previous)} ]; then mv ${sq(staged.previous)} ${sq(path)}; fi; exit 1; fi`,
         );
       } else if (!previous) {
+        // The restricted Pages reader must be able to copy this public file across hosts.
         await this.scope.executor.writeFile(
           `${path}/index.html`,
           "<!doctype html><title>Application starting</title>",
+          { mode: 0o644 },
         );
       }
       const page = staticRoot || !previous ? await publish() : previous;

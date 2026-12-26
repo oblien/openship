@@ -7,6 +7,17 @@ beforeEach(() => { h = managedRoutingFixture(); });
 const route = { domain: "app.opsh.io", targetUrl: "http://127.0.0.1:3000", tls: true };
 
 describe("project routes on a managed server", () => {
+  it("writes a readable public placeholder only when creating the route Page", async () => {
+    await h.infra.registerRoute(route);
+    expect(h.executor.writeFile).toHaveBeenCalledWith(
+      `${h.records.get("app")!.exported_path}/index.html`,
+      expect.stringContaining("Application starting"),
+      { mode: 0o644 },
+    );
+    await h.infra.registerRoute(route);
+    expect(h.executor.writeFile).toHaveBeenCalledOnce();
+  });
+
   it.each([301, 302, 307, 308])("publishes a terminal canonical redirect and can return to serving the app (%s)", async statusCode => {
     const redirect = { ...route, redirectHost: { target: "primary.example.com", statusCode } };
     await h.infra.registerRoute(redirect);
@@ -155,6 +166,7 @@ describe("project routes on a managed server", () => {
 it.each([true, false])("publishes the static SPA policy through the existing owned Page: %s", async (spaFallback) => {
   await h.infra.registerRoute({ domain: route.domain, tls: true,
     staticRoot: `${h.scope.staticReleaseRoot}/release-one`, spaFallback });
+  expect(h.executor.writeFile).not.toHaveBeenCalled();
   expect(h.workspace.network.getFirewall).not.toHaveBeenCalled();
   expect(h.routes.set).toHaveBeenLastCalledWith(route.domain, { routes: [], static: { page: "app" }, spa: spaFallback });
 });
