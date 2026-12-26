@@ -77,9 +77,9 @@ Counter keys are fixed per (domain, minute) and (domain, day), but three things 
 with hostile input, so each is capped:
 
 - **Paths** — off by default (below); when on, a URL-fuzzing scanner would otherwise mint a
-  permanent key per probed URL, so query strings are stripped, numeric and UUID segments
-  collapse to `:id`, and past 2000 distinct paths per domain per day the tail folds into a
-  single `other` bucket.
+  permanent key per probed URL, so query strings are stripped, segments that look like an
+  id (numbers, UUIDs, random ids, email addresses) collapse to `:id`, and past 2000
+  distinct paths per domain per day the tail folds into a single `other` bucket.
 - **Raw request log** — a fixed 1000-slot ring, 1-hour TTL. Slot 1001 overwrites slot 1;
   the zone never grows.
 - **Distinct visitors** — a per-day salted hash per visitor, in its own 64 MB zone (≈1M

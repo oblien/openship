@@ -110,6 +110,30 @@ local function is_static_asset(u)
     return false
 end
 
+-- Is this path segment an id rather than part of the route? Always judged whole: matching
+-- a prefix turned /2fa into /:idfa and left most of a UUID that starts with a digit.
+local function is_id(s)
+    -- A type prefix is not part of the id: cus_, org_, user_.
+    local id = s:gsub("^%a+_", "")
+    -- Numbers, hex ids and UUIDs, email addresses (but not /@scope or /react@18.2.0).
+    if s:find("^%d+$") or id:find("^%x%x%x%x%x%x%x%x[%x-]*$")
+        or s:gsub("%%40", "@"):find("[^@]@[^@]+%.%a") then
+        return true
+    end
+    -- Mixed case with at most 4 characters outside its words (3+ lowercase letters, with or
+    -- without a capital in front) is a name, like getUserNotificationSettings.
+    if s:find("%u") and #s:gsub("%u?%l%l%l+", "") <= 4 then return false end
+    -- Random letters and digits (cuid, ULID, PocketBase), but not a word that ends in a
+    -- number, like blackfriday2026.
+    if #id >= 14 and id:find("^%w+$") then
+        if id:find("%d") and not id:find("^%a+%d+$") then return true end
+        if #id < #s and id:find("%u") and id:find("%l") then return true end
+    end
+    -- Mixed-case nanoids and JWTs do not necessarily contain digits.
+    return #s >= 20 and s:find("%u") and s:find("%l")
+        and (s:find("^[%w_-]+$") or s:find("^eyJ[%w_-]+%.[%w_-]+%.[%w_-]+$"))
+end
+
 -- Collapse a request URI into a low-cardinality bucket suitable as a dict key.
 -- Without this, "top paths" is unbounded: every ?token=, every /orders/48219, and
 -- every 404 a scanner probes mints a permanent key, and the analytics zone
@@ -118,10 +142,15 @@ local function normalize_path(u)
     -- Query string carries ids/tokens and never identifies the route.
     local path = u:match("^([^?#]*)") or u
     if path == "" then return "/" end
-    -- Numeric and UUID/hex segments are ids, not routes: /orders/48219 and
-    -- /orders/48220 are one path.
-    path = path:gsub("/%d+", "/:id")
-    path = path:gsub("/%x%x%x%x%x%x%x%x%-?%x*%-?%x*%-?%x*%-?%x*", "/:id")
+    -- /orders/48219 and /orders/48220 are one path, and so are /orders/48219.html and
+    -- /orders/48220.html.
+    path = path:gsub("[^/]+", function(segment)
+        -- Short names without digits or an address cannot be ids.
+        if #segment < 8 and not segment:find("[%d@]") then return end
+        if is_id(segment) then return ":id" end
+        local stem, suffix = segment:match("^([^.:]+)([.:]%a+)$")
+        return stem and is_id(stem) and ":id" .. suffix
+    end)
     -- Bound the key itself — a long URI must not become a long key.
     if #path > 120 then path = path:sub(1, 120) .. "…" end
     return path
@@ -355,15 +384,10 @@ if collect_paths and not is_static_asset(uri) then
     -- which aborts the whole log handler — taking the status counters below down
     -- with it. The TTL is set by the safe_add on the creating request instead.
     if not analytics:incr(path_key, 1) then
-        local distinct = analytics:incr(gpfx .. "pn", 1, 0, D48H) or 0
-        if distinct > PATH_CARDINALITY_CAP then
+        if (analytics:get(gpfx .. "pn") or 0) >= PATH_CARDINALITY_CAP then
             analytics:incr(gpfx .. "p:other", 1, 0, D48H)
         else
-            -- `pn` was already the distinct-path counter, so the slots just give it an
-            -- enumerable side. Stored WITHOUT the "p:" prefix; the reader adds it back.
-            if analytics:safe_add(path_key, 1, D48H) then
-                analytics:set(gpfx .. "pi:" .. distinct, norm, D48H)
-            end
+            bump_indexed(path_key, D48H, gpfx .. "pn", gpfx .. "pi:", norm)
         end
     end
 end
