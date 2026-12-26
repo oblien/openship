@@ -23,6 +23,8 @@
 import { hasWorkerEntry, workerManifest } from "./worker-manifest";
 import {
   STACKS,
+  PACKAGE_MANAGER_DEFAULTS,
+  type ManagedPackageManager,
   STACK_IDS,
   OUTPUT_DIRECTORIES,
   categoryServesFiles,
@@ -79,12 +81,34 @@ export const MANIFEST_FILES: readonly string[] = LANGUAGE_MANIFEST_FILES;
 
 // ─── Package manager detection ───────────────────────────────────────────────
 
+export function isJsPackageManager(name: unknown): name is ManagedPackageManager {
+  return typeof name === "string" && Object.hasOwn(PACKAGE_MANAGER_DEFAULTS, name);
+}
+
+interface PackageManagerHints {
+  packageManager?: string;
+  scripts?: Record<string, string>;
+  engines?: Record<string, string>;
+  devEngines?: { packageManager?: { name?: string } };
+}
+
+export function isJsStack(stack: StackId): boolean {
+  const language = STACKS[stack].language;
+  return language === "javascript" || language === "typescript";
+}
+
 export function detectPackageManager(
   files: RepoFile[],
-  packageJson?: { packageManager?: string; scripts?: Record<string, string>; engines?: Record<string, string> },
+  packageJson?: PackageManagerHints,
   fileContents?: Record<string, string>,
+  context?: { stack?: StackId; jsWorkspace?: boolean },
 ): string {
   const fileSet = new Set(files.map((f) => f.name.toLowerCase()));
+
+  // A JS workspace or app may also carry manifests for its development tools.
+  if (context?.jsWorkspace || (context?.stack && isJsStack(context.stack) && fileSet.has("package.json"))) {
+    return detectNodePackageManager(fileSet, packageJson);
+  }
 
   // ── Non-JS languages (check manifests first) ──
   if (fileSet.has("go.mod")) return "go";
@@ -110,11 +134,20 @@ export function detectPackageManager(
     if (lower.endsWith(".csproj") || lower.endsWith(".fsproj") || lower.endsWith(".sln")) return "dotnet";
   }
 
+  return detectNodePackageManager(fileSet, packageJson);
+}
+
+function declaredJsPackageManager(packageJson?: PackageManagerHints): ManagedPackageManager | undefined {
+  const declared = typeof packageJson?.packageManager === "string"
+    ? packageJson.packageManager.split("@")[0]
+    : packageJson?.devEngines?.packageManager?.name;
+  return isJsPackageManager(declared) ? declared : undefined;
+}
+
+function detectNodePackageManager(fileSet: ReadonlySet<string>, packageJson?: PackageManagerHints): string {
   // Explicit repository tool selection wins over stale lockfiles.
-  const declared = packageJson?.packageManager?.split("@")[0] ??
-    (packageJson as { devEngines?: { packageManager?: { name?: string } } } | undefined)
-      ?.devEngines?.packageManager?.name;
-  if (declared && ["npm", "pnpm", "yarn", "bun"].includes(declared)) return declared;
+  const declared = declaredJsPackageManager(packageJson);
+  if (declared) return declared;
 
   // Lockfiles provide the fallback when no manager is declared.
   if (fileSet.has("pnpm-lock.yaml")) return "pnpm";
@@ -151,10 +184,13 @@ export function detectPackageManager(
  * The JS package manager of a repo whose PRIMARY package manager is something
  * else. A Laravel app is detected as `composer` — correct for its dependencies,
  * but useless for its asset build, which still needs to know whether to run
- * `npm ci` or `pnpm install`. Same lockfile precedence as the JS arm of
- * `detectPackageManager`; defaults to npm, which the asset stage always has.
+ * `npm ci` or `pnpm install`. A declared manager wins; otherwise lockfiles, with
+ * yarn.lock ahead of package-lock.json (unlike `detectPackageManager`). Defaults
+ * to npm, which the asset stage always has.
  */
-export function detectJsPackageManager(files?: RepoFile[]): string {
+export function detectJsPackageManager(files?: RepoFile[], packageJson?: PackageManagerHints): string {
+  const declared = declaredJsPackageManager(packageJson);
+  if (declared) return declared;
   const fileSet = new Set((files ?? []).map((f) => f.name.toLowerCase()));
   if (fileSet.has("pnpm-lock.yaml")) return "pnpm";
   if (fileSet.has("bun.lockb") || fileSet.has("bun.lock")) return "bun";
@@ -456,6 +492,7 @@ export function detectStack(
   files: RepoFile[],
   packageJsonInput?: Record<string, unknown>,
   fileContents?: Record<string, string>,
+  jsWorkspaceManager?: ManagedPackageManager,
 ): StackResult {
   const fileSet = new Set(files.map((f) => f.name.toLowerCase()));
 
@@ -538,11 +575,15 @@ export function detectStack(
       : "docker";
   }
 
-  const pm = detectPackageManager(files, packageJson as Record<string, unknown> & {
-    packageManager?: string;
-    scripts?: Record<string, string>;
-    engines?: Record<string, string>;
-  }, fc);
+  // Metadata can declare another framework (openship.json, vercel.json, …). The
+  // package manager follows the framework that ends up deployed.
+  const metadata = parseDeploymentMetadata(fc);
+  const declared = metadata.find(hasLocalFramework);
+  const framework = declared?.framework ?? matched;
+  const jsApp = isJsStack(framework) || (framework === "static" && fileSet.has("package.json"));
+  const pm = jsWorkspaceManager && jsApp
+    ? declaredJsPackageManager(packageJson as PackageManagerHints | undefined) ?? jsWorkspaceManager
+    : detectPackageManager(files, packageJson, fc, { stack: framework });
 
   const stackDef = STACKS[matched] as StackDefinition;
 
@@ -613,7 +654,7 @@ export function detectStack(
 
   // Fold metadata (vercel.json / render.yaml / …) over heuristic detection so a
   // repo that already tells a PaaS how to build/run it deploys the same way here.
-  const resolved = applyMetadataOverrides(result, parseDeploymentMetadata(fc));
+  const resolved = applyMetadataOverrides(result, metadata);
   // Metadata can reclassify the framework. Resolve the pin after the final
   // classification so it cannot be discarded by a framework override.
   const defaultBuildImage = getBuildImage(
@@ -632,7 +673,10 @@ export function detectStack(
 
 // ─── Metadata overrides (vercel.json / render.yaml / …) ──────────────────────
 
-/** Non-empty string guard for command/dir fields. */
+function hasLocalFramework(meta: DeploymentMetadata): meta is DeploymentMetadata & { framework: StackId } {
+  return !meta.nonLocal && STACK_IDS.includes(meta.framework as StackId);
+}
+
 function isSet(value: string | undefined): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
@@ -671,8 +715,8 @@ export function applyMetadataOverrides(
       return next;
     };
 
-    if (isSet(meta.framework) && STACK_IDS.includes(meta.framework as StackId)) {
-      out = applyFrameworkOverride(out, meta.framework as StackId);
+    if (hasLocalFramework(meta)) {
+      out = applyFrameworkOverride(out, meta.framework);
     }
 
     out = {
@@ -899,7 +943,7 @@ export function getBuildCommand(
   // Empty when the repo has no JS build — most Symfony APIs, plain PHP.
   if (lang === "php") {
     if (!scripts.build) return "";
-    const jsPm = detectJsPackageManager(files);
+    const jsPm = detectJsPackageManager(files, packageJson as PackageManagerHints | undefined);
     return `${getInstallCommand(jsPm)} && ${scriptRunner(jsPm)} build`;
   }
 

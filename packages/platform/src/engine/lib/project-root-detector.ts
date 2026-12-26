@@ -3,27 +3,24 @@ import {
   WORKSPACE_DETECTORS,
   WORKSPACE_MANIFEST_FILES,
   findMatchingDetectors,
-  getBuildImage,
   parseVercelConfig,
   extractCdTargets,
   slugify,
   normalizeProjectRootDirectory,
   type WorkspaceDetector,
+  type ManagedPackageManager,
 } from "@repo/core";
 import {
   detectPackageManager,
   detectStack,
-  getBuildCommand,
   getInstallCommand,
-  getStartCommand,
+  isJsPackageManager,
+  isJsStack,
   resolvePackageJson,
   type RepoFile,
   type StackResult,
 } from "./stack-detector";
 import { posix as pathPosix } from "node:path";
-
-/** JS package managers that benefit from the `cd ../.. && <pm> install` rewrite. */
-const JS_PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 
 export interface RepoTreeEntry {
   path: string;
@@ -162,7 +159,10 @@ export function isIgnoredRepoPath(value?: string): boolean {
  * Exported for callers that already KNOW the root (a user-declared compose path),
  * where the scoring in `selectPreferredProjectRoot` would only second-guess them.
  */
-export function buildProjectRootSnapshot(input: ProjectRootSnapshotInput): ProjectRootSnapshot {
+export function buildProjectRootSnapshot(
+  input: ProjectRootSnapshotInput,
+  jsWorkspaceManager?: ManagedPackageManager,
+): ProjectRootSnapshot {
   const fileContents = normalizeFileContents(input.fileContents);
 
   return {
@@ -170,7 +170,7 @@ export function buildProjectRootSnapshot(input: ProjectRootSnapshotInput): Proje
     rootDirectory: normalizeProjectRootDirectory(input.rootDirectory),
     fileContents,
     source: input.source ?? "root",
-    stack: detectStack(input.files, input.packageJson, fileContents),
+    stack: detectStack(input.files, input.packageJson, fileContents, jsWorkspaceManager),
   };
 }
 
@@ -185,8 +185,22 @@ function sourcePriority(source: ProjectRootHint["source"]): number {
   }
 }
 
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Patterns come from the repository being deployed, so no RegExp: repeated
+// wildcards would backtrack catastrophically.
+function matchesSegment(segment: string, glob: string): boolean {
+  const [first = "", ...rest] = glob.split("*");
+  const last = rest.pop();
+  if (last === undefined) return segment === first;
+  const end = segment.length - last.length;
+  if (end < first.length || !segment.startsWith(first) || !segment.endsWith(last)) return false;
+
+  let from = first.length;
+  for (const part of rest) {
+    const at = segment.indexOf(part, from);
+    if (at < 0 || at + part.length > end) return false;
+    from = at + part.length;
+  }
+  return true;
 }
 
 function matchesWorkspacePattern(rootDirectory: string, pattern: string): boolean {
@@ -196,16 +210,25 @@ function matchesWorkspacePattern(rootDirectory: string, pattern: string): boolea
     return false;
   }
 
-  const regex = new RegExp(`^${normalizedPattern
-    .split("/")
-    .map((segment) => {
-      if (segment === "**") return ".+";
-      if (segment === "*") return "[^/]+";
-      return escapeRegex(segment);
-    })
-    .join("/")}$`);
+  const directories = normalizedRoot.split("/");
+  // How many directory segments the pattern segments so far can have consumed.
+  let reachable = new Set([0]);
+  const globs = normalizedPattern.split("/");
+  for (const [index, glob] of globs.entries()) {
+    const next = new Set<number>();
+    for (const at of reachable) {
+      if (glob === "**") {
+        // A trailing ** needs a directory; elsewhere it may match none.
+        const from = index === globs.length - 1 ? at + 1 : at;
+        for (let to = from; to <= directories.length; to++) next.add(to);
+      } else if (at < directories.length && matchesSegment(directories[at]!, glob)) {
+        next.add(at + 1);
+      }
+    }
+    reachable = next;
+  }
 
-  return regex.test(normalizedRoot);
+  return reachable.has(directories.length);
 }
 
 /**
@@ -303,19 +326,6 @@ function getWorkspacePatterns(
     .flatMap((match) => match.patterns)
     .map((pattern) => normalizeProjectRootDirectory(pattern))
     .filter(Boolean);
-}
-
-/** First detector whose package manager applies to JS workspace-context rewriting (if any). */
-function detectJsWorkspaceManager(
-  rootFileContents: Record<string, string> | undefined,
-  rootPackageJson: Record<string, unknown> | undefined,
-  rootFiles: ReadonlyArray<{ name: string }> = [],
-): string | null {
-  for (const match of detectWorkspaces(rootFileContents, rootPackageJson, rootFiles)) {
-    const pm = match.detector.packageManager;
-    if (pm && JS_PACKAGE_MANAGERS.has(pm)) return pm;
-  }
-  return null;
 }
 
 function preScoreHint(rootDirectory: string, source: ProjectRootHint["source"]): number {
@@ -537,26 +547,25 @@ function isNestedSingleAppCandidate(candidate: ProjectRootSnapshot): boolean {
   );
 }
 
-/**
- * True when the repo root declares a JS workspace (pnpm/npm/yarn/Rush) - the
- * subset of workspace families where install commands need rewriting to the
- * repo root via `cd ../.. && pnpm install`. Cargo / Go / .NET workspaces don't
- * qualify because their build tools resolve workspace context implicitly.
- */
-function hasJsWorkspaceContext(root: ProjectRootSnapshotInput): boolean {
-  return (
-    detectJsWorkspaceManager(root.fileContents, root.packageJson, root.files) !== null
-  );
-}
-
-/**
- * True when the repo root has ANY recognized workspace manifest (JS or otherwise) -
- * used by monorepo discovery to decide whether a multi-sub-app flow applies.
- */
-function hasAnyWorkspaceContext(root: ProjectRootSnapshotInput): boolean {
-  return (
-    detectWorkspaces(root.fileContents, root.packageJson, root.files).length > 0
-  );
+/** Resolve the shared install once, whether deploying one app or the entire workspace. */
+function workspaceContext(root: ProjectRootSnapshotInput) {
+  const manifest = resolvePackageJson(root.packageJson, root.fileContents);
+  const matches = detectWorkspaces(root.fileContents, manifest, root.files);
+  if (!matches.length) return;
+  const jsPatterns = matches
+    .filter(({ detector }) => isJsPackageManager(detector.packageManager))
+    .flatMap(({ patterns }) => patterns);
+  const jsWorkspace = jsPatterns.length > 0;
+  const excluded = jsPatterns.filter((p) => p.startsWith("!")).map((p) => p.slice(1));
+  const packageManager = detectPackageManager(root.files, manifest, root.fileContents, { jsWorkspace });
+  return {
+    packageManager,
+    jsManager: jsWorkspace && isJsPackageManager(packageManager) ? packageManager : undefined,
+    isJsMember: (rootDirectory: string) => {
+      const matches = (pattern: string) => matchesWorkspacePattern(rootDirectory, pattern);
+      return jsPatterns.some(matches) && !excluded.some(matches);
+    },
+  };
 }
 
 function buildRepoRootCommand(command: string, rootDirectory: string): string {
@@ -574,53 +583,34 @@ function buildRepoRootCommand(command: string, rootDirectory: string): string {
   return prefix ? `cd ${prefix} && ${command}` : command;
 }
 
+/** Static output still comes from a JS install and build when a manager was detected. */
+function isJsApp({ stack, packageManager }: StackResult): boolean {
+  return isJsStack(stack) || (stack === "static" && isJsPackageManager(packageManager));
+}
+
+/** An explicit install override belongs to the app. Only relocate a generated install. */
+function workspaceInstall(project: ProjectRootSnapshot): ProjectRootSnapshot {
+  const { stack, rootDirectory } = project;
+  if (!stack.installCommand || stack.installCommand !== getInstallCommand(stack.packageManager)) return project;
+  const installCommand = buildRepoRootCommand(stack.installCommand, rootDirectory);
+  return { ...project, stack: { ...stack, installCommand } };
+}
+
 export function applyWorkspaceContext(
   rootInput: ProjectRootSnapshotInput,
   selectedProject: ProjectRootSnapshot,
 ): ProjectRootSnapshot {
-  if (
-    selectedProject.stack.projectType === "docker" ||
-    !selectedProject.rootDirectory ||
-    !hasJsWorkspaceContext(rootInput)
-  ) {
-    return selectedProject;
-  }
+  if (!selectedProject.rootDirectory || !isJsApp(selectedProject.stack)) return selectedProject;
+  const manager = workspaceContext(rootInput)?.jsManager;
+  if (!manager) return selectedProject;
 
-  // Recover both manifests from their raw text when the parsed read came back
-  // empty — this function re-derives build/start OUTSIDE detectStack, so without
-  // it a sub-app whose package.json failed to parse gets the registry's bare
-  // `next build` even though its `build` script is sitting in fileContents (#623).
-  const rootPackageJson = resolvePackageJson(rootInput.packageJson, rootInput.fileContents);
-  const appPackageJson = resolvePackageJson(selectedProject.packageJson, selectedProject.fileContents);
-
-  const packageManager = detectPackageManager(
-    rootInput.files,
-    rootPackageJson as Record<string, unknown> & {
-      packageManager?: string;
-      scripts?: Record<string, string>;
-      engines?: Record<string, string>;
-    },
-  );
-
-  if (packageManager === "unknown") {
-    return selectedProject;
-  }
-
-  const installCommand = getInstallCommand(packageManager);
-
-  return {
-    ...selectedProject,
-    stack: {
-      ...selectedProject.stack,
-      packageManager,
-      installCommand: installCommand
-        ? buildRepoRootCommand(installCommand, selectedProject.rootDirectory)
-        : selectedProject.stack.installCommand,
-      buildCommand: getBuildCommand(packageManager, selectedProject.stack.stack, appPackageJson),
-      startCommand: getStartCommand(packageManager, selectedProject.stack.stack, appPackageJson),
-      buildImage: getBuildImage(selectedProject.stack.stack, packageManager),
-    },
-  };
+  // Keep command overrides, framework detection and runtime pins on the normal path.
+  const project = selectedProject.stack.packageManager === manager
+    ? selectedProject
+    : buildProjectRootSnapshot(selectedProject, manager);
+  // An app that declares another manager installs on its own.
+  if (project.stack.packageManager !== manager) return selectedProject;
+  return workspaceInstall(project);
 }
 
 function scoreCandidate(candidate: ProjectRootSnapshot): number {
@@ -957,32 +947,33 @@ export function discoverMonorepoApps(
   rootInput: ProjectRootSnapshotInput,
   candidateInputs: ProjectRootSnapshotInput[],
 ): { apps: MonorepoApp[]; workspace: MonorepoWorkspace } | null {
+  const workspace = workspaceContext(rootInput);
   const candidates = candidateInputs
-    .map(buildProjectRootSnapshot)
+    .map((input) => buildProjectRootSnapshot(
+      input,
+      workspace?.isJsMember(input.rootDirectory) ? workspace.jsManager : undefined,
+    ))
     .filter(isMonorepoAppCandidate);
 
-  const workspacePackageManager = detectPackageManager(
-    rootInput.files,
-    rootInput.packageJson as Record<string, unknown> & {
-      packageManager?: string;
-      scripts?: Record<string, string>;
-      engines?: Record<string, string>;
-    },
-  );
-  const resolvedPackageManager = workspacePackageManager === "unknown" ? "npm" : workspacePackageManager;
-
+  let packageManager: string;
   let apps: MonorepoApp[];
   let prepareCommand: string;
 
-  if (hasAnyWorkspaceContext(rootInput)) {
-    // Formal workspace monorepo: nested apps only; root is the container. A
-    // shared install runs once at the repo root before each app builds.
+  if (workspace) {
     if (candidates.length < 2) return null;
+    packageManager = workspace.packageManager;
+    // A shared command runs in every generated image, and each image provisions only
+    // its app's manager. A mixed workspace has no shared install: each app's own
+    // install, run in its folder, installs the workspace.
+    const shared = !workspace.jsManager || candidates.every(({ stack }) =>
+      stack.projectType === "docker" || (isJsApp(stack) && stack.packageManager === workspace.jsManager),
+    );
+    prepareCommand = shared ? getInstallCommand(packageManager) : "";
     apps = candidates.map((candidate) => toMonorepoApp(candidate));
-    prepareCommand = getInstallCommand(resolvedPackageManager) || "";
   } else {
     // Implicit monorepo: deployable root app + ≥1 self-contained nested app.
     const rootSnapshot = buildProjectRootSnapshot(rootInput);
+    packageManager = rootSnapshot.stack.packageManager;
     const independent = candidates.filter(isIndependentlyDeployable);
     if (!isDeployableRootApp(rootSnapshot) || independent.length < 1) return null;
     apps = [
@@ -998,7 +989,7 @@ export function discoverMonorepoApps(
   return {
     apps,
     workspace: {
-      packageManager: resolvedPackageManager,
+      packageManager: packageManager === "unknown" ? "npm" : packageManager,
       prepareCommand,
     },
   };
