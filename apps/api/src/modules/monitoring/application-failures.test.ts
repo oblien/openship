@@ -423,6 +423,41 @@ describe("scanServerGroupApplicationFailures", () => {
     expect(notify.mock.calls.every(([input]) => input.additionalFailures?.length === 1)).toBe(true);
   });
 
+  it("prioritizes errors in a burst and only batches reminders that are due after redeploy", async () => {
+    const burst = (minute: number, deploymentId: string, includeNew: boolean) => {
+      const codes = ["slow", "slow", "slow", "quota", "quota", "timeout"];
+      if (includeNew) codes.push("offline");
+      return scanServerGroupApplicationFailures({
+        nowMs: BASE_MS + minute * 60_000,
+        targets: [target({ deploymentId })],
+        isEnabled: async () => true,
+        runtime: { getRuntimeLogs: async () => codes.map(code => ({
+          timestamp: isoAt(minute * 60_000),
+          level: "error" as const,
+          message: failureLine({ code, level: code === "slow" ? "warn" : "error" }),
+        })) },
+      });
+    };
+    await burst(0, "original", false);
+    await burst(5, "replacement", true);
+    await burst(15, "replacement", true);
+
+    const batches = notify.mock.calls.map(([batch]) => batch);
+    expect(batches).toHaveLength(3);
+    for (const index of [0, 2]) {
+      expect(batches[index]).toMatchObject({
+        level: "error", code: "quota", count: 2,
+        additionalFailures: [
+          { level: "error", code: "timeout", count: 1 },
+          { level: "warn", code: "slow", count: 3 },
+        ],
+      });
+    }
+    expect(batches[1]).toMatchObject({ deploymentId: "replacement", code: "offline", count: 1 });
+    expect(batches[1]?.additionalFailures).toBeUndefined();
+    expect(batches[2]?.deploymentId).toBe("replacement");
+  });
+
   it("measures eight quiet hours from the last matching log, including suppressed repeats", async () => {
     await scan(0);
     await scan(10);

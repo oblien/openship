@@ -106,6 +106,12 @@ One project alert can include up to 64 failure groups. OpenShip skips groups tha
 waiting for a reminder before applying this limit. Remaining groups can appear in the next
 scan if their log lines are still in the five-minute window.
 
+Each failure keeps its own clock. If checkout triggers an alert at 09:00 and a new search
+error appears after a deployment at 09:05, the next alert contains only the search error.
+At 09:15, checkout can trigger a reminder while search is still waiting. When several groups
+are due together, a webhook receives the highest-priority error first and the others in
+[`additionalFailures`](/docs/api/notifications#application-failure-subscriptions).
+
 ### Check that an alert arrived
 
 Use a test project with a production deployment and a channel you control. After deployment settles,
