@@ -39,6 +39,7 @@ import {
 } from "../managed-image";
 import { recordComponentImage } from "../component-image-retention";
 import { containerCommand, edgeContainerExecutor } from "../edge-container-executor";
+import { edgeHealthCommand, readEdgeListeners, type EdgeListeners } from "../../infra/edge-listeners";
 import { waitForPortListening } from "../port-listen";
 import { rootChecked, rootOrDegrade, type RootChecked } from "../privilege";
 import {
@@ -53,7 +54,7 @@ import {
 import { completeEdgeTakeover, rollbackEdgeTakeover } from "./takeover-journal";
 import { ensureEdgeClear } from "./consent";
 import { EDGE_TRANSITION_PREFIX } from "../port-owner";
-import { buildEdgeRunCommand, type EdgeContainerMount } from "./edge-container-command";
+import { edgeListenerBinding, buildEdgeRunCommand, type EdgeContainerMount } from "./edge-container-command";
 import { replaceEdgeContainer } from "./replace-edge-container";
 export { buildEdgeRunCommand, type EdgeContainerMount } from "./edge-container-command";
 
@@ -271,14 +272,15 @@ async function startEdgeContainer(
   onLog: SystemLogCallback,
   mounts: readonly EdgeContainerMount[],
   predecessor: Awaited<ReturnType<typeof containerIdentity>>,
+  listeners?: EdgeListeners,
 ): Promise<boolean> {
-  const labels = predecessor?.labels ?? {};
   await sanitizeEdgeVhosts(executor, EDGE_HOST_PATHS.sitesDir, onLog).catch((diagnosticFailure) => {
     observeCaughtError(diagnosticFailure, "adapters/system/proxy/ensure-container-edge");
   });
+  const command = buildEdgeRunCommand(container, image, mounts, predecessor?.labels, "run", listeners);
   if (predecessor) await executor.exec(`docker rm -f ${sq(predecessor.id)}`);
   const run = await executor.streamExec(
-    buildEdgeRunCommand(container, image, mounts, labels),
+    command,
     onLog as (l: LogEntry) => void,
   );
   // Identity just changed; nobody may keep answering from a pre-start memo.
@@ -380,6 +382,7 @@ async function edgeContainerMountsMatch(
 
 /** Verdict of {@link verifyEdgeServing}. `reason` is set iff `serving` is false. */
 export interface EdgeServingVerdict {
+  listeners?: EdgeListeners;
   serving: boolean;
   reason?: string;
 }
@@ -425,6 +428,23 @@ export async function verifyEdgeServing(
     }
   }
 
+  const listeners = await readEdgeListeners(executor);
+  if (listeners) {
+    const deadline = Date.now() + (opts.timeoutMs ?? 0);
+    do {
+      try {
+        await executor.exec(containerCommand(container, edgeHealthCommand(listeners)), { timeout: 6_000 });
+        return { serving: true, listeners };
+      } catch (error) {
+        if (Date.now() >= deadline) {
+          observeCaughtError(error, "adapters/system/proxy/ensure-container-edge");
+          return { serving: false, listeners, reason: `Check the configured edge listeners ${listeners.http} and ${listeners.https}.` };
+        }
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+    } while (true);
+  }
+
   const listening = await waitForPortListening(executor, 80, { timeoutMs: opts.timeoutMs ?? 0 });
   if (listening.checked && !listening.listening) {
     // Prefer the container's own `[emerg]`: "nothing is listening" is the symptom,
@@ -454,6 +474,12 @@ export async function ensureContainerEdge(
   const { onLog } = opts;
   const container = opts.container?.trim() || EDGE_CONTAINER_NAME;
   const image = resolveEdgeImage(opts.image);
+  const listeners = await readEdgeListeners(executor);
+  if (listeners) {
+    const platform = await executor.exec("uname -s && docker info --format '{{.OperatingSystem}}'");
+    if (!platform.startsWith("Linux\n") || /desktop|orbstack|colima/i.test(platform))
+      throw new Error("Custom edge listeners require native Linux host networking.");
+  }
   let resolvedMounts: EdgeContainerMount[] | null = null;
 
   const targetMounts = async (checked?: RootChecked): Promise<EdgeContainerMount[]> => {
@@ -513,7 +539,7 @@ export async function ensureContainerEdge(
           label: "edge",
           onLog,
           replace: () => replaceEdgeContainer(executor, {
-            container: existing, image, mounts, predecessor, onLog,
+            container: existing, image, mounts, predecessor, onLog, listeners,
             verifyTimeoutMs: opts.verifyTimeoutMs,
           }),
         });
@@ -550,6 +576,8 @@ export async function ensureContainerEdge(
   // Capture identity outside the create/rollback block, before the consent gate
   // stops anything. An unavailable identity is not an empty label map.
   const predecessor = await containerIdentity(executor, existing ?? container);
+
+  edgeListenerBinding(listeners, predecessor?.labels);
 
   // 1. Pull, and make the host state dirs, BEFORE anything stops serving. A
   //    registry failure has to land here: past the consent gate the old proxy is
@@ -624,7 +652,7 @@ export async function ensureContainerEdge(
     // 3. Start. The ports are PROVABLY free by now, so failing to bind here is a real
     //    failure and not a race we should have waited out.
     onLog(log("Starting the edge container..."));
-    if (!(await startEdgeContainer(executor, container, image, onLog, mounts, predecessor))) {
+    if (!(await startEdgeContainer(executor, container, image, onLog, mounts, predecessor, listeners))) {
       throw new Error("the edge container failed to start");
     }
 

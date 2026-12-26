@@ -2,8 +2,9 @@
  * The edge image's `nginx.conf`, built from the same constants the bare/remote
  * edge is patched with.
  *
- * WHY THIS IS GENERATED. `apps/edge/nginx.conf` is COPYed into the image and never
- * edited at runtime, so it cannot read a TypeScript constant — it used to be a
+ * WHY THIS IS GENERATED. `apps/edge/nginx.conf` ships in the image. Custom
+ * listeners can replace the two catch-all sockets during startup. The image
+ * cannot read a TypeScript constant — it used to be a
  * hand-maintained copy of one, carrying three "keep in sync" comments and guarded
  * only by string-match assertions. That guard catches a rename, not a divergent
  * VALUE: a dict sized 256m here and 16m there, an ACME port that moved, a
