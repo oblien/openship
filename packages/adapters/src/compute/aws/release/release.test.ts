@@ -26,6 +26,7 @@ function fixture(
   status = "SUCCEEDED",
   previousReceipt?: string,
   existing?: { rejectDelivery?: boolean; rejectCacheWrite?: boolean; rejectActivation?: boolean; missingEndpoint?: boolean },
+  egress?: { projectId: string; arn: string },
 ) {
   const stacks = new Map<string, string>();
   const operationTokens = new Map<string, string>();
@@ -43,6 +44,7 @@ function fixture(
   const endpoints = new Map<string, string | undefined>();
   if (existing && !existing.missingEndpoint) endpoints.set("live", "old");
   const revisions = new Map<string, string>();
+  const connectors = new Map<string, string | undefined>();
   const siteOutputs = new Map<string, Record<string, { Value: string }>>();
   let cacheRelease: string | undefined;
   let cacheVersion = 1;
@@ -269,6 +271,7 @@ function fixture(
         };
       case "CreateWebFunctionRevisionCommand":
         revisions.set(i.description, i.description);
+        connectors.set(i.description, i.serviceConfig.egressNetworkConnectorArn);
         return { revisionId: i.description };
       case "UpdateWebFunctionEndpointCommand":
         if (existing?.rejectActivation) throw new Error("Endpoint activation rejected");
@@ -283,9 +286,11 @@ function fixture(
         functionExists = true;
         endpoints.set(i.endpointConfig.endpointName, undefined);
         revisions.set(i.revisionConfig.description, "revision");
+        connectors.set("revision", i.revisionConfig.serviceConfig.egressNetworkConnectorArn);
         return { revision: { revisionId: "revision" } };
       case "GetWebFunctionRevisionCommand":
-        return { state: "Active", description: [...revisions].find(([, id]) => id === i.revisionId)?.[0] };
+        return { state: "Active", serviceConfig: { egressNetworkConnectorArn: connectors.get(i.revisionId) },
+          description: [...revisions].find(([, id]) => id === i.revisionId)?.[0] };
       case "GetWebFunctionEndpointCommand":
         if (!endpoints.has(i.endpointName))
           throw Object.assign(new Error(), { name: "ResourceNotFoundException" });
@@ -332,8 +337,9 @@ function fixture(
     region: "us-east-1",
     externalId: "workspace",
     source: { accessKeyId: "fixture", secretAccessKey: "fixture" },
-  });
+  }, egress);
   return {
+    connectors,
     run: () => run(request),
     operations,
     request,
@@ -488,6 +494,38 @@ it("preserves live CloudFront aliases and TLS when migrating an older static rel
     ViewerCertificate: { AcmCertificateArn: "owned-arn", SslSupportMethod: "sni-only" },
   });
 });
+const connectorArn = "arn:aws:lambda:us-east-1:123456789012:network-connector:nc-12345:4";
+
+it("scopes private egress to initial and later revisions and refuses to reuse a mismatched revision", async () => {
+  const f = fixture("node", "SUCCEEDED", undefined, undefined, { projectId: "project", arn: connectorArn });
+  await f.run();
+  expect(f.calls.find(c => c.name === "CreateWebFunctionCommand")!.input.revisionConfig.serviceConfig)
+    .toMatchObject({ egressNetworkConnectorArn: connectorArn });
+  f.request.deploymentId = "second-deployment";
+  await f.run();
+  const revision = f.calls.find(c => c.name === "CreateWebFunctionRevisionCommand")!.input;
+  expect(revision.serviceConfig.egressNetworkConnectorArn).toBe(connectorArn);
+  f.connectors.delete(revision.description);
+  const before = f.calls.length;
+  await expect(f.run()).rejects.toThrow("different network access");
+  expect(f.calls.slice(before).some(c => c.name === "UpdateWebFunctionEndpointCommand")).toBe(false);
+});
+
+it.each([undefined, { projectId: "different", arn: connectorArn }])("does not grant network access through application variables (%j)", async grant => {
+  const f = fixture("node", "SUCCEEDED", undefined, undefined, grant);
+  f.request.runtimeEnv.OPENSHIP_AWS_EGRESS_NETWORK_CONNECTOR_ARN = connectorArn;
+  await f.run();
+  expect(f.calls.find(c => c.name === "CreateWebFunctionCommand")!.input.revisionConfig.serviceConfig)
+    .not.toHaveProperty("egressNetworkConnectorArn");
+});
+
+it.each([connectorArn.slice(0, -2), connectorArn.replace("us-east-1", "us-east-2"),
+  connectorArn.replace("123456789012", "111122223333")])("rejects an invalid or out-of-scope connector before AWS calls (%s)", async arn => {
+  const f = fixture("node", "SUCCEEDED", undefined, undefined, { projectId: "project", arn });
+  await expect(f.run()).rejects.toThrow("versioned Lambda network connector");
+  expect(f.calls).toEqual([]);
+});
+
 it.each([true, false])("redeploys Node to the same function, endpoint and site stack (page cache %s)", async pageCache => {
   const f = fixture("node");
   f.request.instructions.pageCache = pageCache;

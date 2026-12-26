@@ -11,6 +11,7 @@ import {
   cloudRuntimeTargetId,
   dashboardRuntimeOrigins,
   AWS_IAM_ROLE_ARN,
+  AWS_LAMBDA_CONNECTOR_ARN,
   LOCAL_WEB_URL,
 } from "@repo/core";
 
@@ -379,6 +380,9 @@ const envSchema = z.object({
 
   /** Public controller IAM role shown in the cross-account setup instructions. */
   OPENSHIP_AWS_PROVISIONER_ROLE_ARN: z.string().trim().regex(AWS_IAM_ROLE_ARN).optional(),
+  OPENSHIP_AWS_EGRESS_ORGANIZATION_ID: z.string().trim().min(1).optional(),
+  OPENSHIP_AWS_EGRESS_PROJECT_ID: z.string().trim().min(1).optional(),
+  OPENSHIP_AWS_EGRESS_NETWORK_CONNECTOR_ARN: z.string().trim().regex(AWS_LAMBDA_CONNECTOR_ARN).optional(),
 
   /* ---------- Oblien Cloud ---------- */
   OPENSHIP_MAIL_DEDICATED_FLEET: z.string().optional(),
@@ -511,6 +515,17 @@ const envSchema = z.object({
     .max(8 * 1024 * 1024)
     .default(512 * 1024),
 }).superRefine((cfg, ctx) => {
+  const egress = [
+    cfg.OPENSHIP_AWS_EGRESS_ORGANIZATION_ID,
+    cfg.OPENSHIP_AWS_EGRESS_PROJECT_ID,
+    cfg.OPENSHIP_AWS_EGRESS_NETWORK_CONNECTOR_ARN,
+  ];
+  if (egress.some(Boolean) && !egress.every(Boolean)) {
+    ctx.addIssue({
+      code: "custom", path: ["OPENSHIP_AWS_EGRESS_NETWORK_CONNECTOR_ARN"],
+      message: "Set the AWS egress connector ARN, organization ID and project ID together.",
+    });
+  }
   // Fail ACME misconfiguration HERE, at boot, with the variable named — not at
   // the first deploy, where NginxProvider's constructor re-checks the same rules
   // (that check stays: the adapter also serves non-env callers). Empty/whitespace

@@ -165,7 +165,7 @@ export * from "./git-providers";
 export * from "./server-purchase";
 
 export * from "./providers/accounts";
-export { AWS_ADMINISTRATOR_POLICY_ARN, AWS_IAM_ROLE_ARN } from "./providers/aws/account";
+export { AWS_ADMINISTRATOR_POLICY_ARN, AWS_IAM_ROLE_ARN, AWS_LAMBDA_CONNECTOR_ARN } from "./providers/aws/account";
 export { isGoogleProjectId, isGoogleServiceAccountKey } from "./providers/gcp/account";
 export { isAzureAccountId, isAzureResourceGroupName } from "./providers/azure/account";
 export {
