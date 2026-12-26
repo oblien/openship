@@ -718,6 +718,7 @@
       "moveCodeHint": "Sur le Desktop destinataire, ouvrez Paramètres → Instance → {more} → {receive}. Choisissez {paste} et collez ce code.",
       "receiveCodeHint": "Sur la source, ouvrez Paramètres → Instance → {move} ou {another}, puis {existing}. Collez le code de réception créé ici.",
       "codeExpiry": "Expire après 10 minutes. Gardez ce code confidentiel.",
+      "encryptedBackupRecovery": "Si vous utilisez des sauvegardes chiffrées, conservez leur historique et gardez le BETTER_AUTH_SECRET d’origine à part. La clé reste sur l’instance source.",
       "replaceDestinationConfirmation": "Transférer tous les espaces de travail, utilisateurs et identifiants vers la destination. Ses données existantes sont remplacées après un instantané de récupération."
     },
     "title": "Instance",

@@ -230,7 +230,9 @@
         "invalidRetention": "Eine ganze Zahl größer als null eingeben oder leer lassen, um alle Sicherungen zu behalten."
       },
       "incrementalLabel": "Inkrementelle Sicherungen",
-      "incrementalHint": "Nur geänderte Blöcke hochladen. Jede Sicherung bleibt vollständig wiederherstellbar; Datenbankexporte sparen möglicherweise weniger Platz."
+      "incrementalHint": "Nur geänderte Blöcke hochladen. Jede Sicherung bleibt vollständig wiederherstellbar; Datenbankexporte sparen möglicherweise weniger Platz.",
+      "encryptionLabel": "Sicherungen verschlüsseln",
+      "encryptionHint": "Dateien vor dem Hochladen verschlüsseln. Zum Wiederherstellen wird das BETTER_AUTH_SECRET dieser Instanz benötigt. Bewahre eine Kopie an einem anderen Ort auf."
     }
   },
   "cloud": {

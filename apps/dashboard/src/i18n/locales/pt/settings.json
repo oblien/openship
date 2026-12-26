@@ -718,6 +718,7 @@
       "moveCodeHint": "No Desktop de destino, abra Configurações → Instância → {more} → {receive}. Escolha {paste} e cole este código.",
       "receiveCodeHint": "Na origem, abra Configurações → Instância → {move} ou {another}, depois {existing}. Cole o código de recebimento criado aqui.",
       "codeExpiry": "Expira em 10 minutos. Mantenha este código em segredo.",
+      "encryptedBackupRecovery": "Se você usa backups criptografados, mantenha o histórico e guarde o BETTER_AUTH_SECRET original separadamente. A chave fica na instância de origem.",
       "replaceDestinationConfirmation": "Transferir todos os espaços de trabalho, usuários e credenciais para o destino. Seus dados existentes são substituídos após salvar um snapshot de recuperação."
     },
     "title": "Instância",

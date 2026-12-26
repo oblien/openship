@@ -757,6 +757,7 @@
       "moveCodeHint": "Alıcı Desktop cihazında Ayarlar → Örnek → {more} → {receive} yolunu açın. {paste} seçeneğini seçin ve bu kodu yapıştırın.",
       "receiveCodeHint": "Kaynakta Ayarlar → Örnek → {move} veya {another}, ardından {existing} yolunu açın. Burada oluşturulan alma kodunu yapıştırın.",
       "codeExpiry": "10 dakika sonra süresi dolar. Bu kodu gizli tutun.",
+      "encryptedBackupRecovery": "Şifreli yedekler kullanıyorsanız yedek geçmişini koruyun ve özgün BETTER_AUTH_SECRET değerini ayrı bir yerde saklayın. Anahtar kaynak kurulumda kalır.",
       "replaceDestinationConfirmation": "Tüm çalışma alanlarını, kullanıcıları ve kimlik bilgilerini hedefe taşıyın. Kurtarma anlık görüntüsü kaydedildikten sonra hedefin mevcut verileri değiştirilir."
     },
     "title": "Kurulum",

@@ -239,6 +239,7 @@ export function PolicyEditor({
   const [quiesce, setQuiesce] = useState(stored.quiesce === true);
   const [incremental, setIncremental] = useState(stored.incremental === true);
   const [clearPath, setClearPath] = useState(stored.clearPath === true);
+  const [encryptionAtRest, setEncryptionAtRest] = useState(existing?.encryptionAtRest ?? false);
   const [compression, setCompression] = useState<CompressionChoice>(
     PAYLOAD_COMPRESSION_CODECS.find((codec) => codec === stored.compression) ?? "",
   );
@@ -513,6 +514,7 @@ export function PolicyEditor({
         // Same rule: an emptied hook has to be sent as null to actually be removed.
         preHook: preHook.trim() || cleared,
         postHook: postHook.trim() || cleared,
+        encryptionAtRest,
         enabled,
       };
       const saved = existing
@@ -807,12 +809,19 @@ export function PolicyEditor({
             </div>
             {showAdvanced && (
               <div id={advancedId} className="@container min-w-0 space-y-5">
-                <section className="rounded-2xl bg-muted/20 p-4 sm:p-5">
+                <section className="rounded-2xl bg-muted/20 space-y-4 p-4 sm:p-5">
                   <ToggleField
                     label={w.incrementalLabel}
                     hint={w.incrementalHint}
                     checked={incremental}
                     onChange={setIncremental}
+                    disabled={busy}
+                  />
+                  <ToggleField
+                    label={w.encryptionLabel}
+                    hint={w.encryptionHint}
+                    checked={encryptionAtRest}
+                    onChange={setEncryptionAtRest}
                     disabled={busy}
                   />
                 </section>

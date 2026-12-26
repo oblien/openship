@@ -718,6 +718,7 @@
       "moveCodeHint": "受信側の Desktop で「設定 → インスタンス → {more} → {receive}」を開きます。「{paste}」を選んでこのコードを貼り付けてください。",
       "receiveCodeHint": "移動元で「設定 → インスタンス → {move}」または「{another}」を開き、「{existing}」を選びます。ここで作成した受信コードを貼り付けてください。",
       "codeExpiry": "10 分後に失効します。このコードは他人に共有しないでください。",
+      "encryptedBackupRecovery": "暗号化したバックアップがある場合は、バックアップ履歴を残し、元の BETTER_AUTH_SECRET を別の場所に保管してください。鍵は移行されません。",
       "replaceDestinationConfirmation": "すべてのワークスペース、ユーザー、認証情報を移動先に転送します。復旧用スナップショットを保存してから、移動先の既存データを置き換えます。"
     },
     "title": "インスタンス",

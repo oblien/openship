@@ -230,7 +230,9 @@
         "invalidRetention": "请输入大于零的整数，或留空以保留所有备份。"
       },
       "incrementalLabel": "增量备份",
-      "incrementalHint": "仅上传更改的数据块。每个备份仍是完整的还原点；数据库导出节省的空间可能较少。"
+      "incrementalHint": "仅上传更改的数据块。每个备份仍是完整的还原点；数据库导出节省的空间可能较少。",
+      "encryptionLabel": "加密备份",
+      "encryptionHint": "上传前加密文件。恢复时需要此实例的 BETTER_AUTH_SECRET，请在其他位置保存一份副本。"
     }
   },
   "cloud": {

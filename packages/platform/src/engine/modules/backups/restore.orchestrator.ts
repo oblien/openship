@@ -37,6 +37,7 @@ import { promisify } from "node:util";
 import { repos, type BackupRestore, type BackupRun, type BackupRestoreStatus } from "@repo/db";
 import { liveContainerForService } from "../services/service-container";
 import {
+  BACKUP_ENCRYPTION,
   HashingPassthrough,
   headBackupArtifact,
   openBackupArtifact,
@@ -612,7 +613,10 @@ export class RestoreOrchestrator {
       const verification = await this.verifyArtifacts(
         destination,
         artifacts,
-        config?.verifyOnPrepare !== false,
+        // Authenticate the entire encrypted stream before stopping a service,
+        // including when ordinary digest verification has been deferred.
+        config?.verifyOnPrepare !== false ||
+          artifacts.some((artifact) => artifact.metadata?.encryption === BACKUP_ENCRYPTION),
         restoreId,
       );
 

@@ -230,7 +230,9 @@
         "invalidRetention": "Insira um número inteiro maior que zero ou deixe em branco para manter todos os backups."
       },
       "incrementalLabel": "Backups incrementais",
-      "incrementalHint": "Envie apenas os blocos alterados. Cada backup continua sendo um ponto de restauração completo; exportações de bancos de dados podem economizar menos espaço."
+      "incrementalHint": "Envie apenas os blocos alterados. Cada backup continua sendo um ponto de restauração completo; exportações de bancos de dados podem economizar menos espaço.",
+      "encryptionLabel": "Criptografar backups",
+      "encryptionHint": "Criptografe os arquivos antes do envio. A restauração exige o BETTER_AUTH_SECRET desta instância. Guarde uma cópia em outro lugar."
     }
   },
   "cloud": {
