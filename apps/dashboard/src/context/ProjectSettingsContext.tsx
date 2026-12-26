@@ -232,6 +232,8 @@ const BUILD_OPTION_DEFAULTS = {
 
 interface TerminalLogsData {
   logs: string[];
+  /** Counts appended lines even after older entries leave the retained window. */
+  totalLines: number;
   isStreaming: boolean;
   sseConnection: { disconnect: () => void } | null;
   xtermInstance: any | null;
@@ -401,6 +403,7 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
 
   const [terminalLogsData, setTerminalLogsData] = useState<TerminalLogsData>({
     logs: [],
+    totalLines: 0,
     isStreaming: false,
     sseConnection: null,
     xtermInstance: null,
@@ -979,6 +982,7 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
     setTerminalLogsData((prev) => ({
       ...prev,
       logs: [...prev.logs, log].slice(-MAX_TERMINAL_LOGS),
+      totalLines: prev.totalLines + 1,
     }));
   }, []);
 

@@ -86,7 +86,7 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
     const searchAddonRef = useRef<any>(null);
     const streamIntervalRef = useRef<NodeJS.Timeout | null>(null);
     const searchDebounceRef = useRef<NodeJS.Timeout | null>(null);
-    const lastLogIndexRef = useRef(0); // Track last written log index to prevent duplicates
+    const writtenThrough = useRef(0);
     const terminalLogCountRef = useRef(0);
     const effectShows = useRef(false);
     const getTerminalTheme = () => readTerminalTheme(terminalRef.current);
@@ -194,43 +194,23 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
         }
     }, []);
 
-    // Replay ALL stored logs when terminal mounts
+    // The retained window stops growing at 1,000 entries, but the stream keeps
+    // moving. Use its absolute line count, not its length or the text of a line.
     useEffect(() => {
-        if (terminalReady && xtermRef.current?.xterm) {
-            // Reset the index to replay all logs
-            lastLogIndexRef.current = 0;
-
-            // Replay all stored logs
-            terminalLogsData.logs.forEach((log, index) => {
-                if (xtermRef.current?.xterm) {
-                    xtermRef.current.xterm.write(log + '\r\n');
-                }
-            });
-
-            // Update lastLogIndex to current length
-            lastLogIndexRef.current = terminalLogsData.logs.length;
+        const term = xtermRef.current?.xterm;
+        if (!terminalReady || !term) return;
+        const { logs, totalLines } = terminalLogsData;
+        const pending = Math.min(totalLines - writtenThrough.current, logs.length);
+        if (pending <= 0) return;
+        for (const line of logs.slice(-pending)) {
+            try {
+                term.write(line + '\r\n');
+            } catch (error) {
+                errorDiagnostics.error("dashboard/app/(dashboard)/projects/[id]/components/logs/TerminalLogs", 'Error writing log to terminal:', error);
+            }
         }
-    }, [terminalReady]); // Only run when terminal becomes ready
-
-    // Write NEW logs from context to terminal (live updates)
-    useEffect(() => {
-        if (terminalReady && xtermRef.current?.xterm && terminalLogsData.logs.length > lastLogIndexRef.current) {
-            // Write only new logs that haven't been written yet
-            const newLogs = terminalLogsData.logs.slice(lastLogIndexRef.current);
-            newLogs.forEach(log => {
-                if (xtermRef.current?.xterm) {
-                    try {
-                        xtermRef.current.xterm.write(log + '\r\n');
-                    } catch (err) {
-                        errorDiagnostics.error("dashboard/app/(dashboard)/projects/[id]/components/logs/TerminalLogs", 'Error writing log to terminal:', err);
-                    }
-                }
-            });
-
-            // Update the index
-            lastLogIndexRef.current = terminalLogsData.logs.length;
-        }
-    }, [terminalLogsData.logs.length, terminalReady]); // Run when new logs arrive
+        writtenThrough.current = totalLines;
+    }, [terminalLogsData.logs, terminalLogsData.totalLines, terminalReady]);
 
     // Update terminal theme when global theme changes
     useEffect(() => {
@@ -486,7 +466,6 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
         }
 
         clearTerminalLogs();
-        lastLogIndexRef.current = 0;
         if (xtermRef.current?.xterm) {
             xtermRef.current.xterm.reset();
         }
@@ -572,8 +551,6 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
 
     const clearLogs = () => {
         clearTerminalLogs();
-        // Reset the log index counter
-        lastLogIndexRef.current = 0;
         terminalLogCountRef.current = 0;
         effectShows.current = true;
         if (xtermRef.current?.xterm) {
