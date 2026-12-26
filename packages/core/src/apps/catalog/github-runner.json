@@ -1,0 +1,127 @@
+{
+  "$schema": "https://openship.io/app.schema.json",
+  "schemaVersion": 2,
+  "supportsCloud": false,
+  "available": false,
+  "minEngine": "0.9.2",
+  "id": "github-runner",
+  "name": "GitHub Actions Runner",
+  "description": "Run trusted GitHub Actions workflows on a dedicated server using the community-maintained myoung34 runner image.",
+  "kind": "template",
+  "logo": "github-runner",
+  "category": "automation",
+  "repository": "https://github.com/myoung34/docker-github-actions-runner",
+  "tags": ["ci", "github", "actions", "runner", "automation"],
+  "framework": "docker-compose",
+  "management": {
+    "kind": "schema"
+  },
+  "settings": [
+    {
+      "id": "registration",
+      "label": "GitHub registration",
+      "columns": 1,
+      "description": "Use a dedicated server and allow only trusted workflows. Jobs share the runner\u2019s persistent workspace and can access its credentials.",
+      "fields": [
+        {
+          "key": "ACCESS_TOKEN",
+          "service": "runner",
+          "label": "GitHub access token",
+          "type": "password",
+          "secret": true,
+          "required": true,
+          "installStep": true,
+          "help": "Use a token limited to the selected repository or organization with permission to register runners."
+        },
+        {
+          "key": "RUNNER_SCOPE",
+          "service": "runner",
+          "label": "Runner scope",
+          "type": "select",
+          "default": "repo",
+          "installStep": true,
+          "options": [
+            { "value": "repo", "label": "Repository" },
+            { "value": "org", "label": "Organization" }
+          ]
+        },
+        {
+          "key": "REPO_URL",
+          "service": "runner",
+          "label": "Repository URL",
+          "type": "text",
+          "installStep": true,
+          "required": true,
+          "showIf": { "field": "RUNNER_SCOPE", "service": "runner", "equals": "repo" },
+          "help": "Enter the full repository URL, for example https://github.com/owner/repository."
+        },
+        {
+          "key": "ORG_NAME",
+          "service": "runner",
+          "label": "Organization name",
+          "type": "text",
+          "installStep": true,
+          "required": true,
+          "showIf": { "field": "RUNNER_SCOPE", "service": "runner", "equals": "org" },
+          "help": "Enter the organization name from its GitHub URL."
+        },
+        {
+          "key": "LABELS",
+          "service": "runner",
+          "label": "Runner labels",
+          "type": "text",
+          "default": "self-hosted,openship",
+          "installStep": true,
+          "help": "Extra labels separated by commas. The runner reads these when it first registers."
+        }
+      ]
+    }
+  ],
+  "installLayout": {
+    "settings": "single",
+    "columns": 1
+  },
+  "minResources": {
+    "cpuCores": 2,
+    "memoryMb": 2048
+  },
+  "services": [
+    {
+      "name": "runner",
+      "image": "myoung34/github-runner:2.338.2",
+      "restart": "unless-stopped",
+      "environment": {
+        "RUNNER_SCOPE": "{{config:RUNNER_SCOPE}}",
+        "REPO_URL": "{{config:REPO_URL}}",
+        "ORG_NAME": "{{config:ORG_NAME}}",
+        "LABELS": "{{config:LABELS}}",
+        "ACCESS_TOKEN": "{{config:ACCESS_TOKEN}}",
+        "RUNNER_NAME_PREFIX": "openship",
+        "RUNNER_WORKDIR": "/tmp/runner/work",
+        "CONFIGURED_ACTIONS_RUNNER_FILES_DIR": "/runner-state",
+        "DISABLE_AUTOMATIC_DEREGISTRATION": "true"
+      },
+      "secretEnv": ["ACCESS_TOKEN"],
+      "volumes": ["runner_state:/runner-state", "runner_work:/tmp/runner"]
+    }
+  ],
+  "configFields": [],
+  "connection": {
+    "title": "GitHub Actions Runner",
+    "description": "This app has no web interface. Once it is running, the runner appears under Settings > Actions > Runners in your repository or organization on GitHub.",
+    "guide": {
+      "defaultMode": "internal"
+    },
+    "outputs": [
+      {
+        "id": "labels",
+        "label": "Runner labels",
+        "source": "env:runner:LABELS",
+        "width": "half"
+      }
+    ],
+    "firstLogin": {
+      "note": "Select this runner with runs-on: [self-hosted, openship]. The registration and work volumes persist across restarts. Restrict access to trusted workflows and keep the host Docker socket disconnected. Use actions/setup-node to select the Node version your workflow needs."
+    }
+  }
+}
