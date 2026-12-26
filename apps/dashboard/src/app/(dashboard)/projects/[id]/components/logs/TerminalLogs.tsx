@@ -70,6 +70,7 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
     const {
         terminalLogsData,
         addTerminalLog,
+        subscribeTerminalLogs,
         clearTerminalLogs,
         setTerminalStreaming,
         setTerminalXtermInstance
@@ -86,7 +87,6 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
     const searchAddonRef = useRef<any>(null);
     const streamIntervalRef = useRef<NodeJS.Timeout | null>(null);
     const searchDebounceRef = useRef<NodeJS.Timeout | null>(null);
-    const lastLogIndexRef = useRef(0); // Track last written log index to prevent duplicates
     const terminalLogCountRef = useRef(0);
     const effectShows = useRef(false);
     const getTerminalTheme = () => readTerminalTheme(terminalRef.current);
@@ -194,43 +194,19 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
         }
     }, []);
 
-    // Replay ALL stored logs when terminal mounts
+    // Replay retained history once, then deliver every live line directly.
+    // Rendering from the capped array would discard lines during large batches.
     useEffect(() => {
-        if (terminalReady && xtermRef.current?.xterm) {
-            // Reset the index to replay all logs
-            lastLogIndexRef.current = 0;
-
-            // Replay all stored logs
-            terminalLogsData.logs.forEach((log, index) => {
-                if (xtermRef.current?.xterm) {
-                    xtermRef.current.xterm.write(log + '\r\n');
-                }
-            });
-
-            // Update lastLogIndex to current length
-            lastLogIndexRef.current = terminalLogsData.logs.length;
-        }
-    }, [terminalReady]); // Only run when terminal becomes ready
-
-    // Write NEW logs from context to terminal (live updates)
-    useEffect(() => {
-        if (terminalReady && xtermRef.current?.xterm && terminalLogsData.logs.length > lastLogIndexRef.current) {
-            // Write only new logs that haven't been written yet
-            const newLogs = terminalLogsData.logs.slice(lastLogIndexRef.current);
-            newLogs.forEach(log => {
-                if (xtermRef.current?.xterm) {
-                    try {
-                        xtermRef.current.xterm.write(log + '\r\n');
-                    } catch (err) {
-                        errorDiagnostics.error("dashboard/app/(dashboard)/projects/[id]/components/logs/TerminalLogs", 'Error writing log to terminal:', err);
-                    }
-                }
-            });
-
-            // Update the index
-            lastLogIndexRef.current = terminalLogsData.logs.length;
-        }
-    }, [terminalLogsData.logs.length, terminalReady]); // Run when new logs arrive
+        const term = xtermRef.current?.xterm;
+        if (!terminalReady || !term) return;
+        return subscribeTerminalLogs(line => {
+            try {
+                term.write(line + '\r\n');
+            } catch (error) {
+                errorDiagnostics.error("dashboard/app/(dashboard)/projects/[id]/components/logs/TerminalLogs", 'Error writing log to terminal:', error);
+            }
+        });
+    }, [subscribeTerminalLogs, terminalReady]);
 
     // Update terminal theme when global theme changes
     useEffect(() => {
@@ -381,12 +357,11 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
     // Clean SSE connection using the hook!
     const logStream = useLogStream({
         terminalRef: xtermInstanceRef,
-        autoWriteToTerminal: false, // Don't write to terminal, only to context
+        autoWriteToTerminal: false, // Context delivers each line to the terminal
         callbacks: {
             onLog: (message, rawText, rawBytes) => {
                 if (rawText) {
                     const logText = rawText.trim();
-                    // ONLY save to context - let the effect above handle terminal writing
                     addTerminalLog(logText);
                 }
             },
@@ -463,7 +438,6 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
                     streamIntervalRef.current = setInterval(() => {
                         const timestamp = new Date().toISOString().replace('T', ' ').substring(0, 19);
                         const newLog = `[${timestamp}] Request processed: ${Math.random().toString(36).substring(7)}`;
-                        // ONLY write to context - let effect handle terminal display
                         addTerminalLog(newLog);
                     }, 1500);
                 }
@@ -486,9 +460,9 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
         }
 
         clearTerminalLogs();
-        lastLogIndexRef.current = 0;
         if (xtermRef.current?.xterm) {
-            xtermRef.current.xterm.reset();
+            // Queue the full reset behind any earlier writes, before new logs.
+            xtermRef.current.xterm.write('\x1bc');
         }
 
         if (!wasStreaming) {
@@ -572,13 +546,12 @@ export const TerminalLogs: React.FC<TerminalLogsProps> = ({
 
     const clearLogs = () => {
         clearTerminalLogs();
-        // Reset the log index counter
-        lastLogIndexRef.current = 0;
         terminalLogCountRef.current = 0;
         effectShows.current = true;
         if (xtermRef.current?.xterm) {
             // Clear the terminal display first
-            xtermRef.current.xterm.reset();
+            // Queue the full reset behind any earlier writes, before new logs.
+            xtermRef.current.xterm.write('\x1bc');
             // showOblienHeader(xtermRef);
         }
     };
