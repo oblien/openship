@@ -106,6 +106,14 @@ export function handleApiError(err: unknown, c: Context) {
   return c.json({ error: "Internal server error" }, 500);
 }
 
+/** The status `handleApiError` answers a thrown error with. */
+export function errorStatus(err: unknown): number {
+  if (err instanceof ZodError || err instanceof SyntaxError) return 400;
+  if (err instanceof AppError) return err.statusCode;
+  if (err instanceof HTTPException && err.status >= 400 && err.status < 500) return err.status;
+  return 500;
+}
+
 /**
  * `METHOD /path` for a log line. Query string omitted: it can carry tokens.
  *
