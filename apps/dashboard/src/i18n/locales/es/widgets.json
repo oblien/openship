@@ -195,6 +195,8 @@
       "clearPathHint": "Vacía la carpeta antes de extraer, en lugar de escribir sobre lo que haya. Se rechaza en directorios del sistema y de primer nivel.",
       "sourceIdsLabel": "Volúmenes que incluir",
       "sourceIdsHint": "Un nombre de volumen o ruta de montaje por línea. Déjalo vacío para todos los volúmenes y montajes de este servicio.",
+      "sqlitePathsLabel": "Instantáneas de SQLite en línea",
+      "sqlitePathsHint": "Opcional. Selecciona arriba un solo volumen de Docker con nombre. Introduce una ruta relativa de base de datos por línea. Desactiva la pausa y las exclusiones.",
       "quiesceLabel": "Pausar durante la copia",
       "quiesceHint": "Congela el servicio para obtener una copia coherente. No estará disponible hasta que termine la copia.",
       "excludeLabel": "Excluir",

@@ -87,6 +87,50 @@ copies are exempt. Cleanup failures retain records for retry without invalidatin
 Dashboard policies are per service. The CLI also supports a project-wide policy when `--service` is omitted.
 Scheduled runs require the relevant controller and destination to be available.
 
+### SQLite databases and files in one restore point
+
+Select **Volume**, then open **Advanced**. Under **Volumes to include**,
+enter one named Docker volume. In **Online SQLite snapshots**, enter the
+relative path of each active database, one per line. For example, use
+`data.db` and `logs/auxiliary.db` for two databases in that volume. Leave
+**Pause while copying** off and **Exclude** empty.
+
+The API accepts the same options in a volume policy.
+
+```json
+{
+  "payloadKind": "volume",
+  "payloadConfig": {
+    "sourceIds": ["app_data"],
+    "sqlitePaths": ["data.db", "logs/auxiliary.db"],
+    "incremental": true
+  }
+}
+```
+
+OpenShip starts an isolated helper with the volume mounted read-only.
+It uses the [SQLite online backup API](https://sqlite.org/backup.html)
+and runs `PRAGMA quick_check` on every copy. The archive contains those
+copies in their original locations, together with the remaining files.
+It omits the selected databases' live WAL, shared memory and journal files.
+Unlisted databases receive an ordinary file copy. Each selected database
+is consistent independently. Files and databases can reflect different
+instants. Use an application-aware backup if they must agree exactly.
+
+- Use up to 16 relative paths. Each path can contain letters A–Z or a–z,
+  numbers, spaces, dots, hyphens, underscores and directory separators.
+  Use regular files and directories. Links and special files are unsupported.
+- Leave room in Docker storage for the database copies. If read-only SQLite
+  locking fails, a path is missing or validation fails, the backup fails.
+  In particular, an active [WAL database](https://sqlite.org/wal.html)
+  may require existing, readable WAL and shared memory files.
+- Incremental storage reuses blocks of this single archive. A change in the
+  size of one file can move later blocks. Test a restore before relying on it.
+- Stop other writers before restoring. OpenShip stages and checks the
+  archive before replacing the entire target volume. A running container
+  still using that volume blocks replacement. This removes stale journals
+  along with the old files. A failed extraction can leave a partial target.
+
 ## Step 3 — Run a backup now
 
 Select **Backup now** for a service with a policy. Follow progress and confirm the completed run, archive

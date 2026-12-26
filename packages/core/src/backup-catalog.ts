@@ -265,6 +265,7 @@ export interface BackupPayloadSpec {
  */
 export const PAYLOAD_CONFIG_KEYS = [
   "sourceIds",
+  "sqlitePaths",
   "exclude",
   "quiesce",
   "compression",
@@ -493,7 +494,7 @@ export const BACKUP_PAYLOADS: Record<PayloadKind, BackupPayloadSpec> = {
     restoreFailureLeavesTargetIntact: false,
     requiresRestoreCommand: false,
     operatorSelectable: true,
-    configKeys: ["sourceIds", "exclude", "quiesce", "compression"],
+    configKeys: ["sourceIds", "sqlitePaths", "exclude", "quiesce", "compression"],
   },
 };
 
@@ -697,6 +698,22 @@ export function validateClearPath(input: string): string | null {
   return null;
 }
 
+/** The same boundary applies to new policies and old/imported rows at capture time. */
+export function validateSqlitePaths(paths: unknown): string | null {
+  if (!Array.isArray(paths) || paths.length < 1 || paths.length > 16)
+    return "Select between 1 and 16 SQLite databases.";
+  const seen = new Set<string>();
+  for (const path of paths) {
+    if (typeof path !== "string" || path.length > 256 ||
+      path.split("/").some(part => !part || /[^a-zA-Z0-9_. -]/.test(part) || part !== part.trim() || part === "." || part === "..") ||
+      /-(wal|shm|journal)$/i.test(path))
+      return "Use relative SQLite file paths inside the volume, without parent references or journal suffixes.";
+    if (seen.has(path)) return "List each SQLite database only once.";
+    seen.add(path);
+  }
+  return null;
+}
+
 /**
  * Everything wrong with a policy's payload, or null when it is saveable.
  *
@@ -727,6 +744,15 @@ export function validatePolicyPayload(
     if (cfg[key] !== undefined && (!Array.isArray(cfg[key]) || !(cfg[key] as unknown[]).every((value ) => typeof value === "string" && value.trim()))) {
       return `Backup option "${key}" must be a list of non-empty strings.`;
     }
+  }
+
+  if (cfg.sqlitePaths !== undefined) {
+    if (resolved !== "volume" || !Array.isArray(cfg.sourceIds) || cfg.sourceIds.length !== 1)
+      return "SQLite snapshots require a volume policy with exactly one named Docker volume.";
+    if (cfg.quiesce || (Array.isArray(cfg.exclude) && cfg.exclude.length))
+      return "Turn off Pause while copying and remove exclusion patterns for online SQLite snapshots.";
+    const invalid = validateSqlitePaths(cfg.sqlitePaths);
+    if (invalid) return invalid;
   }
 
   // A key no producer reads is a typo, and a typo here is a policy that looks

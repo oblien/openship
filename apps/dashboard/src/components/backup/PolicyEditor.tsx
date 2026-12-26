@@ -128,6 +128,7 @@ const CONTROL_COVERAGE: Record<PayloadConfigKey, "control" | "api-only"> = {
   paths: "control",
   exclude: "control",
   sourceIds: "control",
+  sqlitePaths: "control",
   quiesce: "control",
   compression: "control",
   clearPath: "control",
@@ -149,6 +150,7 @@ interface StoredConfig {
   paths?: unknown;
   exclude?: unknown;
   sourceIds?: unknown;
+  sqlitePaths?: unknown;
   quiesce?: unknown;
   compression?: unknown;
   clearPath?: unknown;
@@ -235,6 +237,7 @@ export function PolicyEditor({
   const [restoreCommand, setRestoreCommand] = useState(toStr(stored.restoreCommand));
   const [pathsText, setPathsText] = useState(toText(stored.paths));
   const [excludeText, setExcludeText] = useState(toText(stored.exclude));
+  const [sqlitePathsText, setSqlitePathsText] = useState(toText(stored.sqlitePaths));
   const [sourceIdsText, setSourceIdsText] = useState(toText(stored.sourceIds));
   const [quiesce, setQuiesce] = useState(stored.quiesce === true);
   const [incremental, setIncremental] = useState(stored.incremental === true);
@@ -394,7 +397,7 @@ export function PolicyEditor({
    */
   const buildPayloadConfig = (): Record<string, unknown> | undefined => {
     if (
-      !activeSpec?.configKeys.length &&
+      !activeSpec?.configKeys.length && stored.sqlitePaths === undefined &&
       incremental === (stored.incremental === true) &&
       (!shows("quiesce") || quiesce === (stored.quiesce === true))
     ) return undefined;
@@ -413,6 +416,9 @@ export function PolicyEditor({
     set("paths", list(pathsText));
     set("exclude", list(excludeText));
     set("sourceIds", list(sourceIdsText));
+    // Never carry an explicit online-capture request into Auto or a different producer.
+    if (shows("sqlitePaths")) set("sqlitePaths", list(sqlitePathsText));
+    else delete next.sqlitePaths;
     set("quiesce", quiesce ? true : undefined);
     set("clearPath", clearPath ? true : undefined);
     set("compression", compression || undefined);
@@ -905,6 +911,18 @@ export function PolicyEditor({
                           aria-label={w.sourceIdsLabel}
                           value={sourceIdsText}
                           onChange={(e) => setSourceIdsText(e.target.value)}
+                          rows={2}
+                          className={commandClass}
+                        />
+                      </Field>
+                    )}
+                    {shows("sqlitePaths") && (
+                      <Field label={w.sqlitePathsLabel} hint={w.sqlitePathsHint}>
+                        <textarea
+                          aria-label={w.sqlitePathsLabel}
+                          value={sqlitePathsText}
+                          onChange={(e) => setSqlitePathsText(e.target.value)}
+                          placeholder={"data.db\nlogs/auxiliary.db"}
                           rows={2}
                           className={commandClass}
                         />

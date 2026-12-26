@@ -195,6 +195,8 @@
       "clearPathHint": "Vide le dossier avant l'extraction au lieu d'écrire par-dessus. Refusé pour les répertoires système et de premier niveau.",
       "sourceIdsLabel": "Volumes à inclure",
       "sourceIdsHint": "Un nom de volume ou chemin de montage par ligne. Laissez vide pour tous les volumes et montages liés de ce service.",
+      "sqlitePathsLabel": "Instantanés SQLite à chaud",
+      "sqlitePathsHint": "Facultatif. Sélectionnez un seul volume Docker nommé ci-dessus. Saisissez un chemin relatif de base de données par ligne. Désactivez la pause et les exclusions.",
       "quiesceLabel": "Suspendre pendant la copie",
       "quiesceHint": "Gèle le service pour obtenir une copie cohérente. Il reste indisponible jusqu'à la fin de la copie.",
       "excludeLabel": "Exclure",

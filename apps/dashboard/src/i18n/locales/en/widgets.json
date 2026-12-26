@@ -195,6 +195,8 @@
       "clearPathHint": "Empty the folder before extracting, instead of writing over what is there. Refused for system and top-level directories.",
       "sourceIdsLabel": "Volumes to include",
       "sourceIdsHint": "One volume name or mount path per line. Leave blank for every volume and bind mount this service has.",
+      "sqlitePathsLabel": "Online SQLite snapshots",
+      "sqlitePathsHint": "Optional. Select one named Docker volume above. Enter one relative database path per line. Leave pause and exclusions off.",
       "quiesceLabel": "Pause while copying",
       "quiesceHint": "Pauses each Docker service once while its selected volumes are copied. The service is unavailable during the copy. Database dumps keep running normally.",
       "excludeLabel": "Exclude",

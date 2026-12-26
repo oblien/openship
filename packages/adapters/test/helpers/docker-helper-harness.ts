@@ -86,7 +86,7 @@ export interface HelperHarness {
   started: () => boolean;
   inspectCalls: () => number;
   /** Extra members merged onto the fake container (attach, logs, modem…). */
-  executor: () => Promise<DockerBackupExecutor>;
+  executor: (activeVolumeUsers?: number) => Promise<DockerBackupExecutor>;
 }
 
 export function harness(
@@ -131,10 +131,11 @@ export function harness(
     removals,
     started: () => started,
     inspectCalls: () => inspectCalls,
-    async executor() {
+    async executor(activeVolumeUsers = 0) {
       const runtime = await DockerRuntime.create();
       // ensureImage → runtime.pullImage; never touch a registry in a unit test.
       (runtime as unknown as { pullImage: () => Promise<void> }).pullImage = async () => {};
+      runtime.docker.listContainers = (async () => Array.from({ length: activeVolumeUsers }, () => ({}))) as never;
       runtime.docker.getVolume = (() => ({ inspect: async () => ({}) })) as never;
       runtime.docker.createContainer = (async (opts: Record<string, unknown>) => {
         created.push(opts);

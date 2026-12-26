@@ -450,7 +450,8 @@ describe("containers on one Oblien Docker workspace", () => {
           },
         }),
       } as never);
-      const pending = new DockerBackupExecutor(runtime).listSources({
+      const backup = new DockerBackupExecutor(runtime);
+      const handle = {
         id: "db",
         projectId: "project-a",
         projectSlug: "project-a",
@@ -460,10 +461,16 @@ describe("containers on one Oblien Docker workspace", () => {
         volumes: [`${source}:/data`],
         containerId: null,
         namespaceVolumes: false,
-      });
-      if (owner === "project-a")
-        expect((await pending).map((volume) => volume.source)).toEqual([source]);
-      else await expect(pending).rejects.toMatchObject({ code: "CLOUD_STORAGE_FORBIDDEN" });
+      };
+      const pending = backup.listSources(handle);
+      if (owner === "project-a") {
+        const [store] = await pending;
+        expect(store?.source).toBe(source);
+        // The helper pull can outlive the original ownership check.
+        vi.spyOn(runtime, "pullImage").mockImplementationOnce(async () => { owner = "project-b"; });
+        await expect(backup.streamPath(handle, store!.id, { sqlitePaths: ["db.sqlite"] }))
+          .rejects.toMatchObject({ code: "CLOUD_STORAGE_FORBIDDEN" });
+      } else await expect(pending).rejects.toMatchObject({ code: "CLOUD_STORAGE_FORBIDDEN" });
     },
   );
   it("reserves a stopped sibling's ports and restores them when that service is redeployed", async () => {
