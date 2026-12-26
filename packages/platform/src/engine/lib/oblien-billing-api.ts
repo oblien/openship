@@ -321,7 +321,7 @@ export class OblienBillingApi {
   private readonly billing: OblienBilling;
 
   constructor(private readonly options: {
-    clientId?: string; clientSecret?: string; baseUrl?: string;
+    token?: string; baseUrl?: string;
     fetch?: typeof fetch; timeoutMs?: number;
   } = {}) {
     const url = oblienApiBaseUrl(options.baseUrl);
@@ -348,11 +348,10 @@ export class OblienBillingApi {
     const parent = diagnosticTraceparent();
     if (parent) headers.traceparent = parent;
     if (!publicRead) {
-      if (!this.options.clientId || !this.options.clientSecret) {
+      if (!this.options.token?.trim()) {
         throw new AppError("Cloud billing is not configured", 503, "BILLING_NOT_CONFIGURED");
       }
-      headers["X-Client-ID"] = this.options.clientId;
-      headers["X-Client-Secret"] = this.options.clientSecret;
+      headers.Authorization = `Bearer ${this.options.token}`;
     }
     if (body !== undefined) headers["Content-Type"] = "application/json";
     let response: Response;
@@ -376,7 +375,7 @@ export class OblienBillingApi {
       // Do not forward provider bodies: they can contain account or payment data.
       const code = providerErrorCode(payload);
       const capacityUnavailable = code === "capacity_unavailable" || code === "billing_capacity_unavailable";
-      const diagnostic = providerDiagnostic(payload, [this.options.clientId, this.options.clientSecret]);
+      const diagnostic = providerDiagnostic(payload, [this.options.token]);
       const checkoutExpired = method === "POST" && path === "/billing/checkout" &&
         response.status === 410 && EXPIRED_CHECKOUT_CODES.has(code);
       // Oblien can return SQL failures as HTTP 400. Those are provider faults,

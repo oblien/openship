@@ -70,10 +70,8 @@ export interface PlatformConfig {
   bare?: BareRuntimeOptions;
   /** Nginx provider options for self-hosted routing + SSL */
   nginx?: Omit<NginxProviderOptions, "executor" | "paths">;
-  /** Oblien client ID (cloud target - master creds) */
-  cloudClientId?: string;
-  /** Oblien client secret (cloud target - master creds) */
-  cloudClientSecret?: string;
+  /** Server-side control plane only. Never substitute this for a namespace token. */
+  cloudOwnerToken?: string;
   /** Oblien namespace-scoped token (cloud target - local instances) */
   cloudToken?: string;
   /** Customer namespace; required alongside a token for cloud workload access. */
@@ -258,12 +256,9 @@ async function createCloudPlatform(config: PlatformConfig): Promise<Platform> {
   const providerClient = () => {
     const baseUrl = config.cloudApiUrl;
     if (config.cloudToken !== undefined) return new Oblien({ token: config.cloudToken, baseUrl });
-    const configured = config.cloudClientId !== undefined || config.cloudClientSecret !== undefined;
-    const clientId = configured ? config.cloudClientId : process.env.OBLIEN_CLIENT_ID;
-    const clientSecret = configured ? config.cloudClientSecret : process.env.OBLIEN_CLIENT_SECRET;
-    if (!configured && !clientId && !clientSecret) return null;
-    if (!clientId || !clientSecret) throw new Error("Cloud requires both client ID and client secret");
-    return new Oblien({ clientId, clientSecret, baseUrl });
+    if (config.cloudNamespace) return null;
+    const token = config.cloudOwnerToken ?? process.env.OBLIEN_TOKEN;
+    return token ? new Oblien({ token, baseUrl }) : null;
   };
   const common = { namespace: config.cloudNamespace, adminProxy: config.cloudAdminProxy };
 

@@ -3,8 +3,7 @@ import { CloudInfraProvider } from "./infra/cloud";
 import { createPlatform, type PlatformConfig } from "./platform";
 
 beforeEach(() => {
-  vi.stubEnv("OBLIEN_CLIENT_ID", "");
-  vi.stubEnv("OBLIEN_CLIENT_SECRET", "");
+  vi.stubEnv("OBLIEN_TOKEN", "");
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -37,49 +36,37 @@ it("starts unbound Cloud without credentials and refuses provider access locally
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it("requires complete credentials and never substitutes the owner for a managed server", async () => {
+it("never substitutes a control-plane token for a managed server", async () => {
+  vi.stubEnv("OBLIEN_TOKEN", "environment");
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);
-  for (const input of [{ cloudClientId: "owner" }, { cloudClientSecret: "fixture" }, { cloudToken: "" }])
-    await expect(createPlatform({ target: "cloud", ...input })).rejects.toThrow();
   await expect(createPlatform({
     target: "cloud",
-    cloudClientId: "owner",
-    cloudClientSecret: "fixture",
+    cloudOwnerToken: "owner",
     cloudServer: { workspaceId: "one" } as PlatformConfig["cloudServer"],
     cloudNamespace: "tenant",
   })).rejects.toThrow("organization-scoped credentials");
-  expect(fetcher).not.toHaveBeenCalled();
-});
-
-it("still uses a complete owner pair only on the configured control plane", async () => {
-  const fetcher = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ success: true }));
-  vi.stubGlobal("fetch", fetcher);
-  const platform = await createPlatform({ target: "cloud", cloudClientId: "owner", cloudClientSecret: "fixture" });
+  await expect(createPlatform({ target: "cloud", cloudToken: "" })).rejects.toThrow();
+  const platform = await createPlatform({ target: "cloud", cloudNamespace: "tenant", cloudOwnerToken: "owner" });
   if (!(platform.routing instanceof CloudInfraProvider)) throw new Error("Missing Cloud routing provider");
-  await platform.routing.getQuota();
-  expect(fetcher).toHaveBeenCalledOnce();
-  const headers = new Headers(fetcher.mock.calls[0]![1].headers);
-  expect(headers.get("X-Client-ID")).toBe("owner");
-  expect(headers.get("X-Client-Secret")).toBe("fixture");
-  expect(headers.has("Authorization")).toBe(false);
+  await expect(platform.routing.getQuota()).rejects.toMatchObject({ code: "CLOUD_NOT_CONFIGURED" });
+  expect(fetcher).not.toHaveBeenCalled();
 });
 
-it("never fills a partial configured credential pair from the environment", async () => {
-  vi.stubEnv("OBLIEN_CLIENT_ID", "environment");
-  vi.stubEnv("OBLIEN_CLIENT_SECRET", "environment-secret");
+it("uses the supplied token and never combines a namespace with owner credentials", async () => {
+  vi.stubEnv("OBLIEN_TOKEN", "environment");
   const fetcher = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ success: true }));
   vi.stubGlobal("fetch", fetcher);
-  for (const input of [{ cloudClientId: "owner" }, { cloudClientSecret: "fixture" }])
-    await expect(createPlatform({ target: "cloud", ...input })).rejects.toThrow("both client ID and client secret");
-  expect(fetcher).not.toHaveBeenCalled();
-  for (const input of [{}, { cloudClientId: "owner", cloudClientSecret: "fixture" }]) {
+  for (const input of [{}, { cloudOwnerToken: "owner" }, { cloudOwnerToken: "owner", cloudToken: "namespace" }]) {
     const platform = await createPlatform({ target: "cloud", ...input });
     if (!(platform.routing instanceof CloudInfraProvider)) throw new Error("Missing Cloud routing provider");
     await platform.routing.getQuota();
   }
-  expect(fetcher.mock.calls.map(([, init]) => {
-    const headers = new Headers(init.headers);
-    return [headers.get("X-Client-ID"), headers.get("X-Client-Secret")];
-  })).toEqual([["environment", "environment-secret"], ["owner", "fixture"]]);
+  expect(fetcher.mock.calls.map(([, init]) => new Headers(init.headers).get("Authorization")))
+    .toEqual(["Bearer environment", "Bearer owner", "Bearer namespace"]);
+});
+
+it("rejects a client pair passed by an untyped caller", async () => {
+  const { Oblien } = await import("./oblien");
+  expect(() => Reflect.construct(Oblien, [{ clientId: "old", clientSecret: "old" }])).toThrow(/token/);
 });

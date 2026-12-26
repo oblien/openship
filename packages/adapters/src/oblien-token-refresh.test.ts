@@ -140,7 +140,7 @@ it("reserves the selected account across token changes and restoration", async (
     calls.push(new Headers(init.headers));
     return Response.json({ success: true });
   });
-  const client = new Oblien({ accountId: "42", clientId: "owner", clientSecret: "fixture" });
+  const client = new Oblien({ accountId: "42", token: "owner" });
   const read = (sdk: Oblien) => sdk._http.request({
     method: "GET",
     path: "/vms",
@@ -153,8 +153,8 @@ it("reserves the selected account across token changes and restoration", async (
   await read(client);
   await read(new Oblien({ token: "tenant" }));
   expect(calls.map(headers => headers.get("X-Oblien-Account"))).toEqual(["42", "42", "42", null]);
-  expect(calls.map(headers => headers.get("X-Client-ID"))).toEqual(["owner", null, "owner", null]);
-  expect(calls.map(headers => headers.get("Authorization"))).toEqual([null, "Bearer scoped", null, "Bearer tenant"]);
+  expect(calls.map(headers => headers.get("X-Client-ID"))).toEqual([null, null, null, null]);
+  expect(calls.map(headers => headers.get("Authorization"))).toEqual(["Bearer owner", "Bearer scoped", "Bearer owner", "Bearer tenant"]);
 });
 
 it("renews once for asynchronous VM creation and keeps the selected account for metrics", async () => {

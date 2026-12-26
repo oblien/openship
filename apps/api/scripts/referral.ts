@@ -54,8 +54,7 @@ use --participant-key <key> instead of --email to reconcile their existing reque
   if (
     process.env.CLOUD_MODE !== "true" ||
     !process.env.DATABASE_URL ||
-    !process.env.OBLIEN_CLIENT_ID ||
-    !process.env.OBLIEN_CLIENT_SECRET
+    !process.env.OBLIEN_TOKEN
   )
     throw new AppError(
       "Run in the Cloud API environment with PostgreSQL and Oblien credentials configured",

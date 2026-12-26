@@ -224,7 +224,7 @@ export class Oblien extends OblienSdk {
     return [...ips.values()];
   }
 
-  constructor(options: OblienOptions & {
+  constructor(options: Extract<OblienOptions, { token: string }> & {
     tokenRefresh?: {
       expiresAt: string;
       refresh(): Promise<{ token: string; expiresAt: string }>;
@@ -232,14 +232,14 @@ export class Oblien extends OblienSdk {
     };
   }) {
     const base = oblienApiBaseUrl(options.baseUrl);
+    if (!options.token?.trim()) throw new Error("An Oblien bearer token is required");
     super(options);
     // The SDK validates the account at construction. Keep that selection
     // fixed for both the JSON and metrics transports across auth changes.
     const account = new Headers();
     if (options.accountId !== undefined) account.set("X-Oblien-Account", options.accountId);
     const original = new Headers(account);
-    if ("token" in options) { if (options.token) original.set("Authorization", `Bearer ${options.token}`); }
-    else { original.set("X-Client-ID", options.clientId); original.set("X-Client-Secret", options.clientSecret); }
+    original.set("Authorization", `Bearer ${options.token}`);
     let auth = new Headers(original);
     const setToken = this._http.setToken.bind(this._http);
     const restoreAuth = this._http.restoreAuth.bind(this._http);

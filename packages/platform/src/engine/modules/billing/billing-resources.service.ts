@@ -29,9 +29,7 @@ function timedClient(options: ConstructorParameters<typeof Oblien>[0], signal: A
   // The SDK owns endpoint formatting; its default transport has no redirect
   // control. Never forward owner credentials or a scoped token to another host.
   const base = oblienApiBaseUrl(options.baseUrl);
-  const headers = { "Content-Type": "application/json", ...("token" in options
-    ? { Authorization: `Bearer ${options.token}` }
-    : { "X-Client-ID": options.clientId, "X-Client-Secret": options.clientSecret }) };
+  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${options.token}` };
   client._http.request = async <T>({ path, method, query, body }: Parameters<Oblien["_http"]["request"]>[0]): Promise<T> => {
     const url = oblienApiUrl(base, path);
     for (const [key, value] of Object.entries(query ?? {})) if (value !== undefined) url.searchParams.set(key, String(value));
@@ -48,7 +46,7 @@ async function readEdge(namespace: string, from: Date, to: Date, signal: AbortSi
   // A namespace token prevents domain discovery or a reassigned hostname from
   // ever returning another customer's traffic. It stays entirely on our server.
   getOblienClient(); // Enforce the SaaS-only credential boundary.
-  const owner = timedClient({ clientId: env.OBLIEN_CLIENT_ID!, clientSecret: env.OBLIEN_CLIENT_SECRET!, baseUrl: env.OBLIEN_API_URL }, signal);
+  const owner = timedClient({ token: env.OBLIEN_TOKEN!, baseUrl: env.OBLIEN_API_URL }, signal);
   const token = await owner.tokens.create({ scope: "namespace", namespace, ttl: 60 });
   if (!token.success || token.scope !== "namespace" || !token.token) throw new Error("Invalid scoped analytics token");
   const client = timedClient({ token: token.token, baseUrl: env.OBLIEN_API_URL }, signal);
@@ -103,7 +101,7 @@ export async function getBillingResources(organizationId: string, workspaceId?: 
     const [compute, edge] = await observedAllSettled([
       (async () => {
         getOblienClient();
-        const client = timedClient({ clientId: env.OBLIEN_CLIENT_ID!, clientSecret: env.OBLIEN_CLIENT_SECRET!, baseUrl: env.OBLIEN_API_URL }, signal);
+        const client = timedClient({ token: env.OBLIEN_TOKEN!, baseUrl: env.OBLIEN_API_URL }, signal);
         const result = computeSchema.parse(await client.namespaces.usageUnits(namespace, { from: start.toISOString(), to: computeTo.toISOString(), groupBy: "day" }));
         if (result.data.namespace !== namespace) throw new Error("Usage namespace mismatch");
         const totals = result.data.totals;

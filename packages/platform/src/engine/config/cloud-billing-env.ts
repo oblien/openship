@@ -4,8 +4,7 @@ interface CloudBillingEnvironment {
   NODE_ENV: string;
   CLOUD_MODE: boolean;
   BILLING_ENABLED: boolean;
-  OBLIEN_CLIENT_ID?: string;
-  OBLIEN_CLIENT_SECRET?: string;
+  OBLIEN_TOKEN?: string;
   OBLIEN_WEBHOOK_SECRET?: string;
   OBLIEN_WEBHOOK_URL?: string;
 }
@@ -14,7 +13,7 @@ interface CloudBillingEnvironment {
 export function assertCloudBillingEnvironment(config: CloudBillingEnvironment, apiOrigin: string): void {
   if (config.NODE_ENV !== "production" || !config.CLOUD_MODE || !config.BILLING_ENABLED) return;
 
-  const required = ["OBLIEN_CLIENT_ID", "OBLIEN_CLIENT_SECRET", "OBLIEN_WEBHOOK_SECRET"] as const;
+  const required = ["OBLIEN_TOKEN", "OBLIEN_WEBHOOK_SECRET"] as const;
   const missing = required.filter(key => !config[key]?.trim());
   if (missing.length) {
     throw new Error(
