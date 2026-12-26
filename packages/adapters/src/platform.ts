@@ -255,18 +255,21 @@ export async function createPlatform(config: PlatformConfig): Promise<Platform> 
 async function createCloudPlatform(config: PlatformConfig): Promise<Platform> {
   const { Oblien } = await import("./oblien");
   const { CloudInfraProvider } = await import("./infra/cloud");
-  const client = config.cloudToken
-    ? new Oblien({ token: config.cloudToken, baseUrl: config.cloudApiUrl })
-    : new Oblien({
-        clientId: config.cloudClientId ?? process.env.OBLIEN_CLIENT_ID ?? "",
-        clientSecret: config.cloudClientSecret ?? process.env.OBLIEN_CLIENT_SECRET ?? "",
-        baseUrl: config.cloudApiUrl,
-      });
+  const providerClient = () => {
+    const baseUrl = config.cloudApiUrl;
+    if (config.cloudToken !== undefined) return new Oblien({ token: config.cloudToken, baseUrl });
+    const configured = config.cloudClientId !== undefined || config.cloudClientSecret !== undefined;
+    const clientId = configured ? config.cloudClientId : process.env.OBLIEN_CLIENT_ID;
+    const clientSecret = configured ? config.cloudClientSecret : process.env.OBLIEN_CLIENT_SECRET;
+    if (!configured && !clientId && !clientSecret) return null;
+    if (!clientId || !clientSecret) throw new Error("Cloud requires both client ID and client secret");
+    return new Oblien({ clientId, clientSecret, baseUrl });
+  };
   const common = { namespace: config.cloudNamespace, adminProxy: config.cloudAdminProxy };
 
   if (!config.cloudServer) {
     const { UnboundRuntime } = await import("./runtime/unbound");
-    const infra = new CloudInfraProvider(client, common);
+    const infra = new CloudInfraProvider(providerClient(), common);
     return {
       target: "cloud",
       runtime: new UnboundRuntime(),
@@ -279,6 +282,7 @@ async function createCloudPlatform(config: PlatformConfig): Promise<Platform> {
   }
   if (!config.cloudToken || !config.cloudNamespace)
     throw new Error("Managed servers require organization-scoped credentials");
+  const client = new Oblien({ token: config.cloudToken, baseUrl: config.cloudApiUrl });
 
   if (config.runtime !== "bare") {
     const { CloudDockerRuntime } = await import("./runtime/cloud/docker");
