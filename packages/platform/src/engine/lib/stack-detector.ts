@@ -137,22 +137,23 @@ export function detectPackageManager(
   return detectNodePackageManager(fileSet, packageJson);
 }
 
-function jsLockfileManager(files: ReadonlySet<string>): string | undefined {
-  if (files.has("pnpm-lock.yaml")) return "pnpm";
-  if (files.has("bun.lockb") || files.has("bun.lock")) return "bun";
-  if (files.has("package-lock.json")) return "npm";
-  if (files.has("yarn.lock")) return "yarn";
+function declaredJsPackageManager(packageJson?: PackageManagerHints): ManagedPackageManager | undefined {
+  const declared = typeof packageJson?.packageManager === "string"
+    ? packageJson.packageManager.split("@")[0]
+    : packageJson?.devEngines?.packageManager?.name;
+  return isJsPackageManager(declared) ? declared : undefined;
 }
 
 function detectNodePackageManager(fileSet: ReadonlySet<string>, packageJson?: PackageManagerHints): string {
   // Explicit repository tool selection wins over stale lockfiles.
-  const declared = typeof packageJson?.packageManager === "string"
-    ? packageJson.packageManager.split("@")[0]
-    : packageJson?.devEngines?.packageManager?.name;
-  if (isJsPackageManager(declared)) return declared;
+  const declared = declaredJsPackageManager(packageJson);
+  if (declared) return declared;
 
-  const locked = jsLockfileManager(fileSet);
-  if (locked) return locked;
+  // Lockfiles provide the fallback when no manager is declared.
+  if (fileSet.has("pnpm-lock.yaml")) return "pnpm";
+  if (fileSet.has("bun.lockb") || fileSet.has("bun.lock")) return "bun";
+  if (fileSet.has("package-lock.json")) return "npm";
+  if (fileSet.has("yarn.lock")) return "yarn";
 
   // Scripts hints
   if (packageJson?.scripts) {
@@ -183,12 +184,18 @@ function detectNodePackageManager(fileSet: ReadonlySet<string>, packageJson?: Pa
  * The JS package manager of a repo whose PRIMARY package manager is something
  * else. A Laravel app is detected as `composer` — correct for its dependencies,
  * but useless for its asset build, which still needs to know whether to run
- * `npm ci` or `pnpm install`. Same lockfile precedence as the JS arm of
- * `detectPackageManager`; defaults to npm, which the asset stage always has.
+ * `npm ci` or `pnpm install`. A declared manager wins; otherwise lockfiles, with
+ * yarn.lock ahead of package-lock.json (unlike `detectPackageManager`). Defaults
+ * to npm, which the asset stage always has.
  */
-export function detectJsPackageManager(files?: RepoFile[]): string {
+export function detectJsPackageManager(files?: RepoFile[], packageJson?: PackageManagerHints): string {
+  const declared = declaredJsPackageManager(packageJson);
+  if (declared) return declared;
   const fileSet = new Set((files ?? []).map((f) => f.name.toLowerCase()));
-  return jsLockfileManager(fileSet) ?? "npm";
+  if (fileSet.has("pnpm-lock.yaml")) return "pnpm";
+  if (fileSet.has("bun.lockb") || fileSet.has("bun.lock")) return "bun";
+  if (fileSet.has("yarn.lock")) return "yarn";
+  return "npm";
 }
 
 // ─── Framework detection rules ───────────────────────────────────────────────
@@ -573,8 +580,9 @@ export function detectStack(
   const metadata = parseDeploymentMetadata(fc);
   const declared = metadata.find(hasLocalFramework);
   const framework = declared?.framework ?? matched;
-  const pm = jsWorkspaceManager && isJsStack(framework)
-    ? jsWorkspaceManager
+  const jsApp = isJsStack(framework) || (framework === "static" && fileSet.has("package.json"));
+  const pm = jsWorkspaceManager && jsApp
+    ? declaredJsPackageManager(packageJson as PackageManagerHints | undefined) ?? jsWorkspaceManager
     : detectPackageManager(files, packageJson, fc, { stack: framework });
 
   const stackDef = STACKS[matched] as StackDefinition;
@@ -935,7 +943,7 @@ export function getBuildCommand(
   // Empty when the repo has no JS build — most Symfony APIs, plain PHP.
   if (lang === "php") {
     if (!scripts.build) return "";
-    const jsPm = detectJsPackageManager(files);
+    const jsPm = detectJsPackageManager(files, packageJson as PackageManagerHints | undefined);
     return `${getInstallCommand(jsPm)} && ${scriptRunner(jsPm)} build`;
   }
 

@@ -185,8 +185,22 @@ function sourcePriority(source: ProjectRootHint["source"]): number {
   }
 }
 
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Patterns come from the repository being deployed, so no RegExp: repeated
+// wildcards would backtrack catastrophically.
+function matchesSegment(segment: string, glob: string): boolean {
+  const [first = "", ...rest] = glob.split("*");
+  const last = rest.pop();
+  if (last === undefined) return segment === first;
+  const end = segment.length - last.length;
+  if (end < first.length || !segment.startsWith(first) || !segment.endsWith(last)) return false;
+
+  let from = first.length;
+  for (const part of rest) {
+    const at = segment.indexOf(part, from);
+    if (at < 0 || at + part.length > end) return false;
+    from = at + part.length;
+  }
+  return true;
 }
 
 function matchesWorkspacePattern(rootDirectory: string, pattern: string): boolean {
@@ -196,16 +210,25 @@ function matchesWorkspacePattern(rootDirectory: string, pattern: string): boolea
     return false;
   }
 
-  const regex = new RegExp(`^${normalizedPattern
-    .split("/")
-    .map((segment) => {
-      if (segment === "**") return ".+";
-      if (segment === "*") return "[^/]+";
-      return escapeRegex(segment);
-    })
-    .join("/")}$`);
+  const directories = normalizedRoot.split("/");
+  // How many directory segments the pattern segments so far can have consumed.
+  let reachable = new Set([0]);
+  const globs = normalizedPattern.split("/");
+  for (const [index, glob] of globs.entries()) {
+    const next = new Set<number>();
+    for (const at of reachable) {
+      if (glob === "**") {
+        // A trailing ** needs a directory; elsewhere it may match none.
+        const from = index === globs.length - 1 ? at + 1 : at;
+        for (let to = from; to <= directories.length; to++) next.add(to);
+      } else if (at < directories.length && matchesSegment(directories[at]!, glob)) {
+        next.add(at + 1);
+      }
+    }
+    reachable = next;
+  }
 
-  return regex.test(normalizedRoot);
+  return reachable.has(directories.length);
 }
 
 /**
@@ -529,9 +552,20 @@ function workspaceContext(root: ProjectRootSnapshotInput) {
   const manifest = resolvePackageJson(root.packageJson, root.fileContents);
   const matches = detectWorkspaces(root.fileContents, manifest, root.files);
   if (!matches.length) return;
-  const jsWorkspace = matches.some(({ detector }) => isJsPackageManager(detector.packageManager));
+  const jsPatterns = matches
+    .filter(({ detector }) => isJsPackageManager(detector.packageManager))
+    .flatMap(({ patterns }) => patterns);
+  const jsWorkspace = jsPatterns.length > 0;
+  const excluded = jsPatterns.filter((p) => p.startsWith("!")).map((p) => p.slice(1));
   const packageManager = detectPackageManager(root.files, manifest, root.fileContents, { jsWorkspace });
-  return { packageManager, jsManager: jsWorkspace && isJsPackageManager(packageManager) ? packageManager : undefined };
+  return {
+    packageManager,
+    jsManager: jsWorkspace && isJsPackageManager(packageManager) ? packageManager : undefined,
+    isJsMember: (rootDirectory: string) => {
+      const matches = (pattern: string) => matchesWorkspacePattern(rootDirectory, pattern);
+      return jsPatterns.some(matches) && !excluded.some(matches);
+    },
+  };
 }
 
 function buildRepoRootCommand(command: string, rootDirectory: string): string {
@@ -549,15 +583,16 @@ function buildRepoRootCommand(command: string, rootDirectory: string): string {
   return prefix ? `cd ${prefix} && ${command}` : command;
 }
 
+/** Static output still comes from a JS install and build when a manager was detected. */
+function isJsApp({ stack, packageManager }: StackResult): boolean {
+  return isJsStack(stack) || (stack === "static" && isJsPackageManager(packageManager));
+}
+
 /** An explicit install override belongs to the app. Only relocate a generated install. */
-function workspaceInstall(project: ProjectRootSnapshot, shared: boolean): ProjectRootSnapshot {
+function workspaceInstall(project: ProjectRootSnapshot): ProjectRootSnapshot {
   const { stack, rootDirectory } = project;
-  if (
-    !isJsStack(stack.stack) ||
-    !stack.installCommand ||
-    stack.installCommand !== getInstallCommand(stack.packageManager)
-  ) return project;
-  const installCommand = shared ? "" : buildRepoRootCommand(stack.installCommand, rootDirectory);
+  if (!stack.installCommand || stack.installCommand !== getInstallCommand(stack.packageManager)) return project;
+  const installCommand = buildRepoRootCommand(stack.installCommand, rootDirectory);
   return { ...project, stack: { ...stack, installCommand } };
 }
 
@@ -565,7 +600,7 @@ export function applyWorkspaceContext(
   rootInput: ProjectRootSnapshotInput,
   selectedProject: ProjectRootSnapshot,
 ): ProjectRootSnapshot {
-  if (!selectedProject.rootDirectory || !isJsStack(selectedProject.stack.stack)) return selectedProject;
+  if (!selectedProject.rootDirectory || !isJsApp(selectedProject.stack)) return selectedProject;
   const manager = workspaceContext(rootInput)?.jsManager;
   if (!manager) return selectedProject;
 
@@ -573,7 +608,9 @@ export function applyWorkspaceContext(
   const project = selectedProject.stack.packageManager === manager
     ? selectedProject
     : buildProjectRootSnapshot(selectedProject, manager);
-  return workspaceInstall(project, false);
+  // An app that declares another manager installs on its own.
+  if (project.stack.packageManager !== manager) return selectedProject;
+  return workspaceInstall(project);
 }
 
 function scoreCandidate(candidate: ProjectRootSnapshot): number {
@@ -912,7 +949,10 @@ export function discoverMonorepoApps(
 ): { apps: MonorepoApp[]; workspace: MonorepoWorkspace } | null {
   const workspace = workspaceContext(rootInput);
   const candidates = candidateInputs
-    .map((input) => buildProjectRootSnapshot(input, workspace?.jsManager))
+    .map((input) => buildProjectRootSnapshot(
+      input,
+      workspace?.isJsMember(input.rootDirectory) ? workspace.jsManager : undefined,
+    ))
     .filter(isMonorepoAppCandidate);
 
   let packageManager: string;
@@ -922,15 +962,14 @@ export function discoverMonorepoApps(
   if (workspace) {
     if (candidates.length < 2) return null;
     packageManager = workspace.packageManager;
-    // A shared command runs in every generated image. In a mixed workspace,
-    // run the JS install at the repo root only for apps that use it.
+    // A shared command runs in every generated image, and each image provisions only
+    // its app's manager. A mixed workspace has no shared install: each app's own
+    // install, run in its folder, installs the workspace.
     const shared = !workspace.jsManager || candidates.every(({ stack }) =>
-      stack.projectType === "docker" || isJsStack(stack.stack),
+      stack.projectType === "docker" || (isJsApp(stack) && stack.packageManager === workspace.jsManager),
     );
     prepareCommand = shared ? getInstallCommand(packageManager) : "";
-    apps = candidates.map((candidate) => toMonorepoApp(
-      workspace.jsManager ? workspaceInstall(candidate, shared) : candidate,
-    ));
+    apps = candidates.map((candidate) => toMonorepoApp(candidate));
   } else {
     // Implicit monorepo: deployable root app + ≥1 self-contained nested app.
     const rootSnapshot = buildProjectRootSnapshot(rootInput);

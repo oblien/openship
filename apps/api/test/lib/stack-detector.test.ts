@@ -936,6 +936,21 @@ describe("getBuildCommand", () => {
     ).toBe("npm run build");
   });
 
+  it.each([
+    ["the pinned manager over a stale lockfile", { packageManager: "yarn@1.22.22" }],
+    ["the devEngines manager over a stale lockfile", { devEngines: { packageManager: { name: "yarn" } } }],
+    ["yarn.lock over package-lock.json without a pin", {}],
+  ])("builds PHP assets with %s", (_label, manifest) => {
+    expect(
+      getBuildCommand(
+        "composer",
+        "laravel",
+        { ...manifest, scripts: { build: "vite build" } },
+        files("composer.json", "artisan", "package.json", "package-lock.json", "yarn.lock"),
+      ),
+    ).toBe("yarn install && yarn build");
+  });
+
   it("falls back to STACKS[stack].defaultBuildCommand when no build script", () => {
     expect(getBuildCommand("pnpm", "nextjs", { scripts: {} })).toBe("next build");
   });

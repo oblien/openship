@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { missingBuildCommands } from "@repo/core";
 
 import {
   applyWorkspaceContext,
@@ -974,7 +975,8 @@ describe("applyWorkspaceContext - install command rewriting", () => {
       prepareCommand: "yarn install",
     });
     for (const app of monorepo!.apps) {
-      expect(app).toMatchObject({ packageManager: "yarn", installCommand: "", buildCommand: "yarn build" });
+      expect(app).toMatchObject({ packageManager: "yarn", installCommand: "yarn install", buildCommand: "yarn build" });
+      expect(missingBuildCommands({ build: "buildpack", workload: "web", hasBuild: true, ...app })).toEqual([]);
     }
   });
 
@@ -1003,7 +1005,121 @@ describe("applyWorkspaceContext - install command rewriting", () => {
     expect(mixed?.workspace.prepareCommand).toBe("");
     expect(mixed?.apps.map((app) => app.installCommand)).toEqual([
       "pip install -r requirements.txt",
-      "cd ../.. && yarn install",
+      "yarn install",
+    ]);
+    for (const app of mixed!.apps) {
+      expect(missingBuildCommands({ build: "buildpack", workload: "web", hasBuild: true, ...app })).toEqual([]);
+    }
+  });
+
+  const nextApp = (rootDirectory: string, pinned?: string, lockfile?: string) => ({
+    rootDirectory,
+    source: "discovered" as const,
+    files: [{ name: "package.json" }, { name: "next.config.js" }, ...(lockfile ? [{ name: lockfile }] : [])],
+    packageJson: {
+      packageManager: pinned,
+      dependencies: { next: "^15.0.0" },
+      scripts: { build: "next build" },
+    },
+  });
+  const yarnRoot = (workspaces: string[], cargo?: string) => ({
+    rootDirectory: "",
+    files: [{ name: "package.json" }, { name: "yarn.lock" }, ...(cargo ? [{ name: "Cargo.toml" }] : [])],
+    packageJson: { workspaces, packageManager: "yarn@1.22.22" },
+    fileContents: cargo ? { "Cargo.toml": cargo } : {},
+  });
+  const ownPnpm = (dir: string) => nextApp(dir, "pnpm@9.15.9", "pnpm-lock.yaml");
+  const pnpmApp = { packageManager: "pnpm", installCommand: "pnpm install", buildCommand: "pnpm build" };
+  const memberApp = { packageManager: "yarn", installCommand: "yarn install", buildCommand: "yarn build" };
+
+  it("leaves an app outside the workspace patterns on its own manager", () => {
+    const result = discoverMonorepoApps(yarnRoot(["apps/*"]), [nextApp("apps/web"), ownPnpm("services/admin")]);
+    expect(result?.workspace.prepareCommand).toBe("");
+    expect(result?.apps).toMatchObject([memberApp, pnpmApp]);
+  });
+
+  it("keeps a member's own pinned manager in a Bun workspace", () => {
+    const root = {
+      rootDirectory: "",
+      files: [{ name: "package.json" }, { name: "bun.lock" }],
+      packageJson: { workspaces: ["apps/*"], packageManager: "bun@1.2.0" },
+    };
+    const pinned = nextApp("apps/b", "pnpm@9.15.9");
+
+    const result = discoverMonorepoApps(root, [nextApp("apps/web"), pinned]);
+    expect(result?.workspace.prepareCommand).toBe("");
+    expect(result?.apps).toMatchObject([{ packageManager: "bun", installCommand: "bun install" }, pnpmApp]);
+
+    const single = buildProjectRootSnapshot(pinned);
+    expect(applyWorkspaceContext(root, single)).toBe(single);
+  });
+
+  it("matches members of a partial-glob workspace pattern", () => {
+    const result = discoverMonorepoApps(yarnRoot(["./apps/web-*"]), [
+      nextApp("apps/web-shop"),
+      ownPnpm("apps/admin"),
+    ]);
+    expect(result?.apps).toMatchObject([memberApp, pnpmApp]);
+  });
+
+  it("does not treat a Cargo workspace member as a JS workspace member", () => {
+    const root = yarnRoot(["apps/*"], '[workspace]\nmembers = ["crates/*"]');
+    const result = discoverMonorepoApps(root, [nextApp("apps/web"), ownPnpm("crates/ui")]);
+    expect(result?.apps).toMatchObject([memberApp, pnpmApp]);
+  });
+
+  it("keeps an app excluded by a negated pattern on its own manager", () => {
+    const result = discoverMonorepoApps(yarnRoot(["apps/*", "!./apps/legacy"]), [
+      nextApp("apps/web"),
+      ownPnpm("apps/legacy"),
+    ]);
+    expect(result?.apps).toMatchObject([memberApp, pnpmApp]);
+  });
+
+  it("rejects a hostile wildcard pattern without backtracking", () => {
+    const result = discoverMonorepoApps(yarnRoot(["apps/web", `apps/${"*a".repeat(30)}b`]), [
+      nextApp("apps/web"),
+      ownPnpm(`apps/${"a".repeat(200)}`),
+    ]);
+    expect(result?.apps).toMatchObject([memberApp, pnpmApp]);
+  });
+
+  it.each([
+    ["apps/**/*", "apps/web"],
+    ["**/web", "web"],
+  ])("lets ** in %s match no directories", (pattern, member) => {
+    const result = discoverMonorepoApps(yarnRoot([pattern]), [nextApp(member), ownPnpm("apps")]);
+    expect(result?.apps).toMatchObject([memberApp, pnpmApp]);
+  });
+
+  it.each([
+    ["vercel.json", { outputDirectory: "dist" }],
+    ["openship.json", { framework: "static", outputDirectory: "dist" }],
+  ])("keeps the workspace install for a Node app made static by %s", (configFile, config) => {
+    const root = {
+      rootDirectory: "",
+      files: [{ name: "package.json" }, { name: "pnpm-lock.yaml" }, { name: "pnpm-workspace.yaml" }],
+      packageJson: {},
+      fileContents: { "pnpm-workspace.yaml": "packages:\n  - apps/*\n" },
+    };
+    const docs = (rootDirectory: string) => ({
+      rootDirectory,
+      source: "workspace" as const,
+      files: [{ name: "package.json" }, { name: configFile }],
+      packageJson: { scripts: { build: "node build.js" } },
+      fileContents: { [configFile]: JSON.stringify(config) },
+    });
+    const app = { stack: "static", packageManager: "pnpm", buildCommand: "pnpm build" };
+
+    expect(applyWorkspaceContext(root, buildProjectRootSnapshot(docs("apps/docs"))).stack).toMatchObject({
+      ...app,
+      installCommand: "cd ../.. && pnpm install",
+    });
+    const monorepo = discoverMonorepoApps(root, [docs("apps/docs"), docs("apps/blog")]);
+    expect(monorepo?.workspace.prepareCommand).toBe("pnpm install");
+    expect(monorepo?.apps).toMatchObject([
+      { ...app, installCommand: "pnpm install" },
+      { ...app, installCommand: "pnpm install" },
     ]);
   });
 
