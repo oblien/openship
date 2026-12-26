@@ -534,12 +534,15 @@ function openshipServicesToCompose(services: OpenshipService[]): ComposeService[
 function mergeMonorepoApps(
   detected: MonorepoApp[],
   declared: OpenshipMonorepoApp[],
+  excluded: Set<string>,
 ): MonorepoApp[] {
   const byRoot = new Map(declared.map((d) => [normalizeProjectRootDirectory(d.rootDirectory), d]));
-  return detected.map((app) => {
-    const d = byRoot.get(normalizeProjectRootDirectory(app.rootDirectory));
-    if (!d) return app;
-    return {
+  return detected.flatMap((app) => {
+    const root = normalizeProjectRootDirectory(app.rootDirectory);
+    const d = byRoot.get(root);
+    if (excluded.has(root) || d?.enabled === false) return [];
+    if (!d) return [app];
+    return [{
       ...app,
       ...(d.framework && { stack: d.framework }),
       ...(d.packageManager && { packageManager: d.packageManager }),
@@ -549,7 +552,7 @@ function mergeMonorepoApps(
       ...(d.outputDirectory && { outputDirectory: d.outputDirectory }),
       ...(d.buildImage && { buildImage: d.buildImage }),
       ...(d.port !== undefined && { port: d.port }),
-    };
+    }];
   });
 }
 
@@ -627,6 +630,16 @@ function applyOpenshipOverlay(info: ProjectInfo, config: OpenshipConfig | undefi
         );
       }
     });
+    const excluded = new Set<string>();
+    config.monorepo.exclude?.forEach((path, index) => {
+      const root = normalizeProjectRootDirectory(path);
+      excluded.add(root);
+      if (!roots.has(root)) {
+        warn(
+          `monorepo.exclude[${index}]: path did not match a detected workspace app; ignored.`,
+        );
+      }
+    });
     if (config.monorepo.workspace && !info.monorepoWorkspace) {
       warn("monorepo.workspace: no workspace was detected; workspace overrides were ignored.");
     }
@@ -637,8 +650,8 @@ function applyOpenshipOverlay(info: ProjectInfo, config: OpenshipConfig | undefi
           config.monorepo.workspace.prepareCommand ?? info.monorepoWorkspace.prepareCommand,
       };
     }
-    if (config.monorepo.apps?.length && info.monorepoApps?.length) {
-      info.monorepoApps = mergeMonorepoApps(info.monorepoApps, config.monorepo.apps);
+    if (info.monorepoApps?.length && (config.monorepo.apps?.length || excluded.size)) {
+      info.monorepoApps = mergeMonorepoApps(info.monorepoApps, config.monorepo.apps ?? [], excluded);
     }
   }
   return info;
