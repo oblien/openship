@@ -41,10 +41,11 @@ export function awaitingSenderActivation(sender: SendingDomainStatus) {
   return sender.state === "verifying" && sender.records.length > 0 && sender.records.every(record => record.status === "verified");
 }
 
-export function SenderDomainVerification({ sender, disabled = false, onVerified, limit, children, picker, dnsHref, view = "sending" }: {
+export function SenderDomainVerification({ sender, disabled = false, onVerified, limit, children, picker, addDomain, dnsHref, view = "sending" }: {
   sender: SendingDomainStatus;
   view?: "sending" | "dns";
   picker?: ReactNode;
+  addDomain?: ReactNode;
   dnsHref?: string;
   disabled?: boolean;
   onVerified(sender: SendingDomainStatus): void;
@@ -55,7 +56,9 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
   const { t, locale } = useI18n();
   const copy = t.emails.cloudClient.verification;
   const { busy, error, execute } = useScopedMutation();
-  const [checkedAt, setCheckedAt] = useState<Date>();
+  const [verified, setVerified] = useState<SendingDomainStatus>();
+  const checked = Date.parse(sender.checkedAt);
+  const checkedAt = (verified === sender || dnsHref) && Number.isFinite(checked) ? new Date(checked) : undefined;
   const awaitingActivation = awaitingSenderActivation(sender);
   const stateLabel = {
     pending_dns: t.emails.cloudClient.awaitingDns,
@@ -64,7 +67,8 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
     verification_failed: copy.failed,
     disabled: t.emailsAdmin.domains.disabled,
   }[sender.state];
-  const confirmed = sender.records.filter(record => record.status === "verified").length;
+  const unresolved = sender.records.filter(record => record.status !== "verified");
+  const confirmed = sender.records.length - unresolved.length;
   const pending = sender.state === "pending_dns" || sender.state === "verifying";
   const dnsHint = awaitingActivation ? t.emails.cloudClient.testDelivery.activating
     : sender.state === "pending_dns" ? t.emails.cloudClient.domainWizard.senderNext : copy.propagationHint;
@@ -72,15 +76,14 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
   async function verify() {
     const result = await execute(() => sendingApi.verify(sender.id));
     if (!result) return;
-    const timestamp = Date.parse(result.checkedAt);
-    setCheckedAt(new Date(Number.isFinite(timestamp) ? timestamp : Date.now()));
+    setVerified(result);
     onVerified(result);
   }
 
   const dns = view === "dns";
   const verifyAction = (
-    <Button type="button" variant="secondary" size="sm" disabled={busy || disabled} onClick={verify}>
-      {busy && <Icon name="refresh" className="motion-safe:animate-spin" />}
+    <Button type="button" variant={dnsHref ? "ghost" : "secondary"} size="sm" disabled={busy || disabled || sender.state === "disabled"} onClick={verify}>
+      {(busy || dnsHref) && <Icon name="refresh" className={busy ? "motion-safe:animate-spin" : undefined} />}
       {busy ? copy.checking : t.emailsAdmin.dns.verify}
     </Button>
   );
@@ -88,24 +91,36 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
   const setup = <SenderDnsSetup sender={sender} view={view} />;
 
   return (
-    <section className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="min-w-0">
-          {!dns && <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground">
-            {t.emails.cloudClient.senderDomain}
-            {picker && <StatusPill tone={stateTone[sender.state]}>{stateLabel}</StatusPill>}
-          </div>}
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            {picker ?? <h2 className="min-w-0 break-words text-lg font-medium">{dns ? t.emailsAdmin.dns.heading : !dnsHref && sender.state === "pending_dns"
-              ? interpolate(t.emailsAdmin.domains.pendingTitle, { domain: sender.domain })
-              : <bdi>{sender.domain}</bdi>}</h2>}
-            {!picker && <StatusPill tone={stateTone[sender.state]}>{stateLabel}</StatusPill>}
+    <section className="flex min-w-0 flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className={picker ? "min-w-0 w-full space-y-3" : "flex min-w-0 flex-wrap items-center gap-2"}>
+          {picker ?? <h2 className="min-w-0 break-words text-lg font-medium">{dns ? t.emailsAdmin.dns.heading : !dnsHref && sender.state === "pending_dns"
+            ? interpolate(t.emailsAdmin.domains.pendingTitle, { domain: sender.domain })
+            : <bdi>{sender.domain}</bdi>}</h2>}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <StatusPill tone={stateTone[sender.state]} className={picker ? "px-2.5 py-1 text-sm" : undefined}>{stateLabel}</StatusPill>
+            {addDomain}
           </div>
         </div>
-        {dns ? verifyAction : limit}
+        {dns && verifyAction}
       </div>
-      {!dns && <fieldset disabled={busy || disabled} className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-4">
-        {dnsHref ? <Button asChild size="sm" variant="secondary"><Link href={dnsHref} scroll={false}>
+      {dnsHref && sender.state !== "ready" && sender.state !== "disabled" && unresolved.length > 0 && (
+        <ul className="divide-y divide-border/60 rounded-xl bg-muted/50 px-3 text-sm">
+          {unresolved.map(record => (
+            <li key={record.type + ":" + record.name} className="space-y-1.5 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium">{record.type}</span>
+                <StatusPill tone={recordTone[record.status]} className="whitespace-normal text-sm">{copy.records[record.status]}</StatusPill>
+              </div>
+              <bdi dir="ltr" className="block font-mono [overflow-wrap:anywhere]">{record.name}</bdi>
+            </li>
+          ))}
+        </ul>
+      )}
+      {dnsHref && awaitingActivation && <p className="text-sm text-muted-foreground">{dnsHint}</p>}
+      {!dns && limit}
+      {!dns && <fieldset disabled={busy || disabled} className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border/60 pt-4 [&>a]:grow [&>button]:grow">
+        {dnsHref ? <Button asChild variant="secondary"><Link href={dnsHref} scroll={false}>
           <Icon name="file-text" />{t.emailsAdmin.overview.reviewDns}
         </Link></Button> : sender.state !== "ready" && verifyAction}
         {children}
@@ -113,19 +128,31 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
       {!dnsHref && pending && !checkedAt && <p className="text-sm text-muted-foreground">
         {dns || awaitingActivation || sender.state === "pending_dns" ? dnsHint : t.emails.cloudClient.testDelivery.verifyFirst}
       </p>}
-      <div role="status" aria-atomic="true" className={busy || error || !checkedAt ? "sr-only" : "text-sm"}>
-        {busy ? copy.checking : !error && checkedAt && <>
-          <p className="font-medium">{stateLabel}{pending && sender.records.length > 0 && <> · {interpolate(copy.progress, {
-            confirmed: confirmed.toLocaleString(locale), total: sender.records.length.toLocaleString(locale),
-          })}</>}</p>
-          <p className="mt-1 text-muted-foreground">
-            {pending && <>{dnsHint} </>}
-            <time dateTime={checkedAt.toISOString()}>{interpolate(copy.checkedAt, {
-              time: checkedAt.toLocaleString(locale, { dateStyle: "short", timeStyle: "medium" }),
-            })}</time>
-          </p>
-        </>}
-      </div>
+      {dnsHref ? (
+        <div className="flex flex-wrap items-center justify-between gap-1 text-sm text-muted-foreground">
+          <span role="status">
+            <span className="sr-only">{stateLabel}</span>
+            {checkedAt && <time dateTime={checkedAt.toISOString()}>
+              {interpolate(copy.checkedAt, { time: checkedAt.toLocaleString(locale, { dateStyle: "short", timeStyle: "short" }) })}
+            </time>}
+          </span>
+          {sender.state !== "disabled" && verifyAction}
+        </div>
+      ) : (
+        <div role="status" aria-atomic="true" className={busy || error || verified !== sender ? "sr-only" : "text-sm"}>
+          {busy ? copy.checking : !error && verified === sender && <>
+            <p className="font-medium">{stateLabel}{pending && sender.records.length > 0 && <> · {interpolate(copy.progress, {
+              confirmed: confirmed.toLocaleString(locale), total: sender.records.length.toLocaleString(locale),
+            })}</>}</p>
+            {checkedAt && <p className="mt-1 text-muted-foreground">
+              {pending && <>{dnsHint} </>}
+              <time dateTime={checkedAt.toISOString()}>{interpolate(copy.checkedAt, {
+                time: checkedAt.toLocaleString(locale, { dateStyle: "short", timeStyle: "medium" }),
+              })}</time>
+            </p>}
+          </>}
+        </div>
+      )}
       {!dnsHref && sender.reason && !busy && !error && <p className="text-sm text-muted-foreground">{sender.reason}</p>}
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       {!dnsHref && (!dns && sender.state === "ready" ? (

@@ -61,6 +61,26 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("keeps the mail hostname in token setup without looking up a deployment route", async () => {
+  h.browserAuth = true;
+  h.list.mockResolvedValue({ data: [] });
+  const preview = vi.fn(() => null);
+  await act(async () => root.render(
+    <DnsZonePicker providerId="cloudflare" hostname="news.example.com" renderRecords={preview} />,
+  ));
+  expect(host.textContent).toContain("OpenShip checks the DNS records for news.example.com");
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await fillConnectionName("Mail");
+  await act(async () => inlineButton("Use API token")!.click());
+  const dialog = document.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).toContain("news.example.com");
+  expect(dialog.querySelector<HTMLInputElement>('input[id$="-name"]')?.value).toBe("Mail");
+  expect(h.zones).not.toHaveBeenCalled();
+  expect(h.inspect).not.toHaveBeenCalled();
+  expect(h.create).not.toHaveBeenCalled();
+  expect(preview).not.toHaveBeenCalled();
+});
+
 it("uses the returned connection and preserves an entered hostname under the most specific zone", async () => {
   h.browserAuth = true;
   h.list.mockResolvedValue({ data: [] });

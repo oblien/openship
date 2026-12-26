@@ -13,6 +13,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isTrafficType, needsTrafficReplacement, reviewTrafficRecords, replaceReviewedTraffic } from "./route-review";
 import { cacheStore } from "../../lib/cache-store";
+import { dnsTxtValue } from "../../lib/dns-txt";
 import { createProvisionLock } from "../../lib/provision-lock";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import {
@@ -376,8 +377,7 @@ export async function markCredentialInvalid(
  *   adopt    → one existing record we did NOT create; apply repoints it (that is
  *              what connecting a domain means) but leaves its ownership alone.
  *   in-sync  → a record already answers with exactly the value we'd write.
- *   conflict → more than one record answers and none is ours (a round-robin A set
- *              or multi-host MX the operator maintains); we never overwrite it.
+ *   conflict → a protected policy or ambiguous record set requires manual review.
  */
 export type RecordPlanAction = "create" | "update" | "adopt" | "in-sync" | "conflict";
 
@@ -406,7 +406,7 @@ export interface DnsRecordPlan {
   /** The value apply would write. */
   desired: string;
   priority?: number;
-  /** The value of the record apply would touch, when one already exists. */
+  /** Current value or a read-only conflict summary, with one mail target per line. */
   current?: string;
 }
 
@@ -463,9 +463,18 @@ async function classifyRecord(
   });
   const snapshot = dnsRecordSnapshot(existing);
   const content = provider.formatContent?.(desired.type, desired.content) ?? desired.content;
-  const { target, conflict } = selectDnsRecord(existing, content, desired);
-  if (conflict)
-    return { snapshot, action: "conflict", current: `${existing.length} existing records` };
+  const { target, conflict, policyRecords } = selectDnsRecord(existing, content, desired);
+  if (conflict) {
+    // Mail policies often share a name with unrelated verification TXT records.
+    // Use only the matching policy or MX targets. Keep the full snapshot for apply.
+    const mailRecords = policyRecords ?? (desired.type === "MX" ? existing : []);
+    const current = mailRecords
+      .filter(record => record.type === desired.type && normalizeName(record.name) === name)
+      .map(record => record.type === "TXT" ? dnsTxtValue(record.content)
+        : record.priority === undefined ? record.content : `${record.priority} ${record.content}`)
+      .join("\n");
+    return { snapshot, action: "conflict", current: current || `${existing.length} existing records` };
+  }
   if (!target)
     return { snapshot, action: "create", appendBase: desired.append ? existing : undefined };
   if (

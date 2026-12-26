@@ -2,12 +2,13 @@ import "../mail/_setup-env";
 import { Hono } from "hono";
 import { createHmac } from "node:crypto";
 import { ensureMarketingWebhook as ensureHook, setNewsletterAccess } from "@repo/platform/engine/modules/managed-mail/marketing-subscription";
-import { canReplay } from "@repo/platform/engine/modules/managed-mail/sending-access";
+import { replayDomain } from "@repo/platform/engine/modules/managed-mail/sending-access";
 import { reconcileSending } from "@repo/platform/engine/modules/managed-mail/sending";
 import { withKeyedMutex } from "@repo/core";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { cloudRuntimeTarget } from "@repo/platform/engine/config/env";
 import { encrypt } from "@repo/platform/engine/lib/encryption";
+import { cacheStore } from "@repo/platform/engine/lib/cache-store/index";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { db, repos, schema } from "@repo/db";
 import { initPlatform, resetPlatform, Oblien, OblienError } from "@repo/adapters";
@@ -688,6 +689,9 @@ it("submits a managed test from a ready domain in its paid namespace and reads i
   h.mail.messages.get.mockResolvedValue({ ...receipt, state: "delivered" });
   expect(await (await call(owner, "/sending/messages/msg1")).json()).toEqual({ ...receipt, state: "delivered" });
   expect(h.mail.messages.get).toHaveBeenCalledExactlyOnceWith(namespace, "msg1");
+  h.mail.domains.get.mockResolvedValue({ id: "sender1", domain: "team.test", state: "verifying" });
+  expect(await (await call(owner, path, input)).json()).toMatchObject({ receipt: { id: "msg1", state: "delivered" } });
+  expect(h.mail.messages.send).toHaveBeenCalledTimes(1);
 });
 
 it("blocks direct SMTP issuance and still permits retiring a linked installation", async () => {
@@ -1370,6 +1374,82 @@ const recoverableMessage = {
 const acceptedFile = () => ({
   id: "accepted-file", createdAt: new Date().toISOString(), state: "accepted", recipients: 3, reason: null, credits: { state: "charged" },
 });
+it("returns a recorded receipt while DNS is pending without sending or charging again", async () => {
+  const { submit, usage, namespace } = await fileSender();
+  const receipt = acceptedFile();
+  h.mail.messages.send.mockResolvedValue(receipt);
+  h.mail.messages.get.mockResolvedValue(receipt);
+  const message = { ...recoverableMessage, attachments: [{ ...recoverableMessage.attachments[0], content: "AAEC" }] };
+  expect((await submit(message)).status).toBe(202);
+  const before = await usage();
+
+  const domain = { id: "files", domain: "team.test", state: "pending_dns" };
+  h.mail.domains.get.mockResolvedValue(domain);
+  const retry = await submit(message);
+  expect(retry.status).toBe(202);
+  expect(await retry.json()).toEqual({ id: receipt.id, state: receipt.state, reason: null });
+  expect(await (await submit({ ...message, text: "Changed" })).json()).toMatchObject({ code: "mail_idempotency_conflict" });
+  expect((await submit({ ...message, from: "me@other.test" })).status).toBe(403);
+  const fresh = await submit({ ...message, idempotencyKey: "another" });
+  expect(fresh.status).toBe(409);
+  expect(await fresh.json()).toMatchObject({ code: "MAIL_DOMAIN_PENDING" });
+  h.mail.domains.get.mockResolvedValue({ ...domain, state: "disabled" });
+  expect((await submit(message)).status).toBe(409);
+  expect(h.mail.messages.send).toHaveBeenCalledTimes(1);
+  expect(h.mail.messages.get).toHaveBeenCalledExactlyOnceWith(namespace, receipt.id);
+  expect(await usage()).toMatchObject({ usedPeriod: before.usedPeriod, reservedPeriod: before.reservedPeriod });
+});
+
+it("reads an exact provider-accounted retry during verification, scoped to the original workspace and payload", async () => {
+  const { submit, namespace, owner } = await fileSender();
+  const other = await fileSender();
+  const grant = { plan: "solo", until: new Date(Date.now() + 60_000).toISOString() };
+  h.grants = JSON.stringify({ [owner.orgId]: grant, [other.owner.orgId]: grant });
+  const { attachments, ...message } = recoverableMessage;
+  const receipt = acceptedFile();
+  h.mail.messages.send.mockResolvedValue(receipt);
+  h.mail.messages.get.mockResolvedValue(receipt);
+  expect((await submit(message)).status).toBe(202);
+  h.mail.domains.get.mockResolvedValue({ id: "files", domain: "team.test", state: "verifying" });
+  const retry = await submit(message);
+  expect(retry.status).toBe(202);
+  expect(await retry.json()).toEqual({ id: receipt.id, state: receipt.state, reason: null });
+  for (const result of [
+    await other.submit(message),
+    await submit({ ...message, idempotencyKey: "new" }),
+    await submit({ ...message, attachments }),
+  ]) {
+    expect(result.status).toBe(409);
+    expect(await result.json()).toMatchObject({ code: "MAIL_DOMAIN_PENDING" });
+  }
+  h.mail.domains.get.mockResolvedValue({ id: "files", domain: "team.test", state: "verification_failed" });
+  expect((await submit(message)).status).toBe(409);
+  expect(h.mail.messages.send).toHaveBeenCalledTimes(1);
+  expect(h.mail.messages.get).toHaveBeenCalledExactlyOnceWith(namespace, receipt.id);
+  expect(h.mail.domains.verify).not.toHaveBeenCalled();
+});
+
+it("keeps the acceptance when the receipt cache fails and never dispatches on a cache miss during verification", async () => {
+  const { submit } = await fileSender();
+  const { attachments: _, ...message } = recoverableMessage;
+  const receipts = await cacheStore<string>("managed-mail:receipt");
+  const write = vi.spyOn(receipts, "set").mockRejectedValueOnce(new Error("Unavailable"));
+  try {
+    const receipt = acceptedFile();
+    h.mail.messages.send.mockResolvedValue(receipt);
+    expect((await submit(message)).status).toBe(202);
+    expect(write).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^[a-f0-9]{64}$/), receipt.id, 900);
+    h.mail.domains.get.mockResolvedValue({ id: "files", domain: "team.test", state: "verifying" });
+    const result = await submit(message);
+    expect(result.status).toBe(409);
+    expect(await result.json()).toMatchObject({ code: "MAIL_DOMAIN_PENDING" });
+    expect(h.mail.messages.send).toHaveBeenCalledTimes(1);
+    expect(h.mail.messages.get).not.toHaveBeenCalled();
+  } finally {
+    write.mockRestore();
+  }
+});
+
 async function dueReplay(org: string) {
   const [row] = await db.update(schema.managedMailSubmission).set({ checkedAt: new Date(Date.now() - 120_000) })
     .where(eq(schema.managedMailSubmission.organizationId, org)).returning();
@@ -3740,9 +3820,9 @@ it("lets a Cloud admin set up included sending and manage only their own domain 
   const message = { from: "hello@customer.example", to: ["inbox@example.test"], subject: "Hi", text: "Hello", idempotencyKey: "test-mail" };
   h.mail.messages.send.mockResolvedValue({ id: "msg", state: "queued" });
   expect((await call({ ...teammate, auth }, "/send", message)).status).toBe(202);
-  const replay = () => canReplay({ org, namespace, enabled: true },
+  const replay = () => replayDomain({ org, namespace, enabled: true },
     { userId: admin.userId, domainId: domain.id, tokenId: replacement.id }, message.from);
-  expect(await replay()).toBe(true);
+  expect(await replay()).toEqual(ready);
   await setRole("member");
   expect(await (await call(teammate, "/managed")).json()).toMatchObject({ canManageSenders: false });
   expect((await call(teammate, path + "/key", {})).status).toBe(404);
