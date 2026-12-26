@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getAppEndpoints, getAppTemplate, type AppEndpoint } from "@repo/core";
+import { APP_TEMPLATES, getAppEndpoints, getAppTemplate, type AppEndpoint } from "@repo/core";
 import { defaultAppEndpointExposure, getAppEndpointModes } from "./app-endpoint-exposure";
 
 const web: AppEndpoint = { service: "web", port: 3000, label: "Web", kind: "http" };
@@ -111,5 +111,13 @@ describe("app endpoint exposure defaults", () => {
     expect(
       getAppEndpointModes({ ...web, kind: "tcp", allowedModes: ["domain", "internal"] }),
     ).toEqual(["internal"]);
+  });
+
+  it("offers a routing mode for every catalog endpoint", () => {
+    for (const app of APP_TEMPLATES) {
+      for (const endpoint of getAppEndpoints(app)) {
+        expect(getAppEndpointModes(endpoint), `${app.id}: ${endpoint.label}`).not.toEqual([]);
+      }
+    }
   });
 });
