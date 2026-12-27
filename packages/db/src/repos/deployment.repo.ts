@@ -189,6 +189,22 @@ function hasContentDigest(column: RecordedImageColumn, hashes: string[]) {
 export function createDeploymentRepo(db: Database, encryption: ConfigurationEncryption) {
   const codec = createConfigurationSecrets(encryption);
 
+  // Both the teardown barrier and the Updates feed must include cancelled
+  // deployments whose worker still owns a live build session.
+  async function inFlightForProjects(projectIds: string[]) {
+    if (!projectIds.length) return [];
+    const rows = await db.query.deployment.findMany({
+      where: and(
+        inArray(deployment.projectId, projectIds),
+        or(
+          inArray(deployment.status, ["queued", "building", "deploying"]),
+          liveBuildExecutionCondition(),
+        ),
+      ),
+    });
+    return rows.map(codec.openDeployment);
+  }
+
   const cloudBuildRequestedAt = () => sql`case
     when jsonb_typeof(${deployment.meta}->'cloudBuildRequestedAt') = 'number'
       then (${deployment.meta}->>'cloudBuildRequestedAt')::numeric
@@ -709,15 +725,13 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
      * status side at one; the EXISTS side covers its still-running cancelled
      * worker without trusting that terminal-looking status. */
     async listInFlightByProject(projectId: string): Promise<Deployment[]> {
-      return (await db.query.deployment.findMany({
-        where: and(
-          eq(deployment.projectId, projectId),
-          or(
-            inArray(deployment.status, ["queued", "building", "deploying"]),
-            liveBuildExecutionCondition(),
-          ),
-        ),
-      })).map(codec.openDeployment);
+      return inFlightForProjects([projectId]);
+    },
+
+    async listInFlightByProjects(projectIds: string[]): Promise<Map<string, Deployment[]>> {
+      const out = new Map<string, Deployment[]>(projectIds.map((id) => [id, []]));
+      for (const row of await inFlightForProjects(projectIds)) out.get(row.projectId)?.push(row);
+      return out;
     },
 
     /** Deployments whose containers may still run outside the active release.
