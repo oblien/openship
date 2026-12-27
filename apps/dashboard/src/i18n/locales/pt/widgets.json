@@ -232,7 +232,8 @@
       "incrementalLabel": "Backups incrementais",
       "incrementalHint": "Envie apenas os blocos alterados. Cada backup continua sendo um ponto de restauração completo; exportações de bancos de dados podem economizar menos espaço.",
       "encryptionLabel": "Criptografar backups",
-      "encryptionHint": "Para a restauração, salve fora deste servidor os metadados da execução, incluindo o valor original de organizationId e as chaves dos objetos. Guarde o BETTER_AUTH_SECRET original separadamente."
+      "encryptionHint": "Salve fora do servidor os metadados de cada execução, incluindo o valor original de organizationId e as chaves dos objetos. O OpenShip Cloud gerencia o segredo dos backups na nuvem. Restaure-os pela organização original do Cloud.",
+      "encryptionSelfHostedHint": "Em instalações auto-hospedadas, o operador deve guardar o valor original de BETTER_AUTH_SECRET separadamente e nunca compartilhá-lo."
     }
   },
   "cloud": {

@@ -232,7 +232,8 @@
       "incrementalLabel": "増分バックアップ",
       "incrementalHint": "変更されたブロックのみをアップロードします。各バックアップは完全に復元できます。データベースのエクスポートでは容量の削減が少ない場合があります。",
       "encryptionLabel": "バックアップを暗号化",
-      "encryptionHint": "復元に備え、元の organizationId とオブジェクトキーを含む実行メタデータをサーバー外に保存してください。元の BETTER_AUTH_SECRET は別に保管してください。"
+      "encryptionHint": "元の organizationId とオブジェクトキーを含む各実行のメタデータをサーバー外に保存してください。Cloud バックアップのシークレットは OpenShip Cloud が管理します。元の Cloud 組織から復元してください。",
+      "encryptionSelfHostedHint": "セルフホストの場合、管理者は元の BETTER_AUTH_SECRET を別途保管し、誰にも共有しないでください。"
     }
   },
   "cloud": {

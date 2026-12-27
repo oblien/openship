@@ -77,11 +77,16 @@ The pause applies to one container at a time. It does not pause other writers to
 or flush application buffers. Automatic policies use this option only for volume copies.
 
 Turn on **Encrypt backups** or use `--encrypt` in the CLI to encrypt archives before upload.
-Keep a secure copy of the original `BETTER_AUTH_SECRET` separately from the backup.
+After each successful run, save the output of `openship --json backup run get <runId>`
+securely off the server. Keep the original `organizationId`, `manifestKey` and exact object
+keys. For incremental backups, also retain the index and all the blocks it references.
 
-After each successful run, use `openship --json backup run get <runId>` to save the run
-metadata off the server. Retain the original `organizationId`, `manifestKey` and all artifact
-and block keys. The bucket and secret alone are insufficient for offline recovery.
+- **OpenShip Cloud** manages the secret for backups it creates, including through a linked
+  dashboard. Restore the run from **Backup** in the original Cloud organization. Downloaded
+  files and run records alone cannot be restored offline. Never request or share the Cloud secret.
+- **Self-hosted operators** must keep a secure copy of the original `BETTER_AUTH_SECRET`
+  separately from the server and backups. Never share it, including with support.
+
 Before moving to another instance or workspace, test a restore on the source. Changing the
 organization ID or secret prevents automatic recovery of existing encrypted objects.
 Take and test a fresh backup on the destination before retiring the source.

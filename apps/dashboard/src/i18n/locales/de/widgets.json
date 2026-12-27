@@ -232,7 +232,8 @@
       "incrementalLabel": "Inkrementelle Sicherungen",
       "incrementalHint": "Nur geänderte Blöcke hochladen. Jede Sicherung bleibt vollständig wiederherstellbar; Datenbankexporte sparen möglicherweise weniger Platz.",
       "encryptionLabel": "Sicherungen verschlüsseln",
-      "encryptionHint": "Speichere für die Wiederherstellung die Metadaten des Laufs mit der ursprünglichen organizationId und den Objektschlüsseln außerhalb dieses Servers. Bewahre das ursprüngliche BETTER_AUTH_SECRET separat auf."
+      "encryptionHint": "Speichere die Metadaten jedes Laufs mit der ursprünglichen organizationId und den Objektschlüsseln außerhalb des Servers. OpenShip Cloud verwaltet das Geheimnis für Cloud-Backups. Stelle sie über die ursprüngliche Cloud-Organisation wieder her.",
+      "encryptionSelfHostedHint": "Beim Selbsthosting muss der Betreiber das ursprüngliche BETTER_AUTH_SECRET separat aufbewahren und darf es niemals weitergeben."
     }
   },
   "cloud": {

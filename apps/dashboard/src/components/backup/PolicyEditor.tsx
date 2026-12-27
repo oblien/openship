@@ -11,6 +11,7 @@ import {
   type BackupDestinationSummary,
   type BackupPolicy,
 } from "@/lib/api";
+import { usePlatform } from "@/context/PlatformContext";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/button";
 import { CustomSelect } from "@/components/ui/CustomSelect";
@@ -181,6 +182,7 @@ export function PolicyEditor({
   onSavedAndRun,
 }: Props): React.JSX.Element {
   const { t } = useI18n();
+  const { selfHosted } = usePlatform();
   const w = t.widgets.backup.policyEditor;
   const q = w.quick;
   const titleId = useId();
@@ -819,7 +821,8 @@ export function PolicyEditor({
                   />
                   <ToggleField
                     label={w.encryptionLabel}
-                    hint={w.encryptionHint}
+                    // Self-hosted dashboards can also manage linked Cloud projects.
+                    hint={selfHosted ? `${w.encryptionHint} ${w.encryptionSelfHostedHint}` : w.encryptionHint}
                     checked={encryptionAtRest}
                     onChange={setEncryptionAtRest}
                     disabled={busy}

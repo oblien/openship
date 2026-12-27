@@ -232,7 +232,8 @@
       "incrementalLabel": "Copias incrementales",
       "incrementalHint": "Sube solo los bloques modificados. Cada copia sigue siendo un punto de restauración completo; las exportaciones de bases de datos pueden ahorrar menos espacio.",
       "encryptionLabel": "Cifrar copias de seguridad",
-      "encryptionHint": "Para la recuperación, guarda fuera del servidor los metadatos de la ejecución, incluido el valor original de organizationId y las claves de los objetos. Conserva el BETTER_AUTH_SECRET original por separado."
+      "encryptionHint": "Guarda fuera del servidor los metadatos de cada ejecución, incluidos el valor original de organizationId y las claves de los objetos. OpenShip Cloud gestiona el secreto de las copias en la nube. Restáuralas desde la organización original de Cloud.",
+      "encryptionSelfHostedHint": "En instalaciones autohospedadas, el operador debe guardar el valor original de BETTER_AUTH_SECRET por separado y no compartirlo nunca."
     }
   },
   "cloud": {

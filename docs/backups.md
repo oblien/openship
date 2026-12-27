@@ -246,25 +246,37 @@ incremental block, index and manifest with streaming AES-256-GCM before upload. 
 to new backups, and earlier ones keep restoring as they were stored. After a change, the
 next incremental backup uploads every block again. Object names, sizes and dates stay visible.
 
-The key is derived from `BETTER_AUTH_SECRET`. Keep a copy of that value away from the
-server, because encrypted backups cannot be restored without it. An instance with a
-different secret, for example after moving OpenShip, refuses them. Importing an encrypted
+After each successful run, save the output of `openship --json backup run get <runId>`
+securely off the server. Retain the original organization ID, manifest key and exact
+object keys. Keep incremental indexes and every referenced block.
+
+- **OpenShip Cloud** operators manage the secret for runs executed by Cloud, including
+  those started from a linked dashboard. Customers restore through the original Cloud
+  organization. Downloaded objects and run records alone cannot be restored offline.
+  Never give customers the control plane secret or ask them to supply one.
+- **Self-hosted operators** must keep a secure copy of the original `BETTER_AUTH_SECRET`
+  separately from the server and its backups. Never share it, including with support.
+
+The key is derived from the original control plane’s `BETTER_AUTH_SECRET`. Before rotating
+the secret or retiring the instance, operators must test recovery of existing encrypted
+runs. An instance with a different secret cannot restore them. Importing an encrypted
 backup into a cluster database is not supported.
 
 Each segment is authenticated before any of its plaintext is released. Restore also
 checks the recorded SHA-256. Encrypted runs always verify during preparation,
-even when the policy normally defers verification. Keep the original organization ID and the exact recorded
-object keys along with the instance secret. The physical bucket prefix is separate.
+even when the policy normally defers verification. The physical bucket prefix is separate.
 Moving an object under a different logical key or into another organization prevents
 decryption. Previously unencrypted copies remain readable until they expire.
 
 Before moving an instance or importing a project elsewhere, test a restore on
 the source. The transfer includes selected backup history. It does not move
-the backup key or re-encrypt the stored objects. Keep the original secret
-separate from the export and retain the original run metadata. After the move,
+the backup key or re-encrypt the stored objects. Keep secrets out of the export
+and retain the original run metadata. After the move,
 take a fresh backup on the destination and test it before retiring the source.
 
-For offline recovery of a downloaded object, use a trusted checkout of this version
+#### Offline recovery for self-hosted operators
+
+To recover one downloaded object, use a trusted checkout of this version
 with its dependencies installed. Load the original `BETTER_AUTH_SECRET` privately
 into the environment. Use a new output file on a trusted disk.
 

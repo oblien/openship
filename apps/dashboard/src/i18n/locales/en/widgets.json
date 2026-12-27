@@ -232,7 +232,8 @@
       "incrementalLabel": "Incremental backups",
       "incrementalHint": "Upload only changed blocks. Each backup remains a complete restore point; database exports may save less space.",
       "encryptionLabel": "Encrypt backups",
-      "encryptionHint": "For recovery, save the run metadata off this server, including the original organizationId and object keys. Keep the original BETTER_AUTH_SECRET separately."
+      "encryptionHint": "Save each run’s metadata off the server, including the original organizationId and object keys. OpenShip Cloud manages the secret for Cloud backups. Restore them through the original Cloud organization.",
+      "encryptionSelfHostedHint": "For self-hosted backups, the operator must keep the original BETTER_AUTH_SECRET separately and never share it."
     }
   },
   "cloud": {
