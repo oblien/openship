@@ -281,7 +281,7 @@ function buildRootPackageJson(version: string): Record<string, unknown> {
   };
 }
 
-/** Source releases reinstall dependencies, so ship the same patches as the repo. */
+/** Source releases reinstall dependencies, so keep patches paired with their dependency overrides. */
 export async function writeReleaseRootPackage(dist: string, version: string): Promise<void> {
   const source = await readJson(join(REPO_ROOT, "package.json"));
   const patches = (source.patchedDependencies ?? {}) as Record<string, string>;
@@ -292,6 +292,7 @@ export async function writeReleaseRootPackage(dist: string, version: string): Pr
   }
   await writeJson(join(dist, "package.json"), {
     ...buildRootPackageJson(version),
+    overrides: source.overrides,
     ...(Object.keys(patches).length ? { patchedDependencies: patches } : {}),
   });
 }

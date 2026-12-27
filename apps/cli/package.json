@@ -54,7 +54,7 @@
     "open": "^10.2.0",
     "ora": "^9.3.0",
     "ssh2": "^2.0.0",
-    "ws": "^8.21.3",
+    "ws": "^8.23.4",
     "@repo/commands": "workspace:*"
   },
   "devDependencies": {

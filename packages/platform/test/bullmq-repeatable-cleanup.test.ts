@@ -102,6 +102,32 @@ describe("BullMQ recurring cleanup", () => {
     );
   });
 
+  it("normalizes existing schedules for the queue and Redis workers", async () => {
+    const { runner, recurring } = await startWithRepeatables([staleRepeatable()]);
+    const cronExpression = "0,0 9 1-31 * MON";
+    await runner.scheduleRecurring({ jobId: "policy:1", cronExpression, onTick: async () => {} });
+    expect(recurring.add).toHaveBeenCalledWith(
+      "policy:1",
+      { jobId: "policy:1" },
+      expect.objectContaining({ repeat: { pattern: "0 9 * * MON" } }),
+    );
+    const worker = observed.queues.at(-1)!;
+    const next = (worker.opts as QueueOptions).settings!.repeatStrategy!;
+    expect(await next(Date.parse("2026-09-01T00:00:00Z"), { pattern: cronExpression, tz: "UTC" }))
+      .toBe(Date.parse("2026-09-07T09:00:00Z"));
+  });
+
+  it("keeps a working schedule when its replacement is invalid", async () => {
+    const { runner, recurring } = await startWithRepeatables([staleRepeatable()]);
+    await expect(runner.scheduleRecurring({
+      jobId: "policy:1",
+      cronExpression: "70 * * * *",
+      onTick: async () => {},
+    })).rejects.toThrow();
+    expect(recurring.removeRepeatableByKey).not.toHaveBeenCalled();
+    expect(recurring.add).not.toHaveBeenCalled();
+  });
+
   it("removes the stale repeatable on disable even when BullMQ omits the id", async () => {
     const repeatable = staleRepeatable();
     delete (repeatable as Partial<RepeatableJob>).id;

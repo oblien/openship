@@ -43,8 +43,7 @@ describe("Actions schedule spacing", () => {
     "0,58 0,23 1,31 JAN *",
     "0,55 * * * *",
     "5,10 9 * * *",
-    // Day 31 never occurs in April or June, so the 9/10 hour pair never runs.
-    "0,58 9,10 31 4,6 *",
+    "0-30/5,30 9 * * THU",
   ])("accepts %s with at least five minutes between runs", async (cron) => {
     await expect(parseActionWorkflow(scheduled(cron))).resolves.toBeDefined();
   });
@@ -56,9 +55,17 @@ describe("Actions schedule spacing", () => {
     "0,58 0,23 1,31 DEC,JAN *",
     "0,58 0,23 28,29 FEB *",
     "0,58 0,23 1 * MON",
+    "0,58 9,10 31 4,6 THU",
+    "0-30/5,30,31 9 * * THU",
     "5,9 9 * * *",
   ])("rejects %s with runs less than five minutes apart", async (cron) => {
     await expect(parseActionWorkflow(scheduled(cron))).rejects.toThrow("at least five minutes");
+  });
+
+  it("rejects a schedule that cannot run in any of its months", async () => {
+    await expect(parseActionWorkflow(scheduled("0,58 9,10 31 4,6 *"))).rejects.toThrow(
+      "Invalid workflow cron",
+    );
   });
 
   it("leaves GitHub schedule spacing to GitHub", async () => {
