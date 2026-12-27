@@ -122,7 +122,7 @@ export async function issueNamespaceToken(organizationId: string, workspaceId?: 
 
 function namespaceTokenKey(organizationId: string, namespace: string, providerApiUrl: string) {
   return createHash("sha256").update(JSON.stringify([
-    organizationId, namespace, providerApiUrl, env.OBLIEN_CLIENT_ID, env.OBLIEN_CLIENT_SECRET,
+    organizationId, namespace, providerApiUrl, env.OBLIEN_TOKEN,
   ])).digest("hex");
 }
 

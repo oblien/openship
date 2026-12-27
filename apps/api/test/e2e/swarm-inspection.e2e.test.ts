@@ -23,6 +23,14 @@ import { inspectDockerSwarm, type CommandExecutor } from "@repo/adapters";
 import { probeEdge, freeEdgeTargets } from "../../../../packages/adapters/src/system/proxy/detect";
 import { describeDockerE2E, dockerSocketPath, requireDocker } from "../helpers/docker-e2e";
 
+import { exerciseSwarmMigration } from "../helpers/swarm-migration";
+
+vi.hoisted(() => {
+  process.env.CLOUD_MODE = "false";
+  process.env.DEPLOY_MODE = "docker";
+  process.env.OPENSHIP_JOB_RUNNER = "in-process";
+});
+
 const exec = promisify(execFile);
 const image = "docker:28.5.2-dind";
 const docker = async (args: string[], timeout = 30_000) =>
@@ -39,6 +47,7 @@ describeDockerE2E("Swarm inspection and ownership on independent Docker daemons"
   let networkCreated = false;
   let manager: Dockerode, worker: Dockerode;
   let managerContainer: string;
+  let managerPort: number;
   const inside = (command: string) => docker(["exec", managerContainer, "sh", "-c", command]);
 
   beforeAll(async () => {
@@ -79,9 +88,10 @@ describeDockerE2E("Swarm inspection and ownership on independent Docker daemons"
       containers.push(container);
       await docker(["start", container]);
       const inspect = JSON.parse(await docker(["inspect", container]))[0];
+      const port = Number(inspect.NetworkSettings.Ports["2375/tcp"][0].HostPort);
       const node = new Dockerode({
         host: "127.0.0.1",
-        port: Number(inspect.NetworkSettings.Ports["2375/tcp"][0].HostPort),
+        port,
         timeout: 5000,
       });
       await vi.waitFor(async () => expect(String(await node.ping())).toBe("OK"), {
@@ -90,6 +100,7 @@ describeDockerE2E("Swarm inspection and ownership on independent Docker daemons"
       });
       return {
         node,
+        port,
         container,
         address: inspect.NetworkSettings.Networks[network].IPAddress as string,
       };
@@ -97,6 +108,7 @@ describeDockerE2E("Swarm inspection and ownership on independent Docker daemons"
     const m = await createNode(),
       w = await createNode();
     manager = m.node;
+    managerPort = m.port;
     worker = w.node;
     managerContainer = m.container;
     await manager.swarmInit({ ListenAddr: "0.0.0.0:2377", AdvertiseAddr: m.address });
@@ -222,7 +234,7 @@ describeDockerE2E("Swarm inspection and ownership on independent Docker daemons"
     // adapter operate against disposable daemons, never the test host's Swarm.
     const sockets = new Set<net.Socket>();
     const proxy = net.createServer((socket) => {
-      const upstream = net.connect({ host: "127.0.0.1", port: Number(manager.modem.port) });
+      const upstream = net.connect({ host: "127.0.0.1", port: managerPort });
       for (const peer of [socket, upstream]) {
         sockets.add(peer);
         peer.on("error", () => {
@@ -300,13 +312,13 @@ describeDockerE2E("Swarm inspection and ownership on independent Docker daemons"
       retireRetainedPrevious: (id) => runtime.destroy(id),
       stopActivated: (id) => runtime.stop(id),
     });
-    const read = async (ref: string) => {
+    const read = async (ref: string, target = runtime) => {
       // Scheduler task readiness and overlay/IPVS convergence are asynchronous.
       // Probe actual HTTP with a deadline, just as an application readiness gate
       // would, rather than assuming a single immediate request must succeed.
       console.info(`[swarm-e2e] Checking HTTP for ${ref}`);
       return vi.waitFor(
-        async () => inside(`wget -T 3 -qO- http://${await runtime.getContainerIp(ref)}:8080`),
+        async () => inside(`wget -T 3 -qO- http://${await target.getContainerIp(ref)}:8080`),
         { timeout: 20_000, interval: 500 },
       );
     };
@@ -342,6 +354,7 @@ describeDockerE2E("Swarm inspection and ownership on independent Docker daemons"
       );
       expect(built.status, built.errorMessage).toBe("deploying");
       expect(built.imageRef).toMatch(/^registry:5000\/openship\/swarm-e2e@sha256:[a-f0-9]{64}$/);
+      await exerciseSwarmMigration(socketPath, runtimeOptions, built.imageRef!, read);
       const source = service("source", {
         serviceName: "source",
         image: built.imageRef!,
@@ -548,5 +561,5 @@ describeDockerE2E("Swarm inspection and ownership on independent Docker daemons"
       await new Promise<void>((resolve) => proxy.close(() => resolve()));
       await rm(temp, { recursive: true, force: true });
     }
-  }, 360_000);
+  }, 540_000);
 });

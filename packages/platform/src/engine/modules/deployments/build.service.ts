@@ -79,6 +79,7 @@ import { assertRestoreSource } from "./rollback/restore-plan";
 import { composeCouldHaveChanged } from "./compose/path";
 import { freezeResolvedServicePipeline } from "./compose/project-services";
 import { snapshotNeedsGitSource, snapshotNeedsProjectSource, withoutPinnedArtifacts, strictRefreshImages } from "./pinned-artifacts";
+import { migrationDestination, prepareMigrationRefresh, type DockerMigration } from "./swarm-migration-policy";
 import { deploymentWorkload, projectToClass, snapshotToClass } from "./deployment-class";
 import { needsRunningApplication } from "./build-execution-plan";
 import {
@@ -263,6 +264,8 @@ export interface HostingDomainSetup {
 
 /** Config snapshot stored in deployment.meta - self-contained build+deploy config. */
 export interface DeploymentConfigSnapshot {
+  /** Issued only by Scale, consumed by one deployment and stripped on replay. */
+  dockerMigration?: DockerMigration;
   /** Frozen source identity for history and provider-specific links. */
   gitProvider?: string;
   gitOwner?: string;
@@ -1263,7 +1266,9 @@ export async function resolveSnapshotTarget(
     await assertProjectRoutingTarget(project, managed);
     return { deployTarget: managed };
   }
-  const activeMeta = project.activeDeploymentId
+  // A bound cluster resolves its runtime and configuration from the cluster
+  // record. Historical server metadata only applies to non-cluster targets.
+  const activeMeta = project.activeDeploymentId && !project.clusterId
     ? ((await findActiveDeployment(project).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build.service"); return null; }))
         ?.meta as DeploymentConfigSnapshot | null)
     : null;
@@ -3175,7 +3180,9 @@ async function matchingPush(project: Project, commitSha: string) {
   return compareCommitSha(live?.commitSha, commitSha) === "same" ? live : undefined;
 }
 
-export async function triggerDeployment(ctx: RequestContext, data: DeploymentTriggerInput) {
+export async function triggerDeployment(
+  ctx: RequestContext, data: DeploymentTriggerInput, migration?: DockerMigration,
+) {
   const receivedAt = new Date();
   const project = await repos.project.findById(data.projectId);
   if (!project || project.organizationId !== ctx.organizationId)
@@ -3185,7 +3192,7 @@ export async function triggerDeployment(ctx: RequestContext, data: DeploymentTri
   const canQueue = push && project.autoDeploy && nativeJobsEnabled();
   const latest = canQueue ? await repos.deployment.findLatestByProject(project.id) : undefined;
   try {
-    return await triggerDeploymentNow(ctx, project, data);
+    return await triggerDeploymentNow(ctx, project, data, migration);
   } catch (error) {
     if (!push || !(error instanceof AppError) ||
         (error.code !== "DEPLOYMENT_IN_PROGRESS" && error.code !== "UPDATE_SCOPE_CHANGED"))
@@ -3218,7 +3225,10 @@ export async function triggerDeployment(ctx: RequestContext, data: DeploymentTri
   }
 }
 
-async function triggerDeploymentNow(ctx: RequestContext, project: Project, data: DeploymentTriggerInput) {
+async function triggerDeploymentNow(
+  ctx: RequestContext, project: Project, data: DeploymentTriggerInput, migration?: DockerMigration,
+) {
+  const destination = migration ? migrationDestination(project, migration, data) : project;
   await assertProjectSourceAccess(ctx, project, data.reuseSnapshot?.meta);
   if (data.updateRevision && data.refresh) {
     throw new AppError("A scoped update cannot be combined with a configuration refresh.", 400);
@@ -3330,7 +3340,7 @@ async function triggerDeploymentNow(ctx: RequestContext, project: Project, data:
     encryptedEnvVars = Object.keys(rawEnvMap).length > 0 ? rawEnvMap : null;
   }
 
-  if (!data.reuseSnapshot && data.trigger !== "rollback") {
+  if (!migration && !data.reuseSnapshot && data.trigger !== "rollback") {
     // A pinned commit selects configuration as well as code, including for
     // manual deployments, required checks, and admitted previews.
     const sourceRef = requestedCommitSha ?? branch;
@@ -3381,6 +3391,7 @@ async function triggerDeploymentNow(ctx: RequestContext, project: Project, data:
   // Completed changes remain in history for review. They cannot authorize
   // another transition during rollback or invalidate its frozen settings.
   delete snapshot.workerChange;
+  delete snapshot.dockerMigration;
   snapshot.envPhases = envPhases;
   // This is an instruction for THIS run, not release configuration. In
   // particular, a rollback that reuses a snapshot from an incoming webhook
@@ -3403,10 +3414,14 @@ async function triggerDeploymentNow(ctx: RequestContext, project: Project, data:
   // identities on direct Cloud targets. Reuse/rollback carries its frozen target.
   if (!reuse) {
     const resolvedTarget = await resolveSnapshotTarget(
-      project,
+      destination,
       data.serverId ? { deployTarget: "server", serverId: data.serverId } : undefined,
     );
     Object.assign(snapshot, resolvedTarget);
+    if (migration) {
+      snapshot.dockerMigration = migration;
+      snapshot.buildStrategy = "server";
+    }
   }
 
   if (published?.uploadedArtifact)
@@ -3415,7 +3430,7 @@ async function triggerDeploymentNow(ctx: RequestContext, project: Project, data:
   // Release/dist source: resolve the version (webhook-supplied tag, else newest)
   // → prebuilt dist dir → snapshot.localPath, no build. A reused (rollback)
   // snapshot already froze its localPath + releaseVersion, so leave it untouched.
-  if (!reuse && isReleaseProvider(project.gitProvider)) {
+  if (!migration && !reuse && isReleaseProvider(project.gitProvider)) {
     await applyReleaseSourceToSnapshot(project, snapshot, { version: data.releaseVersion, ctx });
   }
 
@@ -3478,6 +3493,9 @@ async function triggerDeploymentNow(ctx: RequestContext, project: Project, data:
       throw new AppError("Nothing to refresh yet — deploy the project first.", 409);
     }
 
+    if (migration) {
+      prepareMigrationRefresh(snapshot, migration, project.id, refreshActive, useServicePipeline || !!serviceMode.primaryApp);
+    }
     if (!useServicePipeline) {
       const workload = snapshotToClass(snapshot).workload;
       if (workload === "static") {

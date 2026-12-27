@@ -1104,7 +1104,7 @@ r.patch(
     body: ProjectClusterSchemas.setClusterTarget.input,
     mcp: {
       description:
-        "Select a ready k3s compute cluster for one stateless application or worker, or clear its selection with clusterId:null. Requires expectedUpdatedAt from the latest cluster read and stateless:true. Source builds need a reachable imageRepository. Saves the target only; deploy separately. Compose projects, persistent app mounts and live worker changes are unsupported.",
+        "Select a ready cluster using expectedUpdatedAt from the latest read, or clear the selection with clusterId:null. K3s requires stateless:true. Swarm requires acknowledgePlacement:true and supports new Compose projects. Source builds need an imageRepository. Deploy separately after saving. Existing Docker releases require a reviewed migration through Scale.",
     },
   },
   ctrl.setClusterTarget,
@@ -1117,7 +1117,7 @@ r.post(
     body: ProjectClusterSchemas.scaleClusterWorkload.input,
     mcp: {
       description:
-        "Scale an already deployed k3s application to 1–100 replicas using expectedDeploymentId and expectedUpdatedAt from a fresh cluster read. Starts a configuration deployment with the active immutable image, without rebuilding. Poll the returned deploymentId, then verify observed ready/available replicas. This is manual replica scaling, not a metrics-driven autoscaling policy.",
+        "Set 1–100 instances on Swarm or K3s using expectedDeploymentId and expectedUpdatedAt from a fresh cluster read. Reuses the running image. For an eligible Docker app with canMigrateToSwarm, only include migration after the user confirms the destination, registry, statelessness and possible interruption. Poll deploymentId, then check ready instances.",
     },
   },
   ctrl.scaleClusterWorkload,

@@ -641,8 +641,7 @@ assuming the `.env.saas` filename indicates production provider credentials.
    ```dotenv
    CLOUD_MODE=true
    OPENSHIP_TARGET=cloud-saas
-   OBLIEN_CLIENT_ID=<server-only key>
-   OBLIEN_CLIENT_SECRET=<server-only secret>
+   OBLIEN_TOKEN=<server-only bearer token without the Bearer prefix>
    OBLIEN_WEBHOOK_SECRET=<shared signing secret>
    # Optional when the deployed runtime API origin is already correct:
    # OBLIEN_WEBHOOK_URL=https://<deployed-api>/api/billing/oblien-webhook
@@ -682,8 +681,12 @@ Both Compose stacks read the repository's root `.env`. The
 `apps/api/.env.saas` file is loaded by `dev:saas`; copying credentials there does
 not configure a deployed container. The normal API `start` command loads `.env`
 in its working directory. Deployment platforms should supply the flags and
-`OBLIEN_CLIENT_ID`, `OBLIEN_CLIENT_SECRET`, and `OBLIEN_WEBHOOK_SECRET` directly to
-the API service. Use the production Oblien account for production. No Openship
+`OBLIEN_TOKEN` and `OBLIEN_WEBHOOK_SECRET` directly to
+the API service. Supply the raw account bearer token from the intended Oblien account.
+The server uses this token for reseller operations and obtains separate scoped
+tokens for managed workloads. Configure every API and worker before switching
+traffic. Remove the old API key pair from deployment configuration. OAuth app
+credentials for connected servers remain separate. No Openship
 Stripe keys or price IDs are required for this flow.
 
 For the root SaaS Compose stack, apply changed environment values with:

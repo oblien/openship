@@ -40,15 +40,13 @@ const softwarePreset = presetFlag >= 0 ? process.argv[presetFlag + 1] : undefine
 if (presetFlag >= 0 && (!softwarePreset || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(softwarePreset)))
   throw new Error("Supply a valid published software preset");
 if (
-  !configuration.OBLIEN_CLIENT_ID ||
-  !configuration.OBLIEN_CLIENT_SECRET ||
+  !configuration.OBLIEN_TOKEN ||
   new URL(baseUrl).protocol !== "https:"
 ) {
   throw new Error("Missing staging credentials or HTTPS provider URL");
 }
 const admin = new Oblien({
-  clientId: configuration.OBLIEN_CLIENT_ID,
-  clientSecret: configuration.OBLIEN_CLIENT_SECRET,
+  token: configuration.OBLIEN_TOKEN,
   baseUrl,
 });
 const tag = `os-docker-smoke-${randomUUID().replaceAll("-", "").slice(0, 14)}`;

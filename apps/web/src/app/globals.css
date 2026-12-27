@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "@repo/ui/disclosure.css";
 @source "../../../../packages/ui/src/AppLogo.tsx";
 @import "../styles/fonts.css";
 @import "../styles/theme.css";

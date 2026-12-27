@@ -19,8 +19,7 @@ vi.mock("@repo/platform/engine/config/env", () => ({
     get OBLIEN_API_URL() {
       return h.provider;
     },
-    OBLIEN_CLIENT_ID: "account",
-    OBLIEN_CLIENT_SECRET: "secret",
+    OBLIEN_TOKEN: "account",
   },
   runtimeTarget: {},
 }));

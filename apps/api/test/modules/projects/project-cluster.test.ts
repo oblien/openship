@@ -5,7 +5,7 @@ import { AppError } from "@repo/core";
 const h = vi.hoisted(() => ({
   find: vi.fn(),
   active: vi.fn(),
-  latest: vi.fn(),
+  hasDeployments: vi.fn(),
   lock: vi.fn(),
   fleet: vi.fn(),
   authorize: vi.fn(),
@@ -32,7 +32,7 @@ vi.mock("@repo/db", () => ({
     routeProtection: { list: h.protection },
     domain: { hasOperatorManagedOrigin: h.operatorOrigin },
     project: { findById: h.find },
-    deployment: { findLatestByProject: h.latest },
+    deployment: { hasProjectDeployments: h.hasDeployments },
     clusterRuntime: { bindProject: h.bind, get: h.clusterRuntime },
     clusterDatabase: { list: vi.fn(async () => []) },
     service: { listByProject: h.services, listByDeployment: h.serviceRows },
@@ -269,7 +269,7 @@ describe("project cluster lifecycle admission", () => {
       projectId: "project",
       refresh: true,
       forceAll: true,
-    });
+    }, undefined);
   });
   it.each([
     { expectedDeploymentId: "old", expectedUpdatedAt: now.toISOString() },
@@ -378,23 +378,45 @@ describe("Swarm target admission", () => {
     });
     expect(h.bind).not.toHaveBeenCalled();
   });
-  it.each(["ready", "failed", "cancelled"])(
-    "requires migration for a previously deployed project (%s), even without an active pointer",
-    async (status) => {
-      h.find.mockResolvedValue({ ...project(), clusterId: null, activeDeploymentId: null });
-      h.latest.mockResolvedValue({ id: "existing", status, containerId: "docker-container" });
-      await expect(operations.setClusterTarget(ctx, "project", input)).rejects.toMatchObject({
-        code: "CLUSTER_MIGRATION_REQUIRED",
-      });
-      expect(h.bind).not.toHaveBeenCalled();
-      expect(h.trigger).not.toHaveBeenCalled();
-    },
-  );
+  it("offers Swarm for a fresh Compose draft while keeping K3s restricted", async () => {
+    h.services.mockResolvedValue([{ enabled: true }]);
+    h.hasDeployments.mockResolvedValue(false);
+    const view = await operations.getClusterWorkload(ctx, "project");
+    expect(view.unavailableReason).toBeNull();
+    expect(view.targetRestrictions?.k3s).toContain("services");
+    expect(view.targetRestrictions?.swarm).toBeUndefined();
+    expect(h.bind).not.toHaveBeenCalled();
+    expect(h.trigger).not.toHaveBeenCalled();
+  });
+  it("rechecks migration under the project lock if a deployment started after review", async () => {
+    h.find.mockResolvedValue({ ...project(), clusterId: null, activeDeploymentId: null });
+    h.hasDeployments.mockResolvedValueOnce(false).mockResolvedValue(true);
+    expect((await operations.getClusterWorkload(ctx, "project")).targetRestrictions).toBeUndefined();
+    await expect(operations.setClusterTarget(ctx, "project", input)).rejects.toMatchObject({
+      code: "CLUSTER_MIGRATION_REQUIRED",
+    });
+    expect(h.hasDeployments).toHaveBeenCalledTimes(2);
+    const view = await operations.getClusterWorkload(ctx, "project");
+    expect(view.targetRestrictions?.swarm).toContain("migrate");
+    expect(view.unavailableReason).toBeNull();
+    h.services.mockResolvedValue([{ enabled: true }]);
+    expect((await operations.getClusterWorkload(ctx, "project")).unavailableReason).toContain(
+      "migrate",
+    );
+    expect(h.bind).not.toHaveBeenCalled();
+    expect(h.trigger).not.toHaveBeenCalled();
+  });
+  it("uses the active release to show the migration requirement without a history query", async () => {
+    h.active.mockResolvedValue({ id: "release" });
+    const view = await operations.getClusterWorkload(ctx, "project");
+    expect(view.targetRestrictions?.swarm).toContain("migrate");
+    expect(h.hasDeployments).not.toHaveBeenCalled();
+  });
   it("keeps replica edits on the already-selected Swarm available", async () => {
     h.find.mockResolvedValue({ ...project(), clusterId: "swarm" });
-    h.latest.mockResolvedValue({ id: "existing", status: "ready" });
+    h.hasDeployments.mockResolvedValue(true);
     await operations.setClusterTarget(ctx, "project", { ...input, config: { replicas: 3 } });
-    expect(h.latest).not.toHaveBeenCalled();
+    expect(h.hasDeployments).not.toHaveBeenCalled();
     expect(h.bind).toHaveBeenCalledWith(
       "org",
       "project",
@@ -402,5 +424,101 @@ describe("Swarm target admission", () => {
       { replicas: 3 },
       now.toISOString(),
     );
+  });
+});
+
+describe("reviewed Docker to Swarm move", () => {
+  const server = { ...project(), serverId: "a", runtimeMode: "docker", clusterId: null, clusterConfig: null };
+  const containerId = "c".repeat(64);
+  const meta = { serverId: "a", deployTarget: "server", runtimeMode: "docker", workload: "web" };
+  const active = { id: "release", status: "ready", imageRef: "local:release", containerId, meta };
+  const migration = {
+    clusterId: "swarm", imageRepository: "ghcr.io/team/api",
+    acknowledgeDowntime: true as const, stateless: true as const,
+  };
+  const input = { expectedDeploymentId: "release", expectedUpdatedAt: now.toISOString(), replicas: 2, migration };
+  const move = () => operations.scaleClusterWorkload(ctx, "project", input);
+  beforeEach(() => {
+    h.find.mockResolvedValue(server);
+    h.active.mockResolvedValue(active);
+    h.ready.mockResolvedValue({ runtime: { provider: "swarm", id: "install", plan: { hosts: [{ serverId: "a" }] } } });
+  });
+  it("queues one normal refresh and leaves the running target untouched until publication", async () => {
+    expect(await operations.getClusterWorkload(ctx, "project")).toMatchObject({ canMigrateToSwarm: true });
+    expect(await move()).toEqual({ deploymentId: "scale-release" });
+    expect(h.fleet).toHaveBeenCalledWith(ctx);
+    expect(h.authorize).toHaveBeenCalledWith(ctx, "a");
+    expect(h.trigger).toHaveBeenCalledWith(ctx, {
+      projectId: "project", refresh: true, forceAll: true, routedFromDeploymentId: "release",
+    }, {
+      clusterId: "swarm", serverId: "a", containerId, deploymentId: "release", runtimeId: "install",
+      expectedUpdatedAt: input.expectedUpdatedAt, config: { replicas: 2, imageRepository: migration.imageRepository },
+    });
+    expect(h.bind).not.toHaveBeenCalled();
+  });
+  it("only skips registry delivery for a prebuilt image pinned by digest", async () => {
+    h.find.mockResolvedValue({ ...server, releaseSource: { artifactKind: "image" } });
+    expect((await operations.getClusterWorkload(ctx, "project")).requiresImageRepository).toBe(true);
+    const imageRef = "registry.test/team/app@sha256:" + "d".repeat(64);
+    h.active.mockResolvedValue({ ...active, imageRef });
+    expect((await operations.getClusterWorkload(ctx, "project")).requiresImageRepository).toBe(false);
+    await operations.scaleClusterWorkload(ctx, "project", {
+      ...input, migration: { ...migration, imageRepository: undefined },
+    });
+    expect(h.supported).toHaveBeenCalledWith(expect.objectContaining({ image: imageRef }));
+  });
+  it.each([
+    { volumes: ["data:/data"] }, { roles: [{ name: "worker" }] }, { framework: "postgres" },
+    { runtimeMode: "bare" }, { disabledAt: now },
+    { gitProvider: "upload" }, { appTemplateId: "openship" }, { serverId: "b" },
+  ])("excludes unsafe project settings at read and admission: %j", async (patch) => {
+    h.find.mockResolvedValue({ ...server, ...patch });
+    expect((await operations.getClusterWorkload(ctx, "project")).canMigrateToSwarm).toBeUndefined();
+    await expect(move()).rejects.toMatchObject({ code: "CLUSTER_MIGRATION_REQUIRED" });
+    expect(h.trigger).not.toHaveBeenCalled();
+    expect(h.bind).not.toHaveBeenCalled();
+  });
+  it.each([
+    { status: "failed" }, { containerId: "compose" }, { imageRef: null },
+    { meta: { ...meta, deployTarget: "cloud" } }, { meta: { ...meta, workload: "worker" } },
+    { meta: { ...meta, volumes: ["data:/data"] } }, { meta: { ...meta, serverId: "other" } },
+  ])("rejects an incompatible saved release: %j", async patch => {
+    h.active.mockResolvedValue({ ...active, ...patch });
+    await expect(move()).rejects.toMatchObject({ code: "CLUSTER_MIGRATION_REQUIRED" });
+    expect(h.trigger).not.toHaveBeenCalled();
+  });
+  it.each([{ workspaceId: "managed" }, { awsRelease: {} }, { cloudflareRelease: {} }])(
+    "never opens the cluster catalog or admits cluster changes for managed hosting: %j", async binding => {
+      h.find.mockResolvedValue({ ...server, ...binding });
+      await expect(operations.getClusterWorkload(ctx, "project")).rejects.toMatchObject({ code: "CLUSTER_WORKLOAD_UNSUPPORTED" });
+      await expect(operations.setClusterTarget(ctx, "project", {
+        clusterId: "swarm", config: { replicas: 2 }, expectedUpdatedAt: input.expectedUpdatedAt, acknowledgePlacement: true,
+      })).rejects.toMatchObject({ code: "CLUSTER_WORKLOAD_UNSUPPORTED" });
+      await expect(move()).rejects.toMatchObject({ code: "CLUSTER_WORKLOAD_UNSUPPORTED" });
+      expect(h.ready).not.toHaveBeenCalled();
+      expect(h.trigger).not.toHaveBeenCalled();
+      expect(h.bind).not.toHaveBeenCalled();
+    },
+  );
+  it("keeps hosted deployments and multi-service apps on their original paths", async () => {
+    h.hosted = true;
+    h.clusterHosts.mockResolvedValue(["a"]);
+    await expect(move()).rejects.toMatchObject({ code: "CLUSTER_MIGRATION_REQUIRED" });
+    h.hosted = false;
+    h.services.mockResolvedValue([{ enabled: true }]);
+    await expect(move()).rejects.toMatchObject({ code: "CLUSTER_MIGRATION_REQUIRED" });
+    expect(h.trigger).not.toHaveBeenCalled();
+  });
+  it("rejects another server, missing permission, stale review or a failed queue without rebinding", async () => {
+    h.ready.mockResolvedValueOnce({ runtime: { provider: "swarm", plan: { hosts: [{ serverId: "b" }] } } });
+    await expect(move()).rejects.toMatchObject({ code: "CLUSTER_MIGRATION_TARGET" });
+    h.authorize.mockRejectedValueOnce(new Error("No server access"));
+    await expect(move()).rejects.toThrow("No server access");
+    h.find.mockResolvedValueOnce({ ...server, activeDeploymentId: "newer" });
+    await expect(move()).rejects.toMatchObject({ code: "CLUSTER_WORKLOAD_CONFLICT" });
+    expect(h.trigger).not.toHaveBeenCalled();
+    h.trigger.mockRejectedValueOnce(new Error("Queue refused"));
+    await expect(move()).rejects.toThrow("Queue refused");
+    expect(h.bind).not.toHaveBeenCalled();
   });
 });

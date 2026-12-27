@@ -1,7 +1,7 @@
 import { env } from "../../config/env";
 
 export function staticPublisherConfigured() {
-  return env.CLOUD_MODE && !!env.OBLIEN_CLIENT_ID && !!env.OBLIEN_CLIENT_SECRET;
+  return env.CLOUD_MODE && !!env.OBLIEN_TOKEN;
 }
 
 /** Disabling new uploads still permits cleanup of existing sites. */

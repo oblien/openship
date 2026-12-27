@@ -68,7 +68,7 @@ export function TopologyPlacement({
       />
     );
   return (
-    <Modal isOpen onClose={close} maxWidth="1040px" width="100%">
+    <Modal isOpen onClose={close} maxWidth="880px" width="100%">
       <div
         ref={dialog}
         role="dialog"
@@ -76,12 +76,12 @@ export function TopologyPlacement({
         aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={onKeyDown}
-        className="space-y-6 p-5 outline-none sm:p-8"
+        className="space-y-4 p-5 outline-none sm:p-6"
       >
         <div className="flex items-center gap-4 pe-8">
           <FeatureIllustration
             name="instance-transfer"
-            className="illustration-color h-16 w-20 shrink-0"
+            className="illustration-color h-12 w-14 shrink-0"
           />
           <div className="min-w-0 space-y-1.5">
             <h2 id={titleId} className="text-2xl font-medium">
@@ -102,9 +102,8 @@ export function TopologyPlacement({
           projectName={project.name}
           sourceServerId={project.serverId!}
           sourceServerName={project.serverName}
-          initialIntent={intent}
+          fixedIntent={intent}
           initialServiceNames={service ? [service.name] : undefined}
-          copyOnly={!!service}
           onStarted={(id) => {
             setRunId(id);
             invalidateProjectCaches(project.id);
