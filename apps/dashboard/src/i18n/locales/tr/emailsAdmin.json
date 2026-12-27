@@ -207,6 +207,7 @@
     "pendingDescAfter": " adresine akmaya başlayabilir. MX kaydı mevcut e-posta sunucunuza yönlenir; DKIM, alan adı eklendiğinde otomatik olarak oluşturuldu. Bunları DNS sağlayıcınıza ekleyin, ardından tıklayın: ",
     "pendingDescAction": "Kayıtları ayarladım - devam et",
     "pendingDescEnd": ".",
+    "pendingRelayNote": "Giden postalar {provider} üzerinden gönderiliyor. {domain} alan adını {provider} tarafında da doğrulayın; aksi halde bu alan adından gönderilen postalar reddedilir.",
     "emptyTitle": "Henüz alan adı yok",
     "emptyDesc": "Altında posta kutuları barındırmaya başlamak için bir alan adı ekleyin. MX kaydının bu e-posta sunucusuna yönlendiğinden emin olun.",
     "acknowledgeFailed": "DNS kayıtları onaylanamadı",
@@ -221,6 +222,8 @@
       "descLabel": "Açıklama",
       "descHint": "İsteğe bağlı - sadece kontrol panelinde gösterilir.",
       "descPlaceholder": "Acme Corp pazarlama",
+      "postmasterLabel": "postmaster@ adresini şuraya yönlendir",
+      "postmasterHint": "İsteğe bağlı. Ayrı bir postmaster@ posta kutusu oluşturmak için boş bırakın.",
       "quotaLabel": "Varsayılan posta kutusu kotası (GB)",
       "quotaHint": "İsteğe bağlı. Bu alan adındaki yeni posta kutuları için varsayılandır; posta kutusu bazında değiştirilebilir. Sınırsız için boş bırakın."
     },

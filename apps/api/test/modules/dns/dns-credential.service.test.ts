@@ -370,7 +370,26 @@ describe("planRecords", () => {
     provider.listRecords.mockResolvedValue([unrelated]);
     expect((await planRecords("org_1", domain, [proof, spf])).records.map(r => r.action)).toEqual(["create", "create"]);
     provider.listRecords.mockResolvedValue([unrelated, rec({ type: "TXT", name: domain, content: '"v=spf1 mx -all"', comment: null })]);
+    const review = await planRecords("org_1", domain, [spf]);
+    expect(review.records).toMatchObject([{ action: "conflict", current: "v=spf1 mx -all" }]);
+    expect(JSON.stringify(review)).not.toContain(unrelated.content);
     expect((await provisionRecords("org_1", domain, [spf])).records).toMatchObject([{ action: "conflict" }]);
+    expect(provider.upsertRecord).not.toHaveBeenCalled();
+  });
+
+  it("shows only the public MX targets and priorities without changing delivery", async () => {
+    const name = "example.com";
+    const inputs = [{ name, type: "MX", content: "mail.example.com", priority: 10 }] as const;
+    provider.listRecords.mockResolvedValue([
+      rec({ name, type: "MX", content: "primary.example.com", priority: 0, comment: "operator note" }),
+      rec({ name, type: "MX", content: "backup.example.com", priority: 20, comment: null }),
+    ]);
+    const review = await planRecords("org_1", name, [...inputs]);
+    expect(review.records).toMatchObject([{
+      action: "conflict", current: "0 primary.example.com\n20 backup.example.com", priority: 10,
+    }]);
+    expect(JSON.stringify(review)).not.toContain("operator note");
+    expect((await provisionRecords("org_1", name, [...inputs])).provisioned).toBe(false);
     expect(provider.upsertRecord).not.toHaveBeenCalled();
   });
 

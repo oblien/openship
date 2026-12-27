@@ -5,7 +5,7 @@ import type { AppRouter } from "@zero/server/trpc";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { useTRPC } from "@/providers/query-provider";
-import { renderSanitizedMailHtml } from "@/lib/mail-html";
+import { renderSanitizedMailHtml, type PreviewAttachment } from "@/lib/mail-html";
 import { MailListRow } from "./mail-list-row";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -256,15 +256,23 @@ export function ScheduledReader({
   );
 }
 
-function MessagePreview({ html }: { html: string }) {
+function MessagePreview({
+  html,
+  attachments,
+}: {
+  html: string;
+  attachments?: PreviewAttachment[];
+}) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!host.current) return;
     renderSanitizedMailHtml(
       host.current.shadowRoot ?? host.current.attachShadow({ mode: "open" }),
       html,
+      "light",
+      attachments,
     );
-  }, [html]);
+  }, [html, attachments]);
   return <div ref={host} className="overflow-auto rounded-lg bg-white p-4" />;
 }
 
@@ -337,7 +345,7 @@ function ReviewMessage({
         )}
       </dl>
       {item.previewHtml ? (
-        <MessagePreview html={item.previewHtml} />
+        <MessagePreview html={item.previewHtml} attachments={message.attachments} />
       ) : (
         <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
           {message.text || "(Empty message)"}

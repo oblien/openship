@@ -19,6 +19,29 @@
  * <ul> instead of the panel and gave each row its own blurred, shadowed box — that was
  * the grey slab behind the timestamp.
  */
+/* ── Series colours ──────────────────────────────────────────────────────────
+ * For charts that tell several things apart (a server's usage split by project).
+ * The order is the colour-blind-safety mechanism, not decoration: neighbours in this
+ * order stay distinguishable, so assign slots in order and never skip or cycle.
+ * Dark values are the same hues re-stepped for a dark surface, not an automatic flip.
+ * `rest` and `system` are greys on purpose: they are "everything else", not a thing. */
+:root {
+  --chart-series-1: #257de0;
+  --chart-series-2: #f47230;
+  --chart-series-3: #00b894;
+  --chart-series-4: #f2a600;
+  --chart-series-rest: #8a8a8a;
+  --chart-series-system: #c4c4c4;
+}
+:is([data-theme="dim"], [data-theme="dark"]) {
+  --chart-series-1: #338ced;
+  --chart-series-2: #e76624;
+  --chart-series-3: #00a888;
+  --chart-series-4: #d28e05;
+  --chart-series-rest: #7a7a7a;
+  --chart-series-system: #4a4a4a;
+}
+
 .recharts-tooltip-wrapper {
   z-index: 40;
 }

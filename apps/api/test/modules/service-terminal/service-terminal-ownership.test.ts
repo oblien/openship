@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 
 const h = vi.hoisted(() => ({
+  self: false,
   owner: { projectId: "project-a", organizationId: "org-a" },
   resolve: vi.fn(),
   dispose: vi.fn(),
@@ -15,6 +16,7 @@ vi.mock("@repo/db", () => ({
       findById: async () => ({
         id: "project-a",
         organizationId: "org-a",
+        appTemplateId: h.self ? "openship" : null,
         activeDeploymentId: "deployment-a",
       }),
     },
@@ -49,6 +51,7 @@ const ticket = () =>
   });
 
 beforeEach(() => {
+  h.self = false;
   h.owner = { projectId: "project-a", organizationId: "org-a" };
   h.resolve.mockReset().mockResolvedValue({
     runtime: { name: "docker", supports: () => true, openServiceShell: vi.fn() },
@@ -68,6 +71,12 @@ describe("service terminal active-deployment ownership", () => {
       expect(h.resolve).not.toHaveBeenCalled();
     },
   );
+
+  it("refuses the control plane before opening a terminal runtime", async () => {
+    h.self = true;
+    expect((await ticket()).status).toBe(404);
+    expect(h.resolve).not.toHaveBeenCalled();
+  });
 
   it("issues a ticket for an owned workload and releases the probe runtime", async () => {
     const response = await ticket();

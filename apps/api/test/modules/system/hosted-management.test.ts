@@ -178,6 +178,9 @@ it("rejects foreign server reads, mutations and streams before any host access",
     ["POST", `/servers/${a.server.id}/exec`, { command: "true" }],
     ["POST", `/servers/${a.server.id}/ports/scan`],
     ["GET", `/monitor/stream?serverId=${a.server.id}`],
+    ["GET", `/monitor/stream?serverId=${a.server.id}&format=compute`],
+    ["GET", `/monitor/stream?serverId=${a.server.id}&format=disk`],
+    ["GET", `/servers/${a.server.id}/usage/consumers?resource=compute`],
     ["POST", "/install", { serverId: a.server.id, component: "docker" }],
     ["POST", "/install/stream", { serverId: a.server.id, components: ["docker"] }],
     ["PATCH", `/servers/${a.server.id}`, { name: "foreign" }],
@@ -251,6 +254,30 @@ it("allows independent tenant installs while refusing overlapping work on the sa
   } finally {
     finish();
   }
+});
+
+it("keeps host activity off the Cloud control plane, managed workspaces and import sources", async () => {
+  const { actor } = await owner();
+  const workspaceId = `cws_${actor.orgId}`;
+  await db.insert(schema.cloudWorkspace).values({ id: workspaceId, organizationId: actor.orgId, name: "Cloud" });
+  for (const [target, code] of [
+    [{ isLocal: true, sshHost: "127.0.0.1" }, "LOCAL_HOST_ACCESS_DENIED"],
+    [{ workspaceId }, "MANAGED_SERVER_LIFECYCLE_REQUIRED"],
+    [{ ...input, purpose: "migration_source", sshHostKey: hostKey.toString("base64") }, "MIGRATION_SOURCE_ONLY"],
+  ] as const) {
+    const id = crypto.randomUUID();
+    await db.insert(schema.servers).values({ id, organizationId: actor.orgId, ...target });
+    for (const resource of ["compute", "disk"]) {
+      const response = await app.request(`/api/system/servers/${id}/usage/consumers?resource=${resource}`, {
+        headers: actor.auth,
+      });
+      expect(response.ok).toBe(false);
+      expect(await response.json()).toMatchObject({ code });
+    }
+  }
+  expect(network.create).not.toHaveBeenCalled();
+  expect(network.exec).not.toHaveBeenCalled();
+  expect(network.vm).not.toHaveBeenCalled();
 });
 
 it("refuses the connected-server delete lifecycle before enumerating a managed server's projects", async () => {

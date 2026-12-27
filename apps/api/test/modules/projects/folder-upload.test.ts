@@ -16,7 +16,9 @@ import {
   getFolderSession,
 } from "@repo/platform/engine/modules/projects/folder/session-store";
 import type { FolderSessionResult, StagedSource } from "@repo/contracts";
+import { MAX_SOURCE_BYTES, uploadContentLengthLimit } from "@repo/core";
 import { repos } from "@repo/db";
+import { managementNamespace } from "@repo/platform/engine/modules/billing/management.service";
 import { env } from "@repo/platform/engine/config/env";
 
 installFakeRunner();
@@ -93,6 +95,7 @@ async function open(name?: string) {
   expect(target.upload.absoluteUrl).toBe(
     `${origin}/api/projects/folder/upload/${target.sessionId}`,
   );
+  expect(uploadContentLengthLimit(target.upload.method, new URL(target.upload.absoluteUrl).pathname)).toBe(MAX_SOURCE_BYTES);
   return target;
 }
 
@@ -130,6 +133,47 @@ it("opens a local upload session with omitted options and rejects malformed opti
   }
 });
 
+it("binds Cloud HTML uploads to an authorized connected server and checks its plan before staging", async () => {
+  env.CLOUD_MODE = true;
+  const { orgId, auth } = await seedOwner();
+  const connected = await repos.server.create({ organizationId: orgId, sshHost: "192.0.2.15" });
+  const submit = (serverId: string) => fetch(origin + "/api/projects/folder/files", {
+    method: "POST", headers: { ...auth, "Content-Type": "application/json" },
+    body: JSON.stringify({ serverId, files: { "index.html": "<h1>Customer site</h1>" } }),
+  });
+  await repos.managementBilling.ensure(orgId, managementNamespace(orgId));
+  await repos.managementBilling.update(orgId, { checkedAt: new Date(), verified: null });
+  expect((await submit(connected.id)).status).toBe(402);
+  await repos.managementBilling.update(orgId, {
+    checkedAt: new Date(),
+    verified: {
+      servers: 1, baseIncluded: false, priceCents: 500, status: "active",
+      cancelAtPeriodEnd: false, periodEnd: new Date(Date.now() + 86_400_000).toISOString(),
+    },
+  });
+  const local = await repos.server.create({ organizationId: orgId, isLocal: true, sshHost: "127.0.0.1" });
+  const migration = await repos.server.create({
+    organizationId: orgId, purpose: "migration_source", sshHost: "192.0.2.20",
+    sshHostKey: "test-host-key", sshAuthMethod: "password", sshPassword: "fixture",
+  });
+  expect((await submit(managedServerId)).status).toBe(404);
+  expect((await submit(local.id)).status).toBe(403);
+  expect((await submit(migration.id)).status).toBe(403);
+  expect(await readdir(scratch)).toEqual([]);
+
+  const response = await submit(connected.id);
+  expect(response.status, await response.clone().text()).toBe(200);
+  const target = await response.json() as StagedSource;
+  sessions.push(target.sessionId);
+  expect(target.serverId).toBe(connected.id);
+  expect(target.workspaceId).toBeUndefined();
+  const scan = await fetch(origin + "/api/projects/folder/scan/" + target.sessionId, {
+    method: "POST", headers: auth,
+  });
+  expect(scan.status).toBe(200);
+  expect(await scan.json()).toMatchObject({ serverId: connected.id, stack: "static" });
+});
+
 it("lets a new Cloud account upload and detect a folder before choosing a plan", async () => {
   env.CLOUD_MODE = true;
   const account = await seedOwner();
@@ -155,6 +199,29 @@ it("lets a new Cloud account upload and detect a folder before choosing a plan",
 
 describe.each([false, true])("authenticated folder upload over HTTP (Cloud: %s)", (cloudMode) => {
   beforeEach(() => { env.CLOUD_MODE = cloudMode; });
+  it("gates artifact sessions before staging and enforces the advertised archive type", async () => {
+    const response = await fetch(origin + "/api/projects/folder/session", {
+      method: "POST",
+      headers: { ...owner.auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ artifact: true, ...(cloudMode && { serverId: managedServerId }) }),
+    });
+    if (cloudMode) {
+      expect(response.status).toBe(400);
+      expect(await response.text()).toContain("self-hosted");
+      expect(await readdir(scratch)).toEqual([]);
+      return;
+    }
+    expect(response.status).toBe(200);
+    const target = await response.json() as FolderSessionResult;
+    sessions.push(target.sessionId);
+    expect(new Headers(target.upload.headers).get("content-type")).toBe("application/zip");
+    const invalid = await upload(target, Buffer.from("invalid zip"));
+    expect(invalid.status).toBe(400);
+    const session = getFolderSession(target.sessionId)!;
+    expect(session.uploaded).toBe(false);
+    expect(await readdir(session.stagingDir!)).toEqual([]);
+  });
+
   it.each([undefined, "my-folder-app"])("uses a client name or stable fallback instead of the staging path: %s", async (name) => {
     const target = await open(name);
     const uploaded = await upload(target);

@@ -85,3 +85,18 @@ export async function* subscriptionEvents(
     queue.length = 0;
   }
 }
+
+/** Wait only after a completed sample. A closed viewer releases the timer immediately. */
+export function waitForNextSample(intervalMs: number, signal?: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    if (signal?.aborted) return resolve();
+    const finish = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, intervalMs);
+    timer.unref?.();
+    signal?.addEventListener("abort", finish, { once: true });
+  });
+}

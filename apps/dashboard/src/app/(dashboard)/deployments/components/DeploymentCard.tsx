@@ -294,7 +294,7 @@ export const DeploymentCard: React.FC<DeploymentCardProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-mono text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
           >
             {deployment.commit.hash.slice(0, 7)}
-            {deployment.owner && deployment.repo && <UiIcon name="external-link" className="size-3" />}
+            {deployment.owner && deployment.repo && <UiIcon name="arrow-up-right" className="size-3.5" aria-hidden />}
           </button>
         )}
 

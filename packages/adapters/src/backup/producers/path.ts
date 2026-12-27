@@ -175,6 +175,11 @@ function replacementCommand(path: string, codec: DumpCodec, artifact: ArtifactRe
       { left: "folder archive read", right: "folder archive validation" },
     ),
     'test -s "$stage/entries" || { echo "Empty folder archive" >&2; exit 91; }',
+    // Excluding every file still leaves a tar whose listing is only "." or "./".
+    // That archive is readable. Clearing before extract would delete the live
+    // folder and then write nothing back. Refuse first. An empty subdirectory
+    // or a dotfile is a real member and must still replace.
+    `LC_ALL=C grep -Eqv '^([.]/+)*[.]?$' "$stage/entries" || { echo "openship: folder archive lists only the directory root. Refusing to clear the live folder; your data is untouched." >&2; exit 91; }`,
     `mkdir -p ${q} || exit 91`,
     clearRestoreDirectory(path),
     `( ${safeRestoreCommand(codec, `tar -x -C ${q}`)[2]} ) < "$stage/archive"`,
@@ -239,9 +244,11 @@ class PathArchiveProducerImpl implements BackupProducer {
           // CONTENTS at relative paths, so it can be extracted into a different
           // location — which is what makes an artifact captured from /data/app
           // restorable after the app moved to /srv/app.
-          `tar -c -C ${shellQuote(path)} ${
-            (opts.exclude ?? []).map((p) => `--exclude=${shellQuote(p)}`).join(" ")
-          } .`.replace(/\s+/g, " "),
+          [
+            `tar -c -C ${shellQuote(path)}`,
+            ...(opts.exclude ?? []).map((p) => `--exclude=${shellQuote(p)}`),
+            ".",
+          ].join(" "),
           codec,
           guardSourcePath(path, service.name),
         ),

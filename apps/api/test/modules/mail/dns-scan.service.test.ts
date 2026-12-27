@@ -82,13 +82,56 @@ vi.mock("@repo/platform/engine/modules/mail/mail-state", async (original) => ({
   readState: async () => state,
 }));
 
-import { getPublishableDomainDns } from "@repo/platform/engine/modules/mail/admin/domain-dns.service";
+import {
+  getDomainDnsState,
+  getPublishableDomainDns,
+  listPendingDomainDns,
+} from "@repo/platform/engine/modules/mail/admin/domain-dns.service";
 import { scanDns,
   looksSyntheticAddress,
 } from "../../../src/modules/mail/admin/dns-scan.service";
 
 beforeEach(() => {
   state = BASE_STATE;
+});
+
+describe("additional domain DNS", () => {
+  const domain = "new.test";
+  const entry = { records: {}, createdAt: BASE_STATE.startedAt, acknowledgedAt: null };
+  const pending = [{ domain, ...entry }];
+
+  beforeEach(() => {
+    state = {
+      ...BASE_STATE,
+      additionalDomains: {
+        [domain]: { ...entry, postmasterPassword: "private" },
+        "done.test": { ...entry, acknowledgedAt: BASE_STATE.updatedAt },
+      },
+    };
+  });
+
+  test.each([
+    { relay: { enabled: true, provider: "resend", scope: "all" }, name: "Resend" },
+    { relay: { enabled: true, provider: "custom", host: "smtp.test" }, name: "smtp.test" },
+    { relay: { enabled: false, provider: "ses" }, name: undefined },
+    { relay: { enabled: true, provider: "ses", scope: "selected" }, name: undefined },
+  ])("shows only the name of a relay that covers new domains ($relay)", async ({ relay, name }) => {
+    state.outboundRelay = { ...relay, passwordEncrypted: "private", username: "private" };
+    expect(await listPendingDomainDns("srv_test")).toStrictEqual(name ? { pending, relayName: name } : { pending });
+  });
+
+  test("keeps DNS responses public and tenant results scoped to owned domains", async () => {
+    state.outboundRelay = { enabled: true, provider: "ses" };
+    expect(await getDomainDnsState("srv_test", domain)).toStrictEqual(pending[0]);
+    expect(await listPendingDomainDns("srv_test", new Set([domain]))).toStrictEqual({ pending });
+    expect(await listPendingDomainDns("srv_test", new Set())).toStrictEqual({ pending: [] });
+  });
+
+  test("omits the relay when DNS setup is complete", async () => {
+    state.outboundRelay = { enabled: true, provider: "ses" };
+    state.additionalDomains = { [domain]: { ...entry, acknowledgedAt: BASE_STATE.updatedAt } };
+    expect(await listPendingDomainDns("srv_test")).toStrictEqual({ pending: [] });
+  });
 });
 
 test("never uses primary DNS records for a missing or additional domain", async () => {

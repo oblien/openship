@@ -37,7 +37,8 @@ vi.mock("@repo/platform/engine/modules/mail/admin/maildir", () => ({
   STORAGE_NODE: "vmail1",
 }));
 
-vi.mock("@repo/platform/engine/modules/mail/admin/domain-counts", () => ({
+vi.mock("@repo/platform/engine/modules/mail/admin/domain-counts", async (original) => ({
+  ...(await original<object>()),
   recountDomain: mocks.recountDomain,
 }));
 
@@ -51,7 +52,7 @@ vi.mock("@repo/platform/engine/modules/mail/admin/platform-mailbox.service", () 
   PLATFORM_LOCAL_PART: "openship",
 }));
 
-import { createAlias } from "../../../src/modules/mail/admin/aliases.service";
+import { createAlias } from "@repo/platform/engine/modules/mail/admin/aliases.service";
 import {
   getMailbox,
   hardDeleteMailbox,
@@ -125,8 +126,8 @@ describe("createAlias destination", () => {
     });
 
     expect(row.forwarding).toBe("ops@example.com");
-    expect(sqlOf(mocks.execute.mock.calls)).toContain("'ops@example.com'");
-    expect(sqlOf(mocks.execute.mock.calls)).not.toContain("Ops@Example.com");
+    expect(sqlOf(mocks.transaction.mock.calls)).toContain("'ops@example.com'");
+    expect(sqlOf(mocks.transaction.mock.calls)).not.toContain("Ops@Example.com");
   });
 
   test("accepts a destination whose domain part alone is mixed-case", async () => {
@@ -148,7 +149,7 @@ describe("createAlias destination", () => {
       destination: "  ops@example.com  ",
     });
 
-    expect(sqlOf(mocks.execute.mock.calls)).toContain("'ops@example.com'");
+    expect(sqlOf(mocks.transaction.mock.calls)).toContain("'ops@example.com'");
   });
 
   test.each(INVALID_EMAILS)("still rejects the destination %j", async (destination) => {
@@ -161,7 +162,7 @@ describe("createAlias destination", () => {
       }),
     ).rejects.toThrow(/^Invalid email:/);
 
-    expect(mocks.execute).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
 });
 

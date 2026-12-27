@@ -1,3 +1,5 @@
+import { isProjectReleasePath } from "./release-cache";
+import { isPublishContext } from "../../publish-store";
 import type { ExecutionContext } from "../../context";
 import { assertNativeSourcePath } from "../native/source-policy";
 import { instanceAuthorization } from "./instance-authorization";
@@ -17,10 +19,19 @@ export async function assertLocalSourceContentAccess(ctx: ExecutionContext): Pro
  * Upload sessions and resolved releases supply their own source capabilities. */
 export async function assertProjectSourceAccess(
   ctx: ExecutionContext,
-  project: { localPath?: string | null },
-  snapshot?: { localPath?: string; uploadSessionId?: string; releaseVersion?: string } | null,
+  project: { id?: string; localPath?: string | null },
+  snapshot?: {
+    localPath?: string;
+    uploadSessionId?: string;
+    releaseVersion?: string;
+    uploadedArtifact?: { digest: string };
+  } | null,
 ): Promise<void> {
-  const saved = snapshot?.uploadSessionId || snapshot?.releaseVersion ? undefined : snapshot?.localPath;
+  const retained = project.id && snapshot?.localPath && snapshot.uploadedArtifact &&
+    isPublishContext(project.id, snapshot.localPath, snapshot.uploadedArtifact.digest);
+  const release = project.id && snapshot?.localPath && snapshot.releaseVersion &&
+    isProjectReleasePath(project.id, snapshot.releaseVersion, snapshot.localPath);
+  const saved = snapshot?.uploadSessionId || release || retained ? undefined : snapshot?.localPath;
   if (!project.localPath && !saved) return;
   await assertLocalSourceContentAccess(ctx);
   if (process.env.OPENSHIP_NATIVE === "true") {

@@ -488,6 +488,7 @@ export class BareRuntime implements RuntimeAdapter {
     localPath: string,
     remotePath: string,
     logger: BuildLogger,
+    trustedGitRoot?: string,
   ): Promise<void> {
     // The executor packs the source into a single archive and uploads that one
     // file (ssh2 SFTP, or a cat stream over the OpenSSH ControlMaster), then
@@ -501,6 +502,7 @@ export class BareRuntime implements RuntimeAdapter {
         path: remotePath,
       },
       logger,
+      { trustedGitRoot },
     );
   }
 
@@ -600,19 +602,14 @@ export class BareRuntime implements RuntimeAdapter {
               { includes: [...stackDef.productionPaths] },
             );
           } else {
-            // Runtime stacks (JS/TS, Python, …): ship the tracked source PLUS
-            // the build output, drop deps/caches. The build dir is a git clone,
-            // so packing uses git-truth — which omits the (gitignored) build
-            // output — hence `alsoInclude: [outputDirectory]` re-adds it there.
-            // `excludes` covers the no-git fallback (local-path/upload sources),
-            // where buildOutputTransferExcludes keeps the output by name.
+            // Build output is a derived tree. Keep its output directory by name
+            // without invoking Git in the working directory after the build.
             await transferLocalDirectory(
               buildDir,
               { kind: "executor", executor: this.executor, path: remoteDir },
               log,
               {
                 excludes: buildOutputTransferExcludes(stackDef),
-                alsoInclude: stackDef?.outputDirectory ? [stackDef.outputDirectory] : undefined,
               },
             );
           }
@@ -693,7 +690,7 @@ export class BareRuntime implements RuntimeAdapter {
         if (abort.signal.aborted) throw new BuildCancelledError();
         await this.ensureToolchain(this.executor, cfg.stack, plog);
         if (cfg.localPath) {
-          await this.transferFiles(cfg.localPath, dir, plog);
+          await this.transferFiles(cfg.localPath, dir, plog, cfg.trustedGitRoot);
         }
       },
       // Out-of-band secret write (SSH key + known_hosts) — goes through the

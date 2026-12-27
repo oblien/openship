@@ -1,9 +1,7 @@
-import { ValidationError } from "@repo/contracts";
+import { ValidationError, type CodeSource, type ArtifactInfo } from "@repo/contracts";
 
 export interface DeploySourceInput {
-  source:
-    | { type: "directory"; path: string }
-    | { type: "files"; files: Readonly<Record<string, string | Uint8Array>> };
+  source: CodeSource;
   name?: string;
   projectId?: string;
   environment?: "production" | "preview";
@@ -14,6 +12,7 @@ export interface DeploySourceInput {
 }
 
 export interface SourceDeploymentResult {
+  artifact?: ArtifactInfo;
   deployment_id: string;
   project_id: string;
   configDiagnostics?: { errors: string[]; warnings: string[]; wholeFile?: true };
@@ -31,7 +30,12 @@ export function snapshotSourceInput(input: DeploySourceInput): DeploySourceInput
   if (input.serviceIds !== undefined && (!Array.isArray(input.serviceIds) || input.serviceIds.some((id) => typeof id !== "string" || !id)))
     throw new ValidationError("serviceIds must contain nonempty identifiers");
   let snapshot: DeploySourceInput["source"];
-  if (source?.type === "directory" && typeof source.path === "string" && source.path.trim()) {
+  if (source?.type === "artifact" && typeof source.path === "string" && source.path.trim()) {
+    if (input.serviceIds?.length) throw new ValidationError("An artifact deploys a single application");
+    if (source.entry !== undefined && (typeof source.entry !== "string" || !source.entry.trim() || source.entry.length > 4096))
+      throw new ValidationError("Invalid artifact entry");
+    snapshot = { type: "artifact", path: source.path, entry: source.entry };
+  } else if (source?.type === "directory" && typeof source.path === "string" && source.path.trim()) {
     snapshot = { type: "directory", path: source.path };
   } else if (source?.type === "files" && source.files && typeof source.files === "object" && !Array.isArray(source.files)) {
     const files = Object.fromEntries(Object.entries(source.files).map(([path, value]) => {
@@ -41,7 +45,7 @@ export function snapshotSourceInput(input: DeploySourceInput): DeploySourceInput
     }));
     snapshot = { type: "files", files };
   } else {
-    throw new ValidationError("A directory or generated files source is required");
+    throw new ValidationError("A directory, artifact ZIP or generated files source is required");
   }
   return { source: snapshot, name, projectId, environment, serverId, signal, onStep, serviceIds: input.serviceIds ? [...input.serviceIds] : undefined };
 }

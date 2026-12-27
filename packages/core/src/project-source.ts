@@ -118,6 +118,9 @@ export interface ReleaseSource {
   trackReleases?: boolean;
 }
 
+/** A tag used in a release must be one portable filename component. */
+export const RELEASE_VERSION_PATTERN = /^(?!.*\.\.)[a-zA-Z0-9](?:[a-zA-Z0-9._+-]*[a-zA-Z0-9_+-])?$/;
+
 /**
  * Resolve the persisted discriminator without changing legacy release sources.
  *

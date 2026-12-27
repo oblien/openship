@@ -9,10 +9,6 @@ import {
   repositorySigningKeys,
   webhookScope,
 } from "@repo/platform/engine/modules/git/webhook-keys";
-import {
-  classifyChangedFiles,
-  FORCE_DEPLOY_MESSAGE,
-} from "@repo/platform/engine/modules/git/changed-files";
 import { processGitDelivery } from "./webhook-delivery";
 import { triggerBranchDeployments } from "./webhook-push";
 
@@ -85,17 +81,6 @@ export function dispatchRepositoryPush(
           defaultBranch: push.defaultBranch,
           organizationIds,
           actionEvent: {},
-          async changes(repo, options) {
-            // Provider payloads may omit commits and changed paths. Compare the full push.
-            const comparison =
-              push.before && !/^0+$/.test(push.before)
-                ? await repo.compare(push.before, after)
-                : null;
-            const files = new Set(comparison?.files);
-            if (!comparison || comparison.truncated || FORCE_DEPLOY_MESSAGE.test(message ?? ""))
-              return { files, forceAll: true, truncated: comparison?.truncated };
-            return { files, ...classifyChangedFiles(files, options) };
-          },
         },
         handled,
       ),

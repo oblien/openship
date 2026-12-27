@@ -21,6 +21,12 @@ export async function readableProjects<T extends { id: string }>(ctx: ExecutionC
   return visible;
 }
 
+/** Use the same project scope for live server readings and their stored history. */
+export async function readableServerProjects(ctx: ExecutionContext, serverId: string) {
+  const projects = await repos.project.listActiveByServer(ctx.organizationId, serverId);
+  return (await readableProjects(ctx, projects)).map(({ id, name }) => ({ id, name }));
+}
+
 /** Enumerate a tenant's projects without the old 1,000-row ceiling, filtering before aggregation. */
 export async function listAuthorizedProjects(ctx: ExecutionContext | null, organizationId: string): Promise<Project[]> {
   const projects: Project[] = [];

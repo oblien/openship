@@ -2,7 +2,6 @@
 import { webhookRepository } from "@repo/platform/engine/modules/github/webhook-repository";
 import type { GitHubPushPayload } from "@repo/contracts";
 import type { WebhookHandlerResult } from "@repo/platform/engine/modules/webhooks/webhook.types";
-import { extractChangedFiles } from "@repo/platform/engine/modules/github/webhook-changed-files";
 import { triggerBranchDeployments } from "../git/webhook-push";
 
 export async function handlePush(
@@ -12,7 +11,7 @@ export async function handlePush(
 ): Promise<WebhookHandlerResult> {
   const repository = webhookRepository(payload);
   const ref = payload.ref;
-  const commitSha = payload.head_commit?.id;
+  const commitSha = payload.head_commit?.id ?? payload.after;
   const defaultBranch = payload.repository?.default_branch;
 
   if (!repository) {
@@ -45,11 +44,7 @@ export async function handlePush(
       matchesProject: (project) =>
         payload.installation?.id == null || project.installationId === payload.installation.id,
       actionEvent: { ...payload },
-      changes: (repository, options) =>
-        extractChangedFiles(payload, {
-          ...options,
-          compareCommits: (_owner, _repo, base, head) => repository.compare(base, head),
-        }),
+      forced: payload.forced,
     },
     handledProjectIds,
   );

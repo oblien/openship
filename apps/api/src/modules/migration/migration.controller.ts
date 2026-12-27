@@ -322,30 +322,21 @@ export async function scanServerStream(c: Context) {
  * #336: on-demand reveal of ONE discovered container's real env for the wizard's
  * env viewer. The scan masks env (`maskDiscoveredStack`); this returns UNMASKED
  * plaintext for the keys the body names — one eye-press, one secret, not the
- * container's whole env. Write-gated (`server:write`, the route tag) — same
- * read/write split as the service-env reveal — so the masked scan stays a `:read`
- * and only a `:write` holder can pull the real secrets.
+ * container's whole env. Requires server administration, plus instance
+ * authority for the control-plane host.
  */
 export async function revealServiceEnv(c: Context) {
-  type RevealBody = { serverId?: string; containerId?: string; keys?: unknown };
-  const body = await c.req.json<RevealBody>();
-  const { serverId, containerId } = body;
-  if (!serverId) return c.json({ error: "serverId is required" }, 400);
-  if (!containerId) return c.json({ error: "containerId is required" }, 400);
-  const keys = parseRevealKeys(body.keys);
+  type RevealBody = { serverId?: string; containerId?: string; keys?: unknown; flatDocker?: boolean };
+  const { serverId, containerId, keys: requested, flatDocker } = await c.req.json<RevealBody>();
+  if (!serverId || typeof serverId !== "string") return c.json({ error: "serverId is required" }, 400);
+  if (!containerId || typeof containerId !== "string") return c.json({ error: "containerId is required" }, 400);
+  const keys = parseRevealKeys(requested);
 
   const ctx = getRequestContext(c);
-  await permission.assert(ctx, {
-    resourceType: "server",
-    resourceId: serverId,
-    action: "write",
-  });
-  if (!(await isServerInOrg(ctx, serverId))) {
-    return c.json({ error: "Server not found" }, 404);
-  }
+  await permission.assert(ctx, { resourceType: "server", resourceId: serverId, action: "admin" });
 
   try {
-    const full = await revealContainerEnv(serverId, ctx.organizationId, containerId);
+    const full = await revealContainerEnv(ctx, serverId, containerId, flatDocker === true);
     const environment = pickRevealed(full, keys);
     c.set("auditAfter", { containerId, revealedEnvKeys: Object.keys(environment) });
     return c.json({ success: true, environment });
@@ -607,17 +598,6 @@ export async function startMigration(c: Context) {
   }
 }
 
-/** Service-name scope for a project copy: real non-empty strings, trimmed, bounded.
- *  Shared by preview and start so the plan and the run can't resolve different sets. */
-function sanitizeServiceScope(raw: unknown): string[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const out = raw
-    .filter((n): n is string => typeof n === "string" && n.trim().length > 0)
-    .map((n) => n.trim())
-    .slice(0, 100);
-  return out.length > 0 ? out : undefined;
-}
-
 /**
  * Resolve + authorize a project move: the project must be writable, and BOTH the server it
  * runs on and the one it is going to must be writable too.
@@ -697,7 +677,7 @@ export async function startProjectMove(c: Context) {
     intent?: unknown;
     newName?: string;
     /** COPY only: duplicate just these services. */
-    serviceNames?: unknown;
+    serviceNames?: string[];
     transferMode?: unknown;
     transferCompression?: unknown;
     conflictResolution?: Record<string, unknown>;
@@ -709,9 +689,8 @@ export async function startProjectMove(c: Context) {
   // Default to "move": the value an OLD or malformed client sends must be the one that
   // matches the endpoint's name, not the one that silently creates a second project.
   const intent: ProjectMoveIntent = body.intent === "copy" ? "copy" : "move";
-  // Sanitized here, not trusted: names reach a shell-free comparison but they also name
-  // the adopted rows, so bound the count and drop anything that isn't a real string.
-  const scopedServices = sanitizeServiceScope(body.serviceNames);
+  // Only omission means the entire project. The shared route schema validates explicit lists.
+  const scopedServices = body.serviceNames?.map((name) => name.trim());
   const guard = await assertProjectMoveAllowed(c, body.projectId, body.targetServerId);
   if (guard instanceof Response) return guard;
 

@@ -289,6 +289,17 @@ describe("Cloud Docker uses the shared Compose source planner", () => {
     expect(retained.result.imageRefs.get("svc-1")).toBe("openship/app:bld_retained");
   });
 
+  it("submits only the changed source to the cloud builder alongside an image-only service", async () => {
+    const { captured, result } = await runCloud([
+      repoService({ id: "web", name: "web", build: "./web" }),
+      repoService({ id: "api", name: "api", build: "./api" }),
+      { ...repoService({ id: "db", name: "db", build: null }), image: "postgres:16" },
+    ], { repoUrl: "https://github.com/acme/private" }, { targetServiceIds: new Set(["web", "db"]) });
+    expect(result.buildFailures.size).toBe(0);
+    expect(captured.map(item => item.serviceName)).toEqual(["web"]);
+    expect(result.imageRefs.has("api")).toBe(false);
+  });
+
   it("skips an untouched source-built sibling when only an image service is selected", async () => {
     const { prepareSource, captured } = await runCloud([
       repoService(), { ...repoService({ id: "image", name: "cache", build: null }), image: "redis:alpine" },

@@ -114,6 +114,7 @@ export * from "./analytics-domain";
 export * from "./deployment-events";
 export * from "./deployment-resource-issue";
 export * from "./operation-limits";
+export * from "./upload-policy";
 export type { ExecutionAuthority } from "./execution-authority";
 export * from "./sse";
 export * from "./infrastructure";

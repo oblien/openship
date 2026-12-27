@@ -10,9 +10,10 @@ export function providerChoiceGrid(count: number, compact = false) {
     "grid",
     compact
       ? [
-          "gap-1 rounded-2xl bg-background/60 p-1 @min-[16rem]/options:grid-cols-2",
+          "gap-1 rounded-2xl bg-muted/70 p-1",
+          count !== 3 && "@min-[16rem]/options:grid-cols-2",
           count === 4 && "@min-[39rem]/options:grid-cols-4",
-          count === 3 && "@min-[30rem]/options:grid-cols-3",
+          count === 3 && "@min-[17rem]/options:grid-cols-3",
         ]
       : ["gap-2.5", count === 3 ? "@min-[42rem]/options:grid-cols-3" : "@min-[30rem]/options:grid-cols-2"],
   );
@@ -46,12 +47,7 @@ export function ProviderChoiceCards<T extends string>({
           return (
             <label
               key={option.id}
-              className={cn(
-                "relative min-w-0 cursor-pointer",
-                compact &&
-                  options.length === 3 &&
-                  "@min-[16rem]/options:@max-[30rem]/options:last:col-span-2",
-              )}
+              className="relative min-w-0 cursor-pointer"
             >
               <input
                 className="peer sr-only"
@@ -66,10 +62,11 @@ export function ProviderChoiceCards<T extends string>({
                   "flex h-full items-center rounded-xl transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring peer-disabled:opacity-50",
                   compact
                     ? [
-                        "justify-center gap-2 px-2 py-2 text-xs font-medium",
+                        "justify-center gap-2 px-2 py-2.5 text-center text-sm font-medium",
+                        options.length === 3 && "@min-[17rem]/options:@max-[31rem]/options:flex-col @max-[31rem]/options:text-xs",
                         selected
-                          ? "bg-muted text-foreground"
-                          : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                          ? "bg-card text-foreground"
+                          : "text-muted-foreground hover:bg-card/60 hover:text-foreground",
                       ]
                     : ["gap-3 border px-3.5 py-3.5", optionCardSurface(selected)],
                 )}

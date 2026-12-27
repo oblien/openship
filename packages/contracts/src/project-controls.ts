@@ -1,5 +1,6 @@
 import { EnvPhaseSchema } from "./environment-scope";
 import { Type, type Static } from "@sinclair/typebox";
+import { UpdateRevisionSchema } from "./deployments";
 import { GitHubDeploymentChecksSchema } from "./deployment-checks";
 import {
   CreateProjectEnvironmentBody,
@@ -116,7 +117,13 @@ export const ProjectDeletionPreviewSchema = Type.Object({
 });
 const message = Type.Object({ success: Type.Boolean(), message: Type.String() });
 
+/** Optional precondition for actions reviewed against a particular live release. */
+export const ProjectDeploymentGuard = Type.Object({
+  expectedDeploymentId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+});
+
 export const RemoveProjectSchema = Type.Object({
+  ...ProjectDeploymentGuard.properties,
   force: Type.Optional(Type.Boolean()),
   forceOrphan: Type.Optional(Type.Boolean()),
   wipeVolumes: Type.Optional(Type.Boolean()),
@@ -306,6 +313,12 @@ export const ProjectDriftSchema = Type.Union([
     latestSha: nullableString,
     latestMessage: nullableString,
     deployedSha: nullableString,
+    changes: Type.Optional(Type.Object({
+      fileCount: Type.Integer(),
+      scope: Type.Union([Type.Literal("all"), Type.Literal("services"), Type.Literal("skip")]),
+      builds: Type.Array(Type.String()),
+      updateRevision: Type.Optional(UpdateRevisionSchema),
+    })),
   }),
   Type.Object({
     ...driftBase,
@@ -603,7 +616,7 @@ export const ProjectControlSchemas = {
     output: Type.Object({ success: Type.Boolean(), branch: Type.String() }),
   },
   enable: { action: "write", output: message },
-  disable: { action: "write", output: message },
+  disable: { action: "write", input: ProjectDeploymentGuard, optionalInput: true, output: message },
   retryRouting: {
     action: "write",
     output: Type.Object({

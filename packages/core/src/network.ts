@@ -52,6 +52,17 @@ export function ipAddressVersion(value: string): 0 | 4 | 6 {
 }
 
 /**
+ * Browser-facing Host header on a local listener. Unlike isLoopbackHost this
+ * is an allowlist, not a test for possibly local DNS names or bind addresses.
+ * Match the raw authority so URL parsing cannot discard userinfo or a path.
+ */
+export function isLoopbackAuthority(value: string | null | undefined): boolean {
+  if (!value) return false;
+  const match = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::([1-9][0-9]{0,4}))?$/i.exec(value);
+  return !!match && (match[1] === undefined || Number(match[1]) <= 65535);
+}
+
+/**
  * Whether connecting to this host stays in the caller's own network namespace.
  *
  * This intentionally includes the unspecified addresses (`0.0.0.0` / `::`):

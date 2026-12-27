@@ -31,6 +31,19 @@ describe("resolveReadinessGate — off unless asked", () => {
     expect(gate.active).toBe(false);
   });
 
+  it("requires an HTTP response for prebuilt web apps even when optional probes are off", async () => {
+    const target = { runtime: { supports: () => true }, cloudHosted: false, requireHttp: true };
+    const gate = resolveReadinessGate({ enabled: false, path: "/old", port: 1234 }, target);
+    expect(gate.probe).toMatchObject({ enabled: true, path: "/", port: undefined });
+    await expect(runReadinessGate({
+      gate, stabilize: async () => null, probe: async () => "No HTTP response",
+      onWarn: () => {}, log: () => {},
+    })).rejects.toThrow("No HTTP response");
+    const custom = resolveReadinessGate({ enabled: true, path: "/ready", onFailure: "warn" }, target);
+    expect(custom.probe.path).toBe("/ready");
+    expect(custom.onFailure).toBe("fail");
+  });
+
   it("goes active on the probe alone", () => {
     const gate = resolveReadinessGate({ enabled: true });
     expect(gate.active).toBe(true);

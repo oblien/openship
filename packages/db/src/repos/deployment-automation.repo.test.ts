@@ -263,17 +263,12 @@ describe("durable preview identity", () => {
       trigger: "webhook",
       status: "queued",
     };
-    await expect(
-      deployments.create(input, undefined, undefined, undefined, {
-        id: intent!.id,
-        token: "stale",
-      }),
-    ).rejects.toThrow("expired");
-    expect(await db.select().from(schema.deployment)).toHaveLength(0);
-    const admitted = await deployments.create(input, undefined, undefined, undefined, {
-      id: intent!.id,
-      token: "lease",
+    const admitPreview = (token: string, commitSha = input.commitSha) => deployments.create({
+      ...input, commitSha, queuedBuild: { previewAdmission: { id: intent!.id, token } },
     });
+    await expect(admitPreview("stale")).rejects.toThrow("expired");
+    expect(await db.select().from(schema.deployment)).toHaveLength(0);
+    const admitted = await admitPreview("lease");
     expect(admitted).toBeTruthy();
     expect((await previews.admittedDeployment(intent!.id, "lease", input.commitSha))?.id).toBe(
       admitted!.id,
@@ -283,12 +278,7 @@ describe("durable preview identity", () => {
       deploymentId: admitted!.id,
       headSha: input.commitSha,
     });
-    await expect(
-      deployments.create(input, undefined, undefined, undefined, {
-        id: intent!.id,
-        token: "lease",
-      }),
-    ).rejects.toThrow("already has");
+    await expect(admitPreview("lease")).rejects.toThrow("already has");
     expect(await db.select().from(schema.deployment)).toHaveLength(1);
     // A ready deployment can still own an unfinished runtime handover. Preview
     // admission must retain the shared recovery gate before it queues new work.
@@ -299,12 +289,7 @@ describe("durable preview identity", () => {
         roleHandover: sql`'{"phase":"published"}'::jsonb`,
       })
       .where(eq(schema.deployment.id, admitted!.id));
-    await expect(
-      deployments.create({ ...input, commitSha: "b".repeat(40) }, undefined, undefined, undefined, {
-        id: intent!.id,
-        token: "lease",
-      }),
-    ).rejects.toMatchObject({ code: "ROLE_HANDOVER_RECOVERY_PENDING" });
+    await expect(admitPreview("lease", "b".repeat(40))).rejects.toMatchObject({ code: "ROLE_HANDOVER_RECOVERY_PENDING" });
     expect((await previews.list("p", "org"))[0]!.headSha).toBe(input.commitSha);
   });
 });
@@ -319,7 +304,10 @@ describe("provider-bound automatic deployment admission", () => {
       authority: { version: 1, userId: "user", organizationId: "org", token: null, restrictions: null },
       status: "deploying", leaseOwner: "worker", leaseUntil: new Date(Date.now() + 60_000),
     });
-    const create = deployments.create({ projectId: "p", organizationId: "org", branch: "main", status: "queued", commitSha: "revision", actionRequestId: "request" }, undefined, "worker");
+    const create = deployments.create({
+      projectId: "p", organizationId: "org", branch: "main", status: "queued",
+      commitSha: "revision", actionRequestId: "request", queuedBuild: { actionLeaseOwner: "worker" },
+    });
     if (provider === "other-provider") {
       await expect(create).rejects.toMatchObject({ code: "ACTIONS_DEPLOYMENT_CHANGED" });
       expect(await db.select().from(schema.deployment)).toHaveLength(0);

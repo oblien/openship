@@ -49,19 +49,8 @@ describe("the workload is resolved from the label set, then scanned", () => {
 });
 
 describe("the scan honours the scope where it is cheap to honour", () => {
-  it("narrows the container list before the ownership split and the inspect fan-out", () => {
-    const listing = inspect.indexOf("const selected = scoped");
-    expect(listing).toBeGreaterThan(-1);
-    // Before the split (`isOpenshipOwned`) and therefore before `inspectContainer`.
-    expect(listing).toBeLessThan(inspect.indexOf("const isOpenshipOwned"));
-  });
-
-  it("treats an EMPTY selection as no candidates, not as 'everything'", () => {
-    // `length > 0 ? Set : null` is the tempting version and turns "these zero containers" into
-    // a full-host scan.
-    expect(inspect).toContain("Array.isArray(only) ? new Set(only.filter(Boolean)) : null");
-  });
-
+  // swarm-discovery.test.ts exercises scope and empty selections against
+  // discoverServerStack, including both branches of the ownership split.
   it("says what it narrowed to, so a small number doesn't read as a broken scan", () => {
     expect(inspect).toContain("of ${allContainers.length} container(s) (this project's)");
   });

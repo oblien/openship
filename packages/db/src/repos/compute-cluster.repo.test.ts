@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import type { NativeClusterConfig } from "@repo/core";
 import * as schema from "../schema";
 import { createServerClusterRepo } from "./server-cluster.repo";
+import { createEncryption } from "../encryption";
+import { createDeploymentRepo } from "./deployment.repo";
 import { createComputeClusterRepo } from "./compute-cluster.repo";
 import {
   managedPlanFixture,
@@ -34,6 +36,7 @@ afterAll(async () => {
   await client.close();
 });
 beforeEach(async () => {
+  await db.delete(schema.deployment);
   await db.delete(schema.project);
   await db.delete(schema.projectGroup);
   await db.delete(schema.clusterRuntime);
@@ -264,6 +267,42 @@ describe("existing Swarm connections", () => {
       steps: [],
       logs: [],
     },
+  });
+  it("promotes the Swarm target and ready release together or leaves Docker active", async () => {
+    const deployments = createDeploymentRepo(db, createEncryption("repository-test-secret"));
+    const cluster = await clusters.connectSwarm("org", input());
+    const [runtime] = await db.select().from(schema.clusterRuntime);
+    await db.insert(schema.projectGroup).values({ id: "g", organizationId: "org", name: "App", slug: "app" });
+    const [app] = await db.insert(schema.project).values({
+      id: "app", groupId: "g", name: "App", slug: "app", organizationId: "org",
+      serverId: "a", activeDeploymentId: "docker",
+    }).returning();
+    const common = { organizationId: "org", projectId: "app", branch: "main" };
+    const config = { replicas: 2 };
+    const ready = { clusterId: cluster.id, clusterConfig: config, clusterRuntimeId: runtime!.id };
+    await db.insert(schema.deployment).values([
+      { ...common, id: "docker", status: "ready" },
+      { ...common, id: "candidate", status: "cancelled", meta: { ...ready, dockerMigration: { deploymentId: "docker" } } },
+    ]);
+    const args = {
+      organizationId: "org", projectId: "app", id: "candidate", containerId: "swarm:service",
+      serverId: "a", previousId: "docker", expectedUpdatedAt: app!.updatedAt.toISOString(),
+      runtimeId: runtime!.id, clusterId: cluster.id, config, release: { meta: ready, version: 2 },
+    };
+    await expect(deployments.promoteDockerMigration(args)).rejects.toThrow("no longer current");
+    expect((await db.select().from(schema.project))[0]).toMatchObject({
+      activeDeploymentId: "docker", serverId: "a", clusterId: null, updatedAt: app!.updatedAt,
+    });
+    await db.update(schema.deployment).set({ status: "deploying" }).where(eq(schema.deployment.id, "candidate"));
+    for (const patch of [{ runtimeId: "replaced" }, { serverId: "other" }, { previousId: "newer" }, { expectedUpdatedAt: "old" }])
+      await expect(deployments.promoteDockerMigration({ ...args, ...patch })).rejects.toThrow();
+    await deployments.promoteDockerMigration(args);
+    expect((await db.select().from(schema.project))[0]).toMatchObject({
+      activeDeploymentId: "candidate", serverId: null, clusterId: cluster.id, clusterConfig: config,
+    });
+    expect(await deployments.findById("candidate")).toMatchObject({ status: "ready", containerId: "swarm:service", meta: ready });
+    expect(await deployments.findById("docker")).toMatchObject({ status: "ready" });
+    await expect(deployments.promoteDockerMigration(args)).rejects.toThrow();
   });
   it("registers once without a private network; refuses cross-org and duplicate-manager connections", async () => {
     const first = await clusters.connectSwarm("org", input());

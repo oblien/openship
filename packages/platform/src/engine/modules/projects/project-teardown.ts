@@ -43,7 +43,7 @@ import {
   executeCleanup,
 } from "./project-cleanup.service";
 import { removeProjectFromServerManifests } from "../../lib/openship-manifest-sync";
-import { findActiveDeployment } from "../../lib/active-deployment";
+import { assertExpectedDeployment, findActiveDeployment } from "../../lib/active-deployment";
 import { cancelBuildSession, type DeploymentConfigSnapshot } from "../deployments/build.service";
 import { restoreOrchestrator } from "../backups/restore.orchestrator";
 import { projectRepositoryRef, repositoryWebhooks } from "../git/provider";
@@ -151,6 +151,7 @@ export interface PreflightActiveState {
 }
 
 export interface TeardownOptions {
+  expectedDeploymentId?: string;
   force: boolean;
   /** wipeVolumes is plumbed through to the runtime manifest. */
   wipeVolumes?: boolean;
@@ -244,6 +245,7 @@ async function teardownProjectLocked(
   // refuse BEFORE claiming the lock so we never mangle its row. (The controller
   // guards this too; this is defense-in-depth for any other caller.)
   const preload = await repos.project.findById(projectId);
+  if (preload?.organizationId === ctx.organizationId) assertExpectedDeployment(preload, opts.expectedDeploymentId);
   if (preload?.organizationId === ctx.organizationId && preload.providerImport)
     throw new AppError("Unlink this project from its provider overview.", 409, "PROJECT_LINKED");
   if (opts.recordOnly && preload?.organizationId === ctx.organizationId && (preload.awsRelease || preload.cloudflareRelease))
@@ -1449,6 +1451,9 @@ async function stepDeleteRow(
     // `domain.projectId` has ON DELETE CASCADE (schema/domain.ts:23), so
     // `deleteHard` sweeps domain rows for free. No explicit pre-delete.
     await repos.project.deleteHard(projectId);
+    await import("../deployments/publish-retention")
+      .then(({ reclaimDeletedPublishes }) => reclaimDeletedPublishes(projectId))
+      .catch(error => observeCaughtError(error, "platform/publish-retention"));
 
     // If the only environment for this app is gone, soft-delete the
     // app row too. We don't hard-delete the app — sibling environments

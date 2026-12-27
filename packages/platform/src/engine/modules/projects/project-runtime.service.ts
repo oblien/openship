@@ -6,7 +6,7 @@ import { isArtifactRef } from "../../lib/container-ref";
  * Project runtime service - logs, enable/disable (start/stop).
  */
 
-import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
+import { assertExpectedDeployment, findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
 import type { ProjectRuntimeLogsInput } from "@repo/contracts";
 import { roleLogContainerId } from "./project-roles";
 import { repos } from "@repo/db";
@@ -278,16 +278,8 @@ export async function disableProject(
   const result = await withLiveProjectRuntimeMutation(projectId, async (liveProject) => {
     assertResourceInOrg(liveProject, "Project", organizationId, projectId);
     assertNotControlPlane(liveProject);
-    if (
-      expectedDeploymentId &&
-      liveProject.activeDeploymentId &&
-      liveProject.activeDeploymentId !== expectedDeploymentId
-    )
-      throw new AppError(
-        "The active deployment changed. Its workload was left running; review it before retrying recovery.",
-        409,
-        "DEPLOYMENT_NOT_ACTIVE",
-      );
+    // A recovery can reference a failed release that never went live.
+    if (liveProject.activeDeploymentId) assertExpectedDeployment(liveProject, expectedDeploymentId);
     return disableLiveProject(liveProject);
   });
   if (!result) throw new NotFoundError("Project", projectId);

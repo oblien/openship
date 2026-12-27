@@ -1,12 +1,12 @@
-import type { StaticUploadArchive, StaticUploadProject, StaticUploadStatus, StaticUploadTicket } from "@repo/core";
-import type { FolderSessionResult } from "@repo/contracts";
+import { SOURCE_UPLOAD, type StaticUploadArchive, type StaticUploadProject, type StaticUploadStatus, type StaticUploadTicket } from "@repo/core";
+import type { FolderSessionResult, FolderSessionInput, FolderScanInput, SourceScan } from "@repo/contracts";
 import type { FolderFile } from "@/utils/tarGz";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { api, getApiBaseUrl } from "./client";
 import { endpoints } from "./endpoints";
 import type { PrepareProjectResponse } from "./deploy";
 
-export type FolderScanResponse = Omit<PrepareProjectResponse, "repository"> & {
+export type FolderScanResponse = Omit<PrepareProjectResponse, "repository"> & Pick<SourceScan, "artifact" | "artifactEntries"> & {
   name: string;
   sessionId: string;
   workspaceId?: string;
@@ -34,20 +34,20 @@ export const folderApi = {
     api.post<StaticUploadProject>(`${endpoints.projects.folderStatic}/publish`, { sessionId }, { timeout: 120_000 }),
 
   /** Open an upload session; server returns an opaque upload target. */
-  createSession: (body: { serverId?: string; name?: string }) =>
+  createSession: (body: FolderSessionInput) =>
     api.post<FolderSessionResult>(endpoints.projects.folderSession, body),
 
   /** Detect the project settings from the staged source. */
-  scan: (sessionId: string, options: { includeEnv?: boolean } = {}) =>
+  scan: (sessionId: string, options: FolderScanInput = {}) =>
     api.post<FolderScanResponse>(endpoints.projects.folderScan(sessionId), options),
 
-  /** Upload the gzipped tarball to the session's target. Destination-agnostic. */
-  async upload(session: FolderSessionResult, gz: Blob): Promise<void> {
+  /** Upload the archive to the session's target. Destination-agnostic. */
+  async upload(session: FolderSessionResult, archive: Blob): Promise<void> {
     const { url, method, headers, withCredentials } = session.upload;
     // The API relay must use the same active organization as the session.
     // Keep external upload targets separate from OpenShip's request headers.
     if (withCredentials && url === endpoints.projects.folderUpload(session.sessionId)) {
-      await api.post(url, gz, { headers, timeout: 15 * 60_000 });
+      await api.post(url, archive, { headers, timeout: SOURCE_UPLOAD.timeoutMs });
       return;
     }
     // Absolute URL → use as-is; relative path → resolve against the API base.
@@ -58,7 +58,8 @@ export const folderApi = {
     const res = await fetch(target, {
       method,
       headers,
-      body: gz,
+      body: archive,
+      redirect: "error",
       credentials: withCredentials ? "include" : "omit",
     });
     if (!res.ok) {

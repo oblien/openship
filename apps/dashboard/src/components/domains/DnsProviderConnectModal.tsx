@@ -9,6 +9,7 @@ import type { CredentialProvider, RoutingDnsProvider } from "@repo/core";
 import { Icon } from "@repo/ui/icons";
 import { CredentialForm } from "@/components/credentials/CredentialForm";
 import { accountOption } from "@/components/credentials/AccountIdentity";
+import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureProviderLogo";
 import { interpolate, useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { CustomSelect } from "@/components/ui/CustomSelect";
@@ -178,8 +179,9 @@ export function DnsProviderConnectModal({
       onKeyDown={onKeyDown}
       className="space-y-5 p-5 outline-none"
     >
-      <div className="flex items-start justify-between gap-4">
-        <div>
+      <div className="flex items-start gap-3">
+        {tokenProvider && <InfrastructureProviderLogo providerId={tokenProvider} large />}
+        <div className="min-w-0 flex-1">
           <h2 id={titleId} className="text-lg font-semibold text-foreground">
             {reconnect
               ? t.autoDns.reconnect
@@ -187,7 +189,9 @@ export function DnsProviderConnectModal({
                 ? interpolate(copy.connectProvider, { provider: provider.label })
                 : t.autoDns.connect}
           </h2>
-          <p className="mt-1 text-sm text-muted-foreground">{copy.description}</p>
+          {tokenProvider && hostname ? (
+            <bdi dir="ltr" className="break-all text-sm text-muted-foreground">{hostname}</bdi>
+          ) : <p className="mt-1 text-sm text-muted-foreground">{copy.description}</p>}
         </div>
         <Button
           type="button"

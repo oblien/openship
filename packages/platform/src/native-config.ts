@@ -14,7 +14,7 @@ export interface NativePlatformOptions {
   runtime: "docker" | "bare" | "cloud";
   /** Bare runtimes may explicitly omit managed routing/TLS. */
   routing?: "managed" | "none";
-  cloud?: { clientId: string; clientSecret: string; hosted?: boolean; redisUrl?: string };
+  cloud?: { token: string; hosted?: boolean; redisUrl?: string };
   policy?: {
     /** Host builds, host administration, SSH agent/config and host key files require explicit opt-in. */
     allowHostExecution?: boolean;

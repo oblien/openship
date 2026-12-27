@@ -247,5 +247,7 @@ export async function runImageGcSweep(): Promise<ImageGcSummary> {
       );
     }
   }
+  const { recoverDeletedPublishes } = await import("./publish-retention");
+  await recoverDeletedPublishes();
   return summary;
 }

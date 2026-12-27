@@ -40,11 +40,14 @@ import {
   integer,
   jsonb,
   index,
+  foreignKey,
+  primaryKey,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { user } from "./auth";
 import { organization } from "./organization";
 import { auditEvent } from "./audit-event";
+import { project } from "./project";
 
 // ─── notification_channel ────────────────────────────────────────────────────
 // HOW a user gets notified. One user can have many channels.
@@ -248,5 +251,27 @@ export const notificationDelivery = pgTable(
     index("idx_notification_delivery_queued").on(table.status, table.createdAt),
     // Org-level "what notifications did this org send today" reports.
     index("idx_notification_delivery_org_created").on(table.organizationId, table.createdAt),
+  ],
+);
+
+/** A matching log can extend activity without sending another notification. */
+export const applicationFailureReminder = pgTable(
+  "application_failure_reminder",
+  {
+    organizationId: text("organization_id").notNull(),
+    projectId: text("project_id").notNull(),
+    failureKey: text("failure_key").notNull(),
+    lastEventAt: timestamp("last_event_at", { withTimezone: true }).notNull(),
+    lastNotifiedAt: timestamp("last_notified_at", { withTimezone: true }).notNull(),
+    streak: integer("streak").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.organizationId, table.projectId, table.failureKey] }),
+    foreignKey({
+      name: "application_failure_reminder_owner_fk",
+      columns: [table.projectId, table.organizationId],
+      foreignColumns: [project.id, project.organizationId],
+    }).onDelete("cascade"),
+    index("application_failure_reminder_activity_idx").on(table.lastEventAt),
   ],
 );

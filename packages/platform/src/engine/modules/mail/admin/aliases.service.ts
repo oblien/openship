@@ -17,13 +17,11 @@
  *     sense; createAlias replaces any existing one atomically.
  */
 
-import { queryRows, queryOne, execute, transaction, q, qInt } from "@repo/platform/engine/modules/mail/admin/psql-runner";
-import { recountDomain } from "@repo/platform/engine/modules/mail/admin/domain-counts";
-import { lockTenantDomainSql, ownedDomain } from "@repo/platform/engine/modules/mail/admin/tenant-domains";
-import { validateMailDomain as validateDomain } from "@repo/platform/engine/modules/mail/mail-domain";
-
-const EMAIL_RE = /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
-const LOCAL_PART_RE = /^[a-z0-9._+-]+$/;
+import { AppError } from "@repo/core";
+import { queryRows, queryOne, execute, transaction, q, qInt } from "./psql-runner";
+import { recountDomain, recountDomainSql } from "./domain-counts";
+import { lockTenantDomainSql, ownedDomain } from "./tenant-domains";
+import { normalizeEmail, validateMailDomain as validateDomain } from "../mail-domain";
 
 const SELECT_COLUMNS = `
   id,
@@ -53,27 +51,6 @@ export interface CreateAliasInput {
   destination: string;
 }
 
-function validateEmail(email: string): void {
-  if (!EMAIL_RE.test(email) || email.length > 255) {
-    throw new Error(`Invalid email: ${email}`);
-  }
-}
-
-/** Trim + lowercase an address, then validate it. Returns the normalized form. */
-function normalizeEmail(email: string): string {
-  const e = email.trim().toLowerCase();
-  if (!EMAIL_RE.test(e) || e.length > 255) {
-    throw new Error(`Invalid email: ${email}`);
-  }
-  return e;
-}
-
-function validateLocalPart(local: string): void {
-  if (!LOCAL_PART_RE.test(local) || local.length === 0 || local.length > 64) {
-    throw new Error(`Invalid local-part: ${local}`);
-  }
-}
-
 export async function listAliases(
   serverId: string,
   domain: string,
@@ -96,42 +73,26 @@ export async function getAlias(serverId: string, id: number, namespace?: string)
 }
 
 /**
- * Create a per-address alias or a domain catch-all.
- *
- * Guards, in order:
- *   1. destination must be a valid email address.
- *   2. per-address: local-part must be valid; catch-all ignores localPart.
- *   3. the resulting address must not already be a real mailbox - creating
- *      an alias over a mailbox's own address would silently redirect that
- *      mailbox's mail (postfix's virtual_alias_maps is checked before
- *      virtual_mailbox_maps for a given address, so the alias would win).
- *   4. catch-all: any existing catch-all row for the domain is replaced
- *      (delete-then-insert in one transaction), so there's only ever one.
+ * Standalone aliases and new domains use the same validation, tenant locks and
+ * SQL. The caller commits these statements with any parent domain insert.
  */
-export async function createAlias(
+export async function prepareAlias(
   serverId: string,
   input: CreateAliasInput,
   namespace?: string,
-): Promise<AliasRow> {
+) {
   const domain = input.domain.trim().toLowerCase();
   validateDomain(domain);
   const destination = normalizeEmail(input.destination);
   const destDomain = destination.split("@")[1]!;
 
-  const address = input.isCatchAll
-    ? domain
-    : (() => {
-        const local = (input.localPart ?? "").trim().toLowerCase();
-        validateLocalPart(local);
-        const addr = `${local}@${domain}`;
-        validateEmail(addr);
-        return addr;
-      })();
-
-  // Guard 3: address must not collide with a real mailbox. Catch-all
-  // addresses are bare domains and can never match a mailbox username
-  // (always a full email), so this only applies to per-address aliases.
+  let address = domain;
   if (!input.isCatchAll) {
+    const local = (input.localPart ?? "").trim();
+    address = normalizeEmail(`${local}@${domain}`);
+    if (address === destination) throw new AppError("An alias cannot forward to itself.", 400);
+
+    // Postfix checks aliases first, so a collision would redirect a real mailbox.
     const mailboxHit = await queryOne<{ username: string }>(
       serverId,
       `SELECT username FROM mailbox WHERE username = ${q(address)}${ownedDomain(namespace)}`,
@@ -162,10 +123,17 @@ export async function createAlias(
   }
   const insert = `INSERT INTO forwardings (address, forwarding, domain, dest_domain, is_maillist, is_list, is_forwarding, is_alias, active)
     VALUES (${q(address)}, ${q(destination)}, ${q(domain)}, ${q(destDomain)}, 0, 0, 0, 1, 1)`;
-  if (statements.length) await transaction(serverId, [...statements, insert]);
-  else await execute(serverId, insert);
+  statements.push(insert, recountDomainSql(domain, namespace));
+  return { address, destination, statements };
+}
 
-  await recountDomain(serverId, domain, namespace);
+export async function createAlias(
+  serverId: string,
+  input: CreateAliasInput,
+  namespace?: string,
+): Promise<AliasRow> {
+  const { address, destination, statements } = await prepareAlias(serverId, input, namespace);
+  await transaction(serverId, statements);
 
   const row = await queryOne<AliasRow>(
     serverId,

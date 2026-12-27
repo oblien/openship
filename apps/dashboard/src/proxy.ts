@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { acceptsDashboardHost } from "@/lib/local-host";
 import { PRODUCT_VIEW_COOKIE, PRODUCT_VIEW_HEADER } from "@/lib/product-view";
 import { authContinuationHref } from "@/lib/cloud-auth";
 import { parseThemeCookie, THEME_COOKIE, THEME_HEADER } from "@/lib/theme-cookie";
@@ -40,6 +41,7 @@ const PUBLIC_ROUTES = [
 const SESSION_COOKIE_SUFFIX = ".session_token";
 
 export function proxy(req: NextRequest) {
+  if (!acceptsDashboardHost(req.headers)) return new NextResponse(null, { status: 403 });
   const { pathname, search } = req.nextUrl;
 
   // Never redirect API routes. The page-auth redirect below is meant for

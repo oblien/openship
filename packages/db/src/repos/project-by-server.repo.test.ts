@@ -97,6 +97,17 @@ describe("countActiveByServer and listActiveByServer describe the same set", () 
     expect(counts[serverId] ?? 0).toBe(expected);
   }
 
+  it("does not bind another project's deployment or a foreign group to the server", async () => {
+    await seedBound(db, "p1", { serverId: "srv1" });
+    await seedBound(db, "p2", { serverId: "srv2", organizationId: "org_2" });
+    await db.insert(schema.projectGroup).values({
+      id: "app_p1", organizationId: "org_2", name: "private", slug: "private",
+    });
+    expect((await projectRepo.listActiveByServer("org_1", "srv1"))[0]?.groupName).toBeNull();
+    await db.update(schema.project).set({ activeDeploymentId: "dep_p2" }).where(eq(schema.project.id, "p1"));
+    await expectAgreement("srv1", 0);
+  });
+
   it("agrees on a durable server_id binding", async () => {
     await seedBound(db, "p1", { serverId: "srv1" });
     await expectAgreement("srv1", 1);

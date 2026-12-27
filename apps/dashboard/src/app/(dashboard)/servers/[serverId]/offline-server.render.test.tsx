@@ -38,11 +38,19 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => searchParams,
 }));
 
+// Better Auth captures fetch before each test installs its local API fixture.
+vi.mock("@/lib/auth-client", () => ({
+  useSession: () => ({ data: null, isPending: false }),
+  authClient: { organization: { getActiveMemberRole: async () => ({ data: null, error: null }) } },
+  signOut: vi.fn(),
+}));
+
 // Streams are not what's under test and happy-dom has no streaming body. The
 // page's own null/empty handling stays real.
 vi.mock("@/hooks/useMonitorStream", () => ({
   useMonitorStream: () => ({
     stats: null,
+    consumers: null,
     usage: null,
     history: [],
     paused: false,
@@ -148,6 +156,7 @@ function stubFetch(checkFailure: { status: number; body: unknown }, server: Reco
             headers: { "content-type": "application/json" },
           });
 
+    if (url.endsWith("/terminal/ticket")) return json({ message: "Server offline" }, 503);
     if (url.includes("system/check")) return json(checkFailure.body, checkFailure.status);
     if (/system\/servers\/srv_1(\?|$)/.test(url)) return json(server);
     if (url.endsWith("/system/servers/srv_1/github")) {
@@ -157,9 +166,10 @@ function stubFetch(checkFailure: { status: number; body: unknown }, server: Reco
       }
       return json({ mode: hasServerKey ? "ssh-server-key" : null, connected: hasServerKey, deployKeyCount: 0 });
     }
+    if (url.includes("system/servers/srv_1/usage/history"))
+      return json({ granularityMinutes: 5, buckets: [], projects: [] });
     if (url.includes("system/servers/destinations")) return json({ servers: [OFFLINE_SERVER] });
     if (url.includes("system/servers")) return json([OFFLINE_SERVER]);
-    if (url.includes("auth/get-session")) return json(null);
     if (url.includes("system/install/session")) return json({ active: false });
     if (url.includes("migration")) return json({ runs: [] });
     // Every other call the mounted subtree makes: answer, don't hang.
@@ -180,8 +190,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  // Auth stores defer their last-subscriber cleanup. Run those unmount timers
-  // while this fixture still owns its window and network stubs.
+  // Run unmount timers while the fixture still owns its window and network stubs.
   vi.useFakeTimers();
   try {
     if (root) act(() => root!.unmount());
@@ -307,6 +316,28 @@ it("opens project recovery from a connected Desktop server", async () => {
   expect(errors).toEqual([]);
 });
 
+it.each(["cloud", "docker", "desktop"])("opens the Activity tab directly for customer SSH servers in %s", async mode => {
+  searchParams = new URLSearchParams({ tab: "activity", metric: "memory" });
+  await mountOfflineServer(CHECK_FAILURES[0]!, { ...OFFLINE_SERVER, connection: "ssh" }, mode);
+  expect(errors).toEqual([]);
+  expect(container.querySelector('a[href^="/servers/srv_1?tab=activity"]')?.textContent).toContain(baseDictionary.servers.detail.tabs.activity);
+  // The inspector chunk is loaded only after the server and active tab are resolved.
+  await act(async () => { await import("@/components/servers/ServerResourceInspector"); });
+  const active = container.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')!;
+  expect(active.getAttribute("aria-label")).toBe(baseDictionary.servers.overview.memory);
+  const cpu = container.querySelector<HTMLButtonElement>(`button[aria-label="${baseDictionary.servers.overview.cpu}"]`)!;
+  const replace = vi.spyOn(window.history, "replaceState");
+  try {
+    await act(async () => cpu.click());
+    expect(replace).toHaveBeenCalledWith(null, "", "/servers/srv_1?tab=activity&metric=cpu");
+    expect(router.replace).not.toHaveBeenCalled();
+  } finally {
+    replace.mockRestore();
+    window.history.replaceState(null, "", "/");
+  }
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/usage/history"))).toBe(false);
+});
+
 describe("managed resources on retained server links", () => {
   it.each(["desktop", "docker"])("shows the named plan instead of a requested host terminal in %s", async deployMode => {
     searchParams = new URLSearchParams({ tab: "terminal" });
@@ -321,13 +352,15 @@ describe("managed resources on retained server links", () => {
     expect(container.querySelector("h1")?.textContent).toBe("Starter");
     expect(text).toContain(baseDictionary.servers.resources.capacity);
     expect(text).not.toContain(baseDictionary.servers.detail.tabs.terminal);
+    expect(container.querySelector('a[href^="/servers/srv_1?tab=activity"]')).toBeNull();
+    expect(container.querySelector('a[href^="/resources?tab=activity"]')).not.toBeNull();
     const calls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
     expect(calls.some(url => /terminal|managed\/(ssh|runtime-api|outbound|workloads)|system\/check|tunnels/.test(url))).toBe(false);
   });
 });
 
 describe("linked Cloud server connection recovery", () => {
-  it.each(["ssh", "networking", "settings", "overview"])("shows sign-in and skips server control reads on %s", async tab => {
+  it.each(["ssh", "networking", "settings", "overview", "activity"])("shows sign-in and skips server control reads on %s", async tab => {
     searchParams = new URLSearchParams({ tab, remove: "true" });
     const text = await mountOfflineServer(CHECK_FAILURES[0]!, {
       ...OFFLINE_SERVER, connection: "cloud", capabilities: { networkSettings: true, hostConfiguration: false },

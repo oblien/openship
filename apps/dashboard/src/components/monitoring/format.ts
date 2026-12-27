@@ -13,6 +13,15 @@
 
 export { formatBytes } from "@/lib/formatBytes";
 
+/** Coarser resource charts span multiple days. */
+export function usageTimeFormat(locale: string, granularityMinutes: number) {
+  return new Intl.DateTimeFormat(locale, {
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(granularityMinutes >= 60 ? { month: "short", day: "numeric" } : {}),
+  });
+}
+
 /** Abbreviated count for a card: 1234 → "1.2K", 4_500_000 → "4.5M". */
 export function formatCount(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return "—";

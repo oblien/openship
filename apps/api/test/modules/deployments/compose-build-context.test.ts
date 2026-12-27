@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   composeBuildDirectory,
   resolveComposeBuildContext,
-} from "@repo/platform/engine/modules/deployments/compose/build.service";
+} from "@repo/platform/engine/modules/deployments/compose/path";
 
 /**
  * Compose resolves `build.context` relative to the COMPOSE FILE's directory, not
