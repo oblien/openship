@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { requestsOpenshipRunner } from "./github-runner-labels";
 import { githubActionActor } from "./run-access";
-import cronParser from "cron-parser";
+import { parseCron } from "../../lib/cron";
 import { githubActionRunId, repos } from "@repo/db";
 import { DEFAULT_GIT_PROVIDER, ValidationError, isFullCommitSha, safeErrorMessage } from "@repo/core";
 import { diagnostics } from "@repo/core/diagnostics";
@@ -314,7 +314,7 @@ export async function dispatchActionSchedules(now = new Date()): Promise<void> {
       const cron = record(entry).cron;
       if (typeof cron !== "string") continue;
       try {
-        const interval = cronParser.parseExpression(cron, {
+        const interval = parseCron(cron, {
           currentDate: new Date(now.getTime() + 1),
           tz: "UTC",
         });

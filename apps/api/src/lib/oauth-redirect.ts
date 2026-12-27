@@ -7,6 +7,7 @@
  * This deliberately only aliases loopback hostnames and requires every other
  * URL component to match. Public redirect URIs remain exact-match only.
  */
+import { forwardAuthRequest } from "@repo/platform/engine/lib/auth-request";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 export function findEquivalentLoopbackRedirectUri(
   requestedUri: string,
@@ -90,7 +91,7 @@ export async function normalizeMcpRedirectUri(
 
   if (isAuthorize && request.method === "GET") {
     url.searchParams.set("redirect_uri", canonicalUri);
-    return new Request(url, request);
+    return forwardAuthRequest(request, url);
   }
 
   const headers = new Headers(request.headers);

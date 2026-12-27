@@ -18,7 +18,7 @@ WORKDIR /app
 COPY package.json bun.lock bunfig.toml pnpm-workspace.yaml ./
 # Preserve workspace paths without making installation depend on source edits.
 # Email's postinstall also installs its two nested packages.
-COPY --parents apps/*/package.json packages/*/package.json apps/email/*/package.json apps/email/*/bun.lock ./
+COPY --parents apps/*/package.json packages/*/package.json apps/email/*/package.json apps/email/*/bun.lock apps/email/server/patches/*.patch ./
 COPY patches/ ./patches/
 COPY vendor/ ./vendor/
 RUN --mount=type=cache,target=/root/.bun/install/cache \

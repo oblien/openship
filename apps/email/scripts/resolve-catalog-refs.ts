@@ -28,7 +28,7 @@ const CATALOG: Record<string, string> = {
   "@trpc/tanstack-react-query": "^11.4.4",
 
   // Auth - same as the rest of openship
-  "better-auth": "1.7.15",
+  "better-auth": "1.7.32",
 
   // ORM - pinned to match openship's packages/db + packages/db-email
   "drizzle-orm": "^0.45.1",

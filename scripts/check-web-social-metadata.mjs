@@ -5,11 +5,11 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFile, readdir } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const webRoot = new URL("../apps/web/", import.meta.url);
 const requireWeb = createRequire(new URL("package.json", webRoot));
-const { parseFragment } = requireWeb("parse5");
+const { parseFragment } = await import(pathToFileURL(requireWeb.resolve("parse5")).href);
 const readJson = async (path) => JSON.parse(await readFile(new URL(path, webRoot), "utf8"));
 const appRoutes = await readJson(".next/app-path-routes-manifest.json");
 const prerender = await readJson(".next/prerender-manifest.json");

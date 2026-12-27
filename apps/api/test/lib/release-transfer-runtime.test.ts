@@ -73,6 +73,7 @@ describe("source release transfer entry points (#869)", () => {
     const source = JSON.parse(await readFile(join(repo, "package.json"), "utf8"));
     const shipped = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
     expect(shipped.version).toBe("0.0.0-test");
+    expect(shipped.overrides).toEqual(source.overrides);
     expect(shipped.patchedDependencies).toEqual(source.patchedDependencies);
     for (const path of Object.values(source.patchedDependencies ?? {}) as string[]) {
       expect(await readFile(join(directory, path), "utf8")).toBe(await readFile(join(repo, path), "utf8"));
