@@ -809,7 +809,9 @@ describe("security operations", () => {
   });
   it("does not leave the scan partial for the control plane the overview never lists", async () => {
     const controlPlane = await fixture(),
-      app = await fixture();
+      app = await fixture(),
+      sibling = await fixture(app.owner);
+    await repos.project.update(sibling.project.id, { appTemplateId: "openship" });
     await repos.project.update(controlPlane.project.id, { appTemplateId: "openship" });
     // A runtime rule the stored evidence has not answered yet forces an inspection.
     const feed = await h.feed();
@@ -834,7 +836,11 @@ describe("security operations", () => {
     expect((await repos.securityAdvisory.scanState(controlPlane.owner.orgId))?.status).toBe(
       "completed",
     );
-    expect((await securityOverview(app.ctx, feed)).unknownProjects).toBe(1);
+    // A self-hosted workspace commonly has both. Hiding the control plane
+    // must never hide an incomplete inspection of a sibling application.
+    const mixed = await securityOverview(app.ctx, feed);
+    expect(mixed.projects.map(project => project.projectId)).toEqual([app.project.id]);
+    expect(mixed.unknownProjects).toBe(1);
     expect((await repos.securityAdvisory.scanState(app.owner.orgId))?.status).toBe("partial");
   });
   it("notifies security advisories even when a workspace has no deployed projects", async () => {
