@@ -28,11 +28,11 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-async function render() {
+async function render(value = record.value) {
   await act(async () =>
     root.render(
       <I18nProvider>
-        <DnsRecordCard label="DMARC" record={record} />
+        <DnsRecordCard label="DMARC" record={{ ...record, value }} />
       </I18nProvider>,
     ),
   );
@@ -64,6 +64,28 @@ describe("mail DNS record clipboard feedback", () => {
     await act(async () => write.resolve());
     expect(hasCheck()).toBe(true);
     await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(hasCheck()).toBe(false);
+  });
+
+  it("prevents duplicate writes while waiting for clipboard permission", async () => {
+    const write = deferred();
+    const spy = vi.spyOn(navigator.clipboard, "writeText").mockReturnValue(write.promise);
+    await render();
+    await act(async () => button().click());
+    await act(async () => button().click());
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(button().getAttribute("aria-disabled")).toBe("true");
+    await act(async () => write.resolve());
+    expect(hasCheck()).toBe(true);
+  });
+
+  it("does not claim a new DNS value was copied by a pending write", async () => {
+    const first = deferred();
+    vi.spyOn(navigator.clipboard, "writeText").mockReturnValueOnce(first.promise);
+    await render();
+    await act(async () => button().click());
+    await render("v=DMARC1; p=none");
+    await act(async () => first.resolve());
     expect(hasCheck()).toBe(false);
   });
 

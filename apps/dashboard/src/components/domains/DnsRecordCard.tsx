@@ -4,8 +4,8 @@ import type { DomainDnsRecord } from "@/lib/api/domains";
 
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-import React, { useEffect, useRef, useState } from "react";
-import { copyText } from "@/lib/clipboard";
+import React from "react";
+import { useDnsRecordCopy } from "./useDnsRecordCopy";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 
 /**
@@ -32,46 +32,7 @@ export default function DnsRecordCard({
   const { t } = useI18n();
   const d = t.deploy.dns;
   const r = d.record;
-  const [copied, setCopied] = useState<{ field: string; text: string } | null>(null);
-  const [copyError, setCopyError] = useState(false);
-  const [copying, setCopying] = useState(false);
-  const activeCopy = useRef<symbol | null>(null);
-  const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(
-    () => () => {
-      activeCopy.current = null;
-      clearTimeout(resetTimer.current);
-    },
-    [],
-  );
-
-  const copy = async (text: string, field: string) => {
-    // Keep the focused copy button in the keyboard tab order while waiting.
-    // aria-disabled communicates the busy state; this guard blocks activation.
-    if (!text || activeCopy.current) return;
-    const attempt = Symbol();
-    activeCopy.current = attempt;
-    clearTimeout(resetTimer.current);
-    setCopied(null);
-    setCopyError(false);
-    setCopying(true);
-    try {
-      if (onCopy) await onCopy(text);
-      else await copyText(text);
-      if (activeCopy.current !== attempt) return;
-      setCopied({ field, text });
-      resetTimer.current = setTimeout(() => setCopied(null), 1600);
-    } catch {
-      // diagnostics-ignore: Clipboard denial is communicated by the inline status.
-      if (activeCopy.current === attempt) setCopyError(true);
-    } finally {
-      if (activeCopy.current === attempt) {
-        activeCopy.current = null;
-        setCopying(false);
-      }
-    }
-  };
-  const isCopied = (field: string, text: string) => copied?.field === field && copied.text === text;
+  const { copy, copying, copyError, isCopied } = useDnsRecordCopy(onCopy);
 
   const hostname = record.name || record.host;
   const isApex = record.host === "@";
