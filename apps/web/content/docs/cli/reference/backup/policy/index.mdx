@@ -43,6 +43,7 @@ openship backup policy create [options]
 | `--payload-config <json>` | Payload config as a JSON object |
 | `--pre-hook <cmd>` | Shell command run before the backup |
 | `--post-hook <cmd>` | Shell command run after the backup |
+| `--encrypt` | Encrypt backups before upload. Save run metadata, including the original organizationId and object keys, off the server. OpenShip Cloud manages the secret for Cloud backups. Self-hosted operators must keep the original BETTER_AUTH_SECRET separately and never share it. |
 | `--disabled` | Create the policy disabled |
 
 ## openship backup policy list

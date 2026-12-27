@@ -36,6 +36,7 @@ import { deferBackgroundWork } from "../../lib/background-work";
 import { assertNativeJobs } from "../../native/execution-policy";
 import { toAdapterRow } from "../backup-destinations/hydrate-server";
 import {
+  BACKUP_ENCRYPTION,
   HashingPassthrough,
   artifactKey,
   buildManifest,
@@ -51,6 +52,7 @@ import {
   type Artifact,
   type BackupExecutor,
   type BackupTrigger,
+  type KeyParts,
   type PayloadKind,
   type RuntimeAdapter,
   type ServiceHandle,
@@ -573,6 +575,7 @@ export class BackupOrchestrator {
         projectSlug: ctx.projectSlug,
         serviceName: ctx.serviceName,
         runId,
+        encrypted: policy.encryptionAtRest,
       };
       const keyPrefix = runPrefix(baseKey);
       await this.transition(runId, "uploading", {
@@ -614,6 +617,7 @@ export class BackupOrchestrator {
       let finishedArtifactBytes = 0;
       for await (const artifact of producer.produce(serviceHandle, executor, producerOpts)) {
         if (mailCapture) artifact.metadata = { ...artifact.metadata, mail: mailCapture.metadata };
+        if (policy.encryptionAtRest) artifact.metadata = { ...artifact.metadata, encryption: BACKUP_ENCRYPTION };
         const key = artifactKey(baseKey, artifact.name);
         if (artifactNames.has(key) || key === manifestKey(baseKey)) {
           artifact.stream.destroy();
@@ -1018,7 +1022,7 @@ export class BackupOrchestrator {
 
   private async uploadArtifact(
     destination: ReturnType<typeof resolveDestination>,
-    baseKey: { projectSlug: string; serviceName: string; runId: string },
+    baseKey: KeyParts,
     artifact: Artifact,
     /** Per-chunk cumulative byte count for THIS artifact (throttled + aggregated
      *  into the run total by the caller). */

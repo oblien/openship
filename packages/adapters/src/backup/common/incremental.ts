@@ -1,5 +1,5 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { promisify } from "node:util";
 import { gzip, gunzip } from "node:zlib";
@@ -7,12 +7,13 @@ import {
   BACKUP_CHUNK_BYTES,
   MAX_BACKUP_CHUNKS,
   incrementalBackupStorage,
+  isEncryptedBackupObject,
   type BackupChunk,
   type IncrementalBackupStorage,
   type StoredBackupArtifact,
 } from "@repo/core";
 import type { Artifact, BackupDestination, BackupUploadSession, HeadInfo } from "../types";
-import { artifactKey, runPrefix } from "./key-builder";
+import { artifactKey, type KeyParts } from "./key-builder";
 
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
@@ -103,7 +104,7 @@ async function putBuffer(put: BackupDestination["put"], key: string, body: Buffe
  */
 export function uploadIncrementalArtifact(
   destination: BackupDestination,
-  baseKey: { projectSlug: string; serviceName: string; runId: string },
+  baseKey: KeyParts,
   artifact: Artifact,
   previous: StoredBackupArtifact[],
   uploadedKeys: string[],
@@ -121,7 +122,7 @@ export function uploadIncrementalArtifact(
 
 async function uploadIncrementalBlocks(
   { put, head, readBlock }: BackupUploadSession,
-  baseKey: { projectSlug: string; serviceName: string; runId: string },
+  baseKey: KeyParts,
   artifact: Artifact,
   previous: StoredBackupArtifact[],
   uploadedKeys: string[],
@@ -130,7 +131,9 @@ async function uploadIncrementalBlocks(
   const reusable = new Map<string, BackupChunk>();
   for (const old of previous) {
     for (const chunk of incrementalBackupStorage(old)?.chunks ?? [])
-      reusable.set(chunk.contentSha256, chunk);
+      // Turning encryption on must not leave a new snapshot pointing at readable blocks.
+      if (isEncryptedBackupObject(chunk.key) === !!baseKey.encrypted)
+        reusable.set(chunk.contentSha256, chunk);
   }
   const verified = new Map<string, BackupChunk>();
   const chunks: BackupChunk[] = [];
@@ -164,7 +167,9 @@ async function uploadIncrementalBlocks(
     }
     if (!chunk) {
       const body = await compress(content);
-      const key = `${runPrefix(baseKey)}/blocks/${contentSha256}.gz`;
+      // A plaintext digest in the name would let the storage recognize known content.
+      const name = baseKey.encrypted ? randomUUID() : contentSha256;
+      const key = artifactKey(baseKey, `blocks/${name}.gz`);
       uploadedKeys.push(key);
       const digest = await putBuffer(put, key, body);
       uploadedBytes += body.length;

@@ -276,6 +276,7 @@ describeDockerE2E("backup lifecycle through the public controls", () => {
     await client.backups.updatePolicy(policyId, {
       destinationId,
       payloadConfig: { incremental: true },
+      encryptionAtRest: false,
       retainCount: 2,
       cronExpression: null,
       preHook: null,
@@ -339,6 +340,31 @@ describeDockerE2E("backup lifecycle through the public controls", () => {
     const status = await client.backups.getRun(latest.id);
     expect(JSON.stringify(status)).not.toContain("release-test-password");
   });
+
+  it.each([{ compression: "none" }, { incremental: true }])(
+    "stores only encrypted objects and restores them with %o",
+    async (payloadConfig) => {
+      await client.backups.updatePolicy(policyId, {
+        payloadConfig: { ...payloadConfig, verifyOnPrepare: false },
+        encryptionAtRest: true,
+      });
+      await exec(sourceContainer, "printf readable-marker > /data/value.txt");
+      const point = await run();
+      // Cluster database imports read storage directly and refuse backups marked like this.
+      expect(artifacts(point)[0]!.metadata.encryption).toBe("aes-256-gcm");
+      await exec(
+        sftpContainer,
+        `cd /home/backup/backups/${point.objectKeyPrefix}; ls manifest.json.openship-enc; ` +
+          "if find . -type f ! -name '*.openship-enc' | grep .; then exit 1; fi; " +
+          "if grep -r readable-marker .; then exit 1; fi",
+      );
+      // A later policy edit cannot make this restore skip authentication.
+      await client.backups.updatePolicy(policyId, { encryptionAtRest: false });
+      await exec(sourceContainer, "printf damaged > /data/value.txt");
+      await restore(point.id);
+      expect(await exec(sourceContainer, "cat /data/value.txt")).toBe("readable-marker");
+    },
+  );
 
   it("protects restore points from retention while prepared, then resumes cleanup after cancellation", async () => {
     const point = await run();
