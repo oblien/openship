@@ -345,6 +345,25 @@ describe("no-card Manage Basic trial", () => {
     expect(h.checkouts.size).toBe(1);
   });
 
+  it("still offers the trial after an abandoned checkout but not while a payment settles", async () => {
+    const ctx = await trialFixture();
+    await purchaseManagement(ctx, { servers: 3, idempotencyKey: "trial-abandoned-checkout" });
+    expect(await getManagement(ctx)).toMatchObject({ pendingCheckout: true, trial: { status: "eligible" } });
+    // Payment submitted, provider has not granted the plan yet.
+    const settled = h.provider.getCheckout.getMockImplementation()!;
+    h.provider.getCheckout.mockImplementation(async () => ({ checkout: { status: "complete", fulfilled: false } }));
+    const settling = await getManagement(ctx);
+    expect(settling.pendingCheckout).toBe(true);
+    expect(settling.trial).toBeUndefined();
+    await expect(startManagementTrial(ctx)).rejects.toMatchObject({ code: "MANAGEMENT_TRIAL_UNAVAILABLE" });
+    h.provider.getCheckout.mockImplementation(settled);
+    expect(await cancelManagementCheckout(ctx)).toMatchObject({ pendingCheckout: false, trial: { status: "eligible" } });
+    expect(await startManagementTrial(ctx)).toMatchObject({
+      active: true, pendingCheckout: false, subscription: null, trial: { status: "active" },
+    });
+    expect(h.provider.createCheckout).toHaveBeenCalledOnce();
+  });
+
   it("keeps an early upgrade active past the original trial deadline", async ({ onTestFinished }) => {
     const ctx = await trialFixture();
     const trial = await startManagementTrial(ctx);
