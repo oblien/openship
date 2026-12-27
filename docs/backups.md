@@ -364,11 +364,12 @@ RUN_DOCKER_E2E=1 OPENSHIP_JOB_RUNNER=in-process \
   backup-volume-roundtrip backup-db-roundtrip backup-payload-matrix backup-lifecycle
 ```
 
-The four files cover 27 cases: real Docker volumes and bind mounts, exact wipe/restore,
+The four suites cover real Docker volumes and bind mounts, exact wipe and restore,
 PostgreSQL restore and rollback on failure, custom commands, folder merge/replacement,
 codec handling, quiescing, missing sources, and the public API/SDK backup lifecycle.
 The lifecycle fixture uses a separate OpenSSH/SFTP container and storage volume. It
-tests incremental reuse and exact restore after pruning the parent, protection,
+tests encrypted full and incremental backups, recovery after policy encryption is disabled,
+incremental reuse, exact restore after pruning the parent, protection,
 corruption refusal, destination changes, scheduled runs and pause, upload failure,
 helper cleanup, duplicate worker delivery, retention races and project batches. A
 paused storage server holds an apply open while a second public apply request is
