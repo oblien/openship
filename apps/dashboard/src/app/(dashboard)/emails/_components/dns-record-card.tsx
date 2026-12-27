@@ -2,7 +2,7 @@
 
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-import { useState } from "react";
+import { useDnsRecordCopy } from "@/components/domains/useDnsRecordCopy";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 
 interface DnsRecord {
@@ -14,13 +14,8 @@ interface DnsRecord {
 
 export function DnsRecordCard({ label, record }: { label: string; record: DnsRecord }) {
   const { t } = useI18n();
-  const [copied, setCopied] = useState(false);
-
-  const copyValue = () => {
-    navigator.clipboard.writeText(record.value);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
+  const { copy, copying, copyError, isCopied } = useDnsRecordCopy();
+  const copied = isCopied("value", record.value);
 
   return (
     <div className="rounded-xl border border-border/50 bg-card p-4">
@@ -43,7 +38,9 @@ export function DnsRecordCard({ label, record }: { label: string; record: DnsRec
           {record.value}
         </code>
         <button
-          onClick={copyValue}
+          type="button"
+          aria-disabled={copying || undefined}
+          onClick={() => copy(record.value, "value")}
           className="shrink-0 p-1.5 rounded-lg hover:bg-muted transition-colors"
           title={t.emails.recordCard.copyValue}
         >
@@ -54,6 +51,9 @@ export function DnsRecordCard({ label, record }: { label: string; record: DnsRec
           )}
         </button>
       </div>
+      <span role="status" className={copyError ? "mt-2 block text-xs text-danger" : "sr-only"}>
+        {copyError ? t.settings.accountSecurity.copyFailed : copied ? t.settings.common.copied : ""}
+      </span>
     </div>
   );
 }
