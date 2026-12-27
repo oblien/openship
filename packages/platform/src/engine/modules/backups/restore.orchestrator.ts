@@ -53,6 +53,7 @@ import {
   type ServiceHandle,
 } from "@repo/adapters";
 import { staticReleaseDir, usableRef } from "../deployments/rollback/restore-plan";
+import { restoreProgress } from "./progress";
 import { serviceHandleFor, withContainerEnv } from "./service-handle";
 import { resolveSourceExecutor } from "./source-platform";
 import { assertBackupCommandAccess, resolveProjectBackupSource } from "./project-source";
@@ -537,7 +538,8 @@ export class RestoreOrchestrator {
     patch: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
     const row = await repos.backupRestore.findById(restoreId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/backups/restore.orchestrator"); return undefined; });
-    return { ...(row ? this.metaOf(row) : {}), ...patch };
+    const { _byteProgress, ...meta } = row ? this.metaOf(row) : {};
+    return { ...meta, ...patch };
   }
 
   /**
@@ -885,6 +887,10 @@ export class RestoreOrchestrator {
     let verifiedBytes = 0;
     let hashed = 0;
     const sizeOnly: string[] = [];
+    const progress = restoreProgress("preparing",
+      artifacts.reduce((sum, a) => verify && normalizeDigest(a.sha256) ? sum + a.sizeBytes : sum, 0),
+      sample => repos.backupRestore.recordProgress(restoreId, sample),
+    );
 
     for (const artifact of artifacts) {
       // Presence + size first: it's one cheap round trip, and a pruned artifact
@@ -909,7 +915,7 @@ export class RestoreOrchestrator {
         continue;
       }
 
-      const hasher = new HashingPassthrough();
+      const hasher = new HashingPassthrough({ onBytes: n => progress(verifiedBytes + n) });
       await pipelineP(await openBackupArtifact(destination, artifact), hasher, discardingSink());
       const { sha256, bytesWritten } = hasher.summary();
       if (sha256 !== expected) {
@@ -1155,6 +1161,10 @@ export class RestoreOrchestrator {
       let wroteInto: string | null = null;
       try {
         let bytesRestored = 0;
+        const progress = restoreProgress("applying",
+          artifacts.reduce((sum, a) => sum + a.sizeBytes, 0),
+          sample => repos.backupRestore.recordProgress(restoreId, sample),
+        );
         for (const [index, recorded] of artifacts.entries()) {
           // Checkpoint 3 — between producers. Honored, and it carries whatever
           // the previous artifact already wrote, so a multi-volume restore
@@ -1170,7 +1180,7 @@ export class RestoreOrchestrator {
           const expected = normalizeDigest(recorded.sha256);
           // Reuse the download hash for both staged and streaming restores.
           // The object may have changed since prepare.
-          const hasher = new HashingPassthrough();
+          const hasher = new HashingPassthrough({ onBytes: n => progress(bytesRestored + n) });
           let download: Promise<void> | undefined;
           const targetLabel = this.artifactTargetLabel(recorded, serviceHandle);
           const beginWrite = async () => {

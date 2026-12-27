@@ -196,6 +196,13 @@ Both streams send an initial `snapshot` containing the current `run` or `restore
 snapshots as the saved state changes. Intermediate changes can be combined. Restore streams can also
 send transient `warning` events. On reconnect, read the latest snapshot for the verification result.
 
+During a restore, `GET /api/backup-restores/:restoreId` and stream snapshots can include
+`progress` with `phase`, `bytesProcessed`, `totalBytes`, `percent`, and an optional `etaSeconds`.
+The `preparing` counter covers only artifacts read for checksum verification. The `applying`
+counter starts over and covers all input bytes. ETA estimates the remaining read time from
+recent samples. It disappears when data stops moving or the input has been read. Even at
+100%, database replay and service startup may still be running. Wait for `succeeded`.
+
 At `prepared`, `bytesRestored` can already equal the total artifact size even though replacement
 hasn't started. Don't use it as a percentage of data written to the target.
 
