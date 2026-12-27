@@ -436,9 +436,10 @@ destination server id).
 
 Preview first. The move refuses with `409 WORKSPACE_MOVE_BLOCKED` and the same `blockers` list
 while anything would still point back into the source workspace: managed Cloud servers, clusters,
-provider release credentials, Actions links, cluster databases, backup policies, hosted DNS
-records, connections to other projects, webmail, or a running deployment, backup, restore or
-migration. Access granted to individual members of the source workspace is removed.
+provider release credentials, Actions links, cluster databases, backup policies, retained backup,
+restore or migration records, incoming webhooks, assistant automations, hosted DNS records,
+connections to other projects, webmail, or a running deployment. The move clears failure reminder
+timers and removes individual project grants in the source workspace.
 
 <Tabs items={['SDK', 'REST API']} groupId="api-transport" persist>
 <Tab value="SDK">

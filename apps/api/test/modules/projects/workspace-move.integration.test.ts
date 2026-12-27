@@ -47,6 +47,10 @@ describe("moving a project to another workspace", () => {
       environmentName: "Staging", environmentSlug: "staging", environmentType: "preview",
     });
     const deployment = await seedDeployment(production, { status: "ready", meta: { serverId: sourceServer.id } });
+    await db.insert(schema.applicationFailureReminder).values({
+      organizationId: source, projectId: production.id, failureKey: "transient",
+      lastEventAt: new Date(), lastNotifiedAt: new Date(), streak: 1,
+    });
     const sourceMember = await seedOwner({ bound: false });
     await join(sourceMember, source, "member");
     expect((await app.request(`/api/projects/${production.id}`, { headers: { ...sourceMember.auth, "X-Organization-Id": source } })).status).toBe(200);
@@ -79,11 +83,36 @@ describe("moving a project to another workspace", () => {
     expect((deployed!.meta as { serverId: string }).serverId).toBe(targetServer.id);
     expect(await db.select().from(schema.resourceGrant).where(eq(schema.resourceGrant.resourceId, production.id))).toEqual([]);
 
+    expect(await db.select().from(schema.applicationFailureReminder)
+      .where(eq(schema.applicationFailureReminder.projectId, production.id))).toEqual([]);
+
     // Members of only the source workspace lose access; the destination gains it.
     const read = (who: SeededOwner, orgId: string) =>
       app.request(`/api/projects/${production.id}`, { headers: { ...who.auth, "X-Organization-Id": orgId } });
     expect((await read(sourceMember, source)).status).toBe(404);
     expect((await read(actor, target)).status).toBe(200);
+  });
+
+  it("preserves the original backup owner after policy deletion and blocks old webhook authority", async () => {
+    const { actor, source, target } = await twoWorkspaces();
+    const project = await seedProject(source);
+    const runId = uid("backup");
+    await db.insert(schema.backupRun).values({
+      id: runId, organizationId: source, projectId: project.id, triggeredBy: "manual",
+      status: "succeeded", finishedAt: new Date(), manifestKey: "history/manifest.json",
+    });
+    await db.insert(schema.incomingWebhook).values({
+      id: uid("hook"), organizationId: source, projectId: project.id, name: "deploy", actionType: "deploy",
+    });
+    const path = `/api/projects/${project.id}/transfer/workspace`;
+    const input = { targetOrganizationId: target };
+    const plan = await (await call(actor, source, path + "/preview", input)).json();
+    expect(plan.blockers.map((item: { code: string }) => item.code))
+      .toEqual(expect.arrayContaining(["BACKUP_HISTORY", "INCOMING_WEBHOOK"]));
+    expect((await call(actor, source, path, input)).status).toBe(409);
+    expect(await repos.project.findById(project.id)).toMatchObject({ organizationId: source });
+    const [run] = await db.select().from(schema.backupRun).where(eq(schema.backupRun.id, runId));
+    expect(run?.organizationId).toBe(source);
   });
 
   it("refuses with blockers when the destination has no server for the same host", async () => {

@@ -28,6 +28,11 @@ import {
   sql,
   type DatabaseTransaction,
 } from "@repo/db";
+import type {
+  ProjectWorkspaceMoveInput as WorkspaceMoveInput,
+  ProjectWorkspaceMovePlan as WorkspaceMovePlan,
+  ProjectWorkspaceMoveResult as WorkspaceMoveResult,
+} from "@repo/contracts";
 import type { ExecutionContext } from "../../../context";
 import { boxOwningOrgId } from "../../lib/box-org";
 import { resolvesToLocalHost } from "../../lib/self-host";
@@ -38,45 +43,8 @@ import { assertProjectQuota } from "./project-crud.service";
 
 type Reader = typeof db | DatabaseTransaction;
 
-export interface WorkspaceMoveInput {
-  targetOrganizationId: string;
-  /** Source server id -> destination server id, for hosts registered more than once. */
-  serverMappings?: Record<string, string>;
-}
-
-export interface WorkspaceMoveBlocker {
-  code: string;
-  message: string;
-}
-
-export interface WorkspaceMoveServer {
-  sourceId: string;
-  name: string;
-  host: string | null;
-  targetId: string | null;
-  candidates: { id: string; name: string; host: string | null }[];
-}
-
-export interface WorkspaceMovePlan {
-  ok: boolean;
-  groupId: string;
-  name: string;
-  sourceOrganizationId: string;
-  targetOrganizationId: string;
-  environments: { id: string; name: string; environmentName: string }[];
-  servers: WorkspaceMoveServer[];
-  blockers: WorkspaceMoveBlocker[];
-  warnings: string[];
-}
-
-export interface WorkspaceMoveResult {
-  ok: true;
-  groupId: string;
-  organizationId: string;
-  projectIds: string[];
-  moved: Record<string, number>;
-  warnings: string[];
-}
+type WorkspaceMoveBlocker = WorkspaceMovePlan["blockers"][number];
+type WorkspaceMoveServer = WorkspaceMovePlan["servers"][number];
 
 export class WorkspaceMoveBlockedError extends AppError {
   constructor(public readonly blockers: WorkspaceMoveBlocker[]) {
@@ -205,8 +173,8 @@ async function planWithReader(
       block("MANAGED_SERVER", `${label} runs on a managed Cloud server. Migrate it to a connected server before moving it.`);
     if (row.clusterId)
       block("CLUSTER", `${label} deploys to a cluster owned by this workspace. Move it off the cluster before moving it.`);
-    if (row.cloneTokenEncrypted || row.providerImport || row.objectStorage || row.staticPublisherKey)
-      block("WORKSPACE_BINDING", "Remove workspace-bound clone credentials, imports, storage or static publishing before moving this project.");
+    if (row.cloudPromotion || row.cloneTokenEncrypted || row.providerImport || row.objectStorage || row.staticPublisherKey)
+      block("WORKSPACE_BINDING", "Resolve Cloud promotions and remove workspace-bound clone credentials, imports, storage or static publishing before moving this project.");
     if (row.cloudflareRelease || row.awsRelease)
       block("RELEASE_CREDENTIAL", `${label} publishes with a provider credential owned by this workspace. Remove the release destination before moving it.`);
   }
@@ -328,6 +296,30 @@ async function planWithReader(
     if (links.some((link) => !owned.has(link.source) || !owned.has(link.target)))
       block("PROJECT_CONNECTION", "This project is connected to other projects in this workspace. Remove those connections before moving.");
 
+    // Ownership of these records also depends on credentials, actors, or
+    // hosts in the source organization. Rewriting the organization alone
+    // would break restores or grant access to the previous workspace.
+    const [backup, restore, migrationHistory, automation, webhook] = await Promise.all([
+      reader.select({ id: schema.backupRun.id }).from(schema.backupRun)
+        .where(inArray(schema.backupRun.projectId, projectIds)).limit(1),
+      reader.select({ id: schema.backupRestore.id }).from(schema.backupRestore)
+        .where(inArray(schema.backupRestore.projectId, projectIds)).limit(1),
+      reader.select({ id: schema.dockerMigrationRun.id }).from(schema.dockerMigrationRun)
+        .where(inArray(schema.dockerMigrationRun.projectId, projectIds)).limit(1),
+      reader.select({ id: schema.assistantAutomation.id }).from(schema.assistantAutomation)
+        .where(inArray(schema.assistantAutomation.projectId, projectIds)).limit(1),
+      reader.select({ id: schema.incomingWebhook.id }).from(schema.incomingWebhook)
+        .where(inArray(schema.incomingWebhook.projectId, projectIds)).limit(1),
+    ]);
+    if (backup.length || restore.length)
+      block("BACKUP_HISTORY", "Backup and restore history is tied to the original workspace and cannot be moved.");
+    if (migrationHistory.length)
+      block("MIGRATION_HISTORY", "Migration recovery records are tied to servers in the original workspace and cannot be moved.");
+    if (automation.length)
+      block("ASSISTANT_AUTOMATION", "Remove project assistant automations before moving to another workspace.");
+    if (webhook.length)
+      block("INCOMING_WEBHOOK", "Remove incoming webhooks before moving and recreate them in the destination workspace.");
+
     // ── Running work would finish against the old owner ──────────────────────
     const workRepos = tx ? repositoriesForTransaction(tx) : repos;
     for (const id of projectIds) {
@@ -421,6 +413,13 @@ export async function moveProjectToWorkspace(
       if (rows.length) moved[name] = rows.length;
     };
 
+    // Reminder throttles are local to the source workspace. Their composite
+    // owner FK must be released before the project changes organization.
+    count("application_failure_reminder_removed", await tx.delete(schema.applicationFailureReminder)
+      .where(and(eq(schema.applicationFailureReminder.organizationId, ctx.organizationId),
+        inArray(schema.applicationFailureReminder.projectId, ids)))
+      .returning({ projectId: schema.applicationFailureReminder.projectId }));
+
     count("project_app", await tx.update(schema.projectGroup)
       .set({ organizationId: target, updatedAt: new Date() })
       .where(eq(schema.projectGroup.id, plan.groupId))
@@ -450,12 +449,6 @@ export async function moveProjectToWorkspace(
 
     const restamp = async (name: string, run: () => Promise<unknown[]>) => count(name, await run());
     await restamp("deployment", () => tx.update(schema.deployment).set({ organizationId: target }).where(inArray(schema.deployment.projectId, ids)).returning());
-    await restamp("assistant_automation", () => tx.update(schema.assistantAutomation).set({ organizationId: target }).where(inArray(schema.assistantAutomation.projectId, ids)).returning());
-    await restamp("assistant_automation_run", () => tx.update(schema.assistantAutomationRun).set({ organizationId: target }).where(inArray(schema.assistantAutomationRun.projectId, ids)).returning());
-    await restamp("backup_run", () => tx.update(schema.backupRun).set({ organizationId: target }).where(inArray(schema.backupRun.projectId, ids)).returning());
-    await restamp("backup_restore", () => tx.update(schema.backupRestore).set({ organizationId: target }).where(inArray(schema.backupRestore.projectId, ids)).returning());
-    await restamp("docker_migration_run", () => tx.update(schema.dockerMigrationRun).set({ organizationId: target }).where(inArray(schema.dockerMigrationRun.projectId, ids)).returning());
-    await restamp("incoming_webhook", () => tx.update(schema.incomingWebhook).set({ organizationId: target }).where(inArray(schema.incomingWebhook.projectId, ids)).returning());
     await restamp("orphaned_resource", () => tx.update(schema.orphanedResource).set({ organizationId: target }).where(inArray(schema.orphanedResource.projectId, ids)).returning());
     await restamp("project_connection", () => tx.update(schema.projectConnection).set({ organizationId: target }).where(inArray(schema.projectConnection.targetProjectId, ids)).returning());
     await restamp("pull_request_preview", () => tx.update(schema.pullRequestPreview).set({ organizationId: target }).where(or(inArray(schema.pullRequestPreview.sourceProjectId, ids), inArray(schema.pullRequestPreview.projectId, ids))).returning());
@@ -470,7 +463,7 @@ export async function moveProjectToWorkspace(
     const services = await tx.select({ id: schema.service.id }).from(schema.service).where(inArray(schema.service.projectId, ids));
     const resourceIds = [plan.groupId, ...ids, ...services.map((row) => row.id)];
     const revoked = await tx.delete(schema.resourceGrant)
-      .where(and(eq(schema.resourceGrant.organizationId, ctx.organizationId), inArray(schema.resourceGrant.resourceId, resourceIds)))
+      .where(and(eq(schema.resourceGrant.organizationId, ctx.organizationId), eq(schema.resourceGrant.resourceType, "project"), inArray(schema.resourceGrant.resourceId, resourceIds)))
       .returning();
     count("resource_grant_removed", revoked);
 
