@@ -8,7 +8,12 @@ import {
 import { generateId } from "@repo/core";
 import type { ExecutionContext } from "../../../context";
 import type { GitHubActionsApi, GitHubWorkflowRun } from "./github-api";
-const h = vi.hoisted(() => ({ repo: null as any, source: vi.fn(), completed: vi.fn() }));
+const h = vi.hoisted(() => ({
+  repo: null as any,
+  source: vi.fn(),
+  completed: vi.fn(),
+  api: null as any,
+}));
 vi.mock("@repo/db", async () => ({
   ...(await vi.importActual("@repo/db/factory")),
   githubActionRunId: (org: string, id: string, attempt: number) => `${org}-${id}-${attempt}`,
@@ -21,11 +26,21 @@ vi.mock("@repo/db", async () => ({
 }));
 vi.mock("../github/github.service", () => ({ getFileContent: h.source }));
 vi.mock("../github/github.auth", () => ({ getUserStatus: vi.fn() }));
-vi.mock("./github-api", () => ({ GitHubActionsApi: class {} }));
+vi.mock("./github-api", () => ({
+  GitHubActionsApi: class {
+    constructor() {
+      return h.api;
+    }
+  },
+}));
 vi.mock("./access", () => ({ authorizeActionWorkflow: async () => {} }));
 vi.mock("../../lib/execution-authority", () => ({ resolveExecutionAuthority: vi.fn() }));
 vi.mock("./notifications", () => ({ completeActionRun: h.completed }));
-import { synchronizeGitHubRun, resolveGitHubRunRef } from "./github-sync";
+import {
+  synchronizeGitHubRun,
+  synchronizeGitHubWorkflow,
+  resolveGitHubRunRef,
+} from "./github-sync";
 let connection: DatabaseConnection;
 beforeAll(async () => {
   connection = await createDatabase({ driver: "pglite", dataDir: "memory://" });
@@ -206,5 +221,66 @@ describe("authoritative GitHub results", () => {
     expect(complete.settledAt).toBeTruthy();
     expect(h.completed).toHaveBeenCalledTimes(2);
     expect(await h.repo.runs(f.org)).toHaveLength(1);
+  });
+
+  it("falls back to the PR merge ref, then the workflow ref, when head_sha predates the workflow file", async () => {
+    const f = await fixture();
+    const source = (await h.source()).content;
+    const notFound = Object.assign(new Error("GitHub API error (404): Not Found"), {
+      status: 404,
+    });
+    h.source
+      .mockRejectedValueOnce(notFound)
+      .mockRejectedValueOnce(notFound)
+      .mockResolvedValueOnce({ content: source });
+    const run = await synchronizeGitHubRun(
+      f.ctx,
+      f.workflow,
+      {
+        ...f.remote,
+        event: "pull_request",
+        head_branch: "feature",
+        pull_requests: [{ number: 3 }],
+      },
+      f.api,
+    );
+    expect(run.status).toBe("success");
+    expect(h.source.mock.calls.slice(-3).map((call: any[]) => call[4]?.branch)).toEqual([
+      f.remote.head_sha,
+      "refs/pull/3/merge",
+      "main",
+    ]);
+  });
+  it("does not let one unfetchable run abort syncing the remaining runs", async () => {
+    const f = await fixture();
+    const source = (await h.source()).content;
+    const notFound = Object.assign(new Error("GitHub API error (404): Not Found"), {
+      status: 404,
+    });
+    h.source.mockRejectedValueOnce(notFound).mockResolvedValueOnce({ content: source });
+    const good = {
+      ...f.remote,
+      id: 11,
+      html_url: "https://github.com/owner/test/actions/runs/11",
+    };
+    const job = (await f.jobs())[0];
+    f.jobs.mockImplementation(async (id: string) => [
+      {
+        ...job,
+        id: 20 + Number(id),
+        run_id: Number(id),
+        html_url: `https://github.com/owner/test/actions/runs/${id}/job/${20 + Number(id)}`,
+        check_run_url: `https://api.github.com/repos/owner/test/check-runs/${30 + Number(id)}`,
+      },
+    ]);
+    h.api = {
+      runs: vi.fn().mockResolvedValue([f.remote, good]),
+      jobs: f.jobs,
+      matchingRefs: vi.fn().mockResolvedValue(["refs/heads/main"]),
+    };
+    await synchronizeGitHubWorkflow(f.ctx, f.workflow);
+    const runs = await h.repo.runs(f.org);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].github.id).toBe("11");
   });
 });
