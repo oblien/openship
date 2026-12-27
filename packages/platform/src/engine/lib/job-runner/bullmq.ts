@@ -196,6 +196,6 @@ export class BullMQJobRunner implements JobRunner {
   }
 
   describe(): string {
-    return `bullmq (Redis @ ${env.REDIS_URL})`;
+    return "bullmq (Redis)";
   }
 }
