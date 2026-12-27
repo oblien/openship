@@ -418,7 +418,7 @@ export async function moveProjectToWorkspace(
     count("application_failure_reminder_removed", await tx.delete(schema.applicationFailureReminder)
       .where(and(eq(schema.applicationFailureReminder.organizationId, ctx.organizationId),
         inArray(schema.applicationFailureReminder.projectId, ids)))
-      .returning({ projectId: schema.applicationFailureReminder.projectId }));
+      .returning());
 
     count("project_app", await tx.update(schema.projectGroup)
       .set({ organizationId: target, updatedAt: new Date() })
