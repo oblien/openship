@@ -88,10 +88,21 @@ export interface CloudInfraOptions {
 /** Routing and certificates are provider-owned; no host proxy or certbot here. */
 export class CloudInfraProvider implements RoutingProvider, SslProvider {
   readonly certificateManagement = "provider" as const;
-  constructor(
-    private readonly client: Oblien,
-    private readonly options: CloudInfraOptions = {},
-  ) {}
+  private readonly configured: { client: Oblien; options: CloudInfraOptions } | null;
+
+  /** Unbound Cloud can boot before provider setup. No SDK, proxy or server
+   * access is available to that instance until it is configured. */
+  constructor(client: Oblien | null, options: CloudInfraOptions = {}) {
+    this.configured = client ? { client, options } : null;
+  }
+
+  private get access() {
+    if (!this.configured) throw new AppError("Cloud access is not configured", 503, "CLOUD_NOT_CONFIGURED");
+    return this.configured;
+  }
+
+  private get client() { return this.access.client; }
+  private get options() { return this.access.options; }
 
   private get workspaceId() {
     return this.options.scope?.workspaceId ?? this.options.workspaceId;

@@ -93,7 +93,7 @@ reports the missing signed public callback and disabled purchase flags.
 ## Reproduce
 
 From the repository root, use a private file containing the confirmed staging
-`OBLIEN_CLIENT_ID` and `OBLIEN_CLIENT_SECRET`:
+`OBLIEN_TOKEN`:
 
 ```sh
 bun packages/adapters/scripts/verify-cloud-isolation.ts --staging-env /path/to/staging.env

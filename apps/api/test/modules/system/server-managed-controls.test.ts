@@ -328,6 +328,23 @@ describe("managed server controls through real HTTP, policy and SQL ownership", 
     expect(handle.apiAccess.getToken).not.toHaveBeenCalled();
     expect(handle.ssh.connection).not.toHaveBeenCalled();
   });
+  it("requests a temporary SSH connection and refuses credentials without a valid deadline", async () => {
+    const connect = () => request("managed/ssh/connection", "POST", { confirm: true });
+    const result = await connect();
+    expect(result.status).toBe(200);
+    expect(handle.ssh.connection).toHaveBeenCalledWith({ expires_in: 3600 });
+    expect(Date.parse(result.body.expiresAt)).toBeGreaterThan(Date.now());
+    for (const expires_at of [null, "invalid", new Date(0).toISOString()]) {
+      handle.ssh.connection.mockResolvedValueOnce({
+        success: true,
+        expires_at,
+        ssh: { password: "must-not-escape" },
+      });
+      const refused = await connect();
+      expect(refused.status).toBe(502);
+      expect(JSON.stringify(refused.body)).not.toContain("must-not-escape");
+    }
+  });
   it("strips secrets from status and returns the initial SSH password only when enabling", async () => {
     const read = await request("managed/ssh");
     expect(JSON.stringify(read.body)).not.toContain("DO_NOT_FORWARD");

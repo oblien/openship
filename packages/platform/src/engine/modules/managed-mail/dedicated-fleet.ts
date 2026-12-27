@@ -6,6 +6,7 @@ import { repos } from "@repo/db";
 import { z } from "zod";
 import { createProvisionLock, tryWithProvisionLock } from "../../lib/provision-lock";
 import { env } from "../../config/env";
+import { temporarySshConnection } from "../../lib/oblien-ssh";
 import { getOblienClient } from "../../lib/oblien-client";
 import { resolveDnsProvider } from "../dns/registry";
 import { dedicatedCoverage, orderLock } from "./dedicated";
@@ -138,7 +139,7 @@ export async function renewDedicatedWorkerAccess(row: Service, fleet: DedicatedM
     if (Date.parse(worker.sshExpiresAt) > before.getTime()) return;
     const target = await fundedMailVm(latest);
     if (!target) throw new AppError("The dedicated mail VM is no longer covered.", 409);
-    const ticket = await target.vm.ssh.connection();
+    const ticket = await temporarySshConnection(target.vm.ssh);
     // The gateway may return the current ticket until it expires. Keep live connections in that case.
     if (ticket.ssh.username === target.owned.id && ticket.expires_at === worker.sshExpiresAt &&
         Date.parse(worker.sshExpiresAt) > Date.now()) return;
@@ -180,7 +181,7 @@ export async function enrollDedicatedVm(row: Service, fleet: DedicatedMailFleet)
       throw new AppError("Mail worker registration belongs to a different VM.", 409);
     workerId = existing.id;
   } else {
-    const saved = await connectDedicatedWorkerServer(fleet, row.id, owned.id, await vm.ssh.connection(), existing?.id);
+    const saved = await connectDedicatedWorkerServer(fleet, row.id, owned.id, await temporarySshConnection(vm.ssh), existing?.id);
     workerId = saved.id;
     sshExpiresAt = saved.expiresAt;
   }

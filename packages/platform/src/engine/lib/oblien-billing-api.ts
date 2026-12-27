@@ -3,7 +3,7 @@ import { withDiagnosticSpan } from "@repo/core/diagnostics/node";
 import { z } from "zod";
 import { AppError, hostedCheckoutUrl } from "@repo/core";
 import { OperationError } from "@repo/contracts";
-import { Oblien, withOblienThrottleRetry, oblienApiBaseUrl, oblienApiUrl, toOblienVmOffer, toOblienVmPolicy, cloudBillingContract } from "@repo/adapters";
+import { OblienBilling, type OblienRequestOptions, withOblienThrottleRetry, oblienApiBaseUrl, oblienApiUrl, toOblienVmOffer, toOblienVmPolicy, cloudBillingContract } from "@repo/adapters";
 import { isDeepStrictEqual } from "node:util";
 import { computeBillingModeSchema, oblienCapacityCatalogSchema, oblienCapacityPoolSchema, oblienNamespaceCapacitySchema } from "./oblien-capacity";
 
@@ -318,28 +318,25 @@ export class OblienBillingApi {
   }
   private readonly baseUrl: string;
   private readonly fetcher: typeof fetch;
-  private readonly billing: Oblien["billing"];
+  private readonly billing: OblienBilling;
 
   constructor(private readonly options: {
-    clientId?: string; clientSecret?: string; baseUrl?: string;
+    token?: string; baseUrl?: string;
     fetch?: typeof fetch; timeoutMs?: number;
   } = {}) {
     const url = oblienApiBaseUrl(options.baseUrl);
     this.baseUrl = url.toString().replace(/\/+$/, "");
     this.fetcher = options.fetch ?? fetch;
-    // The SDK has no client-wide fetch/timeout option. Replace this transport
-    // so the official billing module owns endpoints and request formatting while
-    // we retain timeouts, strict HTTP errors, and credential-safe redirects.
-    const client = new Oblien({ token: "", baseUrl: this.baseUrl });
-    client._http.request = <T>(request: Parameters<Oblien["_http"]["request"]>[0]) => this.request<T>(request);
-    this.billing = client.billing;
+    // The SDK formats billing requests. Our transport sends public reads
+    // without credentials and checks reseller authentication for management.
+    this.billing = new OblienBilling({ _http: { request: (request) => this.request(request) } });
   }
 
-  private request<T>(input: Parameters<Oblien["_http"]["request"]>[0]): Promise<T> {
+  private request<T>(input: OblienRequestOptions): Promise<T> {
     return withDiagnosticSpan({ kind: "operation", component: "oblien-billing", operation: "oblien.billing", method: input.method }, () => this.requestBilling<T>(input), { kind: "client" });
   }
 
-  private async requestBilling<T>({ method, path, body, query, signal }: Parameters<Oblien["_http"]["request"]>[0]): Promise<T> {
+  private async requestBilling<T>({ method, path, body, query, signal }: OblienRequestOptions): Promise<T> {
     const meteredPricing = method === "GET" && path === "/pricing/calculator";
     if (!path.startsWith("/billing/") && !meteredPricing) throw new Error("Billing transport only accepts billing routes");
     const url = oblienApiUrl(oblienApiBaseUrl(this.baseUrl), path);
@@ -351,11 +348,10 @@ export class OblienBillingApi {
     const parent = diagnosticTraceparent();
     if (parent) headers.traceparent = parent;
     if (!publicRead) {
-      if (!this.options.clientId || !this.options.clientSecret) {
+      if (!this.options.token?.trim()) {
         throw new AppError("Cloud billing is not configured", 503, "BILLING_NOT_CONFIGURED");
       }
-      headers["X-Client-ID"] = this.options.clientId;
-      headers["X-Client-Secret"] = this.options.clientSecret;
+      headers.Authorization = `Bearer ${this.options.token}`;
     }
     if (body !== undefined) headers["Content-Type"] = "application/json";
     let response: Response;
@@ -379,7 +375,7 @@ export class OblienBillingApi {
       // Do not forward provider bodies: they can contain account or payment data.
       const code = providerErrorCode(payload);
       const capacityUnavailable = code === "capacity_unavailable" || code === "billing_capacity_unavailable";
-      const diagnostic = providerDiagnostic(payload, [this.options.clientId, this.options.clientSecret]);
+      const diagnostic = providerDiagnostic(payload, [this.options.token]);
       const checkoutExpired = method === "POST" && path === "/billing/checkout" &&
         response.status === 410 && EXPIRED_CHECKOUT_CODES.has(code);
       // Oblien can return SQL failures as HTTP 400. Those are provider faults,

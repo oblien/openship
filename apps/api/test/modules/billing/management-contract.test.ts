@@ -52,7 +52,7 @@ describe("Manage service renewal coverage", () => {
     const paidThrough = advanced ? c.subscription.periodStart! : c.end;
     const deadline = new Date(Date.parse(paidThrough) + 37 * 3600_000).toISOString();
     const provider = new OblienBillingApi({
-      clientId: "test-id", clientSecret: "test-secret",
+      token: "test-token",
       fetch: (async url => {
         const request = new URL(String(url));
         expect(request.pathname).toBe("/v2/billing/entitlement");

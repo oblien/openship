@@ -14,7 +14,7 @@ async function readTransfer(network: unknown, covered = true) {
   const payload = { ...entitlement, computeCovered: covered, capacity: {
     ...entitlement.capacity, computeCovered: covered, network,
   } };
-  const api = new OblienBillingApi({ clientId: "test-id", clientSecret: "test-secret",
+  const api = new OblienBillingApi({ token: "test-token",
     fetch: (async () => Response.json(providerBillingFixture(payload))) as typeof fetch });
   const result = await api.getEntitlement("os-one");
   assertOblienEntitlementMatchesSubscription(result, subscription);

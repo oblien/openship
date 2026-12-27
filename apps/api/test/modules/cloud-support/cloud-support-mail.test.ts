@@ -16,8 +16,7 @@ const state = vi.hoisted(() => ({
     CLOUD_MODE: true,
     DEPLOY_MODE: "docker",
     INTERNAL_TOKEN: "operator-test-token",
-    OBLIEN_CLIENT_ID: "fixture-owner",
-    OBLIEN_CLIENT_SECRET: "fixture-secret",
+    OBLIEN_TOKEN: "fixture-owner",
     OBLIEN_API_URL: "",
   },
   service: null as CloudSupportService | null,
@@ -94,7 +93,7 @@ beforeAll(async () => {
     for await (const chunk of req) parts.push(Buffer.from(chunk));
     if (req.method === "POST" && req.url === "/v2/mail/openship/messages") {
       const mail = JSON.parse(Buffer.concat(parts).toString());
-      if (req.headers["x-client-id"] !== "fixture-owner" || req.headers["x-client-secret"] !== "fixture-secret") {
+      if (req.headers.authorization !== "Bearer fixture-owner") {
         res.writeHead(401).end();
       } else if (mail.to.includes(rejectRecipient)) {
         res.writeHead(422).end(JSON.stringify({ success: false, code: "mail_invalid_address" }));
