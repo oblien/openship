@@ -333,14 +333,17 @@ const HEALTH_SNAPSHOTS = new Map<string, WorkloadHealthSnapshot>();
 /** Container ids owned by each watcher group. The Docker event accelerator uses
  * this index to ignore CI/helper/unmanaged-container noise without duplicating
  * workload resolution. It is rebuilt only by the authoritative full state read. */
-const TRACKED_CONTAINERS = new Map<string, Set<string>>();
+const TRACKED_CONTAINERS = new Map<string, {
+  ids: Set<string>;
+  logCursor: { after?: string };
+}>();
 
 export function listWorkloadHealthSnapshots(organizationId: string): WorkloadHealthSnapshot[] {
   return [...HEALTH_SNAPSHOTS.values()].filter((row) => row.organizationId === organizationId);
 }
 
 export function isTrackedHealthContainer(groupKey: string, containerId: string): boolean {
-  return TRACKED_CONTAINERS.get(groupKey)?.has(containerId) ?? false;
+  return TRACKED_CONTAINERS.get(groupKey)?.ids.has(containerId) ?? false;
 }
 
 /** The fields of a `docker ps -a` row this module reads. */
@@ -1227,6 +1230,7 @@ async function sweepServerGroup(ctx: GroupContext): Promise<void> {
       await scanServerGroupApplicationFailures({
         runtime: handle.runtime,
         targets: handle.appFailureTargets,
+        cursor: TRACKED_CONTAINERS.get(candidateWatchGroupKey(first))?.logCursor,
         remainingMs: deadline - Date.now(),
       });
     }
@@ -1354,10 +1358,11 @@ async function readServerGroup(
     // Publish the ownership index in one atomic replacement after workload
     // resolution. Event handling reads this; it never derives ownership itself.
     if (!ctx.currentOnly) {
-      TRACKED_CONTAINERS.set(
-        candidateWatchGroupKey(first),
-        new Set(pending.map((entry) => entry.workload.containerId)),
-      );
+      const key = candidateWatchGroupKey(first);
+      TRACKED_CONTAINERS.set(key, {
+        ids: new Set(pending.map((entry) => entry.workload.containerId)),
+        logCursor: TRACKED_CONTAINERS.get(key)?.logCursor ?? {},
+      });
     }
 
     // Spend the inspect budget where it decides something. The container list already

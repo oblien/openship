@@ -119,8 +119,9 @@ If the line is visible but there's no alert, check the following:
 - The scanner reads running production containers on scheduled checks. Manual and filtered checks
   skip this scan. Scanning also pauses during deployment and for two minutes afterward.
 - Only the latest 500 lines per scanned container are read. A burst of logs can push a failure
-  out of view before the five-minute window ends. Each scan reads at most 60 containers per server group. With a
-  stable scan order, containers beyond that limit can be missed repeatedly.
+  out of view before the five-minute window ends. Each scan reads at most 60 containers per server group. The next scan
+  resumes after the last container read. On a busy server the log window can still expire before
+  the next turn. Restarting the controller resets the rotation.
 - Check the last alert for that project and failure. A new deployment keeps the same reminder
   schedule. Multiple failures due in one scan appear together in a single project alert.
 

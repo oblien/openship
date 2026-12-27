@@ -209,6 +209,8 @@ export async function scanServerGroupApplicationFailures(opts: {
   nowMs?: number;
   remainingMs?: number;
   maxContainers?: number;
+  /** Owned by one server watch group and retired with that group's container index. */
+  cursor?: { after?: string };
   logTail?: number;
   isEnabled?: ReturnType<typeof applicationFailureCheck>;
 }): Promise<void> {
@@ -248,19 +250,30 @@ export async function scanServerGroupApplicationFailures(opts: {
     });
 
     if (abandoned) return;
-    const reads: {
-      batch: { target: ApplicationFailureProjectTarget; entries: LogEntry[]; pending: number };
-      containerId: string;
-    }[] = [];
-    for (const target of enabled) {
-      const ids = target.containerIds.slice(0, maxContainers - reads.length);
-      const batch = { target, entries: [] as LogEntry[], pending: ids.length };
-      for (const containerId of ids) reads.push({ batch, containerId });
-      if (reads.length === maxContainers) break;
+    // Opt-in lookups finish out of order. Resume after a stable identity so
+    // removing a container or changing the listing order cannot reset coverage.
+    const queue = enabled.flatMap(target => {
+      const batch = { target, entries: [] as LogEntry[], pending: 0 };
+      return target.containerIds.map(containerId => ({
+        batch, containerId, key: target.projectId + ":" + containerId,
+      }));
+    });
+    const { cursor } = opts;
+    if (queue.length === 0) {
+      if (cursor) cursor.after = undefined;
+      return;
     }
+    if (cursor) queue.sort((a, b) => compareCodeUnits(a.key, b.key));
+    const after = cursor?.after;
+    const start = after ? Math.max(0, queue.findIndex(item => item.key > after)) : 0;
+    const count = Math.min(queue.length, maxContainers);
+    const reads = Array.from({ length: count }, (_, index) => queue[(start + index) % queue.length]!);
+    for (const { batch } of reads) batch.pending++;
 
-    await mapWithLimit(reads, CONCURRENCY, async ({ batch, containerId }) => {
+    await mapWithLimit(reads, CONCURRENCY, async ({ batch, containerId, key }) => {
       if (abandoned) return;
+      // Advance on admission, including failed reads, never past unstarted work.
+      if (cursor) cursor.after = key;
       const { target, entries } = batch;
       try {
         const rows = await withTimeout(
