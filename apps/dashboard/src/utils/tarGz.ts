@@ -103,6 +103,14 @@ function folderCollector(checkSite: boolean) {
   };
 }
 
+/** Standalone pages use the same source and public-site validation as folders. */
+export function collectHtmlFile(file: File, checkSite = false): FolderSelection {
+  if (!/\.html?$/i.test(file.name) || !file.size) return { source: [] };
+  const collector = folderCollector(checkSite);
+  collector.add({ path: "index.html", file });
+  return collector.finish();
+}
+
 /** Strip the root-folder segment from the directory picker's relative paths. */
 export function collectFolderFiles(files: FileList | File[], checkSite = false): FolderSelection {
   const collector = folderCollector(checkSite);

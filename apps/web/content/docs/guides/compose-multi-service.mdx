@@ -29,6 +29,12 @@ glance:
 Click any row to open that service's full screen. Repo updates preserve your explicit edits and apply
 other changes automatically — see [how Compose changes merge](#when-the-repo-and-your-edits-disagree-drift).
 
+### Run more than one instance
+
+For a new project, you can [connect a Docker Swarm manager on a single VPS](/docs/guides/mcp-clusters-and-scaling#run-multiple-instances-on-one-vps) and choose it in **Topology → Scale** before the first deployment. The instance count applies to every stateless service. With two instances, a stateless web app and worker each run twice. A database with a local volume stays on the manager with one instance.
+
+Ordinary Docker deployments keep their existing behavior. Adding `deploy.replicas` to a Compose file does not switch the project to Swarm.
+
 ### Private services on a server with another proxy
 
 A stack with no domains or public routes can run without Openship's edge. Private services with no

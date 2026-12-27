@@ -5,7 +5,7 @@ import { installNodeErrorReporting, withErrorContext } from "@repo/core/diagnost
 import { parentPort, workerData } from "node:worker_threads";
 import type { NativePlatformOptions } from "./native-config";
 import type { ExecutionContext } from "./context";
-import type { ApplyServerContainerInput, ServerContainerInput } from "@repo/contracts";
+import type { ApplyServerContainerInput, ServerContainerInput, ServerMonitorOptions } from "@repo/contracts";
 import { JobCollectionSchemas, JobResourceSchemas } from "@repo/contracts";
 import { AnalyticsProjectSchemas, AnalyticsServerSchemas, AnalyticsCollectionSchemas } from "@repo/contracts";
 import { IssueCollectionSchemas, IssueJobSchemas } from "@repo/contracts";
@@ -271,7 +271,7 @@ try {
           ? await kernel.servers.openInstallStream(context as ExecutionContext, input[0] as string, input[1] as InstallServerComponentsInput, { signal: abort.signal })
           : kind === "servers.installEvents"
             ? await kernel.servers.openInstallEvents(context as ExecutionContext, input[0] as ServerInstallSessionInput, { signal: abort.signal })
-            : await kernel.servers.openMonitor(context as ExecutionContext, input[0] as string, { signal: abort.signal });
+            : await kernel.servers.openMonitor(context as ExecutionContext, input[0] as string, { signal: abort.signal, format: input[1] as ServerMonitorOptions["format"] });
         const streamId = String(++streamSequence);
         streams.set(streamId, { iterator: result.data[Symbol.asyncIterator](), abort });
         return { streamId, context: result.context };

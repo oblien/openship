@@ -466,6 +466,7 @@ async function currentDrift(
   project: Project,
   upstream: UpstreamDrift,
   deadline: number,
+  includeChanges = false,
 ): Promise<DriftStatus> {
   // Only read private releases for the current requester, after the shared poll.
   // A tag retrieved with their credentials must never enter the shared cache.
@@ -475,7 +476,7 @@ async function currentDrift(
     const release = await resolvePrivateGitHubImageRelease(source, actor);
     if (release) upstream = { ...upstream, latestVersion: release.version };
   }
-  const status = await evaluateDrift(project, upstream, actor);
+  const status = await evaluateDrift(project, upstream, actor, includeChanges);
   if (status.supported && status.mode === "image") {
     await verifyUnknownImageDrift(project, status, deadline - RESPONSE_MARGIN_MS);
   }
@@ -588,7 +589,7 @@ export async function getProjectDrift(
   if (!hasDeployedSide(project)) return { supported: false };
   const deadline = Date.now() + FEED_BUDGET_MS;
   return withTimeout(
-    pollUpstream(ctx, project).then((upstream) => currentDrift(ctx, project, upstream, deadline)),
+    pollUpstream(ctx, project).then((upstream) => currentDrift(ctx, project, upstream, deadline, true)),
     FEED_BUDGET_MS,
     "Project update check timed out",
   ).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/updates/updates.service"); return ({ supported: false }); });

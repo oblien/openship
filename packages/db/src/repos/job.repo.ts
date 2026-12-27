@@ -3,7 +3,7 @@
  * runner at boot; job_run holds execution history.
  */
 
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { generateId } from "@repo/core";
 import type { Database } from "../client";
 import { job } from "../schema/job";
@@ -87,6 +87,21 @@ export function createJobRepo(db: Database) {
         .update(job)
         .set({ ...patch, updatedAt: new Date() })
         .where(eq(job.key, key));
+    },
+
+    async completeOnceCommand(id: string, runAt: Date): Promise<boolean> {
+      const [row] = await db
+        .update(job)
+        .set({ enabled: false, runAt: null, updatedAt: new Date() })
+        .where(and(
+          eq(job.id, id),
+          eq(job.actionType, "command"),
+          eq(job.scheduleType, "once"),
+          eq(job.enabled, true),
+          eq(job.runAt, runAt),
+        ))
+        .returning();
+      return !!row;
     },
 
     async create(data: Omit<NewJob, "id" | "createdAt" | "updatedAt">): Promise<Job> {

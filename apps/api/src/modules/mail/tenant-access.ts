@@ -19,7 +19,7 @@ import { AppError } from "@repo/core";
 import { ensureTenantDatabase } from "@repo/platform/engine/modules/mail/admin/tenant-database";
 import { assertTenantDomain, reserveVerifiedMailDomain } from "@repo/platform/engine/modules/mail/admin/tenant-domains";
 import { createDomainHandler } from "./admin/admin.controller";
-import { getAlias } from "./admin/aliases.service";
+import { getAlias } from "@repo/platform/engine/modules/mail/admin/aliases.service";
 import { getRequestContext } from "../../lib/request-context";
 import { permission } from "../../lib/permission";
 

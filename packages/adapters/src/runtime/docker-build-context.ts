@@ -324,6 +324,7 @@ async function materializeLocalSource(
   sourcePath: string,
   targetPath: string,
   outputDirectory?: string,
+  trustedGitRoot?: string,
 ): Promise<void> {
   // A real SUBDIRECTORY only. "" and "." mean "the output is the source tree",
   // where there is nothing gitignored to re-add — and passing "." would re-add the
@@ -331,7 +332,7 @@ async function materializeLocalSource(
   // stack whose outputDirectory is "." (most backend ones).
   const outDir = outputDirectory?.trim().replace(/^\.\//, "").replace(/^\/+|\/+$/g, "");
   const alsoInclude = outDir && outDir !== "." ? [outDir] : undefined;
-  const { args, cleanup } = await prepareSourceTarArgs(sourcePath, { alsoInclude });
+  const { args, cleanup } = await prepareSourceTarArgs(sourcePath, { alsoInclude, trustedGitRoot });
   try {
     await new Promise<void>((resolve, reject) => {
       const create = spawn("tar", args, { env: getTarCreateEnv() });
@@ -566,7 +567,7 @@ export async function prepareSourceTree(
       !opts?.perServiceBuildContexts && !dockerBuildContextDirectory(config);
 
     if (config.localPath) {
-      await materializeLocalSource(config.localPath, contextDir, config.outputDirectory);
+      await materializeLocalSource(config.localPath, contextDir, config.outputDirectory, config.trustedGitRoot);
     } else {
       // Pass the log callback so the clone's stderr/progress lines land in the
       // build-log stream. A fresh clone already contains only tracked files, so

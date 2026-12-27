@@ -123,7 +123,7 @@ export async function createNativePlatform(value: NativePlatformOptions): Promis
   if (options.recovery !== undefined && !["none", "exclusive"].includes(options.recovery)) throw new ValidationError("Invalid recovery policy");
   if (options.recovery === "exclusive" && (options.storage.driver !== "pglite" || options.storage.dataDir === "memory://"))
     throw new ValidationError("Exclusive recovery requires an owned file-backed PGlite database");
-  if (options.runtime === "cloud" && (!options.cloud?.clientId || !options.cloud.clientSecret)) throw new ValidationError("Cloud runtime credentials are required");
+  if (options.runtime === "cloud" && !options.cloud?.token?.trim()) throw new ValidationError("Cloud runtime credentials are required");
   if (options.cloud?.hosted && (!options.cloud.redisUrl || options.storage.driver !== "postgres")) throw new ValidationError("Hosted cloud mode requires PostgreSQL and Redis");
   const reserved = /^(?:HOME|USERPROFILE|NODE_OPTIONS|NODE_ENV|DATABASE_URL|PGLITE_DATA_DIR|POSTGRES_|PG[A-Z]|BETTER_AUTH_SECRET|INTERNAL_TOKEN|CLOUD_MODE|DEPLOY_MODE|REDIS_URL|OPENSHIP_(?:NATIVE|DB_|INSTANCE_|DATA_DIR|MIGRATIONS_DIR|PGLITE_ASSETS_DIR|CACHE_STORE|JOB_RUNNER|REQUIRE_REDIS|DEV_LOCK_TAKEOVER|HOST_CONTROL))/;
   for (const [key, val] of Object.entries(options.environment ?? {})) {
@@ -159,7 +159,7 @@ export async function createNativePlatform(value: NativePlatformOptions): Promis
     DATABASE_URL: options.storage.driver === "postgres" ? options.storage.url : "",
     BETTER_AUTH_SECRET: options.encryptionKey, INTERNAL_TOKEN: randomUUID() + randomUUID(),
     DEPLOY_MODE: options.runtime, CLOUD_MODE: String(options.cloud?.hosted === true),
-    OBLIEN_CLIENT_ID: options.cloud?.clientId ?? "", OBLIEN_CLIENT_SECRET: options.cloud?.clientSecret ?? "",
+    OBLIEN_TOKEN: options.cloud?.token ?? "",
     OPENSHIP_MIGRATIONS_DIR: join(assets, "migrations"), OPENSHIP_PGLITE_ASSETS_DIR: join(assets, "pglite"),
     MAIL_SERVER_ENGINE_DIR: join(assets, "engine"),
     OPENSHIP_GEOIP_DB: options.environment?.OPENSHIP_GEOIP_DB ?? join(assets, "assets/geoip/GeoLite2-Country.mmdb"),
@@ -285,7 +285,7 @@ export async function createNativePlatform(value: NativePlatformOptions): Promis
     openContainerApplyEvents: (ctx, id, input, settings = {}) => openStreamValues<DeploymentEvent>("servers.containerApplyEvents", ctx, [id, input], settings.signal),
     openInstallStream: (ctx, id, input, settings = {}) => openStreamValues<DeploymentEvent>("servers.installComponents", ctx, [id, input], settings.signal),
     openInstallEvents: (ctx, input = {}, settings = {}) => openStreamValues<DeploymentEvent>("servers.installEvents", ctx, [input], settings.signal),
-    openMonitor: (ctx, id, settings = {}) => openStreamValues<DeploymentEvent>("servers.monitor", ctx, [id], settings.signal),
+    openMonitor: (ctx, id, settings = {}) => openStreamValues<DeploymentEvent>("servers.monitor", ctx, [id, settings.format], settings.signal),
   };
   const operator: NativeOperator | undefined = options.administration ? Object.freeze<NativeOperator>({
     notices: Object.freeze<NativeOperator["notices"]>({

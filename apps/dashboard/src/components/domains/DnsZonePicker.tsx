@@ -9,6 +9,7 @@ import {
   cloudflareCanListZones,
   digitalOceanDnsEnabled,
   cloudflareDnsEnabled,
+  getCredentialProvider,
   isValidCustomHostname,
   isWildcardHostname,
   routingDnsSupportsApexCname,
@@ -22,6 +23,7 @@ import { DnsProviderConnectModal } from "./DnsProviderConnectModal";
 import { CloudflareTokenPermissions } from "./CloudflareTokenPermissions";
 import { interpolate, useI18n } from "@/components/i18n-provider";
 import { ProviderChoiceCards } from "@/components/shared/ProviderChoiceCards";
+import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureProviderLogo";
 import { Button } from "@/components/ui/button";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { Input } from "@/components/ui/input";
@@ -405,7 +407,7 @@ export function DnsZonePicker({
       setZoneRetry((n) => n + 1);
     } else selectConnection(connection.id, !!resume.current);
   };
-  const connectionActions = provider ? (
+  const credentials = provider ? (
     <CredentialForm
       key={provider.id}
       provider={provider}
@@ -432,6 +434,21 @@ export function DnsZonePicker({
     </p>
   );
 
+  const providerName = provider?.label ?? getCredentialProvider(providerId)?.label ?? providerId;
+  const connectionActions = fixed ? (
+    <div className="grid min-w-0 items-start gap-5 rounded-2xl bg-card p-5 @min-[40rem]/dns:grid-cols-2">
+      <div className="flex items-start gap-3">
+        <InfrastructureProviderLogo providerId={providerId} large />
+        <div className="min-w-0 space-y-1">
+          <p className="text-base font-semibold">{providerName}</p>
+          <p className="break-words text-sm leading-relaxed text-muted-foreground">
+            {interpolate(t.autoDns.reviewDomain, { domain: hostname })}
+          </p>
+        </div>
+      </div>
+      <div className="min-w-0">{credentials}</div>
+    </div>
+  ) : credentials;
   const showConnection = !lockConnection && (connections.length > 0 || loading);
   const showDomain = !fixed && !addingAccount && !needsVerification && !needsDnsGrant && !error &&
     (loading || zones.length > 0 || (!connectionId && connections.length > 0));
@@ -439,22 +456,34 @@ export function DnsZonePicker({
   return (
     <fieldset
       disabled={disabled || checkingAccount}
-      className="@container/dns grid min-w-0 grid-cols-1 gap-4 border-t border-border/50 pt-4"
+      className={`@container/dns grid min-w-0 grid-cols-1 gap-4${fixed ? "" : " border-t border-border/50 pt-4"}`}
     >
-      <legend className="sr-only">{provider?.label ?? providerId}</legend>
+      <legend className="sr-only">{providerName}</legend>
       {(showConnection || showDomain) && (
-        <div className={showConnection && showDomain
+        <div className={fixed
+          ? "grid min-w-0 items-center gap-3 rounded-2xl bg-card p-4 @min-[32rem]/dns:grid-cols-[minmax(0,1fr)_minmax(17rem,44%)]"
+          : showConnection && showDomain
           ? "grid grid-cols-1 items-end gap-4 @min-[30rem]/dns:grid-cols-2"
           : "min-w-0"
         }>
+          {fixed && (
+            <div className="flex min-w-0 items-center gap-3">
+              <InfrastructureProviderLogo providerId={providerId} large />
+              <div className="min-w-0">
+                <p className="text-base font-semibold">{providerName}</p>
+                <bdi dir="ltr" className="break-all text-sm text-muted-foreground">{hostname}</bdi>
+              </div>
+            </div>
+          )}
           {showConnection && (
-            <div className="min-w-0 space-y-1.5">
-              <label htmlFor={id + "-connection"} className="block text-sm font-medium">
+            <div className={fixed ? "grid min-w-0 items-center gap-2 @min-[36rem]/dns:grid-cols-[auto_minmax(0,1fr)]" : "min-w-0 space-y-1.5"}>
+              <label htmlFor={id + "-connection"} className={fixed ? "text-sm text-muted-foreground" : "block text-sm font-medium"}>
                 {t.autoDns.connection.connection}
               </label>
               {connections.length ? (
                 <CustomSelect
                   id={id + "-connection"}
+                  triggerClassName={fixed ? "bg-muted/70 hover:bg-muted" : undefined}
                   aria-label={t.autoDns.connection.connection}
                   variant="filled"
                   disabled={disabled}
@@ -687,7 +716,7 @@ export function DnsZonePicker({
                 />
                 <p role="alert" className="min-w-0 flex-1 break-words text-sm">
                   {issue.denial ? interpolate(copy.zoneAccess, {
-                    provider: provider?.label ?? providerId,
+                    provider: providerName,
                     zone: zone.name,
                   }) : issue.error}
                 </p>
@@ -833,6 +862,10 @@ export function DnsZonePicker({
             )}
           </div>
         </>
+      ) : fixed && !connectionId ? (
+        <p role="status" className="break-words text-sm text-muted-foreground">
+          {interpolate(t.autoDns.chooseAccount, { domain: hostname })}
+        </p>
       ) : (
         <p role="status">
           {!connectionId && connections.length ? copy.selectConnection : copy.empty}

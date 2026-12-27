@@ -98,11 +98,13 @@ export function SendingLimitRow({
   identity,
   limits,
   kind,
+  label,
   showLabel = true,
 }: {
   identity: string;
   limits: SendingLimits;
   kind: SendingIdentityKind;
+  label?: string;
   showLabel?: boolean;
 }) {
   const { t, locale } = useI18n();
@@ -115,7 +117,7 @@ export function SendingLimitRow({
     <>
       {limit != null && limit > 0 && <QuotaRing label={c.monthlySending} used={used} limit={limit} />}
       <span className="min-w-0 flex-1">
-        {showLabel && <span className="block text-xs text-muted-foreground">{c.monthlySending}</span>}
+        {showLabel && <span className="block text-sm text-muted-foreground">{label ?? c.monthlySending}</span>}
         <span
           className="text-sm font-medium tabular-nums"
           title={usage?.monthlyCap === null ? c.workspaceAllowance : undefined}
@@ -128,7 +130,7 @@ export function SendingLimitRow({
               {limit != null && <span className="font-normal text-muted-foreground">/ {limit.toLocaleString(locale)}</span>}
             </bdi>
           )}
-          {usage && limit === null && <span className="ms-1.5 text-xs font-normal text-muted-foreground">{c.fromPlanAllowance}</span>}
+          {usage && limit === null && <span className="ms-1.5 text-sm font-normal text-muted-foreground">{c.fromPlanAllowance}</span>}
         </span>
       </span>
     </>

@@ -11,6 +11,7 @@ const mock = vi.hoisted(() => ({
   pricing: vi.fn(),
   createSession: vi.fn(),
   upload: vi.fn(),
+  scan: vi.fn(),
   staticUpload: vi.fn(),
   prepareStatic: vi.fn(),
   openStatic: vi.fn(),
@@ -83,7 +84,46 @@ async function select(...paths: string[]) {
   await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
 }
 
+async function pickFile(name: string) {
+  const input = host.querySelector<HTMLInputElement>("input[accept]")!;
+  const file = new File(["contents"], name);
+  Object.defineProperty(input, "files", { value: [file], configurable: true });
+  await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+  return file;
+}
+
 describe("FolderUpload", () => {
+  it("stages an HTML page on Cloud and refuses a ZIP before requesting credentials", async () => {
+    await act(async () => root.render(<FolderUpload />));
+    await pickFile("web.zip");
+    expect(button("Upload and scan")).toBeUndefined();
+    const file = await pickFile("web.html");
+    expect(mock.createSession).not.toHaveBeenCalled();
+    await act(async () => button("Upload and scan").click());
+    expect(mock.pack).toHaveBeenCalledWith([{ file, path: "index.html" }]);
+    expect(mock.upload).toHaveBeenCalledWith(session, blob);
+  });
+
+  it("inspects a self-hosted ZIP, selects an entry and reuses a single upload", async () => {
+    mock.selfHosted = true;
+    mock.createSession.mockResolvedValueOnce({ ...session, upload: { headers: { "content-type": "application/zip" } } });
+    mock.scan.mockResolvedValueOnce({ ...session, artifactEntries: ["web.dll", "api.dll"] })
+      .mockResolvedValueOnce({ ...session, artifact: { entry: "api.dll", runtime: "10.0" } });
+    await act(async () => root.render(<FolderUpload />));
+    const zip = await pickFile("web.zip");
+    expect(mock.createSession).not.toHaveBeenCalled();
+    await act(async () => button("Inspect ZIP").click());
+    expect(mock.createSession).toHaveBeenCalledWith(expect.objectContaining({ name: "web", artifact: true }));
+    expect(mock.upload).toHaveBeenCalledWith(expect.objectContaining(session), zip);
+    expect(mock.push).not.toHaveBeenCalled();
+    expect(button("Upload and scan").disabled).toBe(true);
+    await act(async () => host.querySelectorAll<HTMLInputElement>("input[type=radio]")[1]!.click());
+    await act(async () => button("Upload and scan").click());
+    expect(mock.scan).toHaveBeenLastCalledWith(session.sessionId, { entry: "api.dll" });
+    expect(mock.upload).toHaveBeenCalledTimes(1);
+    expect(mock.push).toHaveBeenCalledWith(`/deploy/${encodeUploadSlug(session.sessionId)}`);
+  });
+
   it("publishes the complete site even when hosting availability resolves after selection", async () => {
     let ready!: (status: { available: boolean; project: null }) => void;
     mock.staticUpload.mockReturnValueOnce(new Promise(resolve => { ready = resolve; }));
@@ -260,7 +300,8 @@ describe("FolderUpload", () => {
     mock.loading = true;
     await act(async () => root.render(<FolderUpload />));
     expect(host.querySelector("input[webkitdirectory]")).toBeTruthy();
-    expect(host.querySelectorAll("button")).toHaveLength(1);
+    expect(button("Choose HTML")).toBeDefined();
+    expect(button("HTML or ZIP")).toBeUndefined();
     await select("pnpm-lock.yaml", "src/index.ts", "node_modules/ignored.js");
     expect(host.textContent).toContain("2 files");
     expect(mock.createSession).not.toHaveBeenCalled();

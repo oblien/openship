@@ -3,18 +3,11 @@ import { execFile } from "node:child_process";
 import type { VMHandle } from "oblien";
 
 import { TRANSFER_EXCLUDES, safeErrorMessage } from "@repo/core";
-import { getTarCreateEnv, prepareSourceTarArgs } from "../archive";
+import { getTarCreateEnv, prepareSourceTarArgs, type TarTransferOptions } from "../archive";
 import type { CommandExecutor } from "../types";
 import { BuildLogger, sq } from "./build-pipeline";
 
-export interface DirectoryTransferOptions {
-  excludes?: string[];
-  /** When set, only these paths are transferred (overrides excludes). */
-  includes?: string[];
-  /** Paths added on top of the git-truth list to ship gitignored build output
-   *  (e.g. `.next`). See `TarTransferOptions.alsoInclude`. */
-  alsoInclude?: string[];
-}
+export type DirectoryTransferOptions = TarTransferOptions;
 
 export type LocalDirectoryTarget =
   | {
@@ -36,28 +29,25 @@ export async function transferLocalDirectory(
   logger: BuildLogger,
   options?: DirectoryTransferOptions,
 ): Promise<void> {
-  logger.log(`Transferring ${localPath} → ${target.path}...\n`);
-
   if (target.kind === "executor") {
-    await target.executor.transferIn(localPath, target.path, logger.callback, {
-      excludes: options?.excludes,
-      includes: options?.includes,
-      alsoInclude: options?.alsoInclude,
-    });
+    logger.log(`Transferring ${localPath} → ${target.path}...\n`);
+    await target.executor.transferIn(localPath, target.path, logger.callback, options);
 
     // Validate transfer: verify the target directory is non-empty
     await verifyExecutorTransfer(target.executor, target.path, logger);
     return;
   }
 
+  logger.log("Uploading files to the Cloud workspace...\n");
   const tarBuffer = await createTarball(localPath, options);
   const result = await target.runtime.transfer.upload({
     body: tarBuffer,
     dest: target.path,
   });
 
-  if (!result.files_extracted || result.files_extracted === 0) {
-    throw new Error("Transfer produced 0 files - upload may have failed silently");
+  // A failed extraction can report a positive count for files already written.
+  if (!result || result.success === false || !Number.isSafeInteger(result.files_extracted) || result.files_extracted < 1) {
+    throw new Error("Cloud upload failed or did not extract any files");
   }
 
   logger.log(`Uploaded ${result.files_extracted} files.\n`);
@@ -104,9 +94,8 @@ async function createTarball(
   options?: DirectoryTransferOptions,
 ): Promise<Buffer> {
   const { args, cleanup } = await prepareSourceTarArgs(localPath, {
+    ...options,
     excludes: options?.excludes ?? [...TRANSFER_EXCLUDES],
-    includes: options?.includes,
-    alsoInclude: options?.alsoInclude,
   });
 
   try {

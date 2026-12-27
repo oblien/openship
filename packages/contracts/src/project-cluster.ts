@@ -1,10 +1,13 @@
 import { Type, type Static } from "@sinclair/typebox";
+import { MAX_CLUSTER_REPLICAS } from "@repo/core";
 import type { ResourceOperationSchema } from "./resource-operations";
+const replicaCount = Type.Integer({ minimum: 1, maximum: MAX_CLUSTER_REPLICAS });
+const imageRepository = Type.Optional(Type.String({ minLength: 3, maxLength: 255 }));
 const nullableString = Type.Union([Type.String(), Type.Null()]);
 export const ClusterWorkloadConfigSchema = Type.Object(
   {
-    replicas: Type.Integer({ minimum: 1, maximum: 100 }),
-    imageRepository: Type.Optional(Type.String({ minLength: 3, maxLength: 255 })),
+    replicas: replicaCount,
+    imageRepository,
     mounts: Type.Optional(
       Type.Array(
         Type.Object(
@@ -45,12 +48,18 @@ export const ProjectClusterSchema = Type.Object({
   clusterId: nullableString,
   serverId: Type.Optional(nullableString),
   config: Type.Union([ClusterWorkloadConfigSchema, Type.Null()]),
+  /** An existing Docker release may move only to its own registered Swarm manager. */
+  canMigrateToSwarm: Type.Optional(Type.Literal(true)),
   requiresImageRepository: Type.Optional(Type.Boolean()),
   unavailableReason: Type.Optional(nullableString),
+  /** Restrictions on choosing a new destination. The current cluster stays selectable. */
+  targetRestrictions: Type.Optional(
+    Type.Object({ k3s: Type.Optional(Type.String()), swarm: Type.Optional(Type.String()) }),
+  ),
   updatedAt: Type.String(),
   activeDeploymentId: nullableString,
   activeClusterId: nullableString,
-  activeReplicas: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+  activeReplicas: Type.Optional(replicaCount),
   internalHost: nullableString,
   observedAt: Type.Optional(nullableString),
   status: Type.Union([ClusterWorkloadStatusSchema, Type.Null()]),
@@ -77,8 +86,19 @@ export const ProjectClusterSchemas = {
     action: "write",
     input: Type.Object(
       {
-        replicas: Type.Integer({ minimum: 1, maximum: 100 }),
+        replicas: replicaCount,
         expectedDeploymentId: Type.String(),
+        migration: Type.Optional(
+          Type.Object(
+            {
+              clusterId: Type.String({ minLength: 1, maxLength: 128 }),
+              imageRepository,
+              acknowledgeDowntime: Type.Literal(true),
+              stateless: Type.Literal(true),
+            },
+            { additionalProperties: false },
+          ),
+        ),
         expectedUpdatedAt: Type.String(),
       },
       { additionalProperties: false },

@@ -27,7 +27,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await client.exec(
-    'TRUNCATE notification_delivery, notification_channel, oblien_webhook_event, audit_event, "user" CASCADE',
+    'TRUNCATE application_failure_reminder, notification_delivery, notification_channel, oblien_webhook_event, audit_event, "user" CASCADE',
   );
 });
 afterAll(async () => {
@@ -220,5 +220,64 @@ describe("inbox acknowledgement preserves delivery progress", () => {
     expect(await delivery.unseenCount(data.userId, data.organizationId)).toBe(0);
     expect(await delivery.unseenCount("u2", data.organizationId)).toBe(1);
     expect(await delivery.unseenCount(data.userId, "org2")).toBe(1);
+  });
+});
+
+describe("application failure reminders", () => {
+  const at = new Date("2026-12-23T12:00:00Z");
+  const row = {
+    organizationId: "org1", projectId: "p1", failureKey: "error|checkout|timeout",
+    lastNotifiedAt: at, lastEventAt: at, streak: 1,
+  };
+
+  it("reads only the matching project, organization and failure keys inside the active window", async () => {
+    await delivery.saveFailureReminders([
+      row, { ...row, projectId: "p2" }, { ...row, organizationId: "org2", projectId: "p3" },
+      { ...row, failureKey: "warn|checkout|timeout" },
+    ]);
+    const earlier = new Date(at.getTime() - 1);
+    expect(await delivery.listFailureReminders("org1", "p1", [row.failureKey], earlier)).toEqual([row]);
+    expect(await delivery.listFailureReminders("org2", "p1", [row.failureKey], earlier)).toEqual([]);
+    expect(await delivery.listFailureReminders("org1", "p1", [row.failureKey], at)).toEqual([]);
+    await delivery.saveFailureReminders([{ ...row, lastEventAt: new Date(at.getTime() + 1) }]);
+    await delivery.deleteExpiredFailureReminders(at);
+    expect(await db.select().from(schema.applicationFailureReminder)).toEqual([
+      { ...row, lastEventAt: new Date(at.getTime() + 1) },
+    ]);
+  });
+
+  it("rechecks retirement before clearing alerts and leaves other projects alone", async () => {
+    const apps = ["p1", "p2", "p3", "p4"].map(id => ({
+      id, name: id, slug: id, groupId: id, organizationId: row.organizationId,
+    }));
+    await db.insert(schema.project).values([
+      { ...apps[0]!, activeDeploymentId: "dep1", disabledAt: at },
+      { ...apps[1]!, activeDeploymentId: "dep2" },
+      apps[2]!,
+      apps[3]!,
+    ]);
+    await delivery.saveFailureReminders(apps.map(app => ({ ...row, projectId: app.id })));
+    await delivery.deleteRetiredFailureReminders(["p1", "p2", "p3"]);
+    const remaining = await db.select().from(schema.applicationFailureReminder);
+    expect(remaining.map(item => item.projectId).sort()).toEqual(["p2", "p4"]);
+  });
+
+  it("rolls back deliveries and reminders together, then allows the same key to retry", async () => {
+    const queue = () => db.transaction(async tx => {
+      const repo = createNotificationDeliveryRepo(tx);
+      await repo.createOnce("batch", { ...data, category: "application.failure" });
+      await repo.saveFailureReminders([row]);
+    });
+    await client.exec(`ALTER TABLE application_failure_reminder ADD CONSTRAINT test_rollback CHECK (false)`);
+    try {
+      await expect(queue()).rejects.toThrow();
+      expect(await db.select().from(schema.notificationDelivery)).toHaveLength(0);
+      expect(await db.select().from(schema.applicationFailureReminder)).toHaveLength(0);
+    } finally {
+      await client.exec("ALTER TABLE application_failure_reminder DROP CONSTRAINT test_rollback");
+    }
+    await queue();
+    expect(await db.select().from(schema.notificationDelivery)).toHaveLength(1);
+    expect(await db.select().from(schema.applicationFailureReminder)).toEqual([row]);
   });
 });

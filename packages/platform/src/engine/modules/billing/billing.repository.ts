@@ -180,7 +180,7 @@ export async function getBillingState(orgId: string, workspaceId?: CloudWorkspac
     capabilities: {
       portal: managed,
       namespaceDashboard: managed && !mailBilled && env.CLOUD_MODE
-        && Boolean(env.OBLIEN_CLIENT_ID && env.OBLIEN_CLIENT_SECRET)
+        && Boolean(env.OBLIEN_TOKEN)
         && typeof Reflect.get(getOblienClient().namespaces, "dashboardLink") === "function",
       cancellation: managed && subscription !== null && subscription.status !== "canceled" && !changingPlan,
       resumption: managed && subscription !== null && subscription.status !== "canceled" && subscription.cancelAtPeriodEnd && !changingPlan,

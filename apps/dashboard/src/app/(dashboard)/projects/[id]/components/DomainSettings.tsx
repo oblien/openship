@@ -32,6 +32,7 @@ import { useCloud } from "@/context/CloudContext";
 import { useCloudResourceKey } from "@/context/CloudResourceContext";
 import PublicEndpointsCard from "@/components/routing/PublicEndpointsCard";
 import DnsRecordCard from "@/components/domains/DnsRecordCard";
+import { copyText } from "@/lib/clipboard";
 import DnsChallengePanel from "@/components/domains/DnsChallengePanel";
 import { AutoDnsPanel } from "@/components/shared/AutoDnsPanel";
 import {
@@ -1507,7 +1508,7 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
 
   const handleCopy = async (text: string) => {
     if (!text) return;
-    await navigator.clipboard.writeText(text);
+    await copyText(text);
     showToast(t.projectSettings.domains.toast.copied, "success");
   };
 

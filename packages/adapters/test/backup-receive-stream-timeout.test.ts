@@ -32,6 +32,9 @@ vi.mock("../src/runtime/docker-exec-stream", () => ({
   daemonConnectionFrom: () => ({}),
 }));
 
+import { BareBackupExecutor } from "../src/backup/executors/bare";
+import { CommandSourceBackupExecutor } from "../src/backup/executors/command-source";
+import { DockerBackupExecutor } from "../src/backup/executors/docker";
 import { VolumeCopyProducer } from "../src/backup/producers/volume";
 import { DockerRuntime } from "../src/runtime/docker";
 import type { ServiceHandle } from "../src/backup/types";
@@ -719,5 +722,123 @@ describe("a volume restore never destroys the target before it can write", () =>
     // data instead of merely losing a restore point.
     const script = await helperScript("zstd");
     expect(script).toMatch(/the decompressor .* failed with status/);
+  });
+});
+
+describe("staged volume verification happens before the destination is opened", () => {
+  it("opts in only the docker receiver", () => {
+    expect(new DockerBackupExecutor({ docker: {} } as never).defersDestinationWrite).toBe(true);
+    expect(new BareBackupExecutor({} as never).defersDestinationWrite).toBeUndefined();
+    expect(new CommandSourceBackupExecutor({} as never, ["/data"]).defersDestinationWrite).toBeUndefined();
+  });
+
+  it("runs the hook after staging and before any destination mount", async () => {
+    const h = harness({ wait: 0 });
+    const exec = await h.executor();
+    let stagedContainers = 0;
+    await drive(
+      exec.receiveStream(SERVICE, SOURCE_ID, Readable.from([Buffer.from("x")]), {
+        compression: "none",
+        clearTarget: true,
+        beforeReplace: async () => {
+          stagedContainers = h.created.length;
+          expect(h.created[0]!.HostConfig).not.toHaveProperty("Binds");
+        },
+      }),
+      10_000,
+    );
+    expect(stagedContainers).toBe(1);
+    expect(h.created).toHaveLength(2);
+    expect(h.created[1]!.HostConfig).toMatchObject({ Binds: ["pgdata:/mnt"] });
+  });
+
+  it("does not mount the destination when the hook rejects", async () => {
+    const h = harness({ wait: 0 });
+    const exec = await h.executor();
+    await expect(
+      drive(
+        exec.receiveStream(SERVICE, SOURCE_ID, Readable.from([Buffer.from("x")]), {
+          compression: "none",
+          clearTarget: true,
+          beforeReplace: async () => {
+            throw new Error("checksum mismatch during restore");
+          },
+        }),
+        10_000,
+      ),
+    ).rejects.toThrow(/checksum mismatch/);
+    expect(h.created).toHaveLength(1);
+    expect(h.created[0]!.HostConfig).not.toHaveProperty("Binds");
+  });
+
+  it("does not mount the destination when the restore is aborted after staging", async () => {
+    const h = harness({ wait: 0 });
+    const exec = await h.executor();
+    const controller = new AbortController();
+    await expect(
+      drive(
+        exec.receiveStream(SERVICE, SOURCE_ID, Readable.from([Buffer.from("x")]), {
+          compression: "none",
+          clearTarget: true,
+          signal: controller.signal,
+          beforeReplace: async () => {
+            controller.abort();
+          },
+        }),
+        10_000,
+      ),
+    ).rejects.toThrow(/aborted/i);
+    expect(h.created).toHaveLength(1);
+    expect(h.created[0]!.HostConfig).not.toHaveProperty("Binds");
+  });
+
+  it("still replaces the destination when no hook is supplied", async () => {
+    const h = harness({ wait: 0 });
+    const exec = await h.executor();
+    await drive(
+      exec.receiveStream(SERVICE, SOURCE_ID, Readable.from([Buffer.from("x")]), {
+        compression: "none",
+        clearTarget: true,
+      }),
+      10_000,
+    );
+    expect(h.created).toHaveLength(2);
+    expect(h.created[1]!.HostConfig).toMatchObject({ Binds: ["pgdata:/mnt"] });
+  });
+
+  it("forwards the hook through the volume producer before the destination mount", async () => {
+    const h = harness({ wait: 0 });
+    const exec = await h.executor();
+    let stagedContainers = 0;
+    await drive(
+      VolumeCopyProducer.restore(
+        SERVICE,
+        exec,
+        {
+          key: "volume.tar",
+          payloadKind: "volume",
+          sha256: "",
+          sizeBytes: 1,
+          metadata: {
+            volumeId: "pgdata",
+            volumeSource: "pgdata",
+            volumeType: "volume",
+            compression: "none",
+          },
+          open: async () => Readable.from([Buffer.from("x")]),
+        },
+        {
+          clearTarget: true,
+          beforeReplace: async () => {
+            stagedContainers = h.created.length;
+            expect(h.created[0]!.HostConfig).not.toHaveProperty("Binds");
+          },
+        },
+      ),
+      10_000,
+    );
+    expect(stagedContainers).toBe(1);
+    expect(h.created).toHaveLength(2);
+    expect(h.created[1]!.HostConfig).toMatchObject({ Binds: ["pgdata:/mnt"] });
   });
 });

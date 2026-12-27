@@ -20,8 +20,7 @@ vi.mock("@repo/platform/engine/config/env", async (original) => {
       get BILLING_ENABLED() {
         return provider.enabled;
       },
-      OBLIEN_CLIENT_ID: "test-actions-id",
-      OBLIEN_CLIENT_SECRET: "test-actions-secret",
+      OBLIEN_TOKEN: "test-actions-id",
       get CLOUD_MODE() {
         return provider.cloud;
       },

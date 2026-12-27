@@ -28,11 +28,12 @@ vi.mock("@/context/ModalContext", () => ({
   useModal: () => ({ showModal: mocks.showModal, hideModal: mocks.hideModal }),
 }));
 vi.mock("@/lib/api", async () => {
-  const { getApiErrorMessage } = await import("@/lib/api/client");
+  const { getApiErrorCode, getApiErrorMessage } = await import("@/lib/api/client");
   return {
     deployApi: { trigger: mocks.trigger },
     projectsApi: {},
     isAbortError: () => false,
+    getApiErrorCode,
     getApiErrorMessage,
   };
 });
@@ -195,7 +196,7 @@ it.each(["project", "new-commit"])(
     context.hasMultipleServices = false;
     const reason = "Compose environment needs review (postgres: POSTGRES_PASSWORD).";
     mocks.trigger.mockRejectedValue(new ApiError(409, "Conflict", { error: reason }));
-    context.availableUpdate = {
+    context.availableUpdate = entry === "project" ? null : {
       supported: true,
       behind: true,
       latestInProgress: false,
@@ -221,9 +222,87 @@ it.each(["project", "new-commit"])(
       baseDictionary.projects.redeploy.errorTitle,
     );
     expect(mocks.openBuild).not.toHaveBeenCalled();
-    expect(button(baseDictionary.projects.redeploy.redeployProject).disabled).toBe(false);
+    expect(button(entry === "new-commit"
+      ? baseDictionary.projects.redeploy.redeployLatest
+      : baseDictionary.projects.redeploy.redeployProject).disabled).toBe(false);
   },
 );
+
+const latestSha = "b".repeat(40);
+const updateRevision = "c".repeat(64);
+const update: Extract<ProjectUpdateStatus, { mode: "commit" }> = {
+  supported: true, mode: "commit", branch: "main", behind: true, latestInProgress: false,
+  deployedSha: "a".repeat(40), latestSha, latestMessage: "Improve homepage\n\nLong commit body",
+  changes: { scope: "services", fileCount: 3, builds: ["web"], updateRevision },
+};
+const copy = baseDictionary.projects.redeploy;
+
+it.each([
+  [baseDictionary.projects.card.updateAvailable, { smartRoute: true, updateRevision }],
+  [copy.redeployAll, { forceAll: true }],
+] as const)("keeps the pinned commit and %s intent through the public domain warning", async (label, mode) => {
+  context.availableUpdate = update;
+  await act(async () => root.render(<Deployments />));
+  expect(container.textContent).toContain("3 files changed");
+  expect(container.textContent).toContain("web");
+  expect(container.textContent).not.toContain("Long commit body");
+  expect(container.textContent).not.toContain(copy.deployLatestTitle);
+  await act(async () => button("…").click());
+  expect(container.textContent).toContain("Long commit body");
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!.click());
+  expect(container.textContent).not.toContain("Long commit body");
+  await act(async () => button(label).click());
+  expect(mocks.trigger).not.toHaveBeenCalled();
+  const modal = mocks.showModal.mock.calls.at(-1)![0];
+  await act(async () => root.render(<><Deployments />{modal.customContent}</>));
+  await act(async () => button(copy.deployAnyway).click());
+  expect(mocks.trigger).toHaveBeenCalledExactlyOnceWith({ projectId: "project", commitSha: latestSha, ...mode });
+  expect(mocks.applyUpdate).not.toHaveBeenCalled();
+});
+
+it("refreshes a stale scope without falling back to a full redeploy", async () => {
+  context.availableUpdate = update;
+  context.domainsData.domains = [{ hostname: "example.test", serviceId: "web" }];
+  mocks.trigger.mockRejectedValueOnce(new ApiError(409, "Conflict", {
+    code: "UPDATE_SCOPE_CHANGED", error: "The update scope changed.",
+  }));
+  await act(async () => root.render(<Deployments />));
+  await act(async () => button(baseDictionary.projects.card.updateAvailable).click());
+  expect(mocks.refreshUpdate).toHaveBeenCalledTimes(2);
+  expect(mocks.trigger).toHaveBeenCalledOnce();
+  expect(mocks.openBuild).not.toHaveBeenCalled();
+  expect(mocks.showToast).toHaveBeenCalledWith("The update scope changed.", "error", copy.errorTitle);
+});
+
+it("preserves the update scope and revision when retrying after Compose review", async () => {
+  context.availableUpdate = update;
+  context.domainsData.domains = [{ hostname: "example.test", serviceId: "web" }];
+  const composeRevision = "d".repeat(64);
+  mocks.trigger.mockRejectedValueOnce({ body: {
+    code: "COMPOSE_REVIEW_REQUIRED", projectId: "project", composeRevision,
+    composeChanges: { added: [], changed: ["web"], removed: [] },
+  } });
+  await act(async () => root.render(<Deployments />));
+  await act(async () => button(baseDictionary.projects.card.updateAvailable).click());
+  const modal = mocks.showModal.mock.calls.at(-1)![0];
+  await act(async () => root.render(<><Deployments />{modal.customContent}</>));
+  await act(async () => button(copy.composeReview.apply).click());
+  expect(mocks.trigger).toHaveBeenLastCalledWith({
+    projectId: "project", commitSha: latestSha, smartRoute: true, updateRevision, composeRevision,
+  });
+});
+
+it.each([
+  [undefined, copy.scopeUnknown],
+  [{ scope: "all", fileCount: 1, builds: [] }, copy.fullBuild],
+  [{ scope: "skip", fileCount: 3, builds: [] }, copy.noBuilds],
+] as const)("only offers an explicit full redeploy when no subset is available (%s)", async (changes, summary) => {
+  context.availableUpdate = { ...update, changes: changes && { ...changes, builds: [] } };
+  await act(async () => root.render(<Deployments />));
+  expect(container.textContent).toContain(summary);
+  expect(button(copy.redeployAll).disabled).toBe(false);
+  expect([...container.querySelectorAll("button")].some(el => el.textContent === baseDictionary.projects.card.updateAvailable)).toBe(false);
+});
 
 it("shows the shared release update and clears the banner when that result clears", async () => {
   context.availableUpdate = {

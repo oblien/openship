@@ -6,22 +6,21 @@ import { OBLIEN_WEBHOOK_EVENTS, oblienWebhookUrl } from "@repo/platform/engine/l
 
 const results: Array<{ check: string; ok: boolean; skipped?: boolean; detail?: string }> = [];
 const record = (check: string, ok: boolean, detail?: string) => results.push({ check, ok, ...(detail ? { detail } : {}) });
-const clientId = process.env.OBLIEN_CLIENT_ID;
-const clientSecret = process.env.OBLIEN_CLIENT_SECRET;
+const token = process.env.OBLIEN_TOKEN?.trim();
 const apiBase = oblienApiBaseUrl(process.env.OBLIEN_API_URL);
 record("Cloud mode", process.env.CLOUD_MODE === "true");
-record("Oblien credentials configured", Boolean(clientId && clientSecret));
+record("Oblien credentials configured", Boolean(token));
 record("Webhook secret configured", Boolean(process.env.OBLIEN_WEBHOOK_SECRET));
 record("Subscription purchases enabled", process.env.BILLING_ENABLED === "true");
 
-const billing = new OblienBillingApi({ clientId, clientSecret, baseUrl: apiBase.toString() });
+const billing = new OblienBillingApi({ token, baseUrl: apiBase.toString() });
 if (process.argv.includes("--mail-sending") || process.argv.includes("--dedicated-mail-fleet")) {
   const check = "Managed mail has no direct provider credentials";
   try {
-    if (process.env.CLOUD_MODE !== "true" || !clientId || !clientSecret) throw new Error("Missing Cloud configuration");
+    if (process.env.CLOUD_MODE !== "true" || !token) throw new Error("Missing Cloud configuration");
     const { Oblien } = await import("@repo/adapters");
     const { inspectMailSending } = await import("./mail-sending-readiness");
-    const client = new Oblien({ clientId, clientSecret, baseUrl: apiBase.toString() });
+    const client = new Oblien({ token, baseUrl: apiBase.toString() });
     const { provisioned, unprovisioned, direct } = await inspectMailSending(client);
     record(check, direct.length === 0, `${provisioned} provisioned, ${unprovisioned} unprovisioned` +
       (direct.length ? ". Migrate and revoke direct keys in " + direct.join(", ") : ""));
@@ -71,9 +70,9 @@ const checks = await Promise.allSettled([
   })(),
   (async () => {
     const callback = oblienWebhookUrl(process.env.OBLIEN_WEBHOOK_URL, runtimeTarget.api);
-    if (!clientId || !clientSecret) throw new Error("Oblien credentials are missing");
+    if (!token) throw new Error("Oblien credentials are missing");
     const response = await fetch(oblienApiUrl(apiBase, "/webhooks"), {
-      headers: { "X-Client-ID": clientId, "X-Client-Secret": clientSecret },
+      headers: { Authorization: `Bearer ${token}` },
       redirect: "error", signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) throw new Error(`Webhook registry HTTP ${response.status}`);
@@ -92,9 +91,9 @@ const checks = await Promise.allSettled([
     }
   })(),
   (async () => {
-    if (!clientId || !clientSecret) throw new Error("Oblien credentials are missing");
+    if (!token) throw new Error("Oblien credentials are missing");
     const response = await fetch(oblienApiUrl(apiBase, "/namespaces?limit=1"), {
-      headers: { "X-Client-ID": clientId, "X-Client-Secret": clientSecret },
+      headers: { Authorization: `Bearer ${token}` },
       redirect: "error", signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) throw new Error(`Namespace registry HTTP ${response.status}`);

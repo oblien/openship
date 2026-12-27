@@ -511,6 +511,7 @@ export interface SetupPromptEvent {
 
 export interface ServerStats {
   cpu: number;
+  cpuCores?: number;
   memTotal: number;
   memUsed: number;
   memAvail: number;
@@ -753,6 +754,11 @@ export const systemApi = {
   availableManagedServers: () => checkedResponse(ServerCollectionSchemas.availableManaged, api.get(`${endpoints.system.servers}/managed/available`)),
   connectManagedServer: (input: Parameters<ServerOperations["connectManaged"]>[0]) => checkedResponse(ServerCollectionSchemas.connectManaged, api.post(`${endpoints.system.servers}/managed/connect`, input)),
   serverFirewall: (id: string) => checkedResponse(ServerResourceSchemas.getFirewall, api.get(`${endpoints.system.server(id)}/firewall`)),
+  serverUsageHistory: (id: string, range: { from: string; to: string }) =>
+    checkedResponse(
+      ServerResourceSchemas.usageHistory,
+      api.get(`${endpoints.system.server(id)}/usage/history?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`),
+    ),
   serverUsage: (id: string) => checkedResponse(ServerResourceSchemas.usage, api.get(`${endpoints.system.server(id)}/usage`, { timeout: 45_000 })),
   ensureServer: (id: string) => checkedResponse(ServerResourceSchemas.ensure, api.post(`${endpoints.system.server(id)}/ensure`)),
   previewServerResize: (id: string) => checkedResponse(ServerResourceSchemas.previewResize, api.get(`${endpoints.system.server(id)}/resize`)),

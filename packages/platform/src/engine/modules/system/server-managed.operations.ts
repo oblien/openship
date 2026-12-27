@@ -17,6 +17,7 @@ import type {
 import type { ResourceServices } from "../../../resource-operations";
 import type { ExecutionContext } from "../../../context";
 import { env } from "../../config/env";
+import { temporarySshConnection } from "../../lib/oblien-ssh";
 import { serverOutboundControls } from "./server-outbound.operations";
 import {
   managedConnection,
@@ -236,13 +237,9 @@ const controls: ResourceServices<typeof ManagedServerResourceSchemas> = {
   },
   async managedSshConnection(ctx, id) {
     return mutateManagedServer(ctx, id, true, async ({ workspace }) => {
-      const result = await workspace.ssh.connection();
+      const result = await temporarySshConnection(workspace.ssh);
       requireProviderSuccess(result);
-      if (
-        !result.ssh?.password ||
-        !Number.isFinite(Date.parse(result.expires_at)) ||
-        Date.parse(result.expires_at) <= Date.now()
-      )
+      if (!result.ssh?.password)
         throw new AppError(
           "The provider did not return a valid SSH connection",
           502,

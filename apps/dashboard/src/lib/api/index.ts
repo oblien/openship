@@ -178,6 +178,7 @@ export type {
   CreateAliasPayload,
   DomainDependents,
   AdditionalDomainDnsState,
+  PendingDomainDns,
   MailServerStats,
   DnsCheck,
   DnsCheckStatus,

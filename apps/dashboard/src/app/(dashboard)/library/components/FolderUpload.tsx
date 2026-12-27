@@ -1,6 +1,7 @@
 "use client";
 
-import type { StaticUploadStatus } from "@repo/core";
+import { acceptsArtifactZip } from "@repo/contracts";
+import { MAX_SOURCE_BYTES, type StaticUploadStatus } from "@repo/core";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 import { FeatureIllustration } from "@repo/ui/illustrations";
@@ -8,12 +9,12 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { usePlatform } from "@/context/PlatformContext";
 import { ServerSelectorView, useServerSelection, type ServerOption } from "@/components/shared/ServerSelector";
-import { buildFolderTarGz, collectDroppedFolder, collectFolderFiles, type FolderSelection } from "@/utils/tarGz";
+import { buildFolderTarGz, collectDroppedFolder, collectFolderFiles, collectHtmlFile, type FolderSelection } from "@/utils/tarGz";
 import { encodeUploadSlug } from "@/utils/repoSlug";
 import {
   getActiveOrganizationId, getApiErrorMessage, getApiRequestScopeVersion, subscribeActiveOrganization,
 } from "@/lib/api/client";
-import { folderApi } from "@/lib/api/folder";
+import { folderApi, type FolderScanResponse } from "@/lib/api/folder";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { useCloudDeployPricing } from "@/hooks/useCloudDeployPricing";
 
@@ -21,6 +22,9 @@ type Phase = "idle" | "reading" | "packing" | "uploading" | "publishing";
 
 interface Picked extends FolderSelection {
   name: string;
+  zip?: File;
+  scan?: FolderScanResponse;
+  entry?: string;
 }
 
 export function FolderUpload() {
@@ -34,6 +38,7 @@ export function FolderUpload() {
   const organizationId = useSyncExternalStore(subscribeActiveOrganization, getActiveOrganizationId, () => null);
   const [server, setServer] = useState<ServerOption | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const singleRef = useRef<HTMLInputElement>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState("");
@@ -50,7 +55,7 @@ export function FolderUpload() {
   const destination = useServerSelection({
     value: boundServerId ?? server?.id,
     readOnly: !!boundServerId,
-    destinationKind: "cloud",
+    destinationKind: canPublish ? "cloud" : undefined,
     onSelect: setServer,
     forDeployment: true,
     disabled: busy,
@@ -91,6 +96,19 @@ export function FolderUpload() {
     if (selection.source.length) setPicked({ name, ...selection });
   }
 
+  function selectFile(file: File) {
+    if (busy) return;
+    if (file.size > MAX_SOURCE_BYTES) return setError(copy.tooLarge);
+    if (selfHosted && file.size && /\.zip$/i.test(file.name)) {
+      setError("");
+      setPicked({ name: file.name.slice(0, -4) || "app", zip: file, source: [] });
+      return;
+    }
+    const selection = collectHtmlFile(file, checkSite);
+    if (!selection.source.length) return setError(selfHosted ? copy.chooseFile : copy.chooseHtml);
+    selectFolder(file.name.replace(/\.html?$/i, "") || "site", selection);
+  }
+
   function browse(files: FileList) {
     const root = files[0]?.webkitRelativePath?.split("/")[0];
     selectFolder(root || "app", collectFolderFiles(files, checkSite));
@@ -105,6 +123,7 @@ export function FolderUpload() {
     if (!entry || !entry.isDirectory) {
       const root = files[0]?.webkitRelativePath?.split("/")[0];
       if (root && Array.from(files).every((file) => file.webkitRelativePath.startsWith(`${root}/`))) browse(files);
+      else if (files.length === 1 && files[0]) selectFile(files[0]);
       else setError(copy.singleFolder);
       return;
     }
@@ -153,14 +172,30 @@ export function FolderUpload() {
         setPhase("idle");
         return;
       }
-      const blob = await buildFolderTarGz(files);
-      if (!current()) return;
-      setPhase("uploading");
-      const session = await folderApi.createSession({ serverId, name: picked.name });
-      if (!current()) return;
-      await folderApi.upload(session, blob);
-      if (!current()) return;
-      router.push(`/deploy/${encodeUploadSlug(session.sessionId)}`);
+      let sessionId = picked.scan?.sessionId;
+      if (!sessionId) {
+        const blob = picked.zip ?? await buildFolderTarGz(files);
+        if (!current()) return;
+        setPhase("uploading");
+        const session = await folderApi.createSession({ serverId, name: picked.name, ...(picked.zip && { artifact: true }) });
+        if (!current()) return;
+        if (picked.zip && !acceptsArtifactZip(session)) throw new Error(copy.uploadError);
+        await folderApi.upload(session, blob);
+        if (!current()) return;
+        sessionId = session.sessionId;
+      }
+      if (picked.zip && !picked.scan?.artifact) {
+        setPhase("reading");
+        const scan = await folderApi.scan(sessionId, picked.entry ? { entry: picked.entry } : {});
+        if (!current()) return;
+        if (!scan.artifact && !scan.artifactEntries?.length) throw new Error(copy.uploadError);
+        setPicked({ ...picked, scan });
+        if (!picked.entry || !scan.artifact) {
+          setPhase("idle");
+          return;
+        }
+      }
+      router.push(`/deploy/${encodeUploadSlug(sessionId)}`);
     } catch (err) {
       if (!current()) return;
       if (publish || !showCloudPricing(err)) setError(getApiErrorMessage(err, copy.uploadError));
@@ -234,6 +269,17 @@ export function FolderUpload() {
             </span>
             <span className="pointer-events-none mt-1 text-sm text-muted-foreground">{copy.dropSubtitle}</span>
           </button>
+          <input
+            hidden type="file" ref={singleRef} accept={selfHosted ? ".html,.htm,.zip" : ".html,.htm"}
+            onChange={({ currentTarget }) => {
+              const file = currentTarget.files?.[0];
+              if (file) selectFile(file);
+              currentTarget.value = "";
+            }}
+          />
+          <button type="button" className={secondary} disabled={busy} onClick={() => singleRef.current?.click()}>
+            {selfHosted ? copy.chooseFile : copy.chooseHtml}
+          </button>
           {status?.available && !project && (
             <p className="flex items-center justify-center gap-2 px-2 text-xs leading-relaxed text-muted-foreground">
               <UiIcon name="globe" className="size-4 shrink-0" />{hosting.hint}
@@ -246,7 +292,13 @@ export function FolderUpload() {
             <FeatureIllustration name="local-folder-deploys" className="illustration-color h-auto w-12 shrink-0" />
             <div className="min-w-0 flex-1 pt-1">
               <p className="truncate text-sm font-medium text-foreground">{picked.name}</p>
-              {site ? (
+              {picked.zip ? (
+                <p dir="auto" className="break-all text-xs text-muted-foreground">
+                  {picked.scan?.artifact
+                    ? [picked.scan.artifact.entry, picked.scan.artifact.runtime, picked.scan.artifact.architecture].filter(Boolean).join(" · ")
+                    : picked.zip.name}
+                </p>
+              ) : site ? (
                 <details className="text-xs text-muted-foreground">
                   <summary className="w-fit cursor-pointer hover:text-foreground">{fileCount(site.length)}</summary>
                   <ul dir="ltr" className="mt-2 max-h-36 space-y-1 overflow-y-auto break-all rounded-lg bg-muted p-3 font-mono">
@@ -267,12 +319,24 @@ export function FolderUpload() {
               <UiIcon name="close" className="size-4" />
             </button>
           </div>
+          {picked.scan?.artifactEntries && (
+            <fieldset disabled={busy} className="space-y-2 text-sm">
+              <legend className="font-medium">{copy.publishEntry}</legend>
+              {picked.scan.artifactEntries.map(path => (
+                <label key={path} className="flex items-center gap-2 break-all">
+                  <input type="radio" name="entry" checked={picked.entry === path}
+                    onChange={() => setPicked({ ...picked, entry: path })} />
+                  <bdi>{path}</bdi>
+                </label>
+              ))}
+            </fieldset>
+          )}
           {showDestination && (
             <ServerSelectorView selection={destination} label={t.billing.workspaces.destination} />
           )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 basis-full text-xs leading-relaxed text-muted-foreground sm:min-w-48 sm:flex-1">
-              {canPublish
+              {picked.zip ? `${copy.publishHint} ${copy.publishExample}` : canPublish
                 ? confirm === "replace" ? hosting.confirmReplace : hosting.public
                 : issue && issue.kind !== "missingIndex" ? hosting[issue.kind] : copy.uploadSubtitle}
               {issue?.kind === "unsupported" && (
@@ -283,8 +347,8 @@ export function FolderUpload() {
               {confirm === "replace" ? (
                 <button type="button" disabled={busy} className={secondary} onClick={() => setConfirm(null)}>{t.actions.cancel}</button>
               ) : (
-                <button type="button" onClick={() => handleUpload(false)} disabled={!canUpload} className={canPublish ? secondary : primary}>
-                  {canPublish ? hosting.advanced : copy.continue}
+                <button type="button" onClick={() => handleUpload(false)} disabled={!canUpload || (!!picked.scan?.artifactEntries && !picked.entry)} className={canPublish ? secondary : primary}>
+                  {picked.zip && !picked.scan ? copy.inspectZip : canPublish ? hosting.advanced : copy.continue}
                   {site && site.length !== picked.source.length && ` · ${fileCount(picked.source.length)}`}
                 </button>
               )}

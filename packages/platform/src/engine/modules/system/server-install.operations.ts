@@ -9,7 +9,7 @@ import {
   getSystemComponentDefinition, resolveSystemComponentInstallPlan, type PromptUserFn,
 } from "@repo/adapters";
 import { safeErrorMessage } from "@repo/core";
-import { subscriptionEvents } from "../../../event-stream";
+import { subscriptionEvents, waitForNextSample } from "../../../event-stream";
 import { createTaskGroup } from "../../../state/task-group";
 import { trackBackgroundWork } from "../../lib/background-work";
 import { authorization } from "../../lib/authorization";
@@ -330,13 +330,7 @@ async function* monitorServer(organizationId: string, serverId: string, signal?:
         if (signal?.aborted) break;
         yield { event: "error", data: JSON.stringify({ error: safeErrorMessage(error) }) };
       }
-      await new Promise<void>(resolve => {
-        if (signal?.aborted) return resolve();
-        const finish = () => { clearTimeout(timer); signal?.removeEventListener("abort", finish); resolve(); };
-        const timer = setTimeout(finish, POLL_INTERVAL);
-        timer.unref?.();
-        signal?.addEventListener("abort", finish, { once: true });
-      });
+      await waitForNextSample(POLL_INTERVAL, signal);
     }
   } finally { await connection.release(); }
 }

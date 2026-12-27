@@ -207,6 +207,7 @@
     "pendingDescAfter": "。MX 记录指回你现有的邮件服务器；添加域名时已自动生成 DKIM。请在你的 DNS 服务商处添加它们，然后点击 ",
     "pendingDescAction": "我已设置记录——继续",
     "pendingDescEnd": "。",
+    "pendingRelayNote": "外发邮件通过 {provider} 发送。请同时在 {provider} 中验证 {domain}，否则从该域名发出的邮件将被拒收。",
     "emptyTitle": "暂无域名",
     "emptyDesc": "添加一个域名，即可在其下托管邮箱。请确保其 MX 记录指向此邮件服务器。",
     "acknowledgeFailed": "确认 DNS 记录失败",
@@ -221,6 +222,8 @@
       "descLabel": "描述",
       "descHint": "可选——仅在仪表板中显示。",
       "descPlaceholder": "Acme Corp 市场部",
+      "postmasterLabel": "将 postmaster@ 转发到",
+      "postmasterHint": "可选。留空则创建单独的 postmaster@ 邮箱。",
       "quotaLabel": "默认邮箱配额（GB）",
       "quotaHint": "可选。此域名下新建邮箱的默认值；可按邮箱单独覆盖。留空表示无限制。"
     },

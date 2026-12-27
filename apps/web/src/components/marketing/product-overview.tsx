@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@repo/ui/disclosure";
 import { Icon } from "@repo/ui/icons";
 import { useCopy } from "@/i18n/use-copy";
 import { Link } from "@/i18n/Link";
@@ -70,10 +71,7 @@ export function ProductQuestions({
       <div className="product-questions">
         {questions.map(({ question, answer }) => (
           <details key={question}>
-            <summary>
-              {copy(question)}
-              <Icon name="plus" size={19} aria-hidden="true" />
-            </summary>
+            <DisclosureSummary>{copy(question)}</DisclosureSummary>
             <p>{copy(answer)}</p>
           </details>
         ))}

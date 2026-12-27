@@ -126,6 +126,11 @@ function envVarScope(projectId: string, environment?: string, serviceId?: string
  * join `deployment` on `project.active_deployment_id`, which is what makes the
  * fallback readable at all.
  */
+const ownedActiveDeployment = and(
+  eq(project.activeDeploymentId, deployment.id),
+  eq(project.id, deployment.projectId),
+  eq(project.organizationId, deployment.organizationId),
+);
 const boundServerId = sql<string>`coalesce(${project.serverId}, ${deployment.meta} ->> 'serverId')`;
 
 /** Older project and group rows predate the provider column. */
@@ -1071,7 +1076,7 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
           count: sql<number>`count(*)::int`,
         })
         .from(project)
-        .innerJoin(deployment, eq(project.activeDeploymentId, deployment.id))
+        .innerJoin(deployment, ownedActiveDeployment)
         .where(
           and(
             eq(project.organizationId, organizationId),
@@ -1117,11 +1122,13 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
           groupName: projectGroup.name,
           isApp: project.isApp,
           appTemplateId: project.appTemplateId,
-          activeDeploymentId: project.activeDeploymentId,
+          activeDeploymentId: deployment.id,
+          disabledAt: project.disabledAt,
+          isProviderImport: sql<boolean>`${project.providerImport} is not null`,
         })
         .from(project)
-        .innerJoin(deployment, eq(project.activeDeploymentId, deployment.id))
-        .leftJoin(projectGroup, eq(project.groupId, projectGroup.id))
+        .innerJoin(deployment, ownedActiveDeployment)
+        .leftJoin(projectGroup, and(eq(project.groupId, projectGroup.id), eq(project.organizationId, projectGroup.organizationId)))
         .where(
           and(
             eq(project.organizationId, organizationId),

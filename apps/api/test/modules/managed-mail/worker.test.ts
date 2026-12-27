@@ -1,15 +1,14 @@
-import { readFile } from "node:fs/promises";
 import { mailDatabaseTenant } from "@repo/platform/engine/modules/mail/tenant-session";
 import "../mail/_setup-env";
-import { PGlite } from "@electric-sql/pglite";
+import { runVmailSql, vmail } from "../mail/_vmail";
 import { repos } from "@repo/db";
 import { hashPatToken } from "@repo/platform/engine/lib/pat";
 import { updateMailbox, hardDeleteMailbox } from "@repo/platform/engine/modules/mail/admin/mailboxes.service";
 import { countDomainDependents, getDomain, updateDomain, deleteDomain } from "@repo/platform/engine/modules/mail/admin/domains.service";
 import { q } from "@repo/platform/engine/modules/mail/admin/psql-runner";
-import { createAlias, deleteAlias, getAlias, listAliases, updateAliasActive } from "../../../src/modules/mail/admin/aliases.service";
+import { createAlias, deleteAlias, getAlias, listAliases, updateAliasActive } from "@repo/platform/engine/modules/mail/admin/aliases.service";
 import { Hono } from "hono";
-import { afterAll, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { seedScopedToken } from "../audit/_harness";
 import { seedOwner, seedServer } from "../jobs/_harness";
 import { mailAccountRoutes } from "../../../src/modules/mail/accounts.routes";
@@ -18,7 +17,6 @@ import { initializeSharedDomains } from "@repo/platform/engine/modules/mail/admi
 
 // Exercise the worker's real handlers, permissions, SQL and aggregates. Only
 // replace the network hop that normally invokes psql over the host executor.
-const vmail = new PGlite();
 const beforeWrite = vi.hoisted(() => vi.fn(async () => {}));
 const runMailCommand = vi.hoisted(() => vi.fn());
 vi.mock("@repo/platform/engine/lib/ssh-manager", () => ({
@@ -34,19 +32,7 @@ vi.mock("@repo/platform/engine/modules/mail/mail-engine", async (original) => ({
   runMailCommand,
   runMailSql: async (_server: string, sql: string) => {
     if (sql.startsWith("BEGIN;")) await beforeWrite();
-    const tenant = mailDatabaseTenant();
-    let result;
-    if (tenant) {
-      try {
-        [, result] = await vmail.exec(`SET SESSION AUTHORIZATION "${tenant}"; ${sql}; SET SESSION AUTHORIZATION postgres`);
-      } catch (error) {
-        await vmail.exec("ROLLBACK; SET SESSION AUTHORIZATION postgres");
-        throw error;
-      }
-    } else {
-      [result] = await vmail.exec(sql);
-    }
-    return JSON.stringify(result?.rows[0] && Object.values(result.rows[0])[0]);
+    return runVmailSql(sql);
   },
 }));
 vi.mock("node:dns/promises", async (original) => ({
@@ -56,7 +42,6 @@ vi.mock("node:dns/promises", async (original) => ({
 vi.mock("../../../src/modules/mail/webmail/sending-settings", () => ({
   bindWebmailHosting: async () => ({ bound: true }),
 }));
-afterAll(() => vmail.close());
 
 it("round-trips mail database text under both PostgreSQL string settings", async () => {
   for (const setting of ["on", "off"]) {
@@ -77,7 +62,6 @@ it("scopes lists, stats, address operations and ID-only alias mutations inside o
   const operator = await seedScopedToken(owner, [{ resourceType: "mail_server", resourceId: server, permissions: ["read", "write", "admin"] }]);
   const a = "openship-mail-" + "a".repeat(32),
     b = "openship-mail-" + "b".repeat(32);
-  await vmail.exec(await readFile(new URL("../../../../email/engine/samples/iredmail/iredmail.pgsql", import.meta.url), "utf8"));
   await vmail.exec(`
     CREATE ROLE vmail;
     CREATE ROLE vmailadmin;
@@ -230,11 +214,12 @@ it("scopes lists, stats, address operations and ID-only alias mutations inside o
   expect((await account()).rows).toEqual([]);
   expect((await vmail.query("SELECT active, password FROM mailbox WHERE username = 'me@other.test'")).rows)
     .toEqual([{ active: 1, password: "" }]);
-  const connect = (domain: string) => call(b, "domains", "POST", { domain });
+  const connect = (domain: string) => call(b, "domains", "POST", { domain, postmasterAlias: "admin@new.test" });
   expect((await connect("first.test")).status).toBe(409);
   expect((await connect("host.test")).status).toBe(409);
   expect((await connect("new.test")).status).toBe(201);
   expect((await vmail.query("SELECT username FROM mailbox WHERE domain='new.test'")).rows).toEqual([]);
+  expect((await vmail.query("SELECT address FROM forwardings WHERE domain='new.test'")).rows).toEqual([]);
   expect((await connect("new.test")).status).toBe(409);
   expect((await call(b, "domains/new.test")).status).toBe(200);
   expect((await call(a, "domains/new.test")).status).toBe(404);

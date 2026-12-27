@@ -207,6 +207,7 @@
     "pendingDescAfter": " une fois ceux-ci en ligne. L'enregistrement MX pointe vers votre serveur de messagerie existant ; le DKIM a été généré automatiquement lors de l'ajout du domaine. Ajoutez-les chez votre fournisseur DNS, puis cliquez sur ",
     "pendingDescAction": "J'ai défini les enregistrements - continuer",
     "pendingDescEnd": ".",
+    "pendingRelayNote": "Le courrier sortant passe par {provider}. Vérifiez aussi {domain} auprès de {provider}, sinon les e-mails envoyés depuis ce domaine seront rejetés.",
     "emptyTitle": "Aucun domaine pour l'instant",
     "emptyDesc": "Ajoutez un domaine pour commencer à héberger des boîtes aux lettres sous celui-ci. Assurez-vous que son enregistrement MX pointe vers ce serveur de messagerie.",
     "acknowledgeFailed": "Échec de la validation des enregistrements DNS",
@@ -221,6 +222,8 @@
       "descLabel": "Description",
       "descHint": "Facultatif - affiché uniquement dans le tableau de bord.",
       "descPlaceholder": "Marketing Acme Corp",
+      "postmasterLabel": "Transférer postmaster@ vers",
+      "postmasterHint": "Facultatif. Laissez vide pour créer une boîte postmaster@ distincte.",
       "quotaLabel": "Quota par défaut des boîtes aux lettres (Go)",
       "quotaHint": "Facultatif. Valeur par défaut pour les nouvelles boîtes aux lettres de ce domaine ; peut être remplacée par boîte aux lettres. Laisser vide pour illimité."
     },

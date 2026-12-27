@@ -55,7 +55,7 @@ import {
 import { staticReleaseDir, usableRef } from "../deployments/rollback/restore-plan";
 import { serviceHandleFor, withContainerEnv } from "./service-handle";
 import { resolveSourceExecutor } from "./source-platform";
-import { resolveProjectBackupSource } from "./project-source";
+import { assertBackupCommandAccess, resolveProjectBackupSource } from "./project-source";
 import {
   disposeRuntime,
   resolveDeploymentPlatform,
@@ -1162,6 +1162,11 @@ export class RestoreOrchestrator {
           if (index > 0) await this.throwIfCancelRequested(restoreId, wroteInto);
 
           const producer = resolveProducer(recorded.payloadKind);
+          // Volume receivers opt in only when they can hold the destination until
+          // beforeReplace finishes. Other receivers still verify after the write.
+          const staged =
+            producer.stagesRestore === true ||
+            (producer.kind === "volume" && executor.defersDestinationWrite === true);
           const expected = normalizeDigest(recorded.sha256);
           // Reuse the download hash for both staged and streaming restores.
           // The object may have changed since prepare.
@@ -1208,12 +1213,12 @@ export class RestoreOrchestrator {
                     observeCaughtError(diagnosticFailure, "platform/engine/modules/backups/restore.orchestrator");
                   });
                   // A streaming helper may clear its target before reading the first byte.
-                  if (!producer.stagesRestore) await beginWrite();
+                  if (!staged) await beginWrite();
                   return hasher;
                 },
               },
               {
-                beforeReplace: producer.stagesRestore ? beforeReplace : undefined,
+                beforeReplace: staged ? beforeReplace : undefined,
                 clearTarget: recorded.payloadKind === "path"
                   ? typeof recorded.metadata.path === "string" && replacePaths.includes(normalizeBackupPath(recorded.metadata.path))
                   : clearsTarget(recorded.payloadKind, null),
@@ -1240,7 +1245,7 @@ export class RestoreOrchestrator {
           }
           // Null when the producer didn't drain the stream (a pg_restore that
           // stops early, say) — unverifiable, not a mismatch.
-          const actual = producer.stagesRestore ? null : digestIfComplete(hasher);
+          const actual = staged ? null : digestIfComplete(hasher);
           if (expected && actual && actual !== expected) {
             throw new PartialWriteError(
               `Artifact ${recorded.key} was corrupt in transit during apply: expected ` +
@@ -1624,6 +1629,7 @@ export class RestoreOrchestrator {
     if (!app && !serviceRow) throw new Error("Target service disappeared");
     const project = app?.project ?? await repos.project.findById(serviceRow!.projectId);
     if (!project) throw new Error("Project disappeared");
+    for (const artifact of recordedArtifacts(sourceRun)) assertBackupCommandAccess(project, artifact);
     // Resolved through the SAME rule the backup used (source-platform.ts): a
     // container-backed service whose adopt deployment says `runtimeMode: "bare"`
     // must restore through Docker, exactly as it was captured through Docker. If

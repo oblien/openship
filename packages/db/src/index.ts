@@ -234,6 +234,7 @@ export {
   type NotificationSubscription,
   type NotificationDefault,
   type NotificationDelivery,
+  type ApplicationFailureReminder,
   type ChannelKind,
   type DeliveryStatus,
   createUpdateStatusRepo,
@@ -253,6 +254,8 @@ export {
   type NewServiceIncident,
   type ResourceUsageRow,
   type NewResourceUsage,
+  type ServerUsageRow,
+  type NewServerUsage,
 } from "./repos";
 
 // ─── Drizzle operators (re-exported for convenience) ─────────────────────────

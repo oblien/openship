@@ -1,4 +1,6 @@
 /** Shared bounds used by public schemas and their runtime implementations. */
+export const MAX_SOURCE_BYTES = 300_000_000;
+export const MAX_SOURCE_ENTRIES = 100_000;
 export const MAX_GENERATED_CONFIG_FILES = 64;
 export const MAX_GENERATED_CONFIG_PATH_BYTES = 1024;
 export const MAX_GENERATED_CONFIG_FILE_BYTES = 1024 * 1024;

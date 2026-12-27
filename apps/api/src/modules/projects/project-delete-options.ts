@@ -1,5 +1,5 @@
 import { AppError } from "@repo/core";
-import { normalizeProjectDeleteOptions } from "@repo/contracts";
+import { normalizeProjectDeleteOptions, parseInput, ProjectDeploymentGuard, type RemoveProjectInput } from "@repo/contracts";
 
 export type ProjectDeleteOptions = ReturnType<typeof normalizeProjectDeleteOptions>;
 
@@ -51,7 +51,7 @@ function parseDeleteBoolean(
 export function parseProjectDeleteOptions(
   query: ProjectDeleteQuery,
   body: unknown,
-): ProjectDeleteOptions {
+): RemoveProjectInput {
   const record = bodyRecord(body);
   const forceOrphan = parseDeleteBoolean(
     "forceOrphan",
@@ -70,5 +70,5 @@ export function parseProjectDeleteOptions(
       record.deleteDnsRecords,
     ),
   };
-  return normalizeProjectDeleteOptions(options);
+  return { ...normalizeProjectDeleteOptions(options), ...parseInput(ProjectDeploymentGuard, record) };
 }

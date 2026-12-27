@@ -1,6 +1,6 @@
 /** HTTP adapters over shared server diagnostics, installers, prompts and streams. */
 import type { Context } from "hono";
-import { SshServerInputSchema, OperationError, parseInput } from "@repo/contracts";
+import { SshServerInputSchema, OperationError, parseInput, type ServerMonitorOptions } from "@repo/contracts";
 import { env } from "@repo/platform/engine/config/index";
 import { repos } from "@repo/db";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
@@ -54,7 +54,7 @@ export async function attachInstallStream(c: Context) {
   return operationEvents(c, signal => operations().openInstallEvents(operationContext(c), input, { signal }));
 }
 export async function monitorStream(c: Context) {
-  return operationEvents(c, signal => operations().openMonitor(operationContext(c), c.req.query("serverId")!, { signal, format: c.req.query("format") as "stats" | "usage" | undefined }));
+  return operationEvents(c, signal => operations().openMonitor(operationContext(c), c.req.query("serverId")!, { signal, format: c.req.query("format") as ServerMonitorOptions["format"] }));
 }
 
 // First-run admission remains an HTTP integration; the connection test itself is shared.

@@ -18,12 +18,24 @@
  */
 
 import "../../../src/modules/system/server-resource.routes";
+import { execInServiceContainer } from "@repo/platform/engine/modules/services/service.service";
+import { seedDeployment, seedOrg, seedProject, seedService, setActive } from "../../helpers/seed";
 import { describe, it, expect, vi } from "vitest";
 import { BareRuntime } from "@repo/adapters";
 import type { RuntimeCapability } from "@repo/adapters";
 import "../../../src/modules/system/system.routes";
 import "../../../src/modules/services/service.routes";
 import { getRouteRegistry } from "../../../src/lib/route-permission";
+
+it("denies a control-plane service before acquiring a runtime", async () => {
+  const org = await seedOrg();
+  const project = await seedProject(org.organizationId, { appTemplateId: "openship" });
+  const deployment = await seedDeployment(project);
+  await setActive(project.id, deployment.id);
+  const service = await seedService(project.id, { name: "api" });
+  await expect(execInServiceContainer(org as never, project.id, service.id, { command: "unused" }))
+    .rejects.toMatchObject({ code: "FORBIDDEN" });
+});
 
 describe("the runtimes' isolation claims", () => {
   it("Bare does NOT claim isolatedExec — its exec context is the host", () => {

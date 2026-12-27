@@ -28,7 +28,7 @@
  *      with an entry like `evil → /etc/passwd` would otherwise create
  *      a symlink that subsequent code could be tricked into following).
  *
- *   4. **Atomic publish.** Extraction goes to a `<tag>.tmp.<pid>` dir
+ *   4. **Atomic publish.** Extraction goes to a private scratch directory
  *      and is renamed into place only on full success. Concurrent
  *      callers see either a complete `<tag>/` or nothing.
  *
@@ -42,14 +42,13 @@
  * Layout produced inside cacheDir:
  *
  *   <cacheDir>/<tag>/             ← final extracted dist (returned path)
- *   <cacheDir>/<tag>.tmp.<pid>/   ← scratch dir for in-flight extraction
- *   <cacheDir>/<tag>.<pid>.tar.gz ← scratch tarball, removed after extract
- *   <cacheDir>/<tag>.<pid>.sha256 ← scratch sidecar, removed after extract
+ *   <cacheDir>/.download-<random>/ ← temporary archive, checksum and unpacked files
  */
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { releaseCacheEntry } from "./release-cache";
+import { createReadStream, mkdtempSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { t as listTar, x as extractTar } from "tar";
@@ -126,10 +125,10 @@ export async function fetchAndExtractRelease(
   const external = Boolean(input.assetUrl);
   const envOverride = input.envOverride ?? DEFAULT_ENV_OVERRIDE;
 
-  const targetDir = resolve(cacheDir, tag);
+  const { target: targetDir, exists } = releaseCacheEntry(cacheDir, tag);
 
   // 1. Cache hit — return without any network round-trip.
-  if (existsSync(targetDir)) {
+  if (exists) {
     return { path: targetDir, downloaded: false };
   }
 
@@ -162,15 +161,10 @@ export async function fetchAndExtractRelease(
 
   mkdirSync(cacheDir, { recursive: true });
 
-  const scratchTarball = join(cacheDir, `${tag}.${process.pid}.tar.gz`);
-  const scratchSha = join(cacheDir, `${tag}.${process.pid}.sha256`);
-  const scratchDir = `${targetDir}.tmp.${process.pid}`;
-
-  // Defensive: clean any pre-existing scratch with our pid (crashed
-  // prior run with the same pid recycled — rare but possible).
-  rmSync(scratchTarball, { force: true });
-  rmSync(scratchSha, { force: true });
-  rmSync(scratchDir, { recursive: true, force: true });
+  const scratch = mkdtempSync(join(cacheDir, ".download-"));
+  const scratchTarball = join(scratch, "archive.tar.gz");
+  const scratchSha = join(scratch, "checksum");
+  const scratchDir = join(scratch, "dist");
 
   try {
     // 2. Resolve the expected SHA-256: a pinned inline hash (external mode) or
@@ -214,8 +208,7 @@ export async function fetchAndExtractRelease(
       observeCaughtError(err, "platform/engine/lib/release-download");
       // Another worker may have won the race; if the target now
       // exists, accept it and clean up our scratch.
-      if (existsSync(targetDir)) {
-        rmSync(scratchDir, { recursive: true, force: true });
+      if (releaseCacheEntry(cacheDir, tag).exists) {
         return { path: targetDir, downloaded: true };
       }
       throw new ReleaseDownloadError({
@@ -226,16 +219,8 @@ export async function fetchAndExtractRelease(
     }
 
     return { path: targetDir, downloaded: true };
-  } catch (err) {
-    // Best-effort cleanup of scratch dir on any failure mid-extract.
-    if (existsSync(scratchDir)) {
-      rmSync(scratchDir, { recursive: true, force: true });
-    }
-    throw err;
   } finally {
-    // Always clean scratch tarball + sidecar — only needed during this run.
-    rmSync(scratchTarball, { force: true });
-    rmSync(scratchSha, { force: true });
+    rmSync(scratch, { recursive: true, force: true });
   }
 }
 

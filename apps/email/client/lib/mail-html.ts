@@ -1,6 +1,7 @@
 import Color from "color";
 
 export type MailTheme = "light" | "dark";
+export type PreviewAttachment = { contentId?: string; type: string; base64: string };
 
 type ColorValue = ReturnType<typeof Color>;
 
@@ -53,6 +54,7 @@ export function renderSanitizedMailHtml(
   root: ShadowRoot,
   html: string,
   theme: MailTheme = "light",
+  attachments?: readonly PreviewAttachment[],
 ) {
   const document = root.ownerDocument;
   const style = document.createElement("style");
@@ -60,6 +62,19 @@ export function renderSanitizedMailHtml(
   const content = document.createElement("div");
   content.className = "mail-document";
   content.innerHTML = html;
+  // Scheduled mail hasn't been through the MIME reader that resolves cid: images.
+  if (attachments?.length) {
+    const images = new Map<string, string>();
+    for (const { contentId, type, base64 } of attachments) {
+      if (contentId && base64 && /^image\/(png|jpe?g|gif|webp|avif|bmp)$/i.test(type)) {
+        images.set(contentId, `data:${type};base64,${base64}`);
+      }
+    }
+    for (const img of content.querySelectorAll<HTMLImageElement>('img[src^="cid:" i]')) {
+      const src = images.get(img.getAttribute("src")!.slice(4));
+      if (src) img.src = src;
+    }
+  }
   root.replaceChildren(style, content);
   if (theme === "dark") adaptColorsToDarkPane(root.host, content);
 }

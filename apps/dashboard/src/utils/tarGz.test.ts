@@ -1,7 +1,16 @@
 import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
-import { buildFolderTarGz, collectDroppedFolder, collectFolderFiles } from "./tarGz";
+import { buildFolderTarGz, collectDroppedFolder, collectFolderFiles, collectHtmlFile } from "./tarGz";
+
+it("stages one HTML file at the site root and only offers public hosting when requested", () => {
+  const file = new File(["<h1>Hello</h1>"], "Home.HTM");
+  const source = [{ path: "index.html", file }];
+  expect(collectHtmlFile(file)).toEqual({ source });
+  expect(collectHtmlFile(file, true)).toEqual({ source, site: source });
+  expect(collectHtmlFile(new File(["secret"], ".env"), true)).toEqual({ source: [] });
+  expect(collectHtmlFile(new File([], "empty.html"), true)).toEqual({ source: [] });
+});
 
 const LONG_PATHS = [
   // >100 bytes, non-ASCII: multi-byte UTF-8 makes bytes != UTF-16 length.
