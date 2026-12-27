@@ -157,7 +157,7 @@ export function dockerBuildIdleTimeoutError(
       ? ` The classic Docker builder was capped at ${context.configuredMemoryMb} MB RAM, so sustained memory pressure is one possible cause.`
       : "";
   return new Error(
-    `Docker build produced no output for ${formatDuration(timeoutMs)} and was cancelled.${limit} Other common causes are package-registry or DNS failures, a process waiting for input, and a stalled Docker daemon.`,
+    `Docker build produced no output for ${formatDuration(timeoutMs)} and was cancelled.${limit} Check disk space, Docker logs, registry access and interactive prompts. For healthy but quiet builds, self-hosted operators can raise OPENSHIP_BUILD_IDLE_TIMEOUT_MS on the API.`,
   );
 }
 

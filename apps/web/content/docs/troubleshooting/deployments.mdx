@@ -291,31 +291,40 @@ for input, a registry or DNS failure, a stalled Docker daemon — but a healthy 
 a first pull of a large base image or a package registry that is slow to answer produces no incremental
 output while it works.
 
-**How to fix it** — if the build was healthy but quiet, give it more room rather than retrying the same
-ten minutes:
+### Large builds on a single VPS
 
-<Steps>
+After `next build` finishes, Docker may still be writing or unpacking image layers.
+Check free space and inodes on the Docker data volume, memory pressure and the
+Docker daemon logs. If the daemon is making progress during the silent period,
+raise the API's inactivity limit. A larger timeout cannot fix a full disk.
 
-<Step>
-**Raise the inactivity window.** Set `OPENSHIP_BUILD_IDLE_TIMEOUT_MS` (in milliseconds) in the
-environment of the Openship API and restart it. The default is 10 minutes; accepted values run from
-1 minute to 24 hours, and an invalid or out-of-range value falls back to the default rather than
-disabling the guard. On a Compose install the variable goes in `~/.openship/compose/.env` — see
-[Self-hosted operations](/docs/guides/self-hosted-operations).
-</Step>
+On a standard OpenShip Compose install, edit `~/.openship/compose/.env`.
+For a 30-minute window, set one line to `OPENSHIP_BUILD_IDLE_TIMEOUT_MS=1800000`.
+This is an **instance-wide API setting**. Project environment variables have no effect.
+The default is 10 minutes. Values outside 60,000 to 86,400,000 milliseconds
+fall back to the default.
 
-<Step>
-**Warm the image first.** When the silence is one large base-image pull, run `docker pull <image>` on
-the server once and redeploy — the build then produces output immediately.
-</Step>
+Wait for active deployments to finish. From the install directory, recreate
+only the API so Compose reads the updated environment. A restart keeps the old value.
 
-<Step>
-**Build locally and ship the result.** If the build legitimately needs longer, switch to *"Build on
-this machine"* in the wizard, or [deploy a pre-built folder](/docs/guides/deploy-local-folder) so the
-heavy build happens on your own hardware.
-</Step>
+```sh
+cd ~/.openship/compose
+docker compose up -d --no-deps --force-recreate api
+docker compose exec -T api printenv OPENSHIP_BUILD_IDLE_TIMEOUT_MS
+```
 
-</Steps>
+The last command should print `1800000`. Keep your usual Compose files and
+project name if you use a custom installation. The API is briefly unavailable
+during recreation. See [self-hosted operations](/docs/guides/self-hosted-operations).
+
+**This Server** uses the local Docker socket. Leave `OPENSHIP_DOCKER_BUILD_DRIVER`
+unset for this case. Setting it to `docker` selects the native driver only for
+eligible self-hosted SSH builds without build resource limits. The driver
+setting does not extend the inactivity window.
+
+If the quiet part is a large base-image pull, pre-pull the exact image on the
+build host and retry. For a static export, you can also
+[deploy a pre-built folder](/docs/guides/deploy-local-folder).
 
 ## A build-time environment variable is missing
 
