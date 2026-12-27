@@ -48,6 +48,14 @@ export function cloudCredentialSetup(
   };
 }
 
+/** Only the controller can grant a project access to a private network. */
+function projectEgress(organizationId: string) {
+  if (organizationId !== env.OPENSHIP_AWS_EGRESS_ORGANIZATION_ID) return;
+  const projectId = env.OPENSHIP_AWS_EGRESS_PROJECT_ID;
+  const arn = env.OPENSHIP_AWS_EGRESS_NETWORK_CONNECTOR_ARN;
+  return projectId && arn ? { projectId, arn } : undefined;
+}
+
 export function awsAccount({
   org,
   fields,
@@ -92,7 +100,7 @@ export function awsAccount({
       : undefined,
     cancelCompose: (project: string, deployment: string, job?: string) =>
       cancelComposeBuild(options, project, deployment, job),
-    releases: () => awsManagedReleases(options),
+    releases: () => awsManagedReleases(options, projectEgress(org)),
     hostingDomains: (project: string, domain: string, change?: SiteDomainChange) =>
       cloudFrontDomains(options, project, domain, change, access),
     hostingTraffic: (project: string, domain: string, from: number, to: number) =>
