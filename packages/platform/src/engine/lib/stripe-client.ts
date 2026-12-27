@@ -60,12 +60,3 @@ export function stripe(): Stripe {
   });
   return _stripe;
 }
-
-/**
- * Test-only reset of the cached client. Production callers must use
- * `stripe()`. Exported for unit tests that swap STRIPE_SECRET_KEY
- * between cases.
- */
-export function __resetStripeClientForTests(): void {
-  _stripe = null;
-}
