@@ -232,7 +232,7 @@
       "incrementalLabel": "Incremental backups",
       "incrementalHint": "Upload only changed blocks. Each backup remains a complete restore point; database exports may save less space.",
       "encryptionLabel": "Encrypt backups",
-      "encryptionHint": "Encrypt files before upload. Restoring them needs this instance's BETTER_AUTH_SECRET, so keep a copy of it elsewhere."
+      "encryptionHint": "For recovery, save the run metadata off this server, including the original organizationId and object keys. Keep the original BETTER_AUTH_SECRET separately."
     }
   },
   "cloud": {

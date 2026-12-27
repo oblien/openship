@@ -60,7 +60,7 @@ curl -X POST "$OPENSHIP_URL/api/projects/proj_123/backup-policies" \
     payloadConfig: { type: 'object', description: 'Free-form payload options for the chosen payloadKind.', default: '{}' },
     preHook: { type: 'string', description: 'Shell command run before the backup.', default: 'null' },
     postHook: { type: 'string', description: 'Shell command run after the backup.', default: 'null' },
-    encryptionAtRest: { type: 'boolean', description: 'Encrypt backups before upload. Restoring them needs BETTER_AUTH_SECRET.', default: 'false' },
+    encryptionAtRest: { type: 'boolean', description: 'Encrypt backups before upload. Save the original organizationId, object keys and run metadata off the server. Keep BETTER_AUTH_SECRET separately.', default: 'false' },
     enabled: { type: 'boolean', description: 'Whether the policy is active.', default: 'true' },
   }}
 />
@@ -88,7 +88,7 @@ PATCH /api/backup-policies/:policyId
     preHook: { type: 'string | null', description: 'Command run before the backup.' },
     postHook: { type: 'string | null', description: 'Command run after the backup.' },
     hookTimeoutSeconds: { type: 'number', description: 'Timeout applied to pre/post hooks.' },
-    encryptionAtRest: { type: 'boolean', description: 'Encrypt new backups before upload. Restoring them needs BETTER_AUTH_SECRET.' },
+    encryptionAtRest: { type: 'boolean', description: 'Encrypt new backups before upload. Save the original organizationId, object keys and run metadata off the server. Keep BETTER_AUTH_SECRET separately.' },
     enabled: { type: 'boolean', description: 'Enable or disable the policy.' },
     destinationId: { type: 'string', description: 'Repoint the policy at a different destination in your org.' },
   }}

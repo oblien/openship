@@ -232,7 +232,7 @@
       "incrementalLabel": "Artımlı yedekler",
       "incrementalHint": "Yalnızca değişen blokları yükleyin. Her yedek tam bir geri yükleme noktası olarak kalır; veritabanı dışa aktarımları daha az alan tasarrufu sağlayabilir.",
       "encryptionLabel": "Yedekleri şifrele",
-      "encryptionHint": "Dosyaları yüklemeden önce şifreleyin. Geri yüklemek için bu kurulumun BETTER_AUTH_SECRET değeri gerekir. Bir kopyasını başka bir yerde saklayın."
+      "encryptionHint": "Kurtarma için özgün organizationId değerini ve nesne anahtarlarını içeren çalıştırma meta verilerini bu sunucunun dışında saklayın. Özgün BETTER_AUTH_SECRET değerini ayrı bir yerde tutun."
     }
   },
   "cloud": {

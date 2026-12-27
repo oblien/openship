@@ -179,7 +179,7 @@ policyCmd
   .option("--payload-config <json>", "Payload config as a JSON object")
   .option("--pre-hook <cmd>", "Shell command run before the backup")
   .option("--post-hook <cmd>", "Shell command run after the backup")
-  .option("--encrypt", "Encrypt backups before upload")
+  .option("--encrypt", "Encrypt backups before upload. Save the original organizationId, object keys and run metadata off the server. Keep BETTER_AUTH_SECRET separately.")
   .option("--disabled", "Create the policy disabled")
   .action((opts) =>
     guard(async () => {

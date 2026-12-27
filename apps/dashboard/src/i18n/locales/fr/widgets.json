@@ -232,7 +232,7 @@
       "incrementalLabel": "Sauvegardes incrémentielles",
       "incrementalHint": "Transférer uniquement les blocs modifiés. Chaque sauvegarde reste un point de restauration complet ; les exports de bases de données peuvent économiser moins d’espace.",
       "encryptionLabel": "Chiffrer les sauvegardes",
-      "encryptionHint": "Chiffrer les fichiers avant l’envoi. Leur restauration nécessite le BETTER_AUTH_SECRET de cette instance. Conservez-en une copie ailleurs."
+      "encryptionHint": "Pour la restauration, conservez hors du serveur les métadonnées de la sauvegarde, dont la valeur initiale de organizationId et les clés des objets. Gardez le BETTER_AUTH_SECRET initial à part."
     }
   },
   "cloud": {

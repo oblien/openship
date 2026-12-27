@@ -232,7 +232,7 @@
       "incrementalLabel": "增量备份",
       "incrementalHint": "仅上传更改的数据块。每个备份仍是完整的还原点；数据库导出节省的空间可能较少。",
       "encryptionLabel": "加密备份",
-      "encryptionHint": "上传前加密文件。恢复时需要此实例的 BETTER_AUTH_SECRET，请在其他位置保存一份副本。"
+      "encryptionHint": "为便于恢复，请在服务器外保存备份运行元数据，包括原始 organizationId 和对象键。请单独保管原始 BETTER_AUTH_SECRET。"
     }
   },
   "cloud": {

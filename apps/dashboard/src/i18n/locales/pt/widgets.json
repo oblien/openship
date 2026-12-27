@@ -232,7 +232,7 @@
       "incrementalLabel": "Backups incrementais",
       "incrementalHint": "Envie apenas os blocos alterados. Cada backup continua sendo um ponto de restauração completo; exportações de bancos de dados podem economizar menos espaço.",
       "encryptionLabel": "Criptografar backups",
-      "encryptionHint": "Criptografe os arquivos antes do envio. A restauração exige o BETTER_AUTH_SECRET desta instância. Guarde uma cópia em outro lugar."
+      "encryptionHint": "Para a restauração, salve fora deste servidor os metadados da execução, incluindo o valor original de organizationId e as chaves dos objetos. Guarde o BETTER_AUTH_SECRET original separadamente."
     }
   },
   "cloud": {

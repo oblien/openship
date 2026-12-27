@@ -232,7 +232,7 @@
       "incrementalLabel": "Copias incrementales",
       "incrementalHint": "Sube solo los bloques modificados. Cada copia sigue siendo un punto de restauración completo; las exportaciones de bases de datos pueden ahorrar menos espacio.",
       "encryptionLabel": "Cifrar copias de seguridad",
-      "encryptionHint": "Cifra los archivos antes de subirlos. Para restaurarlos se necesita el BETTER_AUTH_SECRET de esta instancia. Guarda una copia en otro lugar."
+      "encryptionHint": "Para la recuperación, guarda fuera del servidor los metadatos de la ejecución, incluido el valor original de organizationId y las claves de los objetos. Conserva el BETTER_AUTH_SECRET original por separado."
     }
   },
   "cloud": {

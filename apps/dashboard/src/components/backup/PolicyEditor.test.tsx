@@ -652,6 +652,9 @@ describe("simple backup presets", () => {
     await open(false, { existing: policy({ encryptionAtRest }) });
     if (!encryptionAtRest) {
       await toggleAdvanced();
+      expect(document.body.textContent).toContain(w.encryptionHint);
+      expect(w.encryptionHint).toContain("organizationId");
+      expect(w.encryptionHint).toContain("BETTER_AUTH_SECRET");
       await act(async () => document.querySelector<HTMLInputElement>(`input[aria-label="${w.encryptionLabel}"]`)!.click());
     }
     await click(w.saveChanges);

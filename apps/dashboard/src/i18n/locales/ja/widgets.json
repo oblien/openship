@@ -232,7 +232,7 @@
       "incrementalLabel": "増分バックアップ",
       "incrementalHint": "変更されたブロックのみをアップロードします。各バックアップは完全に復元できます。データベースのエクスポートでは容量の削減が少ない場合があります。",
       "encryptionLabel": "バックアップを暗号化",
-      "encryptionHint": "アップロード前にファイルを暗号化します。復元にはこのインスタンスの BETTER_AUTH_SECRET が必要です。コピーを別の場所に保管してください。"
+      "encryptionHint": "復元に備え、元の organizationId とオブジェクトキーを含む実行メタデータをサーバー外に保存してください。元の BETTER_AUTH_SECRET は別に保管してください。"
     }
   },
   "cloud": {
