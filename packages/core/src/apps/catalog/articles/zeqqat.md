@@ -24,6 +24,6 @@ Zeqqat doesn't start loops by itself. Run one by pasting a line into your AI, or
 
 Back up the `zeqqat_db` volume together with the **Encryption key** from the app's environment. Without that key, the API keys you stored can't be read.
 
-Zeqqat sends an anonymous ping to zeqqat.com on startup and daily: an install id, the version, whether it started, which kinds of apps are connected, whether an agent is connected, and a rough range of calls. Turn it off during install or later in the app's settings.
+OpenShip disables the install ping by default. You can enable it during installation or later in the app’s settings. If enabled, Zeqqat sends zeqqat.com an install ID, version, startup status, connected app types, agent connection status and an approximate call count at startup and daily.
 
 The [Zeqqat documentation](https://zeqqat.com/i/docs) covers permissions, loops and every setting.

@@ -27,13 +27,14 @@
       "environment": {
         "ZEQQAT_PUBLIC_URL": "{{publicUrl:zeqqat}}",
         "ZEQQAT_EDITION": "self-hosted",
+        "ZEQQAT_TELEMETRY": "0",
         "DATABASE_URL": "postgresql://zeqqat:{{config:POSTGRES_PASSWORD}}@zeqqat-db:5432/zeqqat"
       },
       "secretEnv": ["DATABASE_URL", "BETTER_AUTH_SECRET", "OPENSHIP_ENCRYPTION_KEY", "SMTP_URL"],
       "commandArgv": [
         "sh",
         "-c",
-        "until nc -z zeqqat-db 5432 2>/dev/null; do sleep 1; done; export ZEQQAT_ENCRYPTION_KEY=\"${ZEQQAT_ENCRYPTION_KEY:-$(printf %s \"$OPENSHIP_ENCRYPTION_KEY\" | xxd -r -p | base64)}\"; exec node server.js"
+        "tries=0; until nc -z -w 2 zeqqat-db 5432 2>/dev/null; do tries=$((tries+1)); if [ \"$tries\" -ge 30 ]; then echo 'Zeqqat database did not become reachable' >&2; exit 1; fi; sleep 1; done; export ZEQQAT_ENCRYPTION_KEY=\"${ZEQQAT_ENCRYPTION_KEY:-$(printf %s \"$OPENSHIP_ENCRYPTION_KEY\" | xxd -r -p | base64)}\"; exec node server.js"
       ],
       "healthcheck": {
         "test": ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"],
@@ -105,7 +106,7 @@
           "type": "boolean",
           "trueValue": "1",
           "falseValue": "0",
-          "default": "1",
+          "default": "0",
           "installStep": true,
           "requiresRedeploy": true
         }
