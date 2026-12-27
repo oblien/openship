@@ -83,6 +83,13 @@ describe("who receives the flag", () => {
   it("clears hosts whose domain row was removed", async () => {
     await pushProjectAnalyticsConfig("p1", "srv1", ["Old.com"]);
     expect(hosts()).toEqual(["a.com", "b.com", "old.com"]);
+    expect(entries().at(-1)).toEqual({ host: "old.com", paths: false });
+  });
+
+  it("uses the same project and hostname for www as the edge counter and scheduled push", async () => {
+    h.domains = [{ id: "d", hostname: "www.A.com" }];
+    await pushProjectAnalyticsConfig("p1", "srv1", ["a.com"]);
+    expect(entries()).toEqual([{ host: "a.com", paths: true, projectId: "p1" }]);
   });
 
   it("pushes each host once when a prior hostname is still current", async () => {
@@ -100,8 +107,8 @@ describe("what the flag says", () => {
   it("sends paths:true when collection is on", async () => {
     await pushProjectAnalyticsConfig("p1", "srv1");
     expect(entries()).toEqual([
-      { host: "a.com", paths: true },
-      { host: "b.com", paths: true },
+      { host: "a.com", paths: true, projectId: "p1" },
+      { host: "b.com", paths: true, projectId: "p1" },
     ]);
   });
 

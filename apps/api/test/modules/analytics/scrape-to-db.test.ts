@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * What the edge measures must arrive in Postgres unchanged.
@@ -67,9 +67,12 @@ const h = vi.hoisted(() => ({
   geoUpserts: [] as Array<Record<string, unknown>>,
   bucketUpserts: [] as Array<Record<string, unknown>>,
   lastMinute: null as number | null,
+  finalized: new Map<string, number>(),
   totals: { domains: [{ domain: "shop.example.com" }] } as unknown,
   collected: null as unknown,
+  collectedByDay: {} as Record<string, unknown>,
   servers: [] as unknown[],
+  alerts: [] as unknown[],
 }));
 
 vi.mock("@repo/db", () => ({
@@ -91,8 +94,18 @@ vi.mock("@repo/platform/engine/lib/edge-management", () => ({
   fetchMgmt: vi.fn(async (_serverId: string, path: string) =>
     path.startsWith("/analytics/totals") ? h.totals : null,
   ),
-  postMgmtJson: vi.fn(async () => h.collected),
+  postMgmtJson: vi.fn(async (_serverId: string, _path: string, body: { day: string }) =>
+    body.day === new Date().toISOString().slice(0, 10).replace(/-/g, "")
+      ? h.collected
+      : (h.collectedByDay[body.day] ?? null),
+  ),
   probeMgmt: vi.fn(async () => true),
+}));
+
+vi.mock("@repo/platform/engine/modules/monitoring/slow-routes", () => ({
+  alertSlowRoutes: vi.fn(async (serverId: string, routes: [string, unknown][]) => {
+    h.alerts.push({ serverId, routes: routes.map(([, report]) => report), storedDays: h.geoUpserts.length });
+  }),
 }));
 
 /**
@@ -105,20 +118,27 @@ vi.mock("@repo/platform/engine/lib/edge-management", () => ({
  */
 vi.mock("@repo/platform/engine/lib/cache-store/index", () => ({
   cacheStore: vi.fn(async () => ({
-    get: vi.fn(async () => undefined),
-    set: vi.fn(async () => {}),
+    get: async (key: string) => h.finalized.get(key),
+    set: async (key: string, value: number) => {
+      if (key.startsWith("finalized:")) h.finalized.set(key, value);
+    },
   })),
 }));
 
 const { scrapeServerIfStale } = await import("@repo/platform/engine/modules/system/analytics-scraper");
 const scrapeServer = scrapeServerIfStale;
 
+afterEach(() => { vi.useRealTimers(); });
+
 beforeEach(() => {
+  vi.useFakeTimers({ now: new Date("2026-08-03T15:00:00Z"), toFake: ["Date"] });
+  h.finalized.clear();
   h.geoUpserts = [];
   h.bucketUpserts = [];
   h.lastMinute = null;
   h.totals = { domains: [{ domain: "shop.example.com" }] };
   h.collected = structuredClone(COLLECTED);
+  h.collectedByDay = {};
 });
 
 /** The single geo row the scrape should have written. */
@@ -222,11 +242,62 @@ describe("retained minute history", () => {
       }
       return { domains: { "shop.example.com": { buckets } } };
     };
-    vi.mocked(postMgmtJson).mockImplementationOnce(collect).mockImplementationOnce(collect);
+    const original = vi.mocked(postMgmtJson).getMockImplementation()!;
+    vi.mocked(postMgmtJson).mockImplementation(collect);
     await scrapeServer("s1");
     await scrapeServer("s1");
+    vi.mocked(postMgmtJson).mockImplementation(original);
     expect(h.bucketUpserts.map((row) => [row.minute, row.requests])).toEqual([[now - 300, 40], [now - 2, 8]]);
     expect([...edge]).toEqual([[now, 3]]); // current minute must keep accumulating
+  });
+});
+
+describe("a day that ended since the last scrape", () => {
+  it("retries incomplete reads across New Year and closes each server once", async () => {
+    vi.setSystemTime(new Date("2027-01-01T00:13:00Z"));
+    const domain = "shop.example.com";
+    const yesterday = "20261231";
+    const today = { day: "20270101", visitors: 3 };
+    h.collected = { domains: { [domain]: { rollup: today } } };
+    await scrapeServer("s1");
+    h.collectedByDay[yesterday] = h.collected; // stale response from the wrong day
+    await scrapeServer("s1");
+    h.collectedByDay[yesterday] = {
+      domains: {
+        [domain]: { buckets: COLLECTED.domains[domain].buckets, rollup: { day: yesterday, visitors: 7 } },
+      },
+    };
+    await scrapeServer("s1");
+    await scrapeServer("s1");
+    await scrapeServer("s2");
+    expect(h.geoUpserts.filter(row => row.day === yesterday).map(row => row.serverId)).toEqual(["s1", "s2"]);
+    expect(h.geoUpserts.filter(row => row.day === today.day)).toHaveLength(5);
+    expect(h.bucketUpserts).toHaveLength(0);
+  });
+
+  it("replaces its stored totals with the final ones", async () => {
+    const { postMgmtJson } = await import("@repo/platform/engine/lib/edge-management");
+    vi.setSystemTime(new Date("2026-12-24T00:13:00Z"));
+    // Read at 23:43. The edge kept counting that day for 17 more minutes.
+    const rollup = (day: string, requests: number) => ({
+      domains: {
+        "shop.example.com": {
+          rollup: { day, countries: { DE: requests }, visitors: 1, statuses: { "200": requests } },
+        },
+      },
+    });
+    h.collectedByDay["20261223"] = rollup("20261223", 27_979);
+    h.collected = rollup("20261224", 310);
+
+    await scrapeServer("s1");
+
+    const stored = Object.fromEntries(h.geoUpserts.map((row) => [row.day, row.statuses]));
+    expect(stored).toEqual({ "20261223": { "200": 27_979 }, "20261224": { "200": 310 } });
+    // The minutes were flushed with today, so yesterday must not walk them again.
+    const [window] = (vi.mocked(postMgmtJson).mock.lastCall![2] as {
+      domains: { from: number; to: number }[];
+    }).domains;
+    expect(window!.to).toBeLessThan(window!.from);
   });
 });
 
@@ -247,6 +318,31 @@ describe("paths and visitors", () => {
     expect(row.day).toBe("20260803");
     expect(row.serverId).toBe("s1");
     expect(row.domain).toBe("shop.example.com");
+  });
+});
+
+describe("slow routes", () => {
+  it("hands both days' slow routes to the alert after the counters are stored", async () => {
+    const collected = (day: string, route: string) => ({
+      domains: {
+        "shop.example.com": {
+          rollup: {
+            day, visitors: 1,
+            slow_routes: { project_id: "app", routes: { [route]: { count: 1, max_ms: 13_020 } } },
+          },
+        },
+      },
+    });
+    const today = collected("20260803", "GET /today");
+    const yesterday = collected("20260802", "GET /just-before-midnight");
+    h.collected = today;
+    h.collectedByDay["20260802"] = yesterday;
+    h.alerts = [];
+    await scrapeServer("s1");
+    expect(h.alerts).toEqual([{
+      serverId: "s1", storedDays: 2,
+      routes: [today, yesterday].map(c => c.domains["shop.example.com"].rollup.slow_routes),
+    }]);
   });
 });
 

@@ -101,7 +101,7 @@ if uri == "/analytics/config" then
         local host = ngx.var.arg_host
         if not host or host == "" then return bad("missing ?host=") end
         host = host:lower()
-        return json({ host = host, paths = rules:get("cfg:" .. host .. ":paths") == 1 })
+        return json({ host = host, paths = rules:get("cfg:" .. host .. ":paths") ~= nil })
     end
 
     if method == "POST" then
@@ -117,7 +117,11 @@ if uri == "/analytics/config" then
             if type(entry) == "table" and entry.host then
                 local key = "cfg:" .. tostring(entry.host):lower() .. ":paths"
                 if entry.paths == true then
-                    rules:set(key, 1)
+                    -- Legacy clients send only a boolean. They still get Top Paths,
+                    -- but never opt a hostname into project-scoped timing by accident.
+                    local id = entry.projectId
+                    local scoped = type(id) == "string" and #id <= 128 and id:find("^[%w_-]+$")
+                    rules:set(key, scoped and id or 1)
                 else
                     -- Deleted rather than set to 0, so "absent" is the only off state there
                     -- is. Two representations of off is how a reader ends up treating one of
@@ -321,6 +325,22 @@ local function read_rollup(domain, day)
     return out
 end
 
+--- One day's slow routes for one domain: "METHOD /path" → { count, max_ms }.
+local function read_slow_routes(domain, day)
+    local rules = ngx.shared.rules
+    local project = rules and rules:get("cfg:" .. domain .. ":paths")
+    if type(project) ~= "string" then return end
+    local gpfx = "g:" .. domain .. ":" .. day .. ":" .. project .. ":"
+    local out = {}
+    for _, route in ipairs(read_index(gpfx .. "wn", gpfx .. "wi:")) do
+        out[route] = {
+            count  = analytics:get(gpfx .. "w:" .. route) or 0,
+            max_ms = analytics:get(gpfx .. "wm:" .. route) or 0,
+        }
+    end
+    if next(out) then return { project_id = project, routes = out } end
+end
+
 local function scan_country_index(domain, from_m, to_m)
     -- Walks the requested MINUTES and reads each one's own index. Bounded by the window
     -- (capped at 1440 by the caller), not by how much is in the zone.
@@ -495,6 +515,7 @@ if uri == "/analytics/collect" and ngx.req.get_method() == "POST" then
             rollup  = {
                 day = day, countries = geo, visitors = visitors,
                 paths = paths, statuses = statuses,
+                slow_routes = read_slow_routes(domain, day),
             },
         }
     end
@@ -678,6 +699,7 @@ if uri == "/analytics/geo" then
         visitors  = visitors,
         paths     = paths,
         statuses  = statuses,
+        slow_routes = read_slow_routes(domain, day),
     })
 end
 

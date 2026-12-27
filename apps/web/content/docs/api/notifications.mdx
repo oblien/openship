@@ -271,6 +271,14 @@ same four fields for up to 63 other groups in `payload.additionalFailures`. This
 a single failure group. `payload.scannedAtMs` is the scan time in Unix milliseconds. See the
 [reminder schedule](/docs/guides/logs-monitoring#when-you-get-a-reminder).
 
+### Slow response subscriptions
+
+Enable **Top Paths** on the project first. Use `application.slow` for the workspace
+or `application.slow:proj_123` for one project. Each notification groups the routes
+due for an alert. `payload.route`, `payload.maxMs` and `payload.count` describe
+the slowest one. `payload.additionalRoutes` lists the others.
+See [slow response alerts](/docs/guides/logs-monitoring#slow-response-alerts).
+
 ## Org defaults
 
 Defaults seed the subscription grid for new members of the org. Setting a default is admin-only
