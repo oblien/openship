@@ -189,8 +189,11 @@ describe("Manage purchase tab", () => {
     });
     await choose("priority");
     expect(buttons(copy.managementPlans.startTrial)).toHaveLength(0);
+    expect(buttons("Continue to checkout")).toHaveLength(1);
     await choose("basic");
     expect(buttons(copy.managementPlans.startTrial)).toHaveLength(1);
+    // The free offer must be the only action, never a second button beside Stripe.
+    expect(buttons("Continue to checkout")).toHaveLength(0);
     const count = input(copy.managementPlans.serverCount)!;
     await edit(count, "4");
     expect(buttons(copy.managementPlans.startTrial)).toHaveLength(0);
