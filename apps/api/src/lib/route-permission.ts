@@ -27,13 +27,11 @@ import type { Context, Next, MiddlewareHandler } from "hono";
 import type { TSchema } from "@sinclair/typebox";
 import { GIT_PROVIDERS, gitProviderForRoot, NotFoundError, capabilityFor, capabilityRoot, normalizeRepoPath } from "@repo/core";
 import { permission, ORG_SINGLETON_RESOURCES, isCheckedResourceType, type CheckedResourceType } from "./permission";
-import { getRequestContext } from "./request-context";
+import { getRequestContext, type RequestContext } from "./request-context";
 import type { Permission as Action } from "@repo/db";
 import { repos } from "@repo/db";
 import { audit, auditContextFrom } from "./audit";
 import { resolveTrustedCallSource } from "./call-source";
-import { errorStatus } from "../middleware/error-handler";
-import type { RequestContext } from "./request-context";
 import { getGitProvider } from "@repo/platform/engine/modules/git/provider";
 import type { GitSourceTier } from "@repo/platform/engine/modules/git/capabilities";
 import type { PolicyId } from "./rate-limit/policies";
@@ -540,7 +538,7 @@ export function requirePermission(spec: PermissionSpec): MiddlewareHandler {
   const parsed = parsePermissionTag(spec.tag);
   const idsMap = spec.ids ?? {};
 
-  const enforce = async (c: Context, next: Next) => {
+  return async (c: Context, next: Next) => {
     let leafId: string | undefined;
 
     const repoTarget = repositoryReadTarget(parsed, c);
@@ -807,21 +805,6 @@ export function requirePermission(spec: PermissionSpec): MiddlewareHandler {
       }
     }
   };
-
-  return async (c: Context, next: Next) => {
-    let res: Response | undefined;
-    try {
-      res = await enforce(c, next);
-    } catch (err) {
-      // A refusal from the permission check throws before the handler runs.
-      recordRefusedTokenCall(c, parsed, errorStatus(err));
-      throw err;
-    }
-    // Hono sets c.res from a returned response only after this middleware.
-    const status = res ? res.status : c.res.status;
-    if (status >= 400) recordRefusedTokenCall(c, parsed, status);
-    return res;
-  };
 }
 
 /**
@@ -831,17 +814,24 @@ export function requirePermission(spec: PermissionSpec): MiddlewareHandler {
  * own organization, never to one the request names: a refused caller could
  * otherwise write rows into another organization's audit feed.
  */
-function recordRefusedTokenCall(c: Context, parsed: ParsedTag, status: number): void {
-  const ctx = c.get("ctx" as never) as RequestContext | undefined;
-  if (!ctx || (ctx.principalKind !== "pat" && ctx.principalKind !== "oauth")) return;
-  if (resolveTrustedCallSource(c) === "mcp") return;
-  const orgId = (c.get("scopedOrganizationId") as string | undefined) ?? ctx.organizationId;
-  audit.recordAsync(auditContextFrom(c, orgId, ctx.userId), {
-    eventType: "api.request",
-    resourceType: parsed.leaf,
-    resourceId: (c.get("routeResourceId") as string | undefined) ?? "*",
-    after: { route: c.req.routePath, method: c.req.method, status },
-  });
+export function auditRefusedTokenCalls(spec: PermissionSpec): MiddlewareHandler {
+  return async (c, next) => {
+    // Hono serializes downstream throws before next() resolves. Use the final
+    // response status for both explicit denials and translated exceptions.
+    await next();
+    const status = c.res.status;
+    if (status < 400) return;
+    const ctx = c.get("ctx" as never) as RequestContext | undefined;
+    if (!ctx || (ctx.principalKind !== "pat" && ctx.principalKind !== "oauth")) return;
+    if (resolveTrustedCallSource(c) === "mcp") return;
+    const orgId = (c.get("scopedOrganizationId") as string | undefined) ?? ctx.organizationId;
+    audit.recordAsync(auditContextFrom(c, orgId, ctx.userId), {
+      eventType: "api.request",
+      resourceType: parsePermissionTag(spec.tag).leaf,
+      resourceId: (c.get("routeResourceId") as string | undefined) ?? "*",
+      after: { route: c.req.routePath, method: c.req.method, status },
+    });
+  };
 }
 
 /**

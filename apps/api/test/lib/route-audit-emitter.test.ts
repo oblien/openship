@@ -15,7 +15,19 @@ vi.mock("@repo/platform/engine/modules/github/github-access", () => ({
   checkSourceTier: async () => ({ ok: false, readPaths: [] }),
 }));
 
-const { requirePermission } = await import("../../src/lib/route-permission");
+vi.mock("../../src/lib/cloud/resource-router", () => ({ cloudResourceRouter: () => null }));
+vi.mock("../../src/middleware/auth", () => ({
+  authMiddleware: (_c: unknown, next: () => Promise<void>) => next(),
+}));
+vi.mock("../../src/lib/rate-limit", () => ({
+  rateLimit: async () => ({ allowed: true, remaining: 99, resetMs: 60_000 }),
+}));
+vi.mock("../../src/lib/instance-authorization", () => ({
+  instanceAuthorization: { allows: async () => false },
+}));
+
+const { secureRouter } = await import("../../src/lib/secure-router");
+const router = (app: Hono) => secureRouter(app, { module: "test" });
 const { internalSourceHeader, internalClientHeader } = await import("../../src/lib/call-source");
 const { recordToolCall } = await import("../../src/modules/mcp/mcp-audit");
 const { handleApiError } = await import("../../src/middleware/error-handler");
@@ -26,7 +38,7 @@ beforeEach(() => {
   assertPermission.mockImplementation(async () => {});
 });
 
-// Exercise both emitters through a real HTTP request; only auth and storage are stubbed.
+// Exercise the same middleware order that secureRouter uses in production.
 it.each([
   ["pat", "rest", "project:read", 200, "project:read"],
   ["pat", "rest", "project:list", 200, "project:list"],
@@ -65,7 +77,7 @@ it.each([
     await next();
   });
   const method = action === "write" ? "POST" : "GET";
-  app.on(method, "/:id", requirePermission({ tag, auditHandledByOperation: handled }), (c) => {
+  router(app)[action === "write" ? "post" : "get"]("/:id", { tag, auditHandledByOperation: handled }, (c) => {
     if (handled) c.set("operationAuditRecorded" as never, true as never);
     return c.json({}, status);
   });
@@ -109,10 +121,11 @@ it.each([
 // A refusal by the permission check throws before the handler runs. The row
 // goes to the token's own organization, not to the one the request names.
 it.each([
-  ["pat", "api.request"],
-  ["oauth", "api.request"],
-  ["cookie", null],
-] as const)("%s call refused by the permission check", async (kind, eventType) => {
+  ["pat", false, "api.request"],
+  ["oauth", false, "api.request"],
+  ["cookie", false, null],
+  ["pat", true, "api.request"],
+] as const)("%s refusal (instance guard %s)", async (kind, instanceAdmin, eventType) => {
   assertPermission.mockRejectedValue(new ForbiddenError("Not allowed"));
   const sessionId = kind === "cookie" ? "session-1" : `${kind}:client-1`;
   const app = new Hono();
@@ -130,11 +143,12 @@ it.each([
     );
     await next();
   });
-  app.get("/:id", requirePermission({ tag: "project:read" }), (c) => c.json({}));
+  router(app).get("/:id", { tag: "project:read", instanceAdmin }, (c) => c.json({}));
 
   const response = await app.request("/project-1", { headers: { "X-Organization-Id": "org-2" } });
 
   expect(response.status).toBe(403);
+  expect(assertPermission).toHaveBeenCalledTimes(instanceAdmin ? 0 : 1);
   expect(recordAsync).toHaveBeenCalledTimes(eventType ? 1 : 0);
   if (eventType)
     expect(recordAsync).toHaveBeenCalledWith(
@@ -163,7 +177,7 @@ it("PAT call the permission middleware answers itself", async () => {
     );
     await next();
   });
-  app.get("/", requirePermission({ tag: "deployment:list", collectionProject: "query" }), (c) =>
+  router(app).get("/", { tag: "deployment:list", collectionProject: "query" }, (c) =>
     c.json([]),
   );
 

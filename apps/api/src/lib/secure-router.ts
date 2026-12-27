@@ -38,6 +38,7 @@
 import type { Hono, MiddlewareHandler, Handler } from "hono";
 import { tbValidator } from "@hono/typebox-validator";
 import {
+  auditRefusedTokenCalls,
   requirePermission,
   publicRoute,
   registerRoute,
@@ -180,6 +181,9 @@ export function secureRouter<T extends Hono>(
     // its own bucket and does not choose or suppress this route's policy.
     const rateLimitPolicy = mergedSpec.rateLimit ?? (authed ? "default-authed" : "default-anon");
     chain.push(rateLimiterFor(rateLimitPolicy));
+    // Observe both permission gates, after the limiter so throttled traffic
+    // cannot generate unlimited audit writes.
+    if (!isPublicSpec(mergedSpec)) chain.push(auditRefusedTokenCalls(mergedSpec));
     if (!isPublicSpec(mergedSpec) && mergedSpec.instanceAdmin && !mergedSpec.authorizationHandledByOperation) {
       chain.push(requireInstanceAdmin());
     }
