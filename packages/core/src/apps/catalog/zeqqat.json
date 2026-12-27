@@ -15,7 +15,7 @@
     {
       "name": "zeqqat",
       "image": "ghcr.io/zeqqat/zeqqat:0.16.2",
-      "ports": ["8231:3000"],
+      "ports": ["8240:3000"],
       "exposedPort": 3000,
       "exposed": true,
       "routes": [
