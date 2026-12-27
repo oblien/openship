@@ -16,7 +16,7 @@
   "services": [
     {
       "name": "zeqqat",
-      "image": "ghcr.io/zeqqat/zeqqat:0.16.2",
+      "image": "ghcr.io/zeqqat/zeqqat:0.20.0",
       "ports": ["8240:3000"],
       "exposedPort": 3000,
       "exposed": true,
@@ -32,7 +32,7 @@
         "ZEQQAT_TELEMETRY": "0",
         "DATABASE_URL": "postgresql://zeqqat:{{config:POSTGRES_PASSWORD}}@zeqqat-db:5432/zeqqat"
       },
-      "secretEnv": ["DATABASE_URL", "BETTER_AUTH_SECRET", "OPENSHIP_ENCRYPTION_KEY", "SMTP_URL"],
+      "secretEnv": ["DATABASE_URL", "BETTER_AUTH_SECRET", "OPENSHIP_ENCRYPTION_KEY", "ZEQQAT_SETUP_TOKEN", "SMTP_URL"],
       "commandArgv": [
         "sh",
         "-c",
@@ -88,6 +88,14 @@
       "service": "zeqqat",
       "label": "Encryption key",
       "help": "Auto-generated. Encrypts the API keys you store in Zeqqat. Keep it: with a new key, stored API keys can't be read.",
+      "generate": "secret",
+      "secret": true
+    },
+    {
+      "key": "ZEQQAT_SETUP_TOKEN",
+      "service": "zeqqat",
+      "label": "Setup token",
+      "help": "Auto-generated. The owner account can only be created with it.",
       "generate": "secret",
       "secret": true
     }
@@ -160,7 +168,7 @@
   ],
   "connection": {
     "title": "Set up Zeqqat",
-    "description": "Restrict access to your own device before opening Zeqqat. The first account owns this installation.",
+    "description": "Open Zeqqat and create the owner account with the setup token below. Nobody can create it without the token.",
     "guide": {
       "defaultMode": "public",
       "intro": "Your project gets its own Zeqqat, with a private Postgres database.",
@@ -173,11 +181,18 @@
         "source": "publicUrl:zeqqat",
         "kind": "url",
         "recommended": true,
-        "help": "The first visit asks you to create the owner account."
+        "help": "The first visit asks for the setup token and creates the owner account."
+      },
+      {
+        "id": "setup-token",
+        "label": "Setup token",
+        "source": "env:zeqqat:ZEQQAT_SETUP_TOKEN",
+        "secret": true,
+        "help": "Needed once, to create the owner account."
       }
     ],
     "firstLogin": {
-      "note": "Create the owner account before allowing public traffic. Anyone who can reach setup can claim ownership. Use HTTPS for AI clients."
+      "note": "Create the owner account with the setup token. After that, sign-up needs an invite. Use HTTPS for AI clients."
     }
   },
   "marketplace": {

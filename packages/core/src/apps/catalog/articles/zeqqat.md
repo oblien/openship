@@ -8,11 +8,11 @@ Zeqqat comes with apps such as Openship, Coolify, GitHub and Umami. You can add 
 
 ## Before deployment
 
-Use a self-hosted server. Restrict incoming traffic to your own device before deploying Zeqqat. The first person to register becomes the owner. Keep access restricted until you have created that account.
+Use a self-hosted server. Openship generates a setup token for you, and the owner account can only be created with it.
 
 ## After deployment
 
-1. Open the address and create the first account. It owns the install, and everyone else joins with an invite.
+1. Copy the setup token from the connection card, open the address and create the first account with it. It owns the install, and everyone else joins with an invite.
 2. Connect an app and choose what your AI may do with it: read, create, edit or delete.
 3. Copy the MCP URL that Zeqqat gives you into your AI app and sign in when it asks.
 
