@@ -1038,6 +1038,16 @@ describe("applyWorkspaceContext - install command rewriting", () => {
     expect(result?.apps).toMatchObject([memberApp, pnpmApp]);
   });
 
+  it.each(["services/admin", "apps/legacy"])(
+    "keeps a single non-member install in %s even when it uses the root manager",
+    (directory) => {
+      const root = yarnRoot(["apps/*", "!apps/legacy"]);
+      const app = buildProjectRootSnapshot(nextApp(directory, "yarn@1.22.22", "yarn.lock"));
+      expect(app.stack.installCommand).toBe("yarn install");
+      expect(applyWorkspaceContext(root, app)).toBe(app);
+    },
+  );
+
   it("keeps a member's own pinned manager in a Bun workspace", () => {
     const root = {
       rootDirectory: "",

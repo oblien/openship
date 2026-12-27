@@ -601,8 +601,10 @@ export function applyWorkspaceContext(
   selectedProject: ProjectRootSnapshot,
 ): ProjectRootSnapshot {
   if (!selectedProject.rootDirectory || !isJsApp(selectedProject.stack)) return selectedProject;
-  const manager = workspaceContext(rootInput)?.jsManager;
-  if (!manager) return selectedProject;
+  const workspace = workspaceContext(rootInput);
+  if (!workspace?.jsManager || !workspace.isJsMember(selectedProject.rootDirectory))
+    return selectedProject;
+  const manager = workspace.jsManager;
 
   // Keep command overrides, framework detection and runtime pins on the normal path.
   const project = selectedProject.stack.packageManager === manager
