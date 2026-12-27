@@ -834,6 +834,14 @@ export const AUDIT_EVENTS: Record<string, AuditEventDef> = {
   },
   // Written by the audit module itself. "disabled" is recorded before the switch
   // flips, so turning recording off always leaves this one row behind.
+  "api.request": {
+    category: "security",
+    action: "made an unsuccessful API request to",
+    label: "Unsuccessful API request",
+    tone: "warning",
+    description:
+      "A token-authenticated REST request was refused or failed. The event includes the method, route and HTTP status.",
+  },
   "audit.disabled": {
     category: "security",
     action: "turned off activity recording",

@@ -204,6 +204,11 @@ describe("every event type the HTTP API or shared engine emits is catalogued", (
     expect(kinds.filter((type) => !(type in AUDIT_EVENTS))).toEqual([]);
   });
 
+  it("includes unsuccessful token requests in the security filter", () => {
+    expect(eventTypesForCategory("security")).toContain("api.request");
+    expect(describeAuditEvent("api.request").tone).toBe("warning");
+  });
+
   it("catalogues the audit log's own settings events", () => {
     // Emitted by the PATCH /api/audit/settings handler. Turning recording off is
     // the one event whose absence from the log would be indistinguishable from
