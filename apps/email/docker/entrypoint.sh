@@ -69,6 +69,11 @@ bash /opt/openship-mail/postfix-filter-tls.sh
 bash /opt/openship-mail/postfix-submission-privacy.sh \
   || log "WARN: could not enable submission header scrubbing"
 mkdir -p /var/vmail /var/spool/postfix /var/lib/dkim /var/lib/clamav
+# /var/vmail is a persistent bind mount that hides the baked global Sieve rule
+# (`sieve_before = /var/vmail/sieve/dovecot.sieve`), so seed it if absent so
+# Amavis-tagged spam (`X-Spam-Flag: YES`) lands in Junk instead of INBOX.
+bash /opt/openship-mail/prepare-dovecot-sieve.sh \
+  || log "WARN: could not seed global Dovecot sieve filter"
 if getent passwd vmail >/dev/null 2>&1; then
   chown -R vmail:vmail /var/vmail 2>/dev/null || true
   chmod 750 /var/vmail 2>/dev/null || true
