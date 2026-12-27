@@ -223,33 +223,58 @@ describe("authoritative GitHub results", () => {
     expect(await h.repo.runs(f.org)).toHaveLength(1);
   });
 
-  it("falls back to the PR merge ref, then the workflow ref, when head_sha predates the workflow file", async () => {
+  it.each(["pull_request", "pull_request_target"])(
+    "uses the recorded base revision for %s without following moving refs",
+    async (event) => {
+      const f = await fixture();
+      const sha = "b".repeat(40);
+      if (event === "pull_request") h.source.mockRejectedValueOnce({ status: 404 });
+      const run = await synchronizeGitHubRun(
+        f.ctx,
+        f.workflow,
+        { ...f.remote, event, pull_requests: [{ number: 3, base: { sha } }] },
+        f.api,
+      );
+      expect(run.status).toBe("success");
+      expect(h.source.mock.calls.map((call) => call[4].branch)).toEqual(
+        event === "pull_request" ? [f.remote.head_sha, sha] : [sha],
+      );
+    },
+  );
+  it("mirrors jobs without attributing the current YAML to a closed PR", async () => {
     const f = await fixture();
-    const source = (await h.source()).content;
-    const notFound = Object.assign(new Error("GitHub API error (404): Not Found"), {
-      status: 404,
-    });
-    h.source
-      .mockRejectedValueOnce(notFound)
-      .mockRejectedValueOnce(notFound)
-      .mockResolvedValueOnce({ content: source });
+    h.source.mockRejectedValueOnce({ statusCode: 404 });
     const run = await synchronizeGitHubRun(
       f.ctx,
       f.workflow,
-      {
-        ...f.remote,
-        event: "pull_request",
-        head_branch: "feature",
-        pull_requests: [{ number: 3 }],
-      },
+      { ...f.remote, event: "pull_request", pull_requests: [] },
       f.api,
     );
+    expect(h.source).toHaveBeenCalledTimes(1);
+    expect(run.source).toBe("");
+    expect(run.plan.jobs).toMatchObject([{ name: "build", needs: [] }]);
     expect(run.status).toBe("success");
-    expect(h.source.mock.calls.slice(-3).map((call: any[]) => call[4]?.branch)).toEqual([
-      f.remote.head_sha,
-      "refs/pull/3/merge",
-      "main",
-    ]);
+  });
+  it("propagates a jobs API 404 even when the source exists", async () => {
+    const f = await fixture();
+    const failure = Object.assign(new Error("Jobs unavailable"), { status: 404 });
+    f.jobs.mockRejectedValueOnce(failure);
+    h.api = { runs: vi.fn().mockResolvedValue([f.remote]), jobs: f.jobs };
+    await expect(synchronizeGitHubWorkflow(f.ctx, f.workflow)).rejects.toBe(failure);
+  });
+  it("propagates permission errors without trying another revision", async () => {
+    const f = await fixture();
+    const failure = Object.assign(new Error("Forbidden"), { status: 403 });
+    h.source.mockRejectedValueOnce(failure);
+    await expect(
+      synchronizeGitHubRun(
+        f.ctx,
+        f.workflow,
+        { ...f.remote, event: "pull_request", pull_requests: [{ number: 3, base: { sha: "b".repeat(40) } }] },
+        f.api,
+      ),
+    ).rejects.toBe(failure);
+    expect(h.source).toHaveBeenCalledTimes(1);
   });
   it("does not let one unfetchable run abort syncing the remaining runs", async () => {
     const f = await fixture();

@@ -48,7 +48,14 @@ export const githubRunSchema = z.object({
     .optional(),
   repository,
   head_repository: repository.nullable(),
-  pull_requests: z.array(z.object({ number: identifier })).optional(),
+  pull_requests: z
+    .array(
+      z.object({
+        number: identifier,
+        base: z.object({ sha: z.string().regex(/^[a-f0-9]{40,64}$/) }).nullish(),
+      }),
+    )
+    .optional(),
 });
 export const githubJobSchema = z.object({
   id: identifier,
