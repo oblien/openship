@@ -58,7 +58,7 @@ import {
   withDeploymentPlatform,
 } from "../../lib/deployment-runtime";
 import { createMigrationDockerRuntime as createServerDockerRuntime, withMigrationExecution, openMigrationTransferEndpoints, withMigrationActivity, setMigrationContainerState, prepareMigrationTarget } from "./migration-runtime";
-import { clonedVolumeMountWrites, migrationTargetPath, scopeImportedStorage } from "./migration-storage";
+import { assertProjectMoveStorage, clonedVolumeMountWrites, migrationTargetPath, scopeImportedStorage } from "./migration-storage";
 import { planMigrationData, prepareMigrationVolumes, resolveMigrationDataItem, transferMigrationItem, migrationUsesDirectLink } from "./migration-data";
 import { assertMigrationEndpoints } from "./migration-access";
 import { createProvisionLock, tryWithProvisionLock } from "../../lib/provision-lock";
@@ -1122,6 +1122,8 @@ class MigrationOrchestratorImpl {
       const [projectServices, projectDomains] = input.projectMove
         ? await Promise.all([repos.service.listByProject(projectId), repos.domain.listByProject(projectId)])
         : [[], []];
+      const liveMounts = new Map(deployChosen.map(s => [rowNameOf(s), s.volumes] as const));
+      if (input.projectMove?.intent === "move") assertProjectMoveStorage(projectServices, liveMounts);
       const needsEdge = routeHostnames.length > 0 || projectDomains.length > 0 ||
         projectServices.some(service => service.enabled && service.exposed);
       const targetServer = (await assertMigrationEndpoints(organizationId, sourceServerId, targetServerId)).target;
@@ -1151,8 +1153,7 @@ class MigrationOrchestratorImpl {
       } else {
         await place();
       }
-      await scopeImportedStorage(projectId, !!targetServer.workspaceId,
-        new Map(deployChosen.map(s => [rowNameOf(s), s.volumes])), sameServer);
+      await scopeImportedStorage(projectId, !!targetServer.workspaceId, liveMounts, sameServer);
       if (needsEdge && !targetServer.workspaceId) {
         await this.throwIfCancelled(id);
         log("Preparing the target server's edge and reviewing existing sites…");

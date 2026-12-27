@@ -39,6 +39,7 @@ import { encryptSecretField } from "@repo/platform/engine/lib/credential-encrypt
 let ctx: ExecutionContext, sourceId: string, targetId: string, workspaceId: string;
 let events: string[], running: Set<string>;
 let sourceVolume: string | undefined;
+let sourceContainers: { Id: string; Mounts: { Name: string; RW: boolean }[] }[];
 const runningId = "original-web", dormantId = "original-worker";
 const terminal = ["awaiting_cutover", "partial", "succeeded", "rolled_back", "failed"];
 
@@ -62,6 +63,7 @@ beforeEach(async () => {
   h.cloud = true;
   events = []; running = new Set([runningId]);
   sourceVolume = undefined;
+  sourceContainers = [];
   const targetVolumes = new Map<string, { Labels: Record<string, string> }>();
   ctx = await seedOrg() as ExecutionContext;
   const workspace = await repos.cloudWorkspace.create({ organizationId: ctx.organizationId, name: "Destination" });
@@ -102,7 +104,7 @@ beforeEach(async () => {
         getContainer: () => ({ inspect: async () => ({
           Mounts: source && sourceVolume ? [{ Type: "volume", Name: sourceVolume, Destination: "/data" }] : [],
         }) }),
-        listContainers: async () => [],
+        listContainers: async () => source ? sourceContainers : [],
         getVolume: (name: string) => ({
           inspect: async () => {
             if (!targetVolumes.has(name)) throw Object.assign(new Error("Missing volume"), { statusCode: 404 });
@@ -170,9 +172,51 @@ it("moves a Cloud project to a second plan without duplicating it or restarting 
   expect(h.teardown).not.toHaveBeenCalled();
 });
 
-it("streams a managed volume once under the same project name while the source is stopped", async () => {
-  const { start, project } = await planMove();
+it("refuses a move before placement if a service with persistent data has no source container", async () => {
+  const { start, project, previous } = await planMove();
+  await seedService(project.id, { name: "database", enabled: true, volumes: ["db:/data"] });
+  const place = vi.spyOn(repos.dockerMigrationRun, "placeProject");
+  const run = await settled((await start()).migrationId);
+  expect(run.status, run.errorMessage ?? run.logs ?? "").toBe("rolled_back");
+  expect(run.errorMessage).toContain("database");
+  expect(place).not.toHaveBeenCalled();
+  expect(h.build).not.toHaveBeenCalled();
+  expect(events).toEqual(["ensure"]);
+  expect(await repos.project.findById(project.id)).toMatchObject(previous);
+});
+
+it("refuses a move if the container no longer has a configured mount", async () => {
+  const { start, project, service, previous } = await planMove();
+  await repos.service.update(service.id, { volumes: ["data:/data"] });
+  const run = await settled((await start()).migrationId);
+  expect(run.status, run.errorMessage ?? run.logs ?? "").toBe("rolled_back");
+  expect(run.errorMessage).toContain("web");
+  expect(events).toEqual(["ensure"]);
+  expect(await repos.project.findById(project.id)).toMatchObject(previous);
+  expect(await repos.service.findById(service.id)).toMatchObject({ volumes: ["data:/data"] });
+});
+
+it("refuses a move before stopping the source if another container writes to the volume", async () => {
+  const { start, project, previous } = await planMove();
   sourceVolume = scopedVolumeName(project.slug, "data");
+  sourceContainers.push({ Id: "another-writer", Mounts: [{ Name: sourceVolume, RW: true }] });
+  const stream = vi.spyOn(DockerBackupExecutor.prototype, "streamPath").mockRejectedValue(new Error("unexpected transfer"));
+  const run = await settled((await start()).migrationId);
+  expect(run.status, run.errorMessage ?? run.logs ?? "").toBe("rolled_back");
+  expect(run.errorMessage).toContain("outside this project");
+  expect(stream).not.toHaveBeenCalled();
+  expect(events).toEqual(["ensure"]);
+  expect(await repos.project.findById(project.id)).toMatchObject(previous);
+});
+
+it("streams a managed volume once with an external reader while the source writer is stopped", async () => {
+  const { start, project, service } = await planMove();
+  await repos.service.update(service.id, { volumes: ["data:/data/"] });
+  sourceVolume = scopedVolumeName(project.slug, "data");
+  sourceContainers.push(
+    { Id: runningId, Mounts: [{ Name: sourceVolume, RW: true }] },
+    { Id: "another-reader", Mounts: [{ Name: sourceVolume, RW: false }] },
+  );
   const payload = Buffer.from("fixture volume contents");
   const received: Buffer[] = [];
   vi.spyOn(DockerBackupExecutor.prototype, "streamPath").mockImplementation(async handle => {
