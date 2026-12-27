@@ -26,7 +26,7 @@ describe("Oblien SDK transport", () => {
   });
 
   it("sends the Pages policy and reads publishing usage through the namespace SDK", async () => {
-    const client = new Oblien({ clientId: "test", clientSecret: "fixture" });
+    const client = new Oblien({ token: "fixture" });
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ success: true }));
     vi.stubGlobal("fetch", fetcher);
     const limits = {
@@ -59,7 +59,7 @@ describe("Oblien SDK transport", () => {
       })
       .mockResolvedValueOnce(Response.json({ success: true, data: { id: "receipt1" } }));
     vi.stubGlobal("fetch", fetcher);
-    const client = new Oblien({ clientId: "test", clientSecret: "fixture" });
+    const client = new Oblien({ token: "fixture" });
     await expect(client.mail.messages.send("tenant-a", message, { idempotencyKey: "same-message" }))
       .resolves.toMatchObject({ id: "receipt1" });
     expect(fetcher.mock.calls[1]![1]?.body).toBe(original);
@@ -224,7 +224,7 @@ describe("Oblien SDK transport", () => {
   it("keeps official request formatting and never follows authenticated redirects", async () => {
     const fetcher = vi.fn(async () => Response.json({ success: true, vm: { id: "ws-a", namespace: "tenant-a" } }));
     vi.stubGlobal("fetch", fetcher);
-    const client = new Oblien({ clientId: "test-owner", clientSecret: "test-secret" });
+    const client = new Oblien({ token: "test-owner" });
     await client.vms.create({ namespace: "tenant-a", cpus: 2, wait_ready: false });
     const [url, init] = fetcher.mock.calls[0]! as unknown as [URL, RequestInit];
     expect(url.pathname).toBe("/v2/vms"); expect(init.redirect).toBe("error"); expect(init.signal).toBeInstanceOf(AbortSignal);
@@ -233,11 +233,11 @@ describe("Oblien SDK transport", () => {
   it("tracks token refresh and authentication restore without mixing scopes", async () => {
     const headers: Headers[] = [];
     vi.stubGlobal("fetch", vi.fn(async (_url, init) => { headers.push(new Headers(init.headers)); return Response.json({ success: true, vms: [] }); }));
-    const client = new Oblien({ clientId: "test-owner", clientSecret: "test-secret" });
+    const client = new Oblien({ token: "test-owner" });
     await client.vms.list(); client.setToken("namespace-token"); await client.vms.list(); client._http.restoreAuth(); await client.vms.list();
-    expect(headers[0]!.get("X-Client-ID")).toBe("test-owner");
+    expect(headers[0]!.get("Authorization")).toBe("Bearer test-owner");
     expect(headers[1]!.get("Authorization")).toBe("Bearer namespace-token"); expect(headers[1]!.has("X-Client-Secret")).toBe(false);
-    expect(headers[2]!.get("X-Client-ID")).toBe("test-owner"); expect(headers[2]!.has("Authorization")).toBe(false);
+    expect(headers[2]!.get("Authorization")).toBe("Bearer test-owner"); expect(headers[2]!.has("X-Client-ID")).toBe(false);
   });
   it("does not expose provider error details or tokens", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "scope_denied", message: "private-secret", details: { token: "private-secret" } }, { status: 403 })));

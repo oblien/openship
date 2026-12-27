@@ -80,7 +80,7 @@ const envTransport: Transporter | null = envSmtpConfigured
     })
   : null;
 
-const cloudMailConfigured = !!(env.CLOUD_MODE && env.OBLIEN_CLIENT_ID && env.OBLIEN_CLIENT_SECRET);
+const cloudMailConfigured = !!(env.CLOUD_MODE && env.OBLIEN_TOKEN);
 const submittedReceipt = z.object({
   id: z.string().min(1),
   state: z.enum(["queued", "dispatching", "accepted", "delayed", "delivered"]),

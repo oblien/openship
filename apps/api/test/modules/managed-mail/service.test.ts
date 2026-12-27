@@ -2648,6 +2648,7 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     const technicalDomain = row!.id + ".fleet.test";
     expect(enrolled?.order?.worker).toEqual({ id: registeredId, origin: "https://worker.test", technicalDomain, sshExpiresAt: expect.any(String) });
     expect(enrolled?.order?.workerAccessDenied).toBeUndefined();
+    expect(issueSsh).toHaveBeenLastCalledWith({ expires_in: 3600 });
     expect(setKey).not.toHaveBeenCalled();
     expect(enableRuntime).toHaveBeenCalledOnce();
     const { renewDedicatedWorkerAccess, dedicatedFleet } = await import("@repo/platform/engine/modules/managed-mail/dedicated-fleet");
@@ -2658,6 +2659,7 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     expect(issueSsh).toHaveBeenCalledTimes(calls);
     await renewDedicatedWorkerAccess(enrolled!, dedicatedFleet()!, before);
     expect(issueSsh).toHaveBeenCalledTimes(calls + 1);
+    expect(issueSsh).toHaveBeenLastCalledWith({ expires_in: 3600 });
     const ticket = await issueSsh();
     issueSsh.mockResolvedValueOnce({ ...ticket, ssh: { ...ticket.ssh, username: "different-vm" } });
     await expect(renewDedicatedWorkerAccess(enrolled!, dedicatedFleet()!, before)).rejects.toThrow("dedicated VM");

@@ -171,8 +171,7 @@ describe("provider boundary", () => {
   function deleteWithTransport(fetcher: () => Promise<Response>) {
     const billing = new OblienBillingApi({
       baseUrl: "https://api.example.test/v2",
-      clientId: "test-client",
-      clientSecret: "test-secret",
+      token: "test-token",
       fetch: fetcher as typeof fetch,
     });
     return callReferralProvider(billing, scope, dashboardUrl, "deleteOffer", { id });
@@ -190,8 +189,7 @@ describe("provider boundary", () => {
           method: "POST",
           redirect: "error",
           headers: expect.objectContaining({
-            "X-Client-ID": "test-client",
-            "X-Client-Secret": "test-secret",
+            Authorization: "Bearer test-token",
           }),
           body: JSON.stringify({ ...scope, input: {} }),
         }),

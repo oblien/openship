@@ -49,7 +49,7 @@ installFakeRunner();
 const app = new Hono().onError(handleApiError).route("/api/projects", projectRoutes);
 let owner: SeededOwner;
 const configuration = {
-  CLOUD_MODE: true, OBLIEN_CLIENT_ID: "test", OBLIEN_CLIENT_SECRET: "test",
+  CLOUD_MODE: true, OBLIEN_TOKEN: "test",
   OPENSHIP_STATIC_UPLOADS_ENABLED: true,
 };
 const archive = { size: 256, sha256: "a".repeat(64) };
@@ -496,7 +496,7 @@ it("publishes the free upload allowance only when the publisher is available", a
   expect(presentCloudPlans().freeStaticHosting).toBeUndefined();
   expect(await (await request()).json()).toMatchObject({ available: false });
   env.OPENSHIP_STATIC_UPLOADS_ENABLED = true;
-  env.OBLIEN_CLIENT_SECRET = undefined;
+  env.OBLIEN_TOKEN = undefined;
   expect(presentCloudPlans().freeStaticHosting).toBeUndefined();
   expect(await (await request()).json()).toMatchObject({ available: false });
 });
@@ -820,10 +820,10 @@ it("throttles publications per account while keeping site status and removal acc
 });
 
 it("never offers publication on self-hosted or unconfigured instances", async () => {
-  env.OBLIEN_CLIENT_SECRET = undefined;
+  env.OBLIEN_TOKEN = undefined;
   expect(await (await request()).json()).toMatchObject({ available: false });
   expect((await open({ "index.html": 2 })).status).toBe(503);
-  env.OBLIEN_CLIENT_SECRET = "test";
+  env.OBLIEN_TOKEN = "test";
   env.CLOUD_MODE = false;
   expect((await open({ "index.html": 2 })).status).toBe(403);
   expect(h.token).not.toHaveBeenCalled();

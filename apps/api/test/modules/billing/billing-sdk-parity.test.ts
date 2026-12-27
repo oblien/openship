@@ -193,7 +193,7 @@ describe("billing through the same SDK and HTTP application operations", () => {
       availableBytes: unlimited ? null : managedTransfer.availableBytes };
     // Exercise the actual SDK/validator before the shared application operation;
     // a mock entitlement alone missed the provider's newly included transfer.
-    const billing = new OblienBillingApi({ clientId: "test-id", clientSecret: "test-secret",
+    const billing = new OblienBillingApi({ token: "test-token",
       fetch: (async url => {
         const { pathname } = new URL(String(url));
         if (pathname === "/v2/billing/balance") return Response.json(providerBillingFixture(monthly.balance));

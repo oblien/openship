@@ -17,8 +17,7 @@ vi.mock("@repo/platform/engine/config/env", async (original) => {
       SMTP_PASS: undefined,
       SMTP_FROM: "Ignored SMTP sender <local@example.test>",
       OBLIEN_API_URL: "https://mail.example.test/v2",
-      OBLIEN_CLIENT_ID: "fixture-owner",
-      OBLIEN_CLIENT_SECRET: "fixture-secret",
+      OBLIEN_TOKEN: "fixture-owner",
     },
   };
 });
@@ -31,9 +30,8 @@ function provider() {
     expect(String(url)).toBe("https://mail.example.test/v2/mail/openship/messages");
     expect(options?.method).toBe("POST");
     const headers = new Headers(options?.headers);
-    expect(headers.get("X-Client-ID")).toBe("fixture-owner");
-    expect(headers.get("X-Client-Secret")).toBe("fixture-secret");
-    expect(headers.has("Authorization")).toBe(false);
+    expect(headers.get("Authorization")).toBe("Bearer fixture-owner");
+    expect(headers.has("X-Client-Secret")).toBe(false);
     return Response.json(
       { success: true, data: { id: "receipt", state: "queued" } },
       { status: 202 },

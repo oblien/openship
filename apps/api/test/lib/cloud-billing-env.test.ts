@@ -3,13 +3,13 @@ import { assertCloudBillingEnvironment } from "@repo/platform/engine/config/clou
 
 const configured = {
   NODE_ENV: "production", CLOUD_MODE: true, BILLING_ENABLED: true,
-  OBLIEN_CLIENT_ID: "provider-client", OBLIEN_CLIENT_SECRET: "provider-secret",
+  OBLIEN_TOKEN: "provider-client",
   OBLIEN_WEBHOOK_SECRET: "signing-secret",
 };
 const origin = "https://api.openship.io";
 
 describe("production Cloud billing configuration", () => {
-  it.each(["OBLIEN_CLIENT_ID", "OBLIEN_CLIENT_SECRET", "OBLIEN_WEBHOOK_SECRET"] as const)(
+  it.each(["OBLIEN_TOKEN", "OBLIEN_WEBHOOK_SECRET"] as const)(
     "refuses purchases without %s in the API environment", key => {
       expect(() => assertCloudBillingEnvironment({ ...configured, [key]: "  " }, origin)).toThrow(key);
     },
@@ -18,12 +18,12 @@ describe("production Cloud billing configuration", () => {
   it("lists missing variable names without exposing configured secrets", () => {
     let error: unknown;
     try {
-      assertCloudBillingEnvironment({ ...configured, OBLIEN_CLIENT_ID: undefined, OBLIEN_WEBHOOK_SECRET: undefined }, origin);
+      assertCloudBillingEnvironment({ ...configured, OBLIEN_TOKEN: undefined, OBLIEN_WEBHOOK_SECRET: undefined }, origin);
     } catch (caught) { error = caught; }
     expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toContain("OBLIEN_CLIENT_ID, OBLIEN_WEBHOOK_SECRET");
+    expect((error as Error).message).toContain("OBLIEN_TOKEN, OBLIEN_WEBHOOK_SECRET");
     expect((error as Error).message).toContain("root .env");
-    expect((error as Error).message).not.toContain(configured.OBLIEN_CLIENT_SECRET);
+    expect((error as Error).message).not.toContain(configured.OBLIEN_TOKEN);
   });
 
   it("accepts the deployed API origin or an explicit HTTPS callback", () => {
