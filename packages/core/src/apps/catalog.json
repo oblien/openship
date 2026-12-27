@@ -11091,6 +11091,8 @@
     },
     {
       "$schema": "https://openship.io/app.schema.json",
+      "schemaVersion": 2,
+      "supportsCloud": false,
       "available": true,
       "minEngine": "0.6.6",
       "id": "zeqqat",
@@ -11281,7 +11283,7 @@
       ],
       "connection": {
         "title": "Set up Zeqqat",
-        "description": "Open Zeqqat and create the first account. It owns this install, and everyone after it needs an invite.",
+        "description": "Restrict access to your own device before opening Zeqqat. The first account owns this installation.",
         "guide": {
           "defaultMode": "public",
           "intro": "Your project gets its own Zeqqat, with a private Postgres database.",
@@ -11298,7 +11300,7 @@
           }
         ],
         "firstLogin": {
-          "note": "Create the owner account as soon as it deploys: until then, anyone who opens the address can. Use a domain with HTTPS, because AI apps such as Claude only connect over https."
+          "note": "Create the owner account before allowing public traffic. Anyone who can reach setup can claim ownership. Use HTTPS for AI clients."
         }
       },
       "marketplace": {
@@ -11320,7 +11322,7 @@
             "description": "Jobs your AI repeats across your apps to move one number, learning from each run."
           }
         ],
-        "article": "## One connection from your AI to your apps\n\nConnect your apps to Zeqqat once, then give your AI a single URL. It works with Claude, ChatGPT, Cursor, Gemini and any other MCP client. Your AI finds the tool it needs, and Zeqqat checks your rules, makes the call and records it.\n\nAPI keys are encrypted in your own database and never sent to the model. Passwords and tokens in an app's response are removed before the AI sees it.\n\nZeqqat comes with apps such as Openship, Coolify, GitHub and Umami. You can add any other app that has an OpenAPI spec or its own MCP server.\n\n## After deployment\n\n1. Open the address and create the first account. It owns the install, and everyone else joins with an invite.\n2. Connect an app and choose what your AI may do with it: read, create, edit or delete.\n3. Copy the MCP URL that Zeqqat gives you into your AI app and sign in when it asks.\n\nUse a domain with HTTPS. AI apps such as Claude only connect over `https`.\n\n## Loops\n\nA loop is a job your AI repeats to move one number, across as many apps as it needs. For example: every week, find the pages that Google shows but nobody clicks, rewrite their titles and check the clicks. Each run starts with what the last one learned.\n\nZeqqat doesn't start loops by itself. Run one by pasting a line into your AI, or put that line in your AI's own schedule.\n\n## Backups and the install ping\n\nBack up the `zeqqat_db` volume together with the **Encryption key** from the app's environment. Without that key, the API keys you stored can't be read.\n\nOpenShip disables the install ping by default. You can enable it during installation or later in the app’s settings. If enabled, Zeqqat sends zeqqat.com an install ID, version, startup status, connected app types, agent connection status and an approximate call count at startup and daily.\n\nThe [Zeqqat documentation](https://zeqqat.com/i/docs) covers permissions, loops and every setting."
+        "article": "## One connection from your AI to your apps\n\nConnect your apps to Zeqqat once, then give your AI a single URL. It works with Claude, ChatGPT, Cursor, Gemini and any other MCP client. Your AI finds the tool it needs, and Zeqqat checks your rules, makes the call and records it.\n\nAPI keys are encrypted in your own database and never sent to the model. Passwords and tokens in an app's response are removed before the AI sees it.\n\nZeqqat comes with apps such as Openship, Coolify, GitHub and Umami. You can add any other app that has an OpenAPI spec or its own MCP server.\n\n## Before deployment\n\nUse a self-hosted server. Restrict incoming traffic to your own device before deploying Zeqqat. The first person to register becomes the owner. Keep access restricted until you have created that account.\n\n## After deployment\n\n1. Open the address and create the first account. It owns the install, and everyone else joins with an invite.\n2. Connect an app and choose what your AI may do with it: read, create, edit or delete.\n3. Copy the MCP URL that Zeqqat gives you into your AI app and sign in when it asks.\n\nUse a domain with HTTPS. AI apps such as Claude only connect over `https`.\n\n## Loops\n\nA loop is a job your AI repeats to move one number, across as many apps as it needs. For example: every week, find the pages that Google shows but nobody clicks, rewrite their titles and check the clicks. Each run starts with what the last one learned.\n\nZeqqat doesn't start loops by itself. Run one by pasting a line into your AI, or put that line in your AI's own schedule.\n\n## Backups and the install ping\n\nBack up the `zeqqat_db` volume together with the **Encryption key** from the app's environment. Without that key, the API keys you stored can't be read.\n\nOpenShip disables the install ping by default. You can enable it during installation or later in the app’s settings. If enabled, Zeqqat sends zeqqat.com an install ID, version, startup status, connected app types, agent connection status and an approximate call count at startup and daily.\n\nThe [Zeqqat documentation](https://zeqqat.com/i/docs) covers permissions, loops and every setting."
       }
     }
   ]

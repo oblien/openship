@@ -67,7 +67,7 @@ beforeEach(() => {
 });
 
 it.each(
-  ["ollama", "vllm", "open-webui"].flatMap((templateId) =>
+  ["ollama", "vllm", "open-webui", "zeqqat"].flatMap((templateId) =>
     ["saas", "linked"].map((mode) => ({ templateId, mode })),
   ),
 )(
@@ -87,6 +87,15 @@ it.each(
 
   },
 );
+it("rejects Zeqqat before provisioning a default managed workspace", async () => {
+  h.cloud = true;
+  await expect(installApp(ctx, { templateId: "zeqqat" })).rejects.toMatchObject({
+    code: "APP_CLOUD_UNSUPPORTED",
+  });
+  expect(h.placement).not.toHaveBeenCalled();
+  expect(h.create).not.toHaveBeenCalled();
+});
+
 it("creates CPU Ollama without GPU requests and uses the selected GPU mode on a self-hosted server", async () => {
   await installApp(ctx, { templateId: "ollama", serverId: "self-ai", useGpu: false });
   const cpu = h.service.mock.calls[0]![2];

@@ -6,6 +6,10 @@ API keys are encrypted in your own database and never sent to the model. Passwor
 
 Zeqqat comes with apps such as Openship, Coolify, GitHub and Umami. You can add any other app that has an OpenAPI spec or its own MCP server.
 
+## Before deployment
+
+Use a self-hosted server. Restrict incoming traffic to your own device before deploying Zeqqat. The first person to register becomes the owner. Keep access restricted until you have created that account.
+
 ## After deployment
 
 1. Open the address and create the first account. It owns the install, and everyone else joins with an invite.

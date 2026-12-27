@@ -1,5 +1,7 @@
 {
   "$schema": "https://openship.io/app.schema.json",
+  "schemaVersion": 2,
+  "supportsCloud": false,
   "available": true,
   "minEngine": "0.6.6",
   "id": "zeqqat",
@@ -158,7 +160,7 @@
   ],
   "connection": {
     "title": "Set up Zeqqat",
-    "description": "Open Zeqqat and create the first account. It owns this install, and everyone after it needs an invite.",
+    "description": "Restrict access to your own device before opening Zeqqat. The first account owns this installation.",
     "guide": {
       "defaultMode": "public",
       "intro": "Your project gets its own Zeqqat, with a private Postgres database.",
@@ -175,7 +177,7 @@
       }
     ],
     "firstLogin": {
-      "note": "Create the owner account as soon as it deploys: until then, anyone who opens the address can. Use a domain with HTTPS, because AI apps such as Claude only connect over https."
+      "note": "Create the owner account before allowing public traffic. Anyone who can reach setup can claim ownership. Use HTTPS for AI clients."
     }
   },
   "marketplace": {
