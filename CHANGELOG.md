@@ -4,6 +4,142 @@ All notable changes to OpenShip. Versions follow [semver](https://semver.org).
 The in-app updater shows recommended and critical advisories from `release-advisories.json`.
 Runtime security notices use the signed feed published from `security-advisories.json`.
 
+## 2.1.5
+
+**Critical security update.** Update Desktop and self-hosted installations,
+especially those shared by several users. Read the upgrade notes first if you
+start OpenShip without the CLI or Desktop.
+
+### Security
+
+- Desktop, and self-hosted installations that opted in to running without a
+  login, now reject requests addressed to any host other than `localhost`,
+  `127.0.0.1` or `[::1]`.
+- Project commands, terminals and backup hooks can no longer target the
+  OpenShip control plane. Its built-in data backups still work.
+- Pairing a device requires a signed-in user. Access tokens and delegated
+  credentials can no longer start it, and pairing is recorded in the audit log.
+- Revealing environment values during a migration requires server
+  administrator access and works only on containers eligible for migration.
+- Release downloads and saved sources stay inside their project's release
+  directory. Release versions must be plain tag names.
+- Source packaging reads Git settings only from an authorized checkout on the
+  host, never from uploaded or generated folders.
+- OpenShip refuses to open its database with a missing or example
+  `BETTER_AUTH_SECRET`. Redis connection details no longer appear in startup
+  logs.
+- Dependency updates cover authentication, scheduling and HTML parsing in the
+  API and Webmail. New Supabase installs use images with the patched Node.js.
+
+### Deployments and scaling
+
+- The deployment banner shows the commits, changed files and services that need
+  a build. **Update** builds only those services. **Redeploy all** rebuilds
+  every source service.
+- **New Project → Folder** accepts a folder or a single HTML file. Self-hosted
+  Linux Docker also accepts published ASP.NET Core ZIPs, from the dashboard or
+  with `openship deploy --artifact`.
+- **Topology → Scale** can run several instances on one VPS through a Docker
+  Swarm manager you have connected. It can also move a running, stateless web
+  container to Swarm on the same server. OpenShip never turns on Swarm itself.
+- JavaScript apps install with their own package manager when the repository
+  also has a Python, Ruby or Rust manifest. Workspace apps build in their own
+  directory.
+- The Compose import wizard lists options it will not apply. Port checks work
+  on Alpine, and OpenShip warns when a shell may block a clean shutdown.
+- Routes recover when a container returns with a different network address.
+- GitHub Actions runs start for pull requests whose branch predates the
+  workflow file. One-time jobs run once even if two schedulers see them.
+- Operators can give one approved project's Lambda Web Function access to an
+  AWS network connector.
+
+### Servers and monitoring
+
+- Server pages show 30 days of CPU, memory, disk and network history, split by
+  project and process. **Activity** shows what is using the server right now.
+- New optional alerts report application failures and routes that keep visitors
+  waiting 10 seconds or longer. Repeats back off, and errors found together
+  arrive in one alert.
+- SSH supports servers that require the hybrid ML-KEM key exchange.
+- The Updates feed loads faster on installations with many projects.
+- Security scans no longer stay partial because of static sites or OpenShip
+  itself. The assistant tries another port when its first choice is taken.
+
+### Backups, restores and migrations
+
+- Turn on **Encrypt backups** in a policy, or pass `--encrypt`, to encrypt
+  archives before upload. It is off by default. Self-hosted operators need the
+  original `BETTER_AUTH_SECRET` to restore encrypted backups.
+- Restores report bytes transferred and time remaining. The CLI shows whether
+  an archive was verified before you confirm.
+- Docker volume restores verify the staged archive, and folder restores refuse
+  an empty one, before replacing live files. Folder names with repeated spaces
+  are backed up correctly.
+- MySQL and MariaDB dumps include scheduled events. The database account needs
+  permission to read them.
+- Incremental backups over SFTP verify unchanged data much faster. Each deleted
+  service keeps its own retention allowance.
+- Volume migrations on the same server finish reading the source before they
+  clear the destination.
+
+### Mail and Webmail
+
+- Send newsletters from Webmail with subscriber groups, scheduling, full HTML
+  designs and one-click unsubscribe. Mailbox owners can allow MCP clients to
+  manage subscribers, drafts and sending separately.
+- Mail plans limit recipients per minute across API keys, domains and
+  newsletters. Webmail shows the limit before you send.
+- Reply uses the sender's `Reply-To` address. Scheduled mail previews show
+  embedded images, and ChatGPT can finish connecting to Webmail.
+- New mailboxes on self-hosted servers receive mail without a permissions
+  error. Submitted mail no longer reveals the sender's mail app.
+- When adding a domain you can forward `postmaster@` to another address.
+  Setup explains when a Cloudflare proxy blocks the mail ports.
+
+### CLI and Desktop
+
+- `openship stop` stops only its own processes. It could previously end
+  unrelated programs that used the same ports, or most processes on Alpine.
+- `openship doctor` refuses to repair a database that is still in use.
+- Setup fails with the reason when a custom domain's certificate is not
+  issued, instead of reporting success.
+- Updates test the new CLI before switching to it and keep the previous one.
+- DNS copy buttons confirm only after the value is copied. Port forwarding
+  reaches private catalog databases.
+
+### Cloud and website
+
+- **Try Basic free** starts the one-month OpenShip Manage trial without opening
+  checkout. No card is needed. If you left a checkout unpaid, starting the trial
+  cancels it first.
+- Manage offers yearly billing and is sold separately from new Compute plans.
+  Mail is also separate for new Compute plans. Existing subscriptions keep
+  what they include.
+- Verified accounts can publish one static site for free on `.opsh.io` where
+  the offer is available.
+- Manage and Mail stay active during a renewal grace period. Managed routes
+  open the ports they need before going live.
+- The website adds guides for AI agents, deployment security, newsletters and
+  deploying from Git, and redesigned pricing.
+
+### Upgrade notes
+
+- Back up before updating. This release adds five database migrations, which
+  run automatically and keep existing data.
+- Installations created by the CLI or Desktop already have a private
+  `BETTER_AUTH_SECRET` and need no change. If you start OpenShip another way,
+  set it before updating. Keep the key you already use, because a new one
+  cannot read saved secrets.
+- The CLI uses your system Node.js if it supports ML-KEM (24.7 or later).
+  Otherwise the update downloads a private Node.js 24 from nodejs.org. Your
+  system Node.js is not changed.
+- If you set `OPENSHIP_ALLOW_ZERO_AUTH=true`, open the dashboard through
+  `localhost`. To use a network address, set up a login and set
+  `OPENSHIP_REQUIRE_AUTH=true`.
+- If you operate your own OpenShip Cloud control plane, set `OBLIEN_TOKEN` on
+  every API and worker before updating. The previous client ID and secret are
+  no longer read.
+
 ## 2.1.2
 
 ### Backups and restores
