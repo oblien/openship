@@ -4,6 +4,7 @@ import {
   lstatSync,
   mkdtempSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -15,7 +16,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 const EMAIL_DIR = join(import.meta.dirname, "../../../../apps/email");
-const SCRIPT = join(EMAIL_DIR, "docker/prepare-dovecot-sieve.sh");
+const SCRIPT = join(EMAIL_DIR, "docker/prepare-dovecot-sieve.py");
 const SAMPLE_SIEVE = join(EMAIL_DIR, "engine/samples/dovecot/dovecot.sieve");
 const ENTRYPOINT = readFileSync(join(EMAIL_DIR, "docker/entrypoint.sh"), "utf8");
 const DOCKERFILE = readFileSync(join(EMAIL_DIR, "Dockerfile"), "utf8");
@@ -46,7 +47,7 @@ describe("global Dovecot spam-to-Junk Sieve seeding", () => {
     // Match iRedMail's dovecot.sh (chmod 0500) on the baked seed file.
     chmodSync(seed, 0o500);
 
-    execFileSync("bash", [SCRIPT, seed, sieveDir]);
+    execFileSync("python3", ["-I", SCRIPT, seed, sieveDir]);
 
     const target = join(sieveDir, "dovecot.sieve");
     const content = readFileSync(target, "utf8");
@@ -75,7 +76,7 @@ describe("global Dovecot spam-to-Junk Sieve seeding", () => {
     mkdirSync(existingMaildir, { recursive: true });
     writeFileSync(join(existingMaildir, "sentinel"), "keep-me\n");
 
-    execFileSync("bash", [SCRIPT, seed, sieveDir]);
+    execFileSync("python3", ["-I", SCRIPT, seed, sieveDir]);
 
     expect(readFileSync(join(sieveDir, "dovecot.sieve"), "utf8")).toBe(expected);
     expect(readFileSync(join(existingMaildir, "sentinel"), "utf8")).toBe("keep-me\n");
@@ -91,31 +92,62 @@ describe("global Dovecot spam-to-Junk Sieve seeding", () => {
       'require ["fileinto"];\nif header :is "X-Spam-Flag" "YES" { fileinto "SpamBox"; }\n';
     writeFileSync(target, customRule);
 
-    execFileSync("bash", [SCRIPT, seed, sieveDir]);
+    execFileSync("python3", ["-I", SCRIPT, seed, sieveDir]);
     expect(readFileSync(target, "utf8")).toBe(customRule);
 
     // An intentionally empty file disables global spam filing and must stay empty.
     writeFileSync(target, "");
-    execFileSync("bash", [SCRIPT, seed, sieveDir]);
+    execFileSync("python3", ["-I", SCRIPT, seed, sieveDir]);
     expect(readFileSync(target, "utf8")).toBe("");
 
     // A symlink (even if broken) must never be clobbered.
     rmSync(target);
     const linkTarget = join(root, "custom-outside.sieve");
     symlinkSync(linkTarget, target);
-    execFileSync("bash", [SCRIPT, seed, sieveDir]);
+    execFileSync("python3", ["-I", SCRIPT, seed, sieveDir]);
     expect(lstatSync(target).isSymbolicLink()).toBe(true);
+  });
+
+  it("rejects a symlinked sieve directory without modifying its destination", () => {
+    const { root, seed, sieveDir } = fixture();
+    writeFileSync(seed, readFileSync(SAMPLE_SIEVE));
+    const outside = join(root, "outside");
+    mkdirSync(outside);
+    symlinkSync(outside, sieveDir);
+
+    const result = spawnSync("python3", ["-I", SCRIPT, seed, sieveDir]);
+
+    expect(result.status).not.toBe(0);
+    expect(readdirSync(outside)).toEqual([]);
+  });
+
+  it("keeps a rule created between the existence check and publication", () => {
+    const { sieveDir } = fixture();
+    mkdirSync(sieveDir);
+    const target = join(sieveDir, "dovecot.sieve");
+    writeFileSync(target, "keep;");
+
+    // Exercise the publication step directly so the race is deterministic.
+    const publish = `
+import os, runpy, sys
+directory = os.open(sys.argv[2], os.O_RDONLY | os.O_DIRECTORY)
+runpy.run_path(sys.argv[1])["publish"](directory, b"discard;")
+`;
+    execFileSync("python3", ["-I", "-c", publish, SCRIPT, sieveDir]);
+
+    expect(readFileSync(target, "utf8")).toBe("keep;");
+    expect(readdirSync(sieveDir)).toEqual(["dovecot.sieve"]);
   });
 
   it("fails closed when the baked seed file is missing or empty", () => {
     const { seed, sieveDir } = fixture();
 
-    const missing = spawnSync("bash", [SCRIPT, seed, sieveDir], { encoding: "utf8" });
+    const missing = spawnSync("python3", ["-I", SCRIPT, seed, sieveDir], { encoding: "utf8" });
     expect(missing.status).not.toBe(0);
     expect(missing.stderr).toContain("missing or empty");
 
     writeFileSync(seed, "");
-    const empty = spawnSync("bash", [SCRIPT, seed, sieveDir], { encoding: "utf8" });
+    const empty = spawnSync("python3", ["-I", SCRIPT, seed, sieveDir], { encoding: "utf8" });
     expect(empty.status).not.toBe(0);
     expect(empty.stderr).toContain("missing or empty");
   });
@@ -129,13 +161,20 @@ describe("global Dovecot spam-to-Junk Sieve seeding", () => {
     expect(DOCKERFILE).toMatch(/\/var\/vmail\/sieve\s+\/opt\/openship-mail\/seed\/sieve/);
     expect(DOCKERFILE).toContain("/opt/openship-mail/seed/sieve/dovecot.sieve");
     expect(DOCKERFILE).toMatch(/FATAL: global Dovecot sieve filter missing/);
-    expect(DOCKERFILE).toContain("/opt/openship-mail/prepare-dovecot-sieve.sh");
+    expect(DOCKERFILE).toContain(
+      "runuser -u vmail -- test -r /opt/openship-mail/seed/sieve/dovecot.sieve",
+    );
 
-    // Entrypoint must invoke prepare-dovecot-sieve.sh non-fatally before handing off to supervisord.
-    const prepare = ENTRYPOINT.indexOf("prepare-dovecot-sieve.sh");
+    // Entrypoint must invoke prepare-dovecot-sieve.py non-fatally before handing off to supervisord.
+    const prepare = ENTRYPOINT.indexOf("prepare-dovecot-sieve.py");
     const supervisor = ENTRYPOINT.indexOf('exec "$@"');
-    expect(prepare).toBeGreaterThan(-1);
+    const ownership = ENTRYPOINT.indexOf("chown -R vmail:vmail /var/vmail");
+    expect(ownership).toBeGreaterThan(-1);
+    expect(prepare).toBeGreaterThan(ownership);
+    expect(ENTRYPOINT).toContain(
+      "runuser -u vmail -- python3 -I /opt/openship-mail/prepare-dovecot-sieve.py",
+    );
     expect(supervisor).toBeGreaterThan(prepare);
-    expect(ENTRYPOINT).toMatch(/prepare-dovecot-sieve\.sh[ \t]*\\\r?\n[ \t]*\|\|/);
+    expect(ENTRYPOINT).toMatch(/prepare-dovecot-sieve\.py[ \t]*\\\r?\n[ \t]*\|\|/);
   });
 });
