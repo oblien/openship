@@ -1,37 +1,39 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
-import { MAIL_SEND_PATH, type SendingDomainStatus } from "@repo/contracts/managed-mail";
+import { useEffect, useState, type ReactNode } from "react";
+import type { SendingDomainStatus } from "@repo/contracts/managed-mail";
 import { Icon } from "@repo/ui/icons";
 import { interpolate, useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { useScopedMutation } from "@/hooks/use-scoped-resource";
+import { getApiErrorCode } from "@/lib/api/client";
 import { managedMailApi } from "@/lib/api/managed-mail";
 import { useSendingApi } from "../mail-sending-context";
-import { usePlatform } from "@/context/PlatformContext";
-import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { DataTable, RowActionsMenu } from "./_shared/data-table";
-import { getCloudApiOrigin, getMarketingOrigin } from "@/lib/api/urls";
 import { copyText } from "@/lib/clipboard";
 import { useHostedModal } from "./_shared/hosted-modal";
 
 type IssuedKey = Awaited<ReturnType<typeof managedMailApi.issueKey>>;
 type KeyList = Awaited<ReturnType<typeof managedMailApi.keys>>;
 
-export function MailApiKeys({ domain, domainId, keys, loading, canCreate, onChanged, refreshAction }: {
+export function MailApiKeys({ domain, domainId, keys, loading, canCreate, onChanged, onDomainPending, refreshAction }: {
   domain?: SendingDomainStatus | null;
   domainId?: string;
   keys: KeyList | null;
   loading: boolean;
   canCreate: boolean;
   onChanged(): void;
+  onDomainPending(): void;
   refreshAction: ReactNode;
 }) {
   const sendingApi = useSendingApi();
   const { t, locale } = useI18n();
   const c = t.emails.cloudClient;
   const [issued, setIssued] = useState<IssuedKey | null>(null);
-  const { busy, error, execute } = useScopedMutation();
+  const { busy, error, execute } = useScopedMutation(error => {
+    if (getApiErrorCode(error) === "MAIL_DOMAIN_PENDING") onDomainPending();
+    return false;
+  });
   // Relay credentials span the plan and must remain revocable from any domain.
   const visibleKeys = keys?.data.filter(key => key.domainId === domainId || (key.smtp && key.domainId === null));
 
@@ -53,13 +55,14 @@ export function MailApiKeys({ domain, domainId, keys, loading, canCreate, onChan
     <section aria-label={c.sendingKeys} className="min-w-0 rounded-2xl bg-card p-4 sm:p-5">
       <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
+          <Icon name="key" className="size-4 text-muted-foreground" />
           <h2 className="text-base font-medium text-foreground">{c.sendingKeys}</h2>
           {!!visibleKeys?.length && <span className="rounded-md bg-muted px-1.5 text-xs font-medium tabular-nums text-muted-foreground">{visibleKeys.length}</span>}
         </div>
         <div className="flex items-center gap-1">
           {refreshAction}
           {canCreate && domain?.state === "ready" && (
-            <Button size="sm" variant="secondary" disabled={busy || !!issued} onClick={create}>
+            <Button disabled={busy || !!issued} onClick={create}>
               <Icon name="plus" />{c.createKey}
             </Button>
           )}
@@ -72,8 +75,8 @@ export function MailApiKeys({ domain, domainId, keys, loading, canCreate, onChan
               <div className="flex min-w-0 items-center gap-2.5">
                 <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"><Icon name="key" className="size-4" /></span>
                 <div className="min-w-0">
-                  <code dir="ltr" className="block truncate text-start text-xs font-medium text-foreground" title={key.prefix + "…"}>{key.prefix}…</code>
-                  <span className="block truncate text-xs text-muted-foreground" title={key.name}>{key.smtp ? c.smtpRelay : key.legacy ? c.legacyApiKey : domainId ? c.sendOnly : key.name}</span>
+                  <code dir="ltr" className="block truncate text-start text-sm font-medium text-foreground" title={key.prefix + "…"}>{key.prefix}…</code>
+                  <span className="block truncate text-sm text-muted-foreground" title={key.name}>{key.smtp ? c.smtpRelay : key.legacy ? c.legacyApiKey : domainId ? c.sendOnly : key.name}</span>
                   <span className="mt-1 block text-xs text-muted-foreground @min-[32rem]/table:hidden">{c.lastUsed} · {key.lastUsedAt === null ? c.neverUsed : date(key.lastUsedAt)}</span>
                 </div>
               </div>
@@ -98,54 +101,6 @@ export function MailApiKeys({ domain, domainId, keys, loading, canCreate, onChan
       {error && <p role="alert" className="mt-3 text-sm text-danger">{error}</p>}
       {issued && <IssuedKeyDialog credential={issued} onClose={() => setIssued(null)} />}
     </section>
-  );
-}
-
-export function MailApiQuickstart({ domain }: { domain?: string }) {
-  const { t } = useI18n();
-  const { cloudAuthUrl, cloudApiUrl } = usePlatform();
-  const c = t.emails.cloudClient;
-  const endpoint = getCloudApiOrigin(cloudApiUrl) + "/api" + MAIL_SEND_PATH;
-  const docs = getMarketingOrigin(cloudAuthUrl) + "/docs/api/mail";
-  const payload = JSON.stringify({
-    from: "hello@" + (domain ?? "example.com"), fromName: "Acme", to: ["reader@example.org"],
-    subject: "Hello", text: "Hello from OpenShip Mail.", idempotencyKey: "hello-001",
-  }, null, 2);
-  const request = [
-    "curl " + endpoint,
-    '  -H "Authorization: Bearer $OPENSHIP_MAIL_API_KEY"',
-    "  -H 'Content-Type: application/json'",
-    "  -d '" + payload + "'",
-  ].join(" \\" + "\n");
-
-  return (
-    <aside aria-label={c.sendFromApp} className="min-w-0 rounded-2xl bg-card p-4 sm:p-5">
-      <h2 className="flex items-center gap-2 text-base font-medium text-foreground">
-        <Icon name="code" className="size-4 text-muted-foreground" />{c.sendFromApp}
-      </h2>
-      <div className="mt-4 rounded-xl bg-background px-3">
-        <div className="flex min-w-0 items-center gap-2.5 py-2">
-          <code dir="ltr" className="flex min-w-0 flex-1 items-center gap-2 text-xs">
-            <span className="rounded-md bg-info/10 px-1.5 py-1 text-[11px] font-semibold text-info">POST</span>
-            <span className="truncate" title={endpoint}>/api{MAIL_SEND_PATH}</span>
-          </code>
-          <MailCopyButton value={endpoint} label={c.copyEndpoint} />
-        </div>
-        <details className="border-t border-border/60 pb-1.5 pt-1">
-          <DisclosureSummary className="min-h-8 text-xs font-medium text-muted-foreground">{c.curlExample}</DisclosureSummary>
-          <div className="flex justify-end"><MailCopyButton value={request} label={t.referrals.copyCode} showLabel /></div>
-          <pre dir="ltr" tabIndex={0} className="mb-2 max-h-64 overflow-auto pb-2 text-start font-mono text-xs leading-relaxed">{request}</pre>
-        </details>
-      </div>
-      <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1">
-        {[[c.sdkExample, "sdk-example"], [c.apiReference, "send-email"]].map(([label, anchor]) => (
-          <a key={anchor} href={docs + "#" + anchor} target="_blank" rel="noopener noreferrer"
-            className="inline-flex min-h-8 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground hover:underline">
-            {label}<Icon name="arrow-up-right" className="size-3.5" />
-          </a>
-        ))}
-      </div>
-    </aside>
   );
 }
 
@@ -194,6 +149,11 @@ export function MailCopyButton({ value, label, showLabel }: { value: string; lab
   const { t } = useI18n();
   const [feedback, setFeedback] = useState<"copied" | "error" | null>(null);
   const message = feedback === "copied" ? t.settings.common.copied : feedback === "error" ? t.settings.accountSecurity.copyFailed : "";
+  useEffect(() => {
+    if (feedback !== "copied") return;
+    const timeout = window.setTimeout(() => setFeedback(null), 2000);
+    return () => window.clearTimeout(timeout);
+  }, [feedback]);
   async function copy() {
     try {
       await copyText(value);
@@ -205,7 +165,7 @@ export function MailCopyButton({ value, label, showLabel }: { value: string; lab
   }
   return (
     <div className="flex shrink-0 flex-col items-end">
-      <Button type="button" size={showLabel ? "sm" : "icon"} variant="ghost" className={showLabel ? "h-7" : "size-8"} onClick={copy} aria-label={label} title={message || label}>
+      <Button type="button" size={showLabel ? "sm" : "icon"} variant={showLabel ? "secondary" : "ghost"} className={showLabel ? "h-9 text-sm" : "size-9"} onClick={copy} aria-label={label} title={message || label}>
         <Icon name={feedback === "copied" ? "check" : "copy"} />{showLabel && (feedback === "copied" ? message : label)}
       </Button>
       <span role="status" className={feedback === "error" ? "max-w-36 text-xs text-danger" : "sr-only"}>{message}</span>

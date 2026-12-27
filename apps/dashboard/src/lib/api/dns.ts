@@ -56,7 +56,7 @@ export interface VerifyZoneResult {
  *   update   → an Openship-managed record exists; apply rewrites it in place.
  *   adopt    → one existing record we did NOT create; apply repoints it.
  *   in-sync  → a record already answers with the value apply would write.
- *   conflict → several records answer and none is ours; apply refuses to touch it.
+ *   conflict → a protected policy or ambiguous record set requires manual review.
  */
 export type RecordPlanAction = "create" | "update" | "adopt" | "in-sync" | "conflict";
 
@@ -67,7 +67,7 @@ export interface DnsRecordPlan {
   /** The value apply would write. */
   desired: string;
   priority?: number;
-  /** The value of the record apply would touch, when one already exists. */
+  /** Current value or a read-only conflict summary, with one mail target per line. */
   current?: string;
 }
 
