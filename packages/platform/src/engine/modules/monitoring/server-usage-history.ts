@@ -16,6 +16,7 @@ import { isGrantRestricted, NotFoundError } from "@repo/core";
 import type { ServerUsageHistory } from "@repo/contracts";
 import type { ExecutionContext } from "../../../context";
 import { readableServerProjects } from "../../lib/authorized-projects";
+import { isLocalHostRow } from "../../lib/box-org";
 import { isInfrastructureServer } from "../system/server-access";
 import { floorTo, usageHistoryWindow } from "./usage-history";
 
@@ -40,13 +41,14 @@ export async function getServerUsageHistory(
   const window = usageHistoryWindow(opts);
   if (!window) return { granularityMinutes: RESOURCE_BUCKET_MINUTES, projects: [], buckets: [] };
   const { fromMinute, toMinute, width } = window;
-  const projects = await readableServerProjects(ctx, serverId);
+  const includeLocal = await isLocalHostRow(server);
+  const projects = await readableServerProjects(ctx, serverId, { includeLocal });
   // Host processes cannot be attributed to a granted project. Match live Activity.
   const includeProcesses = !isGrantRestricted(ctx);
   const range = { serverId, fromMinute, toMinute: window.throughMinute };
   const [hostRows, projectRows] = await Promise.all([
     repos.serverUsage.querySamples(range),
-    repos.resourceUsage.projectTotalsByServer({ ...range, width, projectIds: projects.map(p => p.id) }),
+    repos.resourceUsage.projectTotalsByServer({ ...range, width, projectIds: projects.map(p => p.id), includeLocal }),
   ]);
 
   // ── Host: average the gauges, difference and sum the counters ──────────────

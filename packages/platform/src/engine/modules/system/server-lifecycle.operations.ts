@@ -3,12 +3,14 @@ import { repos } from "@repo/db";
 import type { ServerDependencies } from "../../../servers";
 import type { ExecutionContext } from "../../../context";
 import { readableServerProjects } from "../../lib/authorized-projects";
+import { isLocalHostRow } from "../../lib/box-org";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
 import { withServerExecution } from "../../lib/server-execution";
 import { sampleServerUsage, unavailableServerUsage } from "../../lib/server-usage";
 import { checkedRange } from "../analytics/range";
 import { getServerUsageConsumers } from "../monitoring/server-usage-consumers";
 import { getServerUsageHistory } from "../monitoring/server-usage-history";
+import { isInfrastructureServer } from "./server-access";
 import * as managed from "../cloud-workspaces/cloud-workspace.service";
 import { availableCloudServers, connectCloudServer } from "../../lib/cloud/server-link";
 
@@ -62,7 +64,8 @@ export const serverLifecycleResources: Pick<
       if (error instanceof AppError && [403, 404].includes(error.statusCode)) throw error;
       usage = unavailableServerUsage(safeErrorMessage(error));
     }
-    usage.projects = (await readableServerProjects(ctx, id)).map(project => ({ ...project, diskMb: null }));
+    const includeLocal = isInfrastructureServer(server) && await isLocalHostRow(server);
+    usage.projects = (await readableServerProjects(ctx, id, { includeLocal })).map(project => ({ ...project, diskMb: null }));
     return usage;
   },
   usageConsumers: getServerUsageConsumers,

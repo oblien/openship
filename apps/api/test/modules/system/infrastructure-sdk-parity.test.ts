@@ -174,6 +174,93 @@ describe("independent infrastructure through native SDK and HTTP", () => {
     expect(readHost).toHaveBeenCalledTimes(2);
   });
 
+  it("includes default local-target Docker apps in Activity compute, disk, and recent-sample fallback on This Server", async () => {
+    const owner = await seedOwner();
+    const localServerId = crypto.randomUUID();
+    await db.insert(schema.servers).values({
+      id: localServerId,
+      organizationId: owner.orgId,
+      name: "This Server",
+      sshHost: "127.0.0.1",
+      isLocal: true,
+    });
+    const { native, remote } = await clients(owner);
+    const localApp = await seedProject(owner.orgId, { serverId: null, name: "local-web" });
+    const release = await seedDeployment(localApp, { meta: { deployTarget: "local", runtimeMode: "docker" } });
+    await setActive(localApp.id, release.id);
+    const remoteServerId = await seedServer(owner.orgId, "Remote");
+    const remoteApp = await seedProject(owner.orgId, { serverId: remoteServerId, name: "remote-web" });
+    await setActive(remoteApp.id, (await seedDeployment(remoteApp, { meta: { deployTarget: "server", serverId: remoteServerId } })).id);
+
+    const runtime = {
+      listAllContainers: vi.fn(async () => [
+        { id: "c-local", state: "running", labels: { "openship.project": localApp.id, "openship.service": "web" } },
+        { id: "c-remote", state: "running", labels: { "openship.project": remoteApp.id, "openship.service": "web" } },
+      ]),
+      getUsage: vi.fn(async () => ({ cpuPercent: 60, memoryMb: 200 })),
+      docker: {
+        info: vi.fn(async () => ({ Driver: "overlay2" })),
+        df: vi.fn(async () => ({
+          LayersSize: 4096,
+          Containers: [{ SizeRw: 2048, Labels: { "openship.project": localApp.id } }],
+          Volumes: [{ Name: "local-vol", Labels: { "openship.project": localApp.id }, UsageData: { Size: 1024 } }],
+        })),
+      },
+      dispose: vi.fn(),
+    };
+    vi.spyOn(deploymentRuntime, "createServerDockerRuntime").mockResolvedValue(runtime as never);
+    vi.spyOn(serverExecution, "withServerExecution").mockResolvedValue({
+      host: { cpuPercent: 40, cpuCores: 4, cpuByCore: [{ id: 0, percent: 40 }], memoryUsedMb: 1024, memoryTotalMb: 4096, diskUsedMb: 1024, diskTotalMb: 10000 },
+      detail: { cores: 4, processes: [{ pid: 11, name: "node", cpuPercent: 100, memoryMb: 80 }] },
+    });
+
+    const compute = await native.usageConsumers(localServerId, { resource: "compute" });
+    expect(compute.projects).toMatchObject([
+      {
+        id: localApp.id,
+        name: "local-web",
+        deploymentId: release.id,
+        cpuPercent: 15,
+        memoryMb: 200,
+        diskBytes: null,
+      },
+    ]);
+    expect(compute.projects[0]?.containers).toEqual([{ service: "web", cpuPercent: 15, memoryMb: 200 }]);
+
+    const disk = await remote.usageConsumers(localServerId, { resource: "disk" });
+    expect(disk.projects).toMatchObject([
+      {
+        id: localApp.id,
+        name: "local-web",
+        diskBytes: 3072,
+        storage: { layers: 2048, volumes: 1024 },
+      },
+    ]);
+    expect(disk.storage).toMatchObject({ images: 4096, layers: 2048, volumes: 1024 });
+
+    // Over-budget fallback on a busy local host also reads null-server resource_usage rows.
+    const localBusy = await seedProject(owner.orgId, { serverId: null, name: "local-busy" });
+    await setActive(localBusy.id, (await seedDeployment(localBusy, { meta: { deployTarget: "local", runtimeMode: "docker" } })).id);
+    const minute = Math.floor(Date.now() / (60_000 * RESOURCE_BUCKET_MINUTES)) * RESOURCE_BUCKET_MINUTES;
+    await repos.serverUsage.insertSample({ serverId: localServerId, minute, cpuPercent: 50, cpuCores: 4 });
+    await repos.resourceUsage.insertSamples([
+      { serverId: null, minute, serviceKey: "__app__", projectId: localBusy.id, cpuPercent: 80, memoryMb: 320 },
+    ]);
+    runtime.listAllContainers.mockResolvedValueOnce(
+      Array.from({ length: 40 }, (_, i) => ({
+        id: `busy-${i}`,
+        state: "running",
+        labels: { "openship.project": localBusy.id },
+      })),
+    );
+    const fallback = await remote.usageConsumers(localServerId, { resource: "compute" });
+    expect(fallback).toMatchObject({
+      partial: true,
+      recorded: true,
+      projects: [{ id: localBusy.id, cpuPercent: 20, memoryMb: 320 }],
+    });
+  });
+
   it("refuses stale Stop and Delete confirmations after a redeploy, even with force", async () => {
     const owner = await seedOwner();
     const { projects } = await clients(owner);

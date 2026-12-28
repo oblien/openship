@@ -295,4 +295,75 @@ describe("countActiveByServer and listActiveByServer describe the same set", () 
     expect(row?.id).toBe("p1");
     expect(row?.groupName).toBeNull();
   });
+
+  it("includes unbound local-target projects only when includeLocal is set, without sweeping remote/cloud/cluster workloads", async () => {
+    await seedBound(db, "local_explicit", { serverId: "local_srv" });
+    await seedBound(db, "local_default", { serverId: null });
+    await db.insert(schema.deployment).values({
+      id: "dep_local_meta",
+      projectId: "local_meta",
+      organizationId: "org_1",
+      branch: "main",
+      status: "ready",
+      meta: { deployTarget: "local", runtimeMode: "docker" },
+    });
+    await db.insert(schema.project).values({
+      id: "local_meta",
+      organizationId: "org_1",
+      groupId: "app_local_meta",
+      name: "local_meta",
+      slug: "local_meta",
+      serverId: null,
+      activeDeploymentId: "dep_local_meta",
+    });
+
+    // Non-local workloads whose serverId is null or another server must stay excluded.
+    await seedBound(db, "remote_srv", { serverId: "srv2" });
+    await seedBound(db, "legacy_remote", { serverId: null, metaServerId: "srv2" });
+    await seedBound(db, "other_org_local", { organizationId: "org_2", serverId: null });
+    await seedBound(db, "deleted_local", { serverId: null, deletedAt: new Date() });
+    await seedBound(db, "draft_local", { serverId: null, withActiveDeployment: false });
+
+    for (const [id, projectCols, depMeta] of [
+      ["cloud_meta", {}, { deployTarget: "cloud" }],
+      ["managed_meta", {}, { managedServer: { projectId: "managed_meta", workspaceId: "ws1", ownerWorkspaceId: "ws1" } }],
+      ["managed_ws_meta", {}, { managedWorkspaceId: "ws1" }],
+      ["cluster_meta", {}, { deployTarget: "cluster", clusterId: "cls1" }],
+      ["cluster_col", { clusterId: "cls1" }, {}],
+      ["workspace_col", { workspaceId: "ws1", serverId: "ws_srv" }, {}],
+      ["aws_col", { awsRelease: { provider: "aws", credentialId: "cred1" } as never }, { deployTarget: "aws" }],
+      ["cf_col", { cloudflareRelease: { provider: "cloudflare", credentialId: "cred1" } as never }, { deployTarget: "cloudflare" }],
+      ["unbound_server_meta", {}, { deployTarget: "server" }],
+    ] as const) {
+      await db.insert(schema.deployment).values({
+        id: `dep_${id}`,
+        projectId: id,
+        organizationId: "org_1",
+        branch: "main",
+        status: "ready",
+        meta: depMeta,
+      });
+      await db.insert(schema.project).values({
+        id,
+        organizationId: "org_1",
+        groupId: `app_${id}`,
+        name: id,
+        slug: id,
+        serverId: null,
+        activeDeploymentId: `dep_${id}`,
+        ...projectCols,
+      });
+    }
+
+    // Without includeLocal, only explicitly bound projects are returned.
+    expect((await projectRepo.listActiveByServer("org_1", "local_srv")).map((r) => r.id)).toEqual([
+      "local_explicit",
+    ]);
+    // With includeLocal, default local-target projects join explicitly bound local projects.
+    expect(
+      (await projectRepo.listActiveByServer("org_1", "local_srv", { includeLocal: true }))
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual(["local_default", "local_explicit", "local_meta"]);
+  });
 });

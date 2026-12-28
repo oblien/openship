@@ -7,6 +7,7 @@ import { roleAllowsResourceType } from "../../../authorization";
 import type { ExecutionContext } from "../../../context";
 import { authorization } from "../../lib/authorization";
 import { readableProjects } from "../../lib/authorized-projects";
+import { isLocalHostRow } from "../../lib/box-org";
 import { TtlCache } from "../../lib/cache";
 import { createServerDockerRuntime } from "../../lib/deployment-runtime";
 import { mapWithLimit } from "../../lib/map-with-limit";
@@ -38,7 +39,7 @@ function diagnostic(error: unknown) {
 
 // On a busy host, use the last complete sweep instead of issuing hundreds
 // of one-second stats calls or ranking an arbitrary subset of containers.
-async function recentSample(serverId: string, projects: Project[]): Promise<Snapshot | null> {
+async function recentSample(serverId: string, projects: Project[], includeLocal: boolean): Promise<Snapshot | null> {
   const toMinute = Math.floor(Date.now() / 60_000);
   const rows = await repos.serverUsage.querySamples({
     serverId, fromMinute: toMinute - 2 * RESOURCE_BUCKET_MINUTES, toMinute,
@@ -47,7 +48,7 @@ async function recentSample(serverId: string, projects: Project[]): Promise<Snap
   if (!host?.cpuCores) return null;
   const totals = await repos.resourceUsage.projectTotalsByServer({
     serverId, projectIds: projects.map(p => p.id), width: RESOURCE_BUCKET_MINUTES,
-    fromMinute: host.minute, toMinute: host.minute,
+    fromMinute: host.minute, toMinute: host.minute, includeLocal,
   });
   return {
     measuredAt: new Date(host.minute * 60_000).toISOString(),
@@ -85,7 +86,7 @@ async function readHost(organizationId: string, serverId: string, includeProcess
 }
 
 async function measure(
-  organizationId: string, serverId: string, projects: Project[], resource: ServerUsageConsumersInput["resource"],
+  organizationId: string, serverId: string, projects: Project[], resource: ServerUsageConsumersInput["resource"], includeLocal: boolean,
 ): Promise<Snapshot> {
   const runtime = resource === "disk" || projects.length ? await createServerDockerRuntime(serverId, organizationId).catch(diagnostic) : null;
   try {
@@ -120,7 +121,7 @@ async function measure(
     });
     const overBudget = targets.length > LIVE_LIMIT;
     if (overBudget) {
-      const recent = await recentSample(serverId, projects);
+      const recent = await recentSample(serverId, projects, includeLocal);
       if (recent) return recent;
       // A newly connected host may have no sweep yet. Its process list
       // is still available in a single bounded read.
@@ -160,10 +161,13 @@ export async function getServerUsageConsumers(
   const { organizationId } = ctx;
   const server = await requireConnectedServer(ctx, serverId);
   if (!isInfrastructureServer(server)) throw new NotFoundError("Server", serverId);
-  const projects = await repos.project.listActiveByServer(organizationId, serverId);
+  const includeLocal = await isLocalHostRow(server);
+  const projects = includeLocal
+    ? await repos.project.listActiveByServer(organizationId, serverId, { includeLocal: true })
+    : await repos.project.listActiveByServer(organizationId, serverId);
   const key = JSON.stringify([organizationId, serverId, resource, projects.map(p => [p.id, p.activeDeploymentId])]);
   const cached = snapshots.get(key);
-  const pending = cached ?? measure(organizationId, serverId, projects, resource);
+  const pending = cached ?? measure(organizationId, serverId, projects, resource, includeLocal);
   // Share slow in-flight reads, then start the short TTL on completion.
   if (!cached) snapshots.set(key, pending, 45);
   let snapshot: Snapshot;

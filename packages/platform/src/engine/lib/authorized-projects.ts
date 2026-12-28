@@ -22,8 +22,14 @@ export async function readableProjects<T extends { id: string }>(ctx: ExecutionC
 }
 
 /** Use the same project scope for live server readings and their stored history. */
-export async function readableServerProjects(ctx: ExecutionContext, serverId: string) {
-  const projects = await repos.project.listActiveByServer(ctx.organizationId, serverId);
+export async function readableServerProjects(
+  ctx: ExecutionContext,
+  serverId: string,
+  opts?: { includeLocal?: boolean },
+) {
+  const projects = opts?.includeLocal
+    ? await repos.project.listActiveByServer(ctx.organizationId, serverId, { includeLocal: true })
+    : await repos.project.listActiveByServer(ctx.organizationId, serverId);
   return (await readableProjects(ctx, projects)).map(({ id, name }) => ({ id, name }));
 }
 

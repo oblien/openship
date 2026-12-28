@@ -158,4 +158,79 @@ describe("getServerUsageHistory", () => {
     const { buckets } = await getServerUsageHistory(ctx, "s1", { from: range.to, to: range.from });
     expect(buckets).toEqual([]);
   });
+
+  it("attributes unbound local-target projects and null-server samples to the local server without leaking across hosts", async () => {
+    const orgId = ownerCtx.organizationId;
+    await db.insert(schema.servers).values({
+      id: "local_srv",
+      organizationId: orgId,
+      name: "This Server",
+      sshHost: "127.0.0.1",
+      isLocal: true,
+    });
+    const localApp = await seedProject(orgId, { id: "p_local", name: "local-app", serverId: null });
+    const localDep = await seedDeployment(localApp, { meta: { deployTarget: "local", runtimeMode: "docker" } });
+    await setActive(localApp.id, localDep.id);
+    const localHidden = await seedProject(orgId, { id: "p_local_hidden", name: "local-secret", serverId: null });
+    const localHiddenDep = await seedDeployment(localHidden, { meta: { deployTarget: "local", runtimeMode: "docker" } });
+    await setActive(localHidden.id, localHiddenDep.id);
+    await repos.resourceGrant.upsert({
+      organizationId: orgId,
+      userId: ctx.userId,
+      resourceType: "server",
+      resourceId: "local_srv",
+      permissions: ["read"],
+      grantedByUserId: ownerCtx.userId,
+    });
+    await repos.resourceGrant.upsert({
+      organizationId: orgId,
+      userId: ctx.userId,
+      resourceType: "project",
+      resourceId: localApp.id,
+      permissions: ["read"],
+      grantedByUserId: ownerCtx.userId,
+    });
+
+    await db.insert(schema.serverUsage).values([
+      host(BASE, { serverId: "local_srv" }),
+      host(BASE + 5, { serverId: "local_srv" }),
+      host(BASE, { serverId: "s1" }),
+    ]);
+    await repos.resourceUsage.insertSamples([
+      // Default local sweep writes serverId: null.
+      { minute: BASE, projectId: localApp.id, serverId: null, serviceKey: "__app__", cpuPercent: 80, memoryMb: 600 },
+      { minute: BASE, projectId: localHidden.id, serverId: null, serviceKey: "__app__", cpuPercent: 40, memoryMb: 400 },
+      // An older sample from a different server must never be attributed to This Server.
+      { minute: BASE + 5, projectId: localApp.id, serverId: "s2", serviceKey: "__app__", cpuPercent: 120, memoryMb: 900 },
+      // A null-server sample for a project now on s1 must not be attributed to remote s1.
+      { minute: BASE, projectId: "p1", serverId: null, serviceKey: "__app__", cpuPercent: 80, memoryMb: 500 },
+    ]);
+
+    const ownerHistory = await getServerUsageHistory(ownerCtx, "local_srv", range);
+    expect(ownerHistory.projects.map((p) => p.id).sort()).toEqual([localApp.id, localHidden.id]);
+    expect(ownerHistory.buckets[0]).toMatchObject({
+      hasData: true,
+      cpuPercent: 50,
+      projects: [
+        { id: localApp.id, cpuPercent: 20, memoryMb: 600 },
+        { id: localHidden.id, cpuPercent: 10, memoryMb: 400 },
+      ],
+      otherCpuPercent: 20,
+      otherMemoryMb: 3000,
+    });
+    expect(ownerHistory.buckets[1]?.projects).toEqual([]);
+
+    // Restricted reader sees only granted local projects; ungranted local projects stay in other.
+    const restrictedHistory = await getServerUsageHistory(ctx, "local_srv", range);
+    expect(restrictedHistory.projects).toEqual([{ id: localApp.id, name: "local-app" }]);
+    expect(restrictedHistory.buckets[0]).toMatchObject({
+      projects: [{ id: localApp.id, cpuPercent: 20, memoryMb: 600 }],
+      otherCpuPercent: 30,
+      otherMemoryMb: 3400,
+    });
+
+    // Non-local server s1 still ignores null-server samples.
+    const remoteHistory = await read();
+    expect(remoteHistory.buckets[0]?.projects).toEqual([]);
+  });
 });

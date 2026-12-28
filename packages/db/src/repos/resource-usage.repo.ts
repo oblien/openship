@@ -1,4 +1,4 @@
-import { eq, and, gte, lte, lt, asc, inArray, sql } from "drizzle-orm";
+import { eq, and, or, isNull, gte, lte, lt, asc, inArray, sql } from "drizzle-orm";
 import { affectedRows } from "../affected-rows";
 import type { Database } from "../client";
 import { resourceUsage, serverUsage } from "../schema";
@@ -68,8 +68,12 @@ export function createResourceUsageRepo(db: Database) {
       fromMinute: number;
       toMinute: number;
       width: number;
+      includeLocal?: boolean;
     }) {
       if (!opts.projectIds.length) return [];
+      const sampleServerMatch = opts.includeLocal
+        ? or(eq(resourceUsage.serverId, opts.serverId), isNull(resourceUsage.serverId))
+        : eq(resourceUsage.serverId, opts.serverId);
       return db
         .select({
           projectId: resourceUsage.projectId,
@@ -79,11 +83,11 @@ export function createResourceUsageRepo(db: Database) {
         })
         .from(resourceUsage)
         .innerJoin(serverUsage, and(
-          eq(serverUsage.serverId, resourceUsage.serverId),
+          eq(serverUsage.serverId, opts.serverId),
           eq(serverUsage.minute, resourceUsage.minute),
         ))
         .where(and(
-          eq(resourceUsage.serverId, opts.serverId),
+          sampleServerMatch,
           inArray(resourceUsage.projectId, opts.projectIds),
           gte(resourceUsage.minute, opts.fromMinute),
           lte(resourceUsage.minute, opts.toMinute),

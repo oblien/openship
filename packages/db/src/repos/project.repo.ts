@@ -133,6 +133,20 @@ const ownedActiveDeployment = and(
 );
 const boundServerId = sql<string>`coalesce(${project.serverId}, ${deployment.meta} ->> 'serverId')`;
 
+/** Active deployments on the default local host carry no explicit serverId. */
+const localUnboundDeployment = and(
+  sql`${boundServerId} is null`,
+  isNull(project.workspaceId),
+  isNull(project.clusterId),
+  isNull(project.awsRelease),
+  isNull(project.cloudflareRelease),
+  isNull(project.providerImport),
+  sql`coalesce(${deployment.meta} ->> 'deployTarget', 'local') = 'local'`,
+  sql`${deployment.meta} ->> 'clusterId' is null`,
+  sql`${deployment.meta} -> 'managedServer' is null`,
+  sql`${deployment.meta} ->> 'managedWorkspaceId' is null`,
+);
+
 /** Older project and group rows predate the provider column. */
 function storedGitProviderIs(column: typeof project.gitProvider | typeof projectGroup.gitProvider, provider: string) {
   return sql`coalesce(${column}, ${DEFAULT_GIT_PROVIDER}) = ${provider}`;
@@ -1110,7 +1124,14 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
      * rather than a resolved status: there is no batch latest-status helper, and
      * `getProjectStatus` already derives live-vs-draft from that pointer alone.
      */
-    async listActiveByServer(organizationId: string, serverId: string) {
+    async listActiveByServer(
+      organizationId: string,
+      serverId: string,
+      opts: { includeLocal?: boolean } = {},
+    ) {
+      const serverMatch = opts.includeLocal
+        ? or(sql`${boundServerId} = ${serverId}`, localUnboundDeployment)
+        : sql`${boundServerId} = ${serverId}`;
       return db
         .select({
           id: project.id,
@@ -1133,7 +1154,7 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
           and(
             eq(project.organizationId, organizationId),
             isNull(project.deletedAt),
-            sql`${boundServerId} = ${serverId}`,
+            serverMatch,
           ),
         )
         .orderBy(project.name, project.environmentSlug);
