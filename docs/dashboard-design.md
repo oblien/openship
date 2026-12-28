@@ -1256,6 +1256,13 @@ do not clear one optimistically. A domain card has one primary repair action, in
 its diagnosis is expanded. Hostnames owned by another service display that service's verified
 certificate state without offering project-owned certificate actions.
 
+Each hostname owns its verification progress, retry messages and inline log. Up to three
+domain or certificate checks can run concurrently per user across projects and workers.
+Apex and redirect cards remain independent. When ownership, the project route and HTTPS
+are confirmed but a proxy hides the DNS target, show **DNS target unconfirmed** and
+**SSL Active** together. Keep the domain unverified and retryable until its target is
+confirmed through public DNS or the connected zone.
+
 Connection failures describe unavailable observations. Use the shared
 [ConnectionNotice](../apps/dashboard/src/components/shared/ConnectionNotice.tsx) with concise warning
 copy and a read-only status retry where available. Keep last-known details, label current health

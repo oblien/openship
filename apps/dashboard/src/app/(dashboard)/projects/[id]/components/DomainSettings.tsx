@@ -1,6 +1,6 @@
 "use client";
 
-import type { DomainDnsRecord } from "@/lib/api/domains";
+import type { DomainDnsRecord, DomainVerifyResult } from "@/lib/api/domains";
 
 import { Switch } from "@/components/ui/Switch";
 import { RouteProtectionButton } from "@/components/routing/RouteProtectionButton";
@@ -12,7 +12,7 @@ import { useHostingDomains } from "./useHostingDomains";
 import { DomainVerificationProgress, HostingCertificateFields, HostingDomainDnsControls } from "./HostingDomainControls";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import { AwsComposeRoutes, type RoutingEditor } from "./AwsComposeRoutes";
-import { awsComposeRoutes, isCloudFrontRelease, getPortCheckIssue, projectDomainCapabilities } from "@repo/core";
+import { DOMAIN_VERIFY_CONCURRENCY, awsComposeRoutes, isCloudFrontRelease, getPortCheckIssue, projectDomainCapabilities } from "@repo/core";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -250,6 +250,8 @@ function describeDomainStatus(
     };
   let status: DomainSummaryItem["status"];
   if (domain?.status === "removing") status = { label: s.removing, tone: "neutral" };
+  else if (domain?.status === "dns_unconfirmed" && diagnosis?.reason === "verification" && diagnosis.state !== "failed")
+    status = { label: s.dnsUnconfirmed, tone: "warning" };
   else if (!domain?.verified && diagnosis?.state === "failed")
     status = { label: s.failed, tone: "danger" };
   else if (!domain?.verified && diagnosis?.state === "waiting")
@@ -273,7 +275,7 @@ function describeDomainStatus(
 function resolveDomainDiagnosis(domain: any, project: any): DomainDiagnosis | undefined {
   const metadata = {
     message: typeof domain?.lastVerifyError === "string" ? domain.lastVerifyError : null,
-    attempts: typeof domain?.verifyAttempts === "number" ? domain.verifyAttempts : 0,
+    attempts: domain?.status !== "dns_unconfirmed" && typeof domain?.verifyAttempts === "number" ? domain.verifyAttempts : 0,
     lastCheckedAt: typeof domain?.lastCheckedAt === "string" ? domain.lastCheckedAt : null,
   };
   if (domain?.managedByOwner) {
@@ -315,7 +317,7 @@ function resolveDomainDiagnosis(domain: any, project: any): DomainDiagnosis | un
   return {
     ...metadata,
     state:
-      metadata.message ||
+      (domain.status !== "dns_unconfirmed" && metadata.message) ||
       metadata.attempts > 0 ||
       domain.status === "failed" ||
       domain.sslStatus === "error" ||
@@ -808,7 +810,33 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
       routingLogRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
   }, [routingOperation]);
   const openRoutingRetry = useRoutingRetryModal(presentRoutingRetry);
-  const openVerifyModal = useVerifyModal(presentRoutingRetry);
+  // Self-hosted checks have independent streams. Only a project-wide routing
+  // operation owns the shared routing log above.
+  const [verificationLogs, setVerificationLogs] = useState(new Map<string, {
+    key: number; opts: SystemPrepareOptions; running: boolean;
+  }>());
+  const openVerifyModal = useVerifyModal(useCallback((opts: SystemPrepareOptions) => {
+    const key = ++routingSequence.current;
+    const url = opts.streamUrl;
+    let streams = 0;
+    const running = (value: boolean) => setVerificationLogs((logs) => {
+      const current = logs.get(url);
+      if (current?.key !== key || current.running === value) return logs;
+      return new Map(logs).set(url, { ...current, running: value });
+    });
+    const stream = {
+      ...opts,
+      onStart: () => {
+        if (++streams === 1) { running(true); opts.onStart?.(); }
+      },
+      onSettled: () => {
+        // StrictMode can start a replacement before the first stream settles.
+        if (--streams === 0) { running(false); opts.onSettled?.(); }
+      },
+    };
+    setVerificationLogs((logs) => new Map(logs).set(url, { key, opts: stream, running: true }));
+    return url;
+  }, []));
   const openEdgeModal = useEdgeModal(presentRoutingRetry);
   const automaticChecksPending = domainsData.domains.some(
     (domain) => domain.diagnostics?.nextRetryAt,
@@ -899,7 +927,6 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
   // cert without blanking the button on every other row.
   const [renewingHostname, setRenewingHostname] = useState<string | null>(null);
   // Domain id currently running its read-only "Recheck SSL" action.
-  const [recheckingDomainId, setRecheckingDomainId] = useState<string | null>(null);
   // Domain targeted by the "Upload certificate" modal (BYO / Origin CA), plus
   // the PEM inputs and in-flight flag. Null when the modal is closed.
   const [certUploadDomain, setCertUploadDomain] = useState<{ domainId: string; hostname: string } | null>(null);
@@ -956,18 +983,21 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
   const [removeTarget, setRemoveTarget] = useState<DomainSummaryItem | null>(null);
   const [removing, setRemoving] = useState(false);
   const [isEditingDomains, setIsEditingDomains] = useState(false);
-  // Tracks the per-domain Verify button state. Holds the domainId of the
-  // row currently running its verify check so the button can spin and
-  // disable. Null when no verify is in flight.
-  const [verifyingDomainId, setVerifyingDomainId] = useState<string | null>(null);
-  // After a failed verify, remember which record(s) still aren't resolving so
-  // the pending card can name them and auto-open its DNS records. Keyed by row.
-  const [verifyFailure, setVerifyFailure] = useState<
-    // `message` is the server's actionable reason — for self-hosted that's the
-    // summarized certbot failure (DNS/firewall/proxy), which supersedes the
-    // legacy cname/txt "not resolving" copy (self-hosted no longer digs DNS).
-    { domainId: string; cnameVerified: boolean; txtVerified: boolean; message?: string } | null
-  >(null);
+  // Reserve synchronously so two clicks in the same render cannot start two
+  // checks. A late response from a previous project cannot settle a new check.
+  type CheckKind = "domain" | "ssl";
+  const activeChecks = useRef(new Map<string, CheckKind>());
+  const [verifying, setVerifying] = useState<ReadonlyMap<string, CheckKind>>(new Map());
+  const [verifyFailures, setVerifyFailures] = useState(new Map<string, DomainVerifyResult>());
+  const atCheckLimit = verifying.size >= DOMAIN_VERIFY_CONCURRENCY;
+  useEffect(() => {
+    activeChecks.current = new Map();
+    setVerifying(new Map());
+    setVerifyFailures(new Map());
+    setVerificationLogs(new Map());
+    return () => { activeChecks.current = new Map(); };
+  }, [id, resourceKey]);
+
   // Live port reachability of the active deployment (advisory) — drives the
   // per-card "nothing responded on port X" hint. [] = no signal → no hint.
   const [portChecks, setPortChecks] = useState<PortCheckUI[]>([]);
@@ -1512,73 +1542,59 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
     showToast(t.projectSettings.domains.toast.copied, "success");
   };
 
-  const handleVerifyDomain = async (domainId: string, hostname: string) => {
-    // Guard: ignore re-clicks while a verify is in flight for this row.
-    if (verifyingDomainId) return;
-    setVerifyingDomainId(domainId);
-
-    try {
-      const result = await domainsApi.verify(domainId);
-
-      if (result.verified) {
-        setVerifyFailure((f) => (f?.domainId === domainId ? null : f));
-        showToast(
-          result.message || interpolate(t.projectSettings.domains.toast.verifiedSuccess, { hostname }),
-          "success",
-          t.projectSettings.domains.toast.verifiedTitle,
-        );
-      } else {
-        // 422 path. cnameVerified/txtVerified pinpoint what's still missing —
-        // stash it so the pending card names the record + opens its DNS panel.
-        setVerifyFailure({
-          domainId,
-          cnameVerified: !!result.cnameVerified,
-          txtVerified: !!result.txtVerified,
-          message: result.message,
-        });
-        showToast(
-          result.message || interpolate(t.projectSettings.domains.toast.verifyNotYet, { hostname }),
-          "error",
-          t.projectSettings.domains.toast.verifyFailedTitle,
-        );
-      }
-    } catch (err) {
-      errorDiagnostics.error("dashboard/app/(dashboard)/projects/[id]/components/DomainSettings", "Failed to verify domain:", err);
-      showToast(
-        getApiErrorMessage(err) || t.projectSettings.domains.toast.verifyFailed,
-        "error",
-        t.projectSettings.domains.toast.verifyFailedTitle,
-      );
-    } finally {
-      setVerifyingDomainId(null);
+  const beginCheck = (domainId: string, kind: CheckKind) => {
+    const checks = activeChecks.current;
+    if (checks.has(domainId) || checks.size >= DOMAIN_VERIFY_CONCURRENCY) return;
+    const start = () => {
+      if (checks !== activeChecks.current) return;
+      checks.set(domainId, kind);
+      setVerifying(new Map(checks));
+      setVerifyFailures((previous) => {
+        if (!previous.has(domainId)) return previous;
+        const next = new Map(previous);
+        next.delete(domainId);
+        return next;
+      });
+    };
+    const settle = () => {
+      if (checks !== activeChecks.current) return;
+      checks.delete(domainId);
+      setVerifying(new Map(checks));
       invalidateProjectCaches(id);
-    }
+    };
+    start();
+    return { start, settle, current: () => checks === activeChecks.current };
   };
 
-  // Verify entry point. Self-hosted → the LIVE-LOG modal (streams certbot's
-  // standalone HTTP-01 run), so the operator sees exactly what happened. Cloud
-  // stays on the request/response path (Oblien CNAME check, no certbot to stream,
-  // and it needs the cloud proxy).
   const startVerify = (domainId: string, hostname: string) => {
     if (usesDnsSetup(hostname)) {
       setDnsSetup({ domainId, hostname });
       return;
     }
+    const check = beginCheck(domainId, "domain");
+    if (!check) return;
     if (selfHosted && !isCloudProject) {
-      openVerifyModal(domainId, {
-        hostname,
-        onStart: () => setVerifyingDomainId(domainId),
-        onDone: () => {
-          setVerifyFailure((f) => (f?.domainId === domainId ? null : f));
-        },
-        onSettled: () => {
-          setVerifyingDomainId(null);
-          invalidateProjectCaches(id);
-        },
-      });
-    } else {
-      void handleVerifyDomain(domainId, hostname);
+      openVerifyModal(domainId, { hostname, onStart: check.start, onSettled: check.settle });
+      return;
     }
+    const copy = t.projectSettings.domains;
+    void domainsApi.verify(domainId).then((result) => {
+      if (!check.current()) return;
+      if (result.verified) {
+        showToast(result.message || interpolate(copy.toast.verifiedSuccess, { hostname }), "success", copy.toast.verifiedTitle);
+      } else {
+        setVerifyFailures((previous) => new Map(previous).set(domainId, result));
+        showToast(
+          result.message || interpolate(copy.toast.verifyNotYet, { hostname }),
+          result.dnsTargetUnconfirmed ? "info" : "error",
+          result.dnsTargetUnconfirmed ? copy.status.dnsUnconfirmed : copy.toast.verifyFailedTitle,
+        );
+      }
+    }).catch((err) => {
+      if (!check.current()) return;
+      errorDiagnostics.error("dashboard/app/(dashboard)/projects/[id]/components/DomainSettings", "Failed to verify domain:", err);
+      showToast(getApiErrorMessage(err) || copy.toast.verifyFailed, "error", copy.toast.verifyFailedTitle);
+    }).finally(check.settle);
   };
 
   // Inline hint under the pending card after a failed verify. Self-hosted sends
@@ -1586,7 +1602,8 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
   // Only cloud, which still digs CNAME/TXT, falls back to the "not resolving"
   // copy naming the specific record.
   const verifyHintFor = (domainId?: string): string | null => {
-    if (!domainId || verifyFailure?.domainId !== domainId) return null;
+    const verifyFailure = domainId && verifyFailures.get(domainId);
+    if (!verifyFailure) return null;
     if (verifyFailure.message) return verifyFailure.message;
     const vm = t.projectSettings.domains.verifyMissing;
     if (!verifyFailure.cnameVerified && !verifyFailure.txtVerified) return vm.both;
@@ -1729,10 +1746,11 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
   // certbot, no rate-limit cost. Recovers a row stuck on "Provisioning" once the
   // Let's Encrypt cert is in place, and confirms an existing cert after a deploy.
   const handleRecheckSsl = async (domainId: string, hostname: string) => {
-    if (recheckingDomainId) return;
-    setRecheckingDomainId(domainId);
+    const check = beginCheck(domainId, "ssl");
+    if (!check) return;
     try {
       const res = await domainsApi.verifySsl(domainId);
+      if (!check.current()) return;
       const status = res?.data?.sslStatus;
       if (status === "active" && res.data.verified) {
         showToast(interpolate(t.projectSettings.domains.toast.sslVerified, { hostname }), "success", t.projectSettings.domains.toast.sslTitle);
@@ -1744,11 +1762,11 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
         );
       }
     } catch (error) {
+      if (!check.current()) return;
       errorDiagnostics.error("dashboard/app/(dashboard)/projects/[id]/components/DomainSettings", "Failed to recheck SSL:", error);
       showToast(getApiErrorMessage(error, interpolate(t.projectSettings.domains.toast.sslRecheckFailed, { hostname })), "error", t.projectSettings.domains.toast.sslTitle);
     } finally {
-      setRecheckingDomainId(null);
-      invalidateProjectCaches(id);
+      check.settle();
     }
   };
 
@@ -2280,7 +2298,7 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
         label: isRechecking ? m.rechecking : m.recheckSsl,
         icon: <UiIcon name="refresh" className={isRechecking ? "size-4 animate-spin" : "size-4"} />,
         onClick: () => void handleRecheckSsl(domain.domainId!, domain.hostname),
-        disabled: isRechecking,
+        disabled: isRechecking || atCheckLimit,
       });
     }
     if (sslActionable && certbotOwned) {
@@ -2312,8 +2330,9 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
     // instant it's clicked — so its spinner-label never gets a chance to show and
     // the operator sees nothing happen for the several seconds certbot takes. Mirror
     // the inline Verify pattern: surface the in-flight state on the CARD itself.
+    const checking = !!item.domainId && verifying.get(item.domainId) === "domain";
     const isRenewing = renewingHostname === item.hostname;
-    const isRechecking = recheckingDomainId === item.domainId;
+    const isRechecking = !!item.domainId && verifying.get(item.domainId) === "ssl";
     const menuActions = buildDomainMenuActions({
       domain: item,
       isManagedRow: item.hostname.toLowerCase().endsWith(`.${baseDomain}`),
@@ -2363,13 +2382,14 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
                 ? () => void handleRecheckSsl(item.domainId!, item.hostname)
                 : undefined
         }
-        retryBusy={!!routingOperation?.running || !!verifyingDomainId || isRenewing || isRechecking}
+        retryBusy={!!routingOperation?.running || checking || isRenewing || isRechecking}
+        verificationLimited={atCheckLimit && !checking && !usesDnsSetup(item.hostname)}
         onRetryRouting={
           item.diagnosis?.retryAction === "retry_routing" ? retryRouting : undefined
         }
-        verifying={!!verifyingDomainId && verifyingDomainId === item.domainId}
-        verifyHint={verifyHintFor(item.domainId)}
-        autoOpenRecords={!!item.domainId && verifyFailure?.domainId === item.domainId}
+        verifying={checking}
+        verifyHint={canVerify ? verifyHintFor(item.domainId) : null}
+        autoOpenRecords={canVerify && !!item.domainId && verifyFailures.has(item.domainId)}
         loadRecords={canVerify && !usesDnsSetup(item.hostname) ? () => domainsApi.records(item.domainId!).then((r) => r.data.records) : undefined}
         onCopy={handleCopy}
         portHint={portHintFor(item.mappedPort, item.serviceId)}
@@ -2578,6 +2598,21 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
           />
         </section>
       )}
+      {[...verificationLogs].map(([url, log]) => (
+        <section key={log.key} aria-label="Routing log" className="rounded-2xl border border-border/50 bg-card">
+          <PrepareStreamContent
+            opts={log.opts}
+            inline
+            onClose={() => setVerificationLogs((previous) => {
+              const next = new Map(previous);
+              next.delete(url);
+              return next;
+            })}
+            closeDisabled={log.running}
+            retryDisabled={atCheckLimit || !!routingOperation?.running}
+          />
+        </section>
+      ))}
       {domainsData.isLoading ? (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           {[0, 1].map((i) => (
@@ -2757,13 +2792,13 @@ const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRout
                     <ActionButton
                       key={pending.id}
                       label={
-                        verifyingDomainId === pending.id
+                        verifying.has(pending.id)
                           ? t.projectSettings.domains.dns.verifying
                           : interpolate(t.projectSettings.domains.dns.verify, { hostname: pending.hostname })
                       }
-                      icon={verifyingDomainId === pending.id ? "spinner" : "refresh"}
+                      icon={verifying.has(pending.id) ? "spinner" : "refresh"}
                       onClick={() => startVerify(pending.id, pending.hostname)}
-                      disabled={verifyingDomainId === pending.id}
+                      disabled={verifying.has(pending.id) || atCheckLimit}
                     />
                   ))}
                 </div>
@@ -3331,6 +3366,7 @@ function DomainOverviewCard({
   onRetryDiagnosis,
   retryBusy = false,
   verifying = false,
+  verificationLimited = false,
   verifyHint,
   loadRecords,
   onCopy,
@@ -3367,6 +3403,7 @@ function DomainOverviewCard({
   onRetryDiagnosis?: () => void;
   retryBusy?: boolean;
   verifying?: boolean;
+  verificationLimited?: boolean;
   /** Message naming the DNS record that still isn't resolving after a fail. */
   verifyHint?: string | null;
   /** Lazy-fetch the DNS records for this row (pending custom domains only). */
@@ -3610,7 +3647,7 @@ function DomainOverviewCard({
               <button
                 type="button"
                 onClick={onRetryDiagnosis}
-                disabled={retryBusy}
+                disabled={retryBusy || (verificationLimited && domain.diagnosis.retryAction !== "retry_routing")}
                 className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-3.5 text-[13px] font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {retryBusy ? (
@@ -3675,7 +3712,7 @@ function DomainOverviewCard({
               {canVerify && <button
                 type="button"
                 onClick={onVerify}
-                disabled={verifying || retryBusy}
+                disabled={verifying || retryBusy || verificationLimited}
                 className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-3.5 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {verifying ? <UiIcon name="spinner" className="size-3.5 animate-spin" /> : <UiIcon name="refresh" className="size-3.5" />}

@@ -77,6 +77,7 @@ export const VerifyDomainInputSchema = Type.Object({
 export type VerifyDomainInput = Static<typeof VerifyDomainInputSchema>;
 export const DomainVerificationSchema = Type.Object({
   verified: Type.Boolean(), cnameVerified: Type.Boolean(), txtVerified: Type.Boolean(),
+  dnsTargetUnconfirmed: Type.Optional(Type.Boolean()),
   message: Type.Optional(Type.String()), recordVerified: Type.Optional(Type.Boolean()),
   attempts: Type.Optional(Type.Integer()), sslStatus: Type.Optional(Type.String()),
 });
