@@ -1,5 +1,30 @@
 # Openship Cloud release gate
 
+## Optional workload delegation
+
+OpenShip Cloud can use its own Oblien service account to issue short-lived
+workload credentials for selected existing namespaces. Leave all three settings
+unset to keep the current issuer. This feature does not move customers, change
+resource limits or remove the owner credential from the Cloud control plane.
+
+1. In Oblien, assign the exact Cloud namespace to a service account dedicated
+   to this OpenShip environment. A service key can reach every namespace
+   assigned to its service. Keep other products and environments separate.
+2. Keep the existing `OBLIEN_TOKEN` for account operations. Set
+   `OBLIEN_SERVICE_ID`, `OBLIEN_SERVICE_TOKEN` and `OBLIEN_SERVICE_NAMESPACES`
+   together on the API and every worker. Use the default Oblien API endpoint.
+   Supply the exact comma-separated slugs stored by OpenShip. Wildcards are
+   invalid. Keep both keys out of client builds, projects and runner environments.
+3. Restart the API and workers together. Check a scoped VM read and a deployment
+   for the assigned workspace. Confirm an unassigned workspace is still served
+   by its original issuer. Membership and permissions are enforced by Oblien.
+   An unavailable service or rejected grant fails the selected operation.
+4. New namespaces use the owner path until explicitly assigned and added to
+   the selection. Quota, billing, webhook and namespace administration keep
+   their existing authorization. Selection does not constrain an owner key.
+   To revoke service access, revoke the key at Oblien. Removing a slug from
+   the selection deliberately restores owner issuance for that namespace.
+
 ## Free static hosting
 
 A verified member with permission to deploy can publish a prebuilt folder from

@@ -12,6 +12,7 @@ import { repos } from "@repo/db";
 import { env, runtimeTarget } from "../config/env";
 import { cacheStore } from "./cache-store/index";
 import { getOblienClient } from "./oblien-client";
+import { issueWorkloadToken, workloadService } from "./oblien-workload";
 import { createProvisionLock } from "./provision-lock";
 import { initialCloudNamespacePolicy } from "./cloud-resource-limits";
 import { assertNamespaceHasQuota } from "../modules/billing/billing-oblien-quota";
@@ -107,7 +108,7 @@ export async function issueNamespaceToken(organizationId: string, workspaceId?: 
   }
   const namespace = await ensureNamespaceWithQuota(organizationId, workspaceId);
   try {
-    const result = await getOblienClient().tokens.create({ scope: "namespace", namespace, ttl: 1800 });
+    const result = await issueWorkloadToken(namespace, 1800);
     return { token: result.token, namespace, expiresAt: result.expiresAt, providerApiUrl: oblienApiBaseUrl(env.OBLIEN_API_URL).toString() };
   } catch (error) {
     errorDiagnostics.warn("platform/engine/lib/openship-cloud", `[oblien] token issuance failed for org ${organizationId}: ${safeErrorMessage(error)}`, error);
@@ -122,7 +123,7 @@ export async function issueNamespaceToken(organizationId: string, workspaceId?: 
 
 function namespaceTokenKey(organizationId: string, namespace: string, providerApiUrl: string) {
   return createHash("sha256").update(JSON.stringify([
-    organizationId, namespace, providerApiUrl, env.OBLIEN_TOKEN,
+    organizationId, namespace, providerApiUrl, workloadService(namespace) ?? env.OBLIEN_TOKEN,
   ])).digest("hex");
 }
 

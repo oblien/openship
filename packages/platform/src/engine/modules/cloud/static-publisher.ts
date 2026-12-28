@@ -8,6 +8,7 @@ import { z } from "zod";
 import { repos, type Project } from "@repo/db";
 import { env } from "../../config/env";
 import { getOblienClient } from "../../lib/oblien-client";
+import { issueWorkloadToken } from "../../lib/oblien-workload";
 import { requireCloudWorkspace } from "../../lib/cloud-workspace-scope";
 import { syncCloudPublishingLimits } from "../../lib/cloud-resource-limits";
 import { assertCloudProjectQuota, assertDeployShapeForPlan, assertFreeSubdomainQuota } from "../../lib/plan-guard";
@@ -109,9 +110,7 @@ async function withStaticPublisher<T>(
       if (!staticUploadsEnabled() || workspace.deletionInProgress) throw unavailable();
       await preparePublishing(target.organizationId, workspace.id, namespace, "reserve" in target ? target.hostname : undefined);
     }
-    const { success, scope, token } = await getOblienClient().tokens.create({
-      scope: "namespace", namespace, ttl: 300,
-    });
+    const { success, scope, token } = await issueWorkloadToken(namespace, 300);
     if (!success || scope !== "namespace" || !token) throw unavailable();
     const client = new Oblien({ token, baseUrl: oblienApiBaseUrl(env.OBLIEN_API_URL).toString() });
     return await action(staticPublisher(client, namespace, domain.hostname, "id" in target && !!target.activeDeploymentId));

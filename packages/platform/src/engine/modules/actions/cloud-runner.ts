@@ -20,7 +20,8 @@ import {
 import { repos, type ActionRun, type ActionJob, type ActionRunner } from "@repo/db";
 import type { ActionWorkerAllocation, UpdateActionAllocation } from "./worker-execution";
 import { env } from "../../config/env";
-import { getOblienClient, getOblienBillingApi } from "../../lib/oblien-client";
+import { getOblienBillingApi } from "../../lib/oblien-client";
+import { issueWorkloadToken } from "../../lib/oblien-workload";
 import type { OblienBillingApi } from "../../lib/oblien-billing-api";
 import { findBillingOwnerByNamespace } from "../billing/billing-namespace-owner";
 
@@ -165,11 +166,7 @@ async function clientFor(run: Pick<ActionRun, "organizationId">, runner: ActionR
   // Namespace-scoped clients only, even inside the SaaS. Never pass the master
   // client to an executor or expose a runtime token to workflow code.
   const namespace = runner.cloudPoolId;
-  const issueToken = () => getOblienClient().tokens.create({
-    scope: "namespace",
-    namespace,
-    ttl: 1800,
-  });
+  const issueToken = () => issueWorkloadToken(namespace, 1800);
   const result = await issueToken();
   return new Oblien({ token: result.token, baseUrl: env.OBLIEN_API_URL,
     tokenRefresh: { expiresAt: result.expiresAt, refresh: issueToken },
