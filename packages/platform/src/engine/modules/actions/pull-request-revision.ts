@@ -84,7 +84,8 @@ export function actionPullRequest(
   };
 }
 
-/** Both webhook admission and first Check publication bind the same ordered parents. */
+/** Both webhook admission and first Check publication bind the captured head. GitHub merges it
+ * into the current base tip, while the event keeps an older base SHA after that branch moves. */
 export async function pullRequestMergeMatches(
   ctx: ExecutionContext,
   owner: string,
@@ -102,7 +103,6 @@ export async function pullRequestMergeMatches(
   return (
     commit.sha === revision &&
     commit.parents?.length === 2 &&
-    commit.parents[0]?.sha === pr.base.sha &&
     commit.parents[1]?.sha === pr.head.sha
   );
 }
@@ -157,8 +157,6 @@ export async function resolvePullRequestRevision(
     !revision ||
     !(await pullRequestMergeMatches(ctx, owner, repo, pr, revision))
   )
-    throw new Error(
-      "The pull request test merge is not ready for this base and head; delivery will retry.",
-    );
+    throw new Error("The pull request test merge is not ready for this head; delivery will retry.");
   return { ref: `refs/pull/${pr.number}/merge`, revision };
 }
