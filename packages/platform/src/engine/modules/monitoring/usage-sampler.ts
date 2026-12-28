@@ -26,6 +26,7 @@ import {
   type UsagePart,
   type UsageServiceConfig,
 } from "./usage-targets";
+import { env } from "../../config/env";
 import { isManagedServerIdle } from "./health-watch-policy";
 import { watchGroupKey } from "@repo/platform/engine/modules/monitoring/health-watch";
 
@@ -120,6 +121,38 @@ async function targetsForGroup(
   return targets;
 }
 
+interface LocalBindingLike {
+  serverId?: string | null;
+  workspaceId?: string | null;
+  clusterId?: string | null;
+  awsRelease?: unknown;
+  cloudflareRelease?: unknown;
+  providerImport?: unknown;
+  staticPublisherKey?: string | null;
+}
+
+/**
+ * Whether a deployment with no explicit `meta.serverId` actually runs on this
+ * box's local host (and should therefore be attributed to the org's `isLocal`
+ * "This Server" row rather than stored as `server_id = NULL`). Cloud, cluster,
+ * and hosted-provider deployments must stay `null`.
+ */
+function isLocalSampleTarget(project: LocalBindingLike, meta: DeploymentMeta): boolean {
+  if (env.CLOUD_MODE) return false;
+  if (meta.serverId || meta.clusterId || meta.managedWorkspaceId || meta.managedServer) return false;
+  if (meta.deployTarget === "local") return true;
+  if (meta.deployTarget) return false;
+  return !(
+    project.serverId ||
+    project.workspaceId ||
+    project.clusterId ||
+    project.awsRelease ||
+    project.cloudflareRelease ||
+    project.providerImport ||
+    project.staticPublisherKey
+  );
+}
+
 /**
  * Sample every project's running containers into `resource_usage`.
  *
@@ -143,6 +176,17 @@ export async function runUsageSampleSweep(): Promise<UsageSampleSummary> {
   const deployments = await repos.deployment.findManyById(active.map((p) => p.activeDeploymentId!));
 
   const serviceMap = await repos.service.listByProjects(active.map((project) => project.id));
+  const localServerIds = new Map<string, string | null>();
+  const localServerIdFor = async (organizationId: string): Promise<string | null> => {
+    if (localServerIds.has(organizationId)) return localServerIds.get(organizationId)!;
+    const local = await repos.server.findLocal(organizationId).catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/monitoring/usage-sampler");
+      return undefined;
+    });
+    const id = local && !local.workspaceId && local.purpose !== "migration_source" ? local.id : null;
+    localServerIds.set(organizationId, id);
+    return id;
+  };
   const groups = new Map<string, Candidate[]>();
   for (const p of active) {
     const candidate = deployments.get(p.activeDeploymentId!);
@@ -160,10 +204,19 @@ export async function runUsageSampleSweep(): Promise<UsageSampleSummary> {
       (dep.meta ?? {}) as DeploymentMeta,
       config.services.length,
     )) {
+      // Attribute default-local deployments to the org's `isLocal` "This Server"
+      // row so `resource_usage.server_id` joins `server_usage.server_id`, and so
+      // unbound local apps share one host listing and sampling budget with apps
+      // pinned to that same row.
+      const serverId =
+        meta.serverId ??
+        (isLocalSampleTarget(p, meta) ? await localServerIdFor(dep.organizationId) : null);
       const key = JSON.stringify([
-        watchGroupKey(meta.serverId ?? null, dep.organizationId),
+        watchGroupKey(serverId, dep.organizationId),
         meta.runtimeMode ?? "docker",
         meta.managedServer?.projectId ?? null,
+        meta.deployTarget === "cluster" || meta.clusterId ? (meta.clusterId ?? "__cluster__") : null,
+        meta.managedWorkspaceId ?? (meta.deployTarget === "cloud" ? "__cloud__" : null),
       ]);
       const list = groups.get(key) ?? [];
       list.push({
@@ -171,7 +224,7 @@ export async function runUsageSampleSweep(): Promise<UsageSampleSummary> {
         slug: p.slug,
         name: p.name,
         organizationId: dep.organizationId,
-        serverId: meta.serverId ?? null,
+        serverId,
         deploymentId: dep.id,
         deploymentContainerId: dep.containerId,
         meta,

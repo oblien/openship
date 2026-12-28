@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
   deployments: new Map<string, Record<string, unknown>>(),
   servicesByProject: new Map<string, Array<{ id: string; name: string }>>(),
   serviceDeployments: [] as Array<{ serviceId: string; containerId: string | null }>,
+  localServers: new Map<string, { id: string; workspaceId?: string | null; purpose?: string }>(),
   liveContainers: [] as Array<Record<string, unknown>>,
   caps: new Set<string>(["usage", "hostContainerQuery"]),
   inserted: [] as Array<Record<string, unknown>>,
@@ -51,6 +52,9 @@ vi.mock("@repo/db", () => ({
     service: {
       listByProjects: vi.fn(async () => h.servicesByProject),
       listByDeployment: vi.fn(async () => h.serviceDeployments),
+    },
+    server: {
+      findLocal: vi.fn(async (orgId: string) => h.localServers.get(orgId)),
     },
     resourceUsage: {
       insertSamples: vi.fn(async (rows: Array<Record<string, unknown>>) => {
@@ -111,14 +115,26 @@ const container = (id: string, service: string, state = "running") => ({
 });
 
 /** A project + its active deployment, on `serverId`. */
-function project(id: string, serverId: string | null, containerId: string | null = null) {
-  h.projects.push({ id, organizationId: "org1", slug: "app", activeDeploymentId: `d-${id}`, disabledAt: null });
+function project(
+  id: string,
+  serverId: string | null,
+  containerId: string | null = null,
+  opts: { project?: Record<string, unknown>; meta?: Record<string, unknown> } = {},
+) {
+  h.projects.push({
+    id,
+    organizationId: "org1",
+    slug: "app",
+    activeDeploymentId: `d-${id}`,
+    disabledAt: null,
+    ...opts.project,
+  });
   h.deployments.set(`d-${id}`, {
     id: `d-${id}`,
     projectId: id,
     organizationId: "org1",
     containerId,
-    meta: serverId ? { serverId } : {},
+    meta: { ...(serverId ? { serverId } : {}), ...opts.meta },
   });
 }
 
@@ -127,6 +143,7 @@ beforeEach(() => {
   h.deployments = new Map();
   h.servicesByProject = new Map();
   h.serviceDeployments = [];
+  h.localServers = new Map();
   h.liveContainers = [];
   h.caps = new Set(["usage", "hostContainerQuery"]);
   h.inserted = [];
@@ -392,5 +409,63 @@ describe("failure handling", () => {
 
   it("is a no-op with no projects", async () => {
     await expect(runUsageSampleSweep()).resolves.toMatchObject({ samples: 0, servers: 0 });
+  });
+});
+
+describe("default local server attribution", () => {
+  it("stamps the org's isLocal server id on default-local deployments and shares one host listing", async () => {
+    h.localServers.set("org1", { id: "srv-local", workspaceId: null, purpose: "deployment" });
+    project("p-local", null, "c-local", { meta: { deployTarget: "local", runtimeMode: "docker" } });
+    project("p-legacy", null, "c-legacy", { meta: {} });
+    project("p-pinned", "srv-local", "c-pinned", { meta: { deployTarget: "server", runtimeMode: "docker" } });
+    h.liveContainers = [
+      { ...container("c-local", "app"), labels: {} },
+      { ...container("c-legacy", "app"), labels: {} },
+      { ...container("c-pinned", "app"), labels: {} },
+    ];
+
+    const summary = await runUsageSampleSweep();
+
+    expect(summary).toMatchObject({ servers: 1, projects: 3, samples: 3 });
+    expect(h.listCalls).toBe(1);
+    expect(h.resolveCalls).toBe(1);
+    expect(h.inserted.map((row) => [row.projectId, row.serverId]).sort()).toEqual([
+      ["p-legacy", "srv-local"],
+      ["p-local", "srv-local"],
+      ["p-pinned", "srv-local"],
+    ]);
+  });
+
+  it("keeps serverId null for cloud, cluster, and hosted projects even when an isLocal server exists", async () => {
+    h.localServers.set("org1", { id: "srv-local", workspaceId: null, purpose: "deployment" });
+    project("p-cloud", null, "c-cloud", { meta: { deployTarget: "cloud" } });
+    project("p-managed", null, "c-managed", { meta: { managedWorkspaceId: "ws-1" } });
+    project("p-cluster", null, "c-cluster", { meta: { deployTarget: "cluster", clusterId: "cls-1" } });
+    project("p-ws-legacy", null, "c-ws", { project: { workspaceId: "ws-2" }, meta: {} });
+    h.liveContainers = [
+      { ...container("c-cloud", "app"), labels: {} },
+      { ...container("c-managed", "app"), labels: {} },
+      { ...container("c-cluster", "app"), labels: {} },
+      { ...container("c-ws", "app"), labels: {} },
+    ];
+
+    await runUsageSampleSweep();
+
+    expect(h.inserted.map((row) => [row.projectId, row.serverId]).sort()).toEqual([
+      ["p-cloud", null],
+      ["p-cluster", null],
+      ["p-managed", null],
+      ["p-ws-legacy", null],
+    ]);
+  });
+
+  it("keeps serverId null when the organization has no isLocal server row", async () => {
+    project("p-local", null, "c-local", { meta: { deployTarget: "local" } });
+    h.liveContainers = [{ ...container("c-local", "app"), labels: {} }];
+
+    await runUsageSampleSweep();
+
+    expect(h.inserted).toHaveLength(1);
+    expect(h.inserted[0]).toMatchObject({ projectId: "p-local", serverId: null });
   });
 });

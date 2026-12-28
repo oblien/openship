@@ -2,7 +2,7 @@ import { eq, and, or, isNull, isNotNull, inArray, desc, sql, type SQL } from "dr
 import { type EnvPhase, type EnvPhases, DEFAULT_GIT_PROVIDER, type GitRepositoryRef, generateId, ForbiddenError, UnauthorizedError, ConflictError, ValidationError, inspectCommandEnvironment, manualBuildCaches } from "@repo/core";
 import type { Database, DatabaseTransaction } from "../connection";
 import { createConfigurationSecrets, type ConfigurationEncryption } from "../configuration-secrets";
-import { project, projectGroup, envVar, deployment, service, domain, credential } from "../schema";
+import { project, projectGroup, envVar, deployment, service, domain, credential, servers } from "../schema";
 import { member, organization } from "../schema/organization";
 // Cloning a project writes its group and service rows in the same transaction, so this repo
 // needs both insert types. Imported from their own repos (where they are already declared)
@@ -119,19 +119,58 @@ function envVarScope(projectId: string, environment?: string, serviceId?: string
 /**
  * The server a project is actually deployed to: the DURABLE `project.server_id`
  * binding, falling back to the active deployment's `meta.serverId` snapshot for
- * legacy rows never backfilled. Shared by `countActiveByServer` and
- * `listActiveByServer` so the "N projects" chip and the removal confirm's list
- * can never disagree — a second copy of this coalesce is exactly how a modal
- * ends up listing five workloads next to a card that says seven. Both queries
- * join `deployment` on `project.active_deployment_id`, which is what makes the
- * fallback readable at all.
+ * legacy rows never backfilled, and finally to the organization's auto-registered
+ * `isLocal` "This Server" row when the active deployment targets the default local
+ * host (no server, workspace, cluster, or hosted-provider binding). Shared by
+ * `countActiveByServer` and `listActiveByServer` so the "N projects" chip, server
+ * usage, live Activity, Usage history, and the removal confirm's list can never
+ * disagree — a second copy of this coalesce is exactly how a modal ends up listing
+ * five workloads next to a card that says seven. Both queries join `deployment` on
+ * `project.active_deployment_id`, which is what makes the snapshot fallback readable
+ * at all.
  */
 const ownedActiveDeployment = and(
   eq(project.activeDeploymentId, deployment.id),
   eq(project.id, deployment.projectId),
   eq(project.organizationId, deployment.organizationId),
 );
-const boundServerId = sql<string>`coalesce(${project.serverId}, ${deployment.meta} ->> 'serverId')`;
+const isUnboundLocalDeployment = sql<boolean>`(
+  ${project.serverId} is null
+  and ${project.workspaceId} is null
+  and ${project.clusterId} is null
+  and ${project.awsRelease} is null
+  and ${project.cloudflareRelease} is null
+  and ${project.providerImport} is null
+  and ${project.staticPublisherKey} is null
+  and nullif(${deployment.meta} ->> 'serverId', '') is null
+  and nullif(${deployment.meta} ->> 'clusterId', '') is null
+  and nullif(${deployment.meta} ->> 'managedWorkspaceId', '') is null
+  and (${deployment.meta} ->> 'managedServer') is null
+  and coalesce(nullif(${deployment.meta} ->> 'deployTarget', ''), 'local') = 'local'
+)`;
+function activeServerBinding(db: Database, organizationId: string) {
+  const localServer = db.$with("local_server").as(
+    db
+      .select({ id: servers.id })
+      .from(servers)
+      .where(
+        and(
+          eq(servers.organizationId, organizationId),
+          eq(servers.isLocal, true),
+          isNull(servers.workspaceId),
+          eq(servers.purpose, "deployment"),
+        ),
+      )
+      .orderBy(servers.createdAt)
+      .limit(1),
+  );
+  const serverId = sql<string>`coalesce(
+    ${project.serverId},
+    nullif(${deployment.meta} ->> 'serverId', ''),
+    case when ${isUnboundLocalDeployment} then ${localServer.id} end
+  )`;
+  return { localServer, serverId };
+}
 
 /** Older project and group rows predate the provider column. */
 function storedGitProviderIs(column: typeof project.gitProvider | typeof projectGroup.gitProvider, provider: string) {
@@ -1070,18 +1109,21 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
      * list. `withRoutes` limits the missing-edge alarm to projects with durable routes.
      */
     async countActiveByServer(organizationId: string, opts: { withRoutes?: boolean } = {}): Promise<Record<string, number>> {
+      const { localServer, serverId } = activeServerBinding(db, organizationId);
       const rows = await db
+        .with(localServer)
         .select({
-          serverId: boundServerId,
+          serverId,
           count: sql<number>`count(*)::int`,
         })
         .from(project)
         .innerJoin(deployment, ownedActiveDeployment)
+        .leftJoin(localServer, sql`true`)
         .where(
           and(
             eq(project.organizationId, organizationId),
             isNull(project.deletedAt),
-            sql`${boundServerId} is not null`,
+            sql`${serverId} is not null`,
             // Domain rows are the durable route inventory. Private services and
             // workers do not require an edge merely because they are deployed.
             opts.withRoutes ? sql`exists (
@@ -1095,7 +1137,7 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
             )` : undefined,
           ),
         )
-        .groupBy(boundServerId);
+        .groupBy(serverId);
       const out: Record<string, number> = {};
       for (const r of rows) {
         if (r.serverId) out[r.serverId] = Number(r.count);
@@ -1111,7 +1153,9 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
      * `getProjectStatus` already derives live-vs-draft from that pointer alone.
      */
     async listActiveByServer(organizationId: string, serverId: string) {
+      const { localServer, serverId: resolvedServerId } = activeServerBinding(db, organizationId);
       return db
+        .with(localServer)
         .select({
           id: project.id,
           name: project.name,
@@ -1128,12 +1172,13 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
         })
         .from(project)
         .innerJoin(deployment, ownedActiveDeployment)
+        .leftJoin(localServer, sql`true`)
         .leftJoin(projectGroup, and(eq(project.groupId, projectGroup.id), eq(project.organizationId, projectGroup.organizationId)))
         .where(
           and(
             eq(project.organizationId, organizationId),
             isNull(project.deletedAt),
-            sql`${boundServerId} = ${serverId}`,
+            sql`${resolvedServerId} = ${serverId}`,
           ),
         )
         .orderBy(project.name, project.environmentSlug);

@@ -174,6 +174,60 @@ describe("independent infrastructure through native SDK and HTTP", () => {
     expect(readHost).toHaveBeenCalledTimes(2);
   });
 
+  it("lists default-local Docker apps in compute and disk usage consumers on This Server", async () => {
+    const owner = await seedOwner();
+    const localServerId = crypto.randomUUID();
+    await db.insert(schema.servers).values({
+      id: localServerId,
+      organizationId: owner.orgId,
+      name: "This Server",
+      sshHost: "127.0.0.1",
+      isLocal: true,
+    });
+    const { native, remote } = await clients(owner);
+    const localApp = await seedProject(owner.orgId, { serverId: null, name: "local-demo" });
+    const localRelease = await seedDeployment(localApp, {
+      meta: { deployTarget: "local", runtimeMode: "docker" },
+    });
+    await setActive(localApp.id, localRelease.id);
+    const cloudApp = await seedProject(owner.orgId, { serverId: null, name: "cloud-only" });
+    await setActive(cloudApp.id, (await seedDeployment(cloudApp, { meta: { deployTarget: "cloud" } })).id);
+    const runtime = {
+      listAllContainers: vi.fn(async () => [
+        { id: "c-local", state: "running", labels: { "openship.project": localApp.id, "openship.service": "web" } },
+        { id: "c-cloud", state: "running", labels: { "openship.project": cloudApp.id, "openship.service": "web" } },
+      ]),
+      getUsage: vi.fn(async () => ({ cpuPercent: 80, memoryMb: 256 })),
+      docker: {
+        info: vi.fn(async () => ({ Driver: "overlay2" })),
+        df: vi.fn(async () => ({
+          LayersSize: 4096,
+          Containers: [{ SizeRw: 2048, Labels: { "openship.project": localApp.id } }],
+          Volumes: [{ Name: "local-data", Labels: { "openship.project": localApp.id }, UsageData: { Size: 1024 } }],
+        })),
+      },
+      dispose: vi.fn(),
+    };
+    vi.spyOn(deploymentRuntime, "createServerDockerRuntime").mockResolvedValue(runtime as never);
+    vi.spyOn(serverExecution, "withServerExecution").mockResolvedValue({
+      host: { cpuPercent: 25, cpuCores: 4, memoryUsedMb: 1024, memoryTotalMb: 4096, diskUsedMb: 2048, diskTotalMb: 10000 },
+      detail: { cores: 4, processes: [{ pid: 10, name: "sshd", cpuPercent: 4, memoryMb: 8 }] },
+    });
+
+    const compute = await native.usageConsumers(localServerId, { resource: "compute" });
+    expect(compute.projects).toMatchObject([
+      { id: localApp.id, name: "local-demo", deploymentId: localRelease.id, cpuPercent: 20, memoryMb: 256, diskBytes: null },
+    ]);
+    expect(compute.processes).toEqual([{ pid: 10, name: "sshd", cpuPercent: 1, memoryMb: 8 }]);
+    expect(runtime.getUsage).toHaveBeenCalledTimes(1);
+
+    const disk = await remote.usageConsumers(localServerId, { resource: "disk" });
+    expect(disk.projects).toMatchObject([
+      { id: localApp.id, name: "local-demo", diskBytes: 3072, storage: { layers: 2048, volumes: 1024 } },
+    ]);
+    expect(disk.storage).toMatchObject({ images: 4096, layers: 2048, volumes: 1024 });
+  });
+
   it("refuses stale Stop and Delete confirmations after a redeploy, even with force", async () => {
     const owner = await seedOwner();
     const { projects } = await clients(owner);

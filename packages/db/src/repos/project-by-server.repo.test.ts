@@ -48,6 +48,13 @@ async function seedBound(
     organizationId?: string;
     serverId?: string | null;
     metaServerId?: string | null;
+    meta?: Record<string, unknown>;
+    workspaceId?: string | null;
+    clusterId?: string | null;
+    awsRelease?: typeof schema.project.$inferInsert["awsRelease"];
+    cloudflareRelease?: typeof schema.project.$inferInsert["cloudflareRelease"];
+    providerImport?: typeof schema.project.$inferInsert["providerImport"];
+    staticPublisherKey?: string | null;
     isApp?: boolean;
     appTemplateId?: string | null;
     deletedAt?: Date | null;
@@ -64,7 +71,7 @@ async function seedBound(
       organizationId: org,
       branch: "main",
       status: "ready",
-      meta: opts.metaServerId ? { serverId: opts.metaServerId } : {},
+      meta: opts.meta ?? (opts.metaServerId ? { serverId: opts.metaServerId } : {}),
     });
   }
   await db.insert(schema.project).values({
@@ -74,6 +81,12 @@ async function seedBound(
     name: id,
     slug: id,
     serverId: opts.serverId ?? null,
+    workspaceId: opts.workspaceId ?? null,
+    clusterId: opts.clusterId ?? null,
+    awsRelease: opts.awsRelease ?? null,
+    cloudflareRelease: opts.cloudflareRelease ?? null,
+    providerImport: opts.providerImport ?? null,
+    staticPublisherKey: opts.staticPublisherKey ?? null,
     isApp: opts.isApp ?? false,
     appTemplateId: opts.appTemplateId ?? null,
     activeDeploymentId: withDep ? depId : null,
@@ -294,5 +307,60 @@ describe("countActiveByServer and listActiveByServer describe the same set", () 
     const [row] = await projectRepo.listActiveByServer("org_1", "srv1");
     expect(row?.id).toBe("p1");
     expect(row?.groupName).toBeNull();
+  });
+
+  it("attributes unbound default-local deployments to the org's isLocal This Server row", async () => {
+    await db.insert(schema.servers).values([
+      { id: "srv_local", organizationId: "org_1", sshHost: "127.0.0.1", isLocal: true },
+      { id: "srv_remote", organizationId: "org_1", sshHost: "203.0.113.10", isLocal: false },
+      { id: "srv_other_local", organizationId: "org_2", sshHost: "127.0.0.1", isLocal: true },
+    ]);
+    await seedBound(db, "local_explicit", { meta: { deployTarget: "local", runtimeMode: "docker" } });
+    await seedBound(db, "local_legacy", { meta: {} });
+    await seedBound(db, "local_pinned", { serverId: "srv_local" });
+    await seedBound(db, "remote_legacy", { metaServerId: "srv_remote" });
+    await seedBound(db, "rebound_remote", { serverId: "srv_remote", meta: { deployTarget: "local" } });
+    await seedBound(db, "other_org_local", { organizationId: "org_2", meta: { deployTarget: "local" } });
+    await db.insert(schema.domain).values({
+      id: "dom_local", projectId: "local_explicit", hostname: "local.example.com", targetPort: 3000,
+    });
+
+    await expectAgreement("srv_local", 3);
+    await expectAgreement("srv_remote", 2);
+    expect(await projectRepo.countActiveByServer("org_1", { withRoutes: true })).toEqual({ srv_local: 1 });
+    const rows = await projectRepo.listActiveByServer("org_1", "srv_local");
+    expect(rows.map((r) => r.id).sort()).toEqual(["local_explicit", "local_legacy", "local_pinned"]);
+    expect((await projectRepo.listActiveByServer("org_2", "srv_other_local")).map((r) => r.id)).toEqual(["other_org_local"]);
+  });
+
+  it("never attributes non-local unbound projects to the isLocal server row", async () => {
+    await db.insert(schema.servers).values({
+      id: "srv_local", organizationId: "org_1", sshHost: "127.0.0.1", isLocal: true,
+    });
+    await seedBound(db, "cloud_workspace", { workspaceId: "ws_1", serverId: "srv_managed" });
+    await seedBound(db, "cluster_bound", { clusterId: "cls_1" });
+    await seedBound(db, "aws_release", { awsRelease: { kind: "static", credentialId: "cred_1" } as never });
+    await seedBound(db, "cf_release", { cloudflareRelease: { kind: "static", credentialId: "cred_2" } as never });
+    await seedBound(db, "static_upload", { staticPublisherKey: "pub_1" });
+    await seedBound(db, "meta_cloud", { meta: { deployTarget: "cloud" } });
+    await seedBound(db, "meta_cluster", { meta: { deployTarget: "cluster" } });
+    await seedBound(db, "meta_server_missing_id", { meta: { deployTarget: "server" } });
+    await seedBound(db, "meta_hosted", { meta: { deployTarget: "aws" } });
+    await seedBound(db, "meta_managed_ws", { meta: { managedWorkspaceId: "ws_2" } });
+    await seedBound(db, "meta_managed_srv", { meta: { managedServer: { projectId: "p", workspaceId: "w", ownerWorkspaceId: "o" } } });
+    await seedBound(db, "meta_cluster_id", { meta: { clusterId: "cls_2" } });
+
+    await expectAgreement("srv_local", 0);
+    await expectAgreement("srv_managed", 1);
+  });
+
+  it("does not attribute unbound local projects when the org has no isLocal server row", async () => {
+    await db.insert(schema.servers).values({
+      id: "srv_remote", organizationId: "org_1", sshHost: "203.0.113.10", isLocal: false,
+    });
+    await seedBound(db, "local_only", { meta: { deployTarget: "local" } });
+
+    await expectAgreement("srv_remote", 0);
+    expect(await projectRepo.countActiveByServer("org_1")).toEqual({});
   });
 });
