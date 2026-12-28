@@ -53,10 +53,20 @@ const PROBE_TIMEOUT_MS = 20_000;
 const INSPECT_TIMEOUT_MS = 10_000;
 const SIZE_CONCURRENCY = 4;
 
-export async function duBytes(exec: CommandExecutor, path: string): Promise<number | null> {
-  // -s summarize, -b apparent bytes (matches rsync's transferred bytes).
+export async function duBytes(
+  exec: CommandExecutor,
+  path: string,
+  mount?: { containerId: string; target: string },
+): Promise<number | null> {
+  // The host SSH user may have Docker access but no access to /var/lib/docker.
+  // Keep both probes under one timeout and discard partial output on du errors.
+  let probe = `du -sb ${sq(path)} 2>/dev/null`;
+  if (mount) {
+    const fallback = `docker exec ${sq(mount.containerId)} du -sb ${sq(mount.target)} 2>/dev/null`;
+    probe = `if result=$(${probe}) || result=$(${fallback}); then printf '%s\\n' "$result"; fi`;
+  }
   const out = await exec
-    .exec(`du -sb ${sq(path)} 2>/dev/null | cut -f1`, { timeout: PROBE_TIMEOUT_MS })
+    .exec(`${probe} | cut -f1`, { timeout: PROBE_TIMEOUT_MS })
     .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/migration/migration-size"); return ""; });
   const n = Number(out.trim());
   return out.trim() && Number.isFinite(n) && n >= 0 ? n : null;

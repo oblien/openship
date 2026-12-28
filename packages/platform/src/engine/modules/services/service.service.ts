@@ -2004,7 +2004,11 @@ export async function getServiceVolumeSizes(
       const hostPath = p.target ? mountsByDest.get(p.target) : undefined;
       let bytes: number | null;
       if (hostPath) {
-        bytes = await duBytes(executor, hostPath);
+        const mount =
+          p.kind === "named" && containerId && p.target
+            ? { containerId, target: p.target }
+            : undefined;
+        bytes = await duBytes(executor, hostPath, mount);
       } else if (p.kind === "bind" && p.source) {
         bytes = await duBytes(executor, p.source);
       } else if (p.kind === "named" && p.source) {

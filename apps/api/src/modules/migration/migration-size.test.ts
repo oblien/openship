@@ -1,6 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { describe, expect, test } from "vitest";
 import type { CommandExecutor } from "@repo/adapters";
-import { sizeOfMoveSet } from "@repo/platform/engine/modules/migration/migration-size";
+import { duBytes, sizeOfMoveSet } from "@repo/platform/engine/modules/migration/migration-size";
 
 /** Fake executor: `exec` replies from a (cmd → string) responder; a responder
  *  returning `THROW` simulates a timeout/failure (the real code `.catch`es). */
@@ -14,6 +15,31 @@ function fakeExec(reply: (cmd: string) => string): CommandExecutor {
     streamExec: async () => ({ code: 0, output: "" }),
   } as unknown as CommandExecutor;
 }
+
+describe("mounted volume usage", () => {
+  // Run the actual shell pipeline: du can print a partial size even on failure.
+  const exec = fakeExec((cmd) =>
+    execFileSync("sh", [
+      "-c",
+      `du() { printf '12\\t/path\\n'; test "$2" = /readable; }
+       docker() {
+         printf '4096\\t/data\\n'
+         test "$*" = "exec db du -sb /db's data"
+       }
+       ${cmd}`,
+    ]).toString(),
+  );
+  const mount = { containerId: "db", target: "/db's data" };
+
+  test("reports the mounted size instead of a partial host count", async () => {
+    expect(await duBytes(exec, "/restricted", mount)).toBe(4096);
+    expect(await duBytes(exec, "/readable", mount)).toBe(12);
+  });
+
+  test("keeps usage unknown when neither probe completes", async () => {
+    expect(await duBytes(exec, "/restricted", { ...mount, containerId: "stopped" })).toBeNull();
+  });
+});
 
 describe("sizeOfMoveSet", () => {
   test("sums volume (mountpoint→du), bind (du), and image (inspect) sizes", async () => {
