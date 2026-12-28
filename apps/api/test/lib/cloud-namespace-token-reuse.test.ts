@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createServer } from "node:http";
 import { withKeyedMutex } from "@repo/core";
+import { Oblien } from "@repo/adapters";
+import { issueWorkloadToken } from "@repo/platform/engine/lib/oblien-workload";
 import { MemoryCacheStore } from "@repo/platform/engine/lib/cache-store/memory";
 
 const h = vi.hoisted(() => ({
   cloud: true,
+  serviceKey: "",
+  serviceId: "a".repeat(32),
   provider: "https://provider.example",
   denied: false,
   mint: vi.fn(),
@@ -20,6 +24,15 @@ vi.mock("@repo/platform/engine/config/env", () => ({
       return h.provider;
     },
     OBLIEN_TOKEN: "account",
+    get OBLIEN_SERVICE_ID() {
+      return h.serviceId;
+    },
+    get OBLIEN_SERVICE_TOKEN() {
+      return h.serviceKey;
+    },
+    get OBLIEN_SERVICE_NAMESPACES() {
+      return h.serviceKey ? new Set(["org-space"]) : undefined;
+    },
   },
   runtimeTarget: {},
 }));
@@ -56,6 +69,8 @@ const { getNamespaceClient, issueNamespaceToken } =
 beforeEach(() => {
   stores.clear();
   h.cloud = true;
+  h.serviceKey = "";
+  h.serviceId = "a".repeat(32);
   h.denied = false;
   h.provider = "https://provider.example";
   h.mint.mockReset().mockImplementation(async () => ({
@@ -197,5 +212,139 @@ it("keeps linked desktop credentials scoped to fresh remote connection authoriza
   await getNamespaceClient("org", "space");
   await getNamespaceClient("org", "space");
   expect(h.remote).toHaveBeenCalledTimes(2);
+  expect(h.mint).not.toHaveBeenCalled();
+});
+
+function enableService() {
+  h.provider = "https://api.oblien.com/v2";
+  h.serviceKey = "obl_v2_" + "b".repeat(96);
+}
+
+function childGrant() {
+  return {
+    success: true,
+    scope: "namespace",
+    token: "child",
+    ttl: 900,
+    expiresAt: new Date(Date.now() + 900_000).toISOString(),
+  };
+}
+
+it("isolates owner and service caches and renews once per service ID and key", async () => {
+  h.provider = "https://api.oblien.com/v2";
+  await getNamespaceClient("org", "space");
+  enableService();
+  const exchange = vi.fn(async (url: string, init: RequestInit) => {
+    expect(String(url)).toBe(h.provider + "/service-accounts/" + h.serviceId + "/tokens");
+    expect(init.method).toBe("POST");
+    expect(init.redirect).toBe("error");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer " + h.serviceKey);
+    expect(JSON.parse(String(init.body))).toEqual({ namespace: "org-space", ttl: 1800 });
+    return Response.json(childGrant());
+  });
+  vi.stubGlobal("fetch", exchange);
+  await Promise.all(Array.from({ length: 30 }, () => getNamespaceClient("org", "space")));
+  expect(exchange).toHaveBeenCalledTimes(1);
+  h.serviceKey = "obl_v2_" + "c".repeat(96);
+  await getNamespaceClient("org", "space");
+  h.serviceId = "d".repeat(32);
+  await getNamespaceClient("org", "space");
+  expect(exchange).toHaveBeenCalledTimes(3);
+  expect(h.mint).toHaveBeenCalledTimes(1);
+  await getNamespaceClient("org", "space-2");
+  expect(h.mint).toHaveBeenLastCalledWith({
+    scope: "namespace",
+    namespace: "org-space-2",
+    ttl: 1800,
+  });
+  h.denied = true;
+  await expect(getNamespaceClient("org", "space")).rejects.toThrow("workspace access denied");
+  expect(exchange).toHaveBeenCalledTimes(3);
+});
+
+it("propagates service denial without retrying as the billing owner", async () => {
+  enableService();
+  const exchange = vi.fn(async () =>
+    Response.json({ success: false, code: "scope_denied" }, { status: 403 }),
+  );
+  vi.stubGlobal("fetch", exchange);
+  await expect(issueNamespaceToken("org", "space")).rejects.toMatchObject({
+    code: "CLOUD_TOKEN_UNAVAILABLE",
+  });
+  expect(exchange).toHaveBeenCalledTimes(1);
+  expect(h.mint).not.toHaveBeenCalled();
+});
+
+it.each([
+  { scope: "account" },
+  { namespace: "wrong" },
+  { success: false },
+  { ttl: 1801 },
+  { expiresAt: "invalid" },
+  { expiresAt: "2001-01-01" },
+  { expiresAt: "2100-01-01" },
+  { token: "" },
+  { token: "account" },
+  { token: "obl_v2_" + "b".repeat(96) },
+])("rejects malformed or overprivileged service grants", async (bad) => {
+  enableService();
+  vi.stubGlobal("fetch", async () => Response.json({ ...childGrant(), ...bad }));
+  // The SDK adapter rejects a negative success flag before the grant reaches the issuer.
+  const code = "success" in bad ? "OBLIEN_REQUEST_FAILED" : "CLOUD_TOKEN_UNAVAILABLE";
+  await expect(issueNamespaceToken("org", "space")).rejects.toMatchObject({ code });
+  expect(h.mint).not.toHaveBeenCalled();
+});
+
+it("passes the service credential to the bounded metrics transport and accepts a shorter grant", async () => {
+  enableService();
+  const exchange = vi.fn(async () => ({
+    ...childGrant(),
+    ttl: 30,
+    expiresAt: new Date(Date.now() + 30_000).toISOString(),
+  }));
+  const result = await issueWorkloadToken("org-space", 60, (options) => {
+    expect(options.token).toBe(h.serviceKey);
+    const client = new Oblien(options);
+    client._http.request = exchange as typeof client._http.request;
+    return client;
+  });
+  expect(result.token).toBe("child");
+  expect(exchange).toHaveBeenCalledWith(
+    expect.objectContaining({
+      method: "POST",
+      body: { namespace: "org-space", ttl: 60 },
+    }),
+  );
+  expect(h.mint).not.toHaveBeenCalled();
+});
+
+it("never maps a noncanonical namespace back to the owner", async () => {
+  enableService();
+  await expect(issueWorkloadToken("ORG-space", 60)).rejects.toThrow("Invalid Cloud namespace");
+  expect(h.mint).not.toHaveBeenCalled();
+});
+
+it("uses only the child for VM requests and stops on a revoked service at refresh", async () => {
+  vi.useFakeTimers();
+  enableService();
+  let requests = 0;
+  let exchanges = 0;
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const authorization = new Headers(init.headers).get("authorization");
+    if (new URL(url).pathname.endsWith("/tokens")) {
+      expect(authorization).toBe("Bearer " + h.serviceKey);
+      if (++exchanges > 1) return Response.json({ code: "access_revoked" }, { status: 403 });
+      return Response.json(childGrant());
+    }
+    expect(authorization).toBe("Bearer child");
+    requests++;
+    return Response.json({ success: true, vms: [] });
+  });
+  const { client } = await getNamespaceClient("org", "space");
+  await client.vms.list({ namespace: "org-space" });
+  vi.setSystemTime(Date.now() + 850_000);
+  await expect(client.vms.list({ namespace: "org-space" })).rejects.toThrow();
+  expect(exchanges).toBe(2);
+  expect(requests).toBe(1);
   expect(h.mint).not.toHaveBeenCalled();
 });

@@ -6,6 +6,7 @@ import { type PlanTierId } from "@repo/core";
 import type { BillingResources } from "@repo/contracts";
 import { env } from "../../config/env";
 import { getOblienClient } from "../../lib/oblien-client";
+import { issueWorkloadToken } from "../../lib/oblien-workload";
 import { buildMinutePeriod } from "../../lib/plan-guard";
 import { CLOUD_EDGE_BANDWIDTH_GB } from "./billing-catalog";
 import { cloudBillingOwner, type CloudWorkspaceScope } from "../../lib/cloud-workspace-scope";
@@ -45,9 +46,7 @@ function timedClient(options: ConstructorParameters<typeof Oblien>[0], signal: A
 async function readEdge(namespace: string, from: Date, to: Date, signal: AbortSignal) {
   // A namespace token prevents domain discovery or a reassigned hostname from
   // ever returning another customer's traffic. It stays entirely on our server.
-  getOblienClient(); // Enforce the SaaS-only credential boundary.
-  const owner = timedClient({ token: env.OBLIEN_TOKEN!, baseUrl: env.OBLIEN_API_URL }, signal);
-  const token = await owner.tokens.create({ scope: "namespace", namespace, ttl: 60 });
+  const token = await issueWorkloadToken(namespace, 60, options => timedClient(options, signal));
   if (!token.success || token.scope !== "namespace" || !token.token) throw new Error("Invalid scoped analytics token");
   const client = timedClient({ token: token.token, baseUrl: env.OBLIEN_API_URL }, signal);
   const home = domainsSchema.parse(await client.analytics.home({ namespace }));
