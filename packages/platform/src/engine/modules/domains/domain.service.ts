@@ -16,7 +16,7 @@
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
-import { repos, normalizeRoutingFields, type Domain, type Project, type Server } from "@repo/db";
+import { repos, runOutsideAdvisoryLock, normalizeRoutingFields, type Domain, type Project, type Server } from "@repo/db";
 import {
   AppError,
   NotFoundError,
@@ -50,6 +50,7 @@ import {
 import { getRoutingBaseDomain, resolveServiceRouteEndpoints } from "../../lib/routing-domains";
 import { resolveRecords } from "../../lib/dns-resolver";
 import { inspectCloudProjectHostname } from "../../lib/cloud-route.service";
+import { withDomainVerification } from "./domain-verification-lock";
 import { checkCloudDomainDns } from "../../lib/cloud-domain-dns";
 import { cloudBillingOwner, requireCloudWorkspace, workspaceForServer } from "../../lib/cloud-workspace-scope";
 import { getNamespaceClient } from "../../lib/openship-cloud";
@@ -714,17 +715,6 @@ export async function applyDomainDns(
 }
 
 /**
- * Promote a custom domain to primary when no OTHER custom primary exists. Free
- * .opsh.io stays the always-on fallback; the custom domain becomes the "real"
- * entry point for analytics + the "Visit" link. Shared by verify + cert-reuse.
- */
-async function shouldPromoteToPrimary(domain: Domain, domainId: string): Promise<boolean> {
-  if (!domain.projectId || domain.domainType !== "custom" || isWildcardHostname(domain.hostname)) return false;
-  const peers = await repos.domain.listByProject(domain.projectId);
-  return !peers.some((p) => p.id !== domainId && p.isPrimary && p.domainType === "custom");
-}
-
-/**
  * Flip a row to verified + SSL active (+ promote), reusing an existing cert.
  *
  * One transaction, because the three writes describe one outcome. As separate
@@ -743,7 +733,7 @@ export async function markDomainVerifiedActive(
   },
 ): Promise<void> {
   const promote =
-    (await shouldPromoteToPrimary(domain, domainId)) && domain.projectId
+    domain.projectId && domain.domainType === "custom" && !domain.redirectTo && !isWildcardHostname(domain.hostname)
       ? { projectId: domain.projectId }
       : undefined;
   await repos.domain.markVerifiedActive(domainId, {
@@ -962,29 +952,34 @@ export async function verifyDomain(
   domainId: string,
   opts: DomainVerifyOptions = {},
 ) {
-  const { domain, project } = await getDomainWithAuth(domainId, ctx.organizationId);
-  try {
-    const ingress = domain.externalIngress ? await repos.ingress.forDomain(domainId) : undefined;
-    if (ingress) {
-      opts.onLog?.("Checking managed tunnel, DNS and Access setup…");
-      await (await import("../ingress/service")).reconcileHostname(ingress);
-      const current = await repos.ingress.forDomain(domainId);
-      const verified = current?.status === "ready";
-      return {
-        verified, cnameVerified: verified, txtVerified: verified,
-        message: verified ? "Cloudflare Tunnel, DNS and Access setup is complete."
-          : current?.error ?? "Managed ingress setup is still in progress.",
-        sslStatus: verified ? "external" : domain.sslStatus,
-      };
+  // Admission failures never count as a failed DNS check. Read the owner and
+  // current state inside the lock, including on sweep and stream retries.
+  return withDomainVerification(ctx.userId, domainId, async () => {
+    const { domain, project } = await getDomainWithAuth(domainId, ctx.organizationId);
+    try {
+      const ingress = domain.externalIngress ? await repos.ingress.forDomain(domainId) : undefined;
+      if (ingress) {
+        opts.onLog?.("Checking managed tunnel, DNS and Access setup…");
+        await (await import("../ingress/service")).reconcileHostname(ingress);
+        const current = await repos.ingress.forDomain(domainId);
+        const verified = current?.status === "ready";
+        return {
+          verified, cnameVerified: verified, txtVerified: verified,
+          message: verified ? "Cloudflare Tunnel, DNS and Access setup is complete."
+            : current?.error ?? "Managed ingress setup is still in progress.",
+          sslStatus: verified ? "external" : domain.sslStatus,
+        };
+      }
+      return await checkDomain(ctx, domainId, domain, project, opts);
+    } catch (error) {
+      // The ordinary negative results below already persist their reason. This
+      // catches failures before those checks (for example resolving the server).
+      // Verified TLS failures are recorded once by manageDomainSsl.
+      if (error instanceof AppError && error.code === "DOMAIN_CHECK_STALE") throw error;
+      if (!domain.verified) await repos.domain.recordVerifyFailure(domainId, safeErrorMessage(error));
+      throw error;
     }
-    return await checkDomain(ctx, domainId, domain, project, opts);
-  } catch (error) {
-    // The ordinary negative results below already persist their reason. This
-    // catches failures before those checks (for example resolving the server).
-    // Verified TLS failures are recorded once by manageDomainSsl.
-    if (!domain.verified) await repos.domain.recordVerifyFailure(domainId, safeErrorMessage(error));
-    throw error;
-  }
+  });
 }
 
 async function checkDomain(
@@ -1207,7 +1202,9 @@ async function checkDomain(
   const cloudDns = await checkCloudDomainDns(client, domain.hostname);
   let diagnostic = cloudDns.message;
   let verifiedRouting = cloudDns.verified;
-  let sslStatus: "active" | "provisioning" = domain.sslStatus === "active" ? "active" : "provisioning";
+  let sslStatus: "active" | "provisioning" = domain.sslStatus === "active" &&
+    (!domain.sslExpiresAt || domain.sslExpiresAt.getTime() > Date.now()) ? "active" : "provisioning";
+  let observedTls = false;
   const targetRecord = cloudDns.requiredRecords.cname;
   if (!cloudDns.cname && cloudDns.ownership === true && targetRecord?.target && project.activeDeploymentId) {
     // A proxy can hide the CNAME. Only inspect an existing binding for this
@@ -1218,15 +1215,31 @@ async function checkDomain(
       const dns = await planRecords(ctx.organizationId, domain.hostname, [expected]);
       verifiedRouting = dns.status === "matched" && dns.provider === "cloudflare" &&
         dns.records.length === 1 && dns.records[0].action === "in-sync";
-      if (verifiedRouting && cert.verified && cert.expiresAt) {
+      observedTls = cert.verified && !!cert.expiresAt && Date.parse(cert.expiresAt) > Date.now();
+      if (verifiedRouting && observedTls) {
         await markDomainVerifiedActive(domain, domainId, cert);
         return {
           verified: true, cnameVerified: true, recordVerified: true, txtVerified: true,
           sslStatus: "active", message: "Cloudflare confirms the proxied CNAME. The project route and HTTPS are verified.",
         };
       }
+      if (!verifiedRouting && dns.status === "none" && cloudDns.addressOnly && observedTls) {
+        const message = `Ownership, this project's route and HTTPS are confirmed. Public DNS shows only IP addresses. ` +
+          `If you use Cloudflare, connect the zone or temporarily switch this record to DNS only to confirm its target (${targetRecord.target}).`;
+        const attempts = await repos.domain.recordUnconfirmedDns(domainId, {
+          projectId: project.id, deploymentId: project.activeDeploymentId,
+          hostname: domain.hostname, serviceId: domain.serviceId,
+          issuer: cert.issuer, expiresAt: new Date(cert.expiresAt), message,
+        });
+        if (attempts === undefined)
+          throw new AppError("The domain or deployment changed during verification. Refresh the project.", 409, "DOMAIN_CHECK_STALE");
+        return {
+          verified: false, recordVerified: false, cnameVerified: false, txtVerified: true,
+          dnsTargetUnconfirmed: true, sslStatus: "active", attempts, message,
+        };
+      }
       if (verifiedRouting) sslStatus = "provisioning";
-      const tls = cert.verified ? "HTTPS is verified." : cert.reason === "pending"
+      const tls = observedTls ? "HTTPS is verified." : cert.reason === "pending"
         ? "The origin certificate is pending." : "HTTPS could not be verified.";
       diagnostic = `Ownership is verified and this project has a route for ${domain.hostname}. ${tls} ` +
         `Public DNS does not show the expected target ${targetRecord.target}. A proxy can hide it. ` +
@@ -1263,10 +1276,11 @@ async function checkDomain(
     console.log(
       `[DOMAIN] provisioning HTTPS for ${domain.hostname} — route is live on HTTP; certificate expected in ~1 min`,
     );
-    void trackBackgroundWork(manageDomainSsl(domain.hostname, {
+    // A detached order must acquire its own session after verification returns.
+    void trackBackgroundWork(runOutsideAdvisoryLock(() => manageDomainSsl(domain.hostname, {
       action: "provision",
       projectId: domain.projectId ?? undefined,
-    })
+    }))
       .then((result) => {
         if (result.verified) {
           console.log(
@@ -1298,7 +1312,9 @@ async function checkDomain(
   // propagating / persistently-failing, and so the auto-verify cron records
   // progress instead of leaving the row an eternal "pending".
   const message = diagnostic ?? `DNS is not configured for ${domain.hostname}.`;
-  const attempts = await repos.domain.recordVerifyFailure(domainId, message);
+  const attempts = await repos.domain.recordVerifyFailure(domainId, message, {
+    clearObservedTls: !observedTls && domain.status === "dns_unconfirmed",
+  });
 
   return {
     verified: false,
@@ -1505,30 +1521,32 @@ export async function renewDomainSsl(ctx: RequestContext, domainId: string) {
  * means a transient read failure leaves an "active" domain untouched.
  */
 export async function verifyDomainSsl(ctx: RequestContext, domainId: string) {
-  const { domain } = await getDomainWithAuth(domainId, ctx.organizationId);
+  return withDomainVerification(ctx.userId, domainId, async () => {
+    const { domain } = await getDomainWithAuth(domainId, ctx.organizationId);
 
-  const result = await manageDomainSsl(domain.hostname, {
-    action: "verify",
+    const result = await manageDomainSsl(domain.hostname, {
+      action: "verify",
+    });
+
+    // Re-read the persisted row so the response reflects the no-clobber outcome
+    // (a transient read failure leaves an existing "active" untouched).
+    const updated = await repos.domain.findById(domainId);
+
+    return {
+      domain: domain.hostname,
+      sslStatus: updated?.sslStatus ?? (result.verified ? "active" : "provisioning"),
+      expiresAt: updated?.sslExpiresAt ?? (result.expiresAt || null),
+      issuer: updated?.sslIssuer ?? result.issuer,
+      verified: result.verified,
+      ...(!result.verified
+        ? {
+            message:
+              updated?.lastVerifyError ??
+              "The HTTPS certificate could not be verified on the serving host.",
+          }
+        : {}),
+    };
   });
-
-  // Re-read the persisted row so the response reflects the no-clobber outcome
-  // (a transient read failure leaves an existing "active" untouched).
-  const updated = await repos.domain.findById(domainId);
-
-  return {
-    domain: domain.hostname,
-    sslStatus: updated?.sslStatus ?? (result.verified ? "active" : "provisioning"),
-    expiresAt: updated?.sslExpiresAt ?? (result.expiresAt || null),
-    issuer: updated?.sslIssuer ?? result.issuer,
-    verified: result.verified,
-    ...(!result.verified
-      ? {
-          message:
-            updated?.lastVerifyError ??
-            "The HTTPS certificate could not be verified on the serving host.",
-        }
-      : {}),
-  };
 }
 
 /**
@@ -1714,6 +1732,9 @@ export async function verifyPendingDomains(opts?: {
           if (verifyResult.verified) {
             result.verified++;
             result.details.push({ hostname: domain.hostname, status: "verified" });
+          } else if ("dnsTargetUnconfirmed" in verifyResult && verifyResult.dnsTargetUnconfirmed) {
+            result.stillPending++;
+            result.details.push({ hostname: domain.hostname, status: "still_pending", message: verifyResult.message });
           } else {
             result.failed++;
             result.details.push({
@@ -1723,6 +1744,11 @@ export async function verifyPendingDomains(opts?: {
             });
           }
         } catch (err) {
+          if (err instanceof AppError && ["DOMAIN_VERIFICATION_BUSY", "DOMAIN_VERIFICATION_LIMIT", "DOMAIN_CHECK_STALE"].includes(err.code ?? "")) {
+            result.stillPending++;
+            result.details.push({ hostname: domain.hostname, status: "still_pending", message: err.message });
+            return;
+          }
           observeCaughtError(err, "platform/engine/modules/domains/domain.service");
           result.failed++;
           const message = safeErrorMessage(err);
@@ -1754,7 +1780,7 @@ export async function renewOrgCerts(ctx: RequestContext, contextFor?: DomainBatc
       if (p.organizationId !== ctx.organizationId) continue;
       const domains = await repos.domain.listByProject(p.id);
       for (const d of domains) {
-        if ((d.sslStatus !== "active" && d.sslStatus !== "error") || !d.sslExpiresAt) continue;
+        if (d.status === "dns_unconfirmed" || (d.sslStatus !== "active" && d.sslStatus !== "error") || !d.sslExpiresAt) continue;
         if (tlsIssuedElsewhere(d)) continue;
         const daysLeft = (new Date(d.sslExpiresAt).getTime() - Date.now()) / (1000 * 60 * 60 * 24);
         if (daysLeft >= SYSTEM.DOMAINS.SSL_RENEW_BEFORE_DAYS) continue;

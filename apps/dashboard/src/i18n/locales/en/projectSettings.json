@@ -1012,6 +1012,7 @@
   },
   "domains": {
     "status": {
+      "dnsUnconfirmed": "DNS target unconfirmed",
       "verified": "Verified",
       "active": "Active",
       "failed": "Failed",

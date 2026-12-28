@@ -962,6 +962,7 @@
   },
   "domains": {
     "status": {
+      "dnsUnconfirmed": "DNS の宛先を未確認",
       "verified": "検証済み",
       "active": "アクティブ",
       "failed": "失敗",

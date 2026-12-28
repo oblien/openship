@@ -49,10 +49,11 @@ function batchContext(ctx: ExecutionContext): service.DomainBatchContext {
 async function verify(ctx: ExecutionContext, id: string, input: { force?: boolean }, onLog?: (line: string) => void) {
   await domainExecution(ctx, id, !input.force);
   const result = await service.verifyDomain(ctx, id, { ...input, onLog });
-  record(ctx, id, result.verified ? "domain.verified" : "domain.verify_failed", {
+  const unconfirmed = "dnsTargetUnconfirmed" in result && result.dnsTargetUnconfirmed;
+  record(ctx, id, result.verified ? "domain.verified" : unconfirmed ? "domain.dns_unconfirmed" : "domain.verify_failed", {
     verified: result.verified, cnameVerified: result.cnameVerified, txtVerified: result.txtVerified,
   });
-  if (!onLog && !result.verified) notification.emit({
+  if (!onLog && !result.verified && !unconfirmed) notification.emit({
     organizationId: ctx.organizationId, eventType: "domain.verification_failed", resourceType: "domain", resourceId: id,
     payload: { message: result.message ?? "Domain verification failed", cnameVerified: result.cnameVerified, txtVerified: result.txtVerified },
   });

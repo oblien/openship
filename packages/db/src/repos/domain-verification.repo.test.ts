@@ -79,6 +79,45 @@ describe("persisted domain verification and retry eligibility", () => {
     expect(await repo.findDueCloudSslChecks(minutesAgo(5))).toEqual([]);
   });
 
+  it("persists HTTPS separately, retries hidden targets and discards stale observations", async () => {
+    await add("proxy");
+    const observed = {
+      projectId: "live", deploymentId: "deployment", hostname: "proxy.example.com", serviceId: null,
+      issuer: "Example CA", expiresAt: new Date(Date.now() + 86_400_000), message: "DNS target unconfirmed",
+    };
+    for (const change of [{ deploymentId: "old" }, { hostname: "old.example.com" }, { serviceId: "moved" }])
+      expect(await repo.recordUnconfirmedDns("proxy", { ...observed, ...change })).toBeUndefined();
+    expect(await repo.recordUnconfirmedDns("proxy", observed)).toBe(1);
+    expect(await repo.findById("proxy")).toMatchObject({
+      verified: false, status: "dns_unconfirmed", isPrimary: false, lastVerifyError: observed.message,
+      sslStatus: "active", sslIssuer: observed.issuer, sslExpiresAt: observed.expiresAt,
+    });
+    expect(await repo.findExpiringSsl(new Date(Date.now() + 2 * 86_400_000))).toEqual([]);
+    await db.update(schema.domain).set({ lastCheckedAt: minutesAgo(25) });
+    expect((await repo.findPendingVerification(minutesAgo(10))).map(row => row.id)).toEqual(["proxy"]);
+    await repo.markVerifiedActive("proxy", { sslStatus: "active" });
+    expect(await repo.recordUnconfirmedDns("proxy", observed)).toBeUndefined();
+    expect(await repo.findById("proxy")).toMatchObject({ status: "active", verified: true, verifyAttempts: 0 });
+  });
+
+  it("retires observed TLS if the next check cannot confirm the same live binding", async () => {
+    await add("changed", { status: "dns_unconfirmed", sslStatus: "active", sslIssuer: "CA", sslExpiresAt: new Date() });
+    await repo.recordVerifyFailure("changed", "The binding is gone", { clearObservedTls: true });
+    expect(await repo.findById("changed")).toMatchObject({
+      verified: false, status: "failed", sslStatus: "none", sslIssuer: null, sslExpiresAt: null,
+    });
+  });
+
+  it("does not let a second completed check take the first custom primary", async () => {
+    await add("first");
+    await add("second");
+    const data = { sslStatus: "active", promote: { projectId: "live" } };
+    await repo.markVerifiedActive("first", data);
+    await repo.markVerifiedActive("second", data);
+    expect(await repo.findById("first")).toMatchObject({ verified: true, isPrimary: true });
+    expect(await repo.findById("second")).toMatchObject({ verified: true, isPrimary: false });
+  });
+
   it("records the first failed check as failed with its reason and time", async () => {
     await add("failed");
     await repo.recordVerifyFailure("failed", "DNS points to a different server");

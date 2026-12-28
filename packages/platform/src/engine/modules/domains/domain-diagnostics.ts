@@ -37,9 +37,9 @@ export function domainDiagnostics(
   serviceEnabled = true,
   now = new Date(),
 ): DomainDiagnostics | null {
+  const targetUnconfirmed = !domain.verified && domain.status === "dns_unconfirmed";
   const failed =
-    domain.verifyAttempts > 0 ||
-    !!domain.lastVerifyError ||
+    (!targetUnconfirmed && (domain.verifyAttempts > 0 || !!domain.lastVerifyError)) ||
     (!domain.verified && domain.status === "failed") ||
     domain.sslStatus === "error" ||
     domain.sslStatus === "expired";

@@ -6,6 +6,7 @@ import type { Domain, DomainDiagnostics, DomainDnsChallenge, DomainRecords, Star
 export interface DomainVerifyResult {
   verified: boolean;
   cnameVerified?: boolean;
+  dnsTargetUnconfirmed?: boolean;
   txtVerified?: boolean;
   message?: string;
   sslStatus?: string;
