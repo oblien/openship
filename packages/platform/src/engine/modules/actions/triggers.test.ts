@@ -254,6 +254,11 @@ describe("independent pull request webhook revisions", () => {
     expect(h.trigger.mock.calls[0]![2]).toMatchObject({ revision: merge, event: payload });
     expect(h.fetch.mock.calls.some(([request]) => request.url.includes(old))).toBe(false);
   });
+  it("runs a merge GitHub built on a newer base than the event names", async () => {
+    commit.parents[0]!.sha = old;
+    await dispatch();
+    expect(h.trigger.mock.calls[0]![2]).toMatchObject({ revision: merge, workflowRevision: base });
+  });
   it.each([
     [
       "head commit",
@@ -350,12 +355,6 @@ describe("independent pull request webhook revisions", () => {
       "commit receipt SHA",
       () => {
         commit.sha = old;
-      },
-    ],
-    [
-      "base parent",
-      () => {
-        commit.parents[0]!.sha = old;
       },
     ],
     [
