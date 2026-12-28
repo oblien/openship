@@ -49,7 +49,7 @@ function batchContext(ctx: ExecutionContext): service.DomainBatchContext {
 async function verify(ctx: ExecutionContext, id: string, input: { force?: boolean }, onLog?: (line: string) => void) {
   await domainExecution(ctx, id, !input.force);
   const result = await service.verifyDomain(ctx, id, { ...input, onLog });
-  const unconfirmed = "dnsTargetUnconfirmed" in result && result.dnsTargetUnconfirmed;
+  const unconfirmed = result.dnsTargetUnconfirmed;
   record(ctx, id, result.verified ? "domain.verified" : unconfirmed ? "domain.dns_unconfirmed" : "domain.verify_failed", {
     verified: result.verified, cnameVerified: result.cnameVerified, txtVerified: result.txtVerified,
   });
@@ -96,6 +96,12 @@ export async function verifyProjectRoutingDomains(
       if (!row.verified) {
         log("Checking domain verification and HTTPS…");
         const result = await verify(context, row.id, {}, log);
+        // Only a fresh check can confirm the project route and TLS behind a proxy.
+        // Leave DNS unverified on the card without failing the routing repair.
+        if (result.dnsTargetUnconfirmed) {
+          if (result.message) log(result.message);
+          continue;
+        }
         if (!result.verified) {
           warnings.push(
             `${row.hostname}: ${result.message || "Domain verification failed. Open the domain details to review DNS and HTTPS."}`,

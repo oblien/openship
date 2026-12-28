@@ -44,6 +44,10 @@ vi.mock("@repo/platform/engine/lib/cloud-workspace-scope", () => ({
   workspaceForServer: cloud.workspaceForServer,
   requireCloudWorkspace: vi.fn(async (_org, id) => ({ id })),
 }));
+vi.mock("@repo/platform/engine/lib/audit-emitter", () => ({
+  audit: { recordAsync: vi.fn() },
+  operationAuditContext: (ctx: unknown) => ctx,
+}));
 vi.mock("@repo/platform/engine/lib/authorization", () => ({
   authorization: { authorize: cloud.authorize },
 }));
@@ -63,6 +67,7 @@ vi.mock("@repo/db", () => ({
     domain: domainRepo, project: projectRepo, deployment: { findById: cloud.findDeployment },
     server: { getInOrganization: edge.resolveServer, findLocal: serverTarget.findLocal },
     ingress: { forDomain: vi.fn().mockResolvedValue(null) },
+    job: { findByKey: vi.fn().mockResolvedValue(null) },
   },
 }));
 
@@ -100,6 +105,7 @@ import {
   previewRecords,
   verifyDomain,
 } from "@repo/platform/engine/modules/domains/domain.service";
+import { verifyProjectRoutingDomains } from "@repo/platform/engine/modules/domains/domain.operations";
 import { generateToken } from "@repo/platform/engine/lib/domain-token";
 
 const ctx = { organizationId: "org_123", userId: "user_123" } as any;
@@ -496,6 +502,45 @@ describe("managed Cloud domain records", () => {
       expect(domainRepo.recordVerifyFailure).not.toHaveBeenCalled();
       expect(domainRepo.markVerifiedActive).not.toHaveBeenCalled();
       expect(provisionRecords).not.toHaveBeenCalled();
+    });
+
+    function setupProxiedHosts(hosts: string[], previouslyChecked = false) {
+      const rows = hosts.map((hostname, i) => ({
+        ...domain, id: `dom_${i}`, hostname,
+        ...(previouslyChecked && { status: "dns_unconfirmed", sslStatus: "active" }),
+      }));
+      domainRepo.listByProject.mockResolvedValue(rows);
+      domainRepo.findById.mockImplementation(async id => rows.find(row => row.id === id));
+      cloud.verify.mockImplementation(async ({ domain: host }) => ({
+        ...behindProxy, required_records: { cname: { ...route, host } },
+      }));
+      domainRepo.recordUnconfirmedDns.mockResolvedValue(1);
+    }
+
+    it("keeps hidden targets unverified without raising a project routing warning", async () => {
+      const hosts = ["example.com", "admin.example.com", "api.example.com", "app.example.com"];
+      setupProxiedHosts(hosts);
+      const log = vi.fn();
+      expect(await verifyProjectRoutingDomains(ctx, project.id, log)).toEqual([]);
+      expect(domainRepo.recordUnconfirmedDns).toHaveBeenCalledTimes(hosts.length);
+      expect(domainRepo.markVerifiedActive).not.toHaveBeenCalled();
+      expect(domainRepo.recordVerifyFailure).not.toHaveBeenCalled();
+      for (const host of hosts) {
+        expect(log).toHaveBeenCalledWith(expect.stringContaining(`${host}: Ownership, this project's route and HTTPS are confirmed.`));
+      }
+    });
+
+    it("keeps a fresh certificate failure for one host even if both previously had working TLS", async () => {
+      setupProxiedHosts(["app.example.com", "api.example.com"], true);
+      cloud.inspectHostname.mockResolvedValueOnce({ verified: true, expiresAt: "2030-01-01" })
+        .mockResolvedValueOnce({ verified: false, reason: "pending" });
+
+      expect(await verifyProjectRoutingDomains(ctx, project.id)).toEqual([
+        expect.stringMatching(/^api\.example\.com: .*certificate is pending/),
+      ]);
+      expect(domainRepo.recordUnconfirmedDns).toHaveBeenCalledOnce();
+      expect(domainRepo.recordVerifyFailure).toHaveBeenCalledOnce();
+      expect(domainRepo.markVerifiedActive).not.toHaveBeenCalled();
     });
 
     it("does not turn a discarded observation into a failure on the replacement deployment", async () => {

@@ -83,7 +83,7 @@ import {
   assertRedirectTargets,
   normalizeRedirect,
 } from "../../lib/domain-redirect";
-import type { TAddDomainBody } from "@repo/contracts";
+import type { DomainVerification, TAddDomainBody } from "@repo/contracts";
 import { certbotLineageDirs, edgeProxy, readEdgeFile, validateCertFor } from "@repo/adapters";
 import type { AdoptedCert, CloudInfraProvider, ManualCert } from "@repo/adapters";
 // Concrete modules, not the `../dns` barrel: importing a barrel that reaches a
@@ -951,7 +951,7 @@ export async function verifyDomain(
   ctx: RequestContext,
   domainId: string,
   opts: DomainVerifyOptions = {},
-) {
+): Promise<DomainVerification> {
   // Admission failures never count as a failed DNS check. Read the owner and
   // current state inside the lock, including on sweep and stream retries.
   return withDomainVerification(ctx.userId, domainId, async () => {
@@ -1732,7 +1732,7 @@ export async function verifyPendingDomains(opts?: {
           if (verifyResult.verified) {
             result.verified++;
             result.details.push({ hostname: domain.hostname, status: "verified" });
-          } else if ("dnsTargetUnconfirmed" in verifyResult && verifyResult.dnsTargetUnconfirmed) {
+          } else if (verifyResult.dnsTargetUnconfirmed) {
             result.stillPending++;
             result.details.push({ hostname: domain.hostname, status: "still_pending", message: verifyResult.message });
           } else {
