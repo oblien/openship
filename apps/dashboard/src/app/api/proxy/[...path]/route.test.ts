@@ -130,4 +130,37 @@ describe("MCP through the dashboard API proxy", () => {
     expect(headers.get("x-forwarded-host")).toBe("ops.example.com");
     expect(headers.get("x-forwarded-proto")).toBe("https");
   });
+
+  it.each(["oauth2/authorize", "mcp/authorize"])(
+    "forwards browser navigations to %s as HTML so the provider redirects",
+    async (path) => {
+      // Node fetch rewrites Sec-Fetch-Mode to "cors" upstream, so the proxy
+      // must carry the navigation intent in Accept instead.
+      const request = new NextRequest(`https://ops.example.com/api/proxy/api/auth/${path}?client_id=x`, {
+        headers: {
+          accept: "text/html,application/xhtml+xml,application/json;q=0.8",
+          "sec-fetch-mode": "navigate",
+        },
+      });
+
+      await GET(request, { params: Promise.resolve({ path: ["api", "auth", ...path.split("/")] }) });
+
+      const headers = new Headers(upstreamFetch.mock.calls[0]![1]?.headers);
+      expect(headers.get("accept")).toBe("text/html");
+    },
+  );
+
+  it.each([
+    ["cors", ["api", "auth", "oauth2", "authorize"]],
+    ["navigate", ["api", "projects"]],
+  ])("leaves Accept alone for sec-fetch-mode %s outside browser authorize navigations", async (mode, path) => {
+    const request = new NextRequest(`https://ops.example.com/api/proxy/${path.join("/")}`, {
+      headers: { accept: "application/json", "sec-fetch-mode": mode },
+    });
+
+    await GET(request, { params: Promise.resolve({ path }) });
+
+    const headers = new Headers(upstreamFetch.mock.calls[0]![1]?.headers);
+    expect(headers.get("accept")).toBe("application/json");
+  });
 });
