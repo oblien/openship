@@ -569,6 +569,7 @@ export function createActionGitHubRepo(db: Database) {
         // A provisioning failure needs explicit retry/rerun, never a paid VM loop.
         // Registrations match by label, so GitHub may hand a session another
         // queued job. That session no longer serves this demand, nor do its errors.
+        // Keep in step with action_runner_session_demand_unique.
         const [previous] = await tx
           .select()
           .from(actionRunnerSession)
@@ -577,7 +578,7 @@ export function createActionGitHubRepo(db: Database) {
               eq(actionRunnerSession.organizationId, value.organizationId),
               eq(actionRunnerSession.demandJobId, value.demandJobId),
               or(
-                isNull(actionRunnerSession.admittedJobId),
+                isNull(actionRunnerSession.admissionId),
                 eq(actionRunnerSession.admittedJobId, value.demandJobId),
               ),
               or(
@@ -774,6 +775,7 @@ export function createActionGitHubRepo(db: Database) {
           | "cancelRequestedAt"
           | "finishedAt"
           | "cleanedAt"
+          | "admissionId"
           | "error"
         >
       >,

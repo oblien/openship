@@ -555,6 +555,57 @@ describe("official GitHub runner reconciliation", () => {
     },
   );
 
+  it.each([
+    ["another run's missing run", "43", "missing"],
+    ["another run's refusal", "43", "refused"],
+    ["its own run's missing run", "1", "missing"],
+  ] as const)("frees the demand only after %s", async (_name, runId, failure) => {
+    const f = await assignmentFixture();
+    await connection.db
+      .update(schema.actionJob)
+      .set({ status: "queued", finishedAt: null })
+      .where(eq(schema.actionJob.id, f.jobId));
+    // Every sweep rechecks who started the run before reserving for its jobs.
+    const run = (await repo.run(f.org, f.runId))!;
+    await connection.db
+      .update(schema.actionRun)
+      .set({ github: { ...run.github!, actor: { provider: "github", id: "42", login: "owner" } } })
+      .where(eq(schema.actionRun.id, f.runId));
+    f.request.runId = runId;
+    if (failure === "missing")
+      state.run.mockRejectedValue(Object.assign(new Error("Not Found"), { status: 404 }));
+    else f.remote.status = "completed";
+    // A lost refusal is delivered again, with the same decision.
+    f.admit.mockRejectedValueOnce(Object.assign(new Error("offline"), { code: "ECONNRESET" }));
+    await reconcileGitHubRunners();
+    expect((await f.get())?.state).toBe("running");
+    await reconcileGitHubRunners();
+    expect(f.admit).toHaveBeenCalledTimes(2);
+    expect(f.admit).toHaveBeenLastCalledWith("/worker", "/jobs/owned", f.request.id, false);
+    expect(await f.get()).toMatchObject({ state: "stopping", admittedJobId: null });
+
+    // The blocked worker reports its own failure on the way out.
+    state.registrations.mockResolvedValue([]);
+    state.open.mockResolvedValue({
+      binary: "/worker",
+      directory: "/jobs/owned",
+      release: async () => {},
+      worker: {
+        inspect: async () => ({
+          state: "finished",
+          events: [],
+          hasMore: false,
+          result: { conclusion: "failure", error: "Assignment refused" },
+        }),
+      },
+    });
+    await reconcileGitHubRunners();
+    expect(await f.get()).toMatchObject({ state: "finished", error: "Assignment refused" });
+    // The same sweep reserves a new registration for the waiting job.
+    const sessions = await repo.runnerSessions(f.org);
+    expect(sessions.map((row) => row.demandJobId)).toEqual(runId === "43" ? [f.jobId] : []);
+  });
+
   it("rejects revoked access even after the registration has accepted a job", async () => {
     const f = await assignmentFixture();
     const run = (await repo.run(f.org, f.runId))!;

@@ -231,6 +231,15 @@ async function admitAssignment(
   );
 }
 
+async function assignedToAnotherRun(
+  session: ActionRunnerSession,
+  request: ActionGitHubAdmissionRequest,
+) {
+  const job = await repos.actions.job(session.organizationId, session.demandJobId);
+  const run = job && (await repos.actions.run(session.organizationId, job.runId));
+  return !!run?.github && run.github.id !== request.runId;
+}
+
 type RunnerRegistrations = Map<string, Promise<Awaited<ReturnType<GitHubActionsApi["runners"]>>>>;
 
 /** An unavailable observation is not evidence that the destination worker died.
@@ -456,15 +465,37 @@ async function reconcileSession(
         snapshot.state === "running" &&
         session.state !== "stopping"
       ) {
-        const allowed = await admitAssignment(session, snapshot.githubAdmission);
+        let allowed: boolean | null;
+        let refusal =
+          "GitHub assigned a run that is not approved for this destination. It was blocked before workflow code executed.";
+        try {
+          allowed = await admitAssignment(session, snapshot.githubAdmission);
+        } catch (error) {
+          if (observationUnavailable(error)) throw error;
+          // Refuse explicitly, or GitHub leaves the job running until it times out.
+          allowed = false;
+          refusal = safeErrorMessage(error);
+          diagnostics.warn(
+            "actions/github-runners",
+            "GitHub runner assignment could not be verified",
+            error,
+            { sessionId: session.id },
+          );
+        }
         if (signal?.aborted || lost) return;
         if (allowed === null) return;
+        // Another run's refusal must not block this session's own demand.
+        if (
+          !allowed &&
+          !session.admissionId &&
+          (await assignedToAnotherRun(session, snapshot.githubAdmission))
+        )
+          await update({ admissionId: snapshot.githubAdmission.id });
         await worker.admitGitHub(binary, directory, snapshot.githubAdmission.id, allowed);
         if (!allowed)
           await update({
             state: "stopping",
-            error:
-              "GitHub assigned a run that is not approved for this destination. It was blocked before workflow code executed.",
+            error: refusal,
           });
         return;
       }

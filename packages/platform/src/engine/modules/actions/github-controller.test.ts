@@ -376,7 +376,7 @@ describe("GitHub-owned workflows", () => {
     // The label-matched registration ran (and failed) the other job instead.
     await connection.db
       .update(schema.actionRunnerSession)
-      .set({ admittedJobId: other.id })
+      .set({ admissionId: "b".repeat(64), admittedJobId: other.id })
       .where(eq(schema.actionRunnerSession.id, f.session.id));
     await repo.updateRunnerSession(f.org, f.session.id, "owner", {
       state: "finished",
@@ -739,4 +739,45 @@ describe("GitHub-owned workflows", () => {
       repo.beginGitHubCommand({ ...command, id: generateId("cmd"), requestHash: "other-request" }),
     ).rejects.toThrow("different workflow command");
   });
+  it.each(["admitted", "refused"] as const)(
+    "replaces a registration still holding another job's %s assignment",
+    async (decision) => {
+      const f = await fixture();
+      const runner = await repo.saveRunner({
+        ...f.runner,
+        config: { ...f.runner.config, maxParallel: 3 },
+      });
+      const run = {
+        ...f.run,
+        admission: {
+          ...f.run.admission,
+          runnerKeys: { [runner.id]: actionRunnerAdmissionKey(runner) },
+        },
+      };
+      const other = {
+        ...f.job,
+        id: generateId("job"),
+        matrixIndex: 1,
+        github: { ...f.job.github, id: "51" },
+      };
+      await repo.upsertGitHubRun(f.workflow, run, [f.job, other]);
+      expect(await repo.reserveRunnerSession(f.session)).toBeTruthy();
+      await connection.db
+        .update(schema.actionRunnerSession)
+        .set({
+          state: "running",
+          admissionId: "b".repeat(64),
+          admittedJobId: decision === "admitted" ? other.id : null,
+        })
+        .where(eq(schema.actionRunnerSession.id, f.session.id));
+      const next = () => ({
+        ...f.session,
+        id: generateId("session"),
+        runnerName: `openship-${generateId("runner")}`,
+      });
+      expect(await repo.reserveRunnerSession(next())).toBeTruthy();
+      // The replacement is the job's own registration, so it still blocks a third.
+      expect(await repo.reserveRunnerSession(next())).toBeUndefined();
+    },
+  );
 });
