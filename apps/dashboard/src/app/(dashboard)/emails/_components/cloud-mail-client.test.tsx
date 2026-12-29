@@ -62,6 +62,7 @@ const h = vi.hoisted(() => ({
   configureInboxDomain: vi.fn(),
   openWebmailApp: vi.fn(), startDedicatedInbox: vi.fn(),
   sender: vi.fn(),
+  deliverability: vi.fn(), enableReturnPath: vi.fn(), returnPathDnsPlan: vi.fn(), returnPathDnsApply: vi.fn(),
   verifySender: vi.fn(),
   testEmail: vi.fn(),
   message: vi.fn(),
@@ -121,6 +122,8 @@ vi.mock("@/lib/api/managed-mail", () => {
     identityUsage: h.identityUsage, setCap: h.setCap,
     inboxDnsPlan: h.inboxDnsPlan, inboxDnsApply: h.inboxDnsApply, configureInboxDomain: h.configureInboxDomain,
     senderDnsPlan: h.senderDnsPlan, senderDnsApply: h.senderDnsApply,
+    deliverability: h.deliverability, enableReturnPath: h.enableReturnPath,
+    returnPathDnsPlan: h.returnPathDnsPlan, returnPathDnsApply: h.returnPathDnsApply,
     summary: h.summary, openWebmailApp: h.openWebmailApp, startDedicatedInbox: h.startDedicatedInbox,
     order: h.order,
     activate: h.activate,
@@ -142,6 +145,7 @@ let container: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.clearAllMocks();
+  h.deliverability.mockReset();
   h.dnsConnections.mockResolvedValue({ data: [] });
   h.inboxDnsPlan.mockResolvedValue({ data: { status: "none", records: [] } });
   h.query = "";
@@ -809,6 +813,8 @@ it("shows the receiving MX and advances an existing hosted sender to its provide
   expect(list.children).toHaveLength(3);
   expect(list.textContent).toContain("key.dkim.provider.test");
   expect(list.textContent).toContain("feedback.provider.test");
+  expect(list.textContent).toContain("For bounces only");
+  expect(h.deliverability).not.toHaveBeenCalled();
   expect(list.textContent).toContain("priority 20");
   expect(h.connectDomain).not.toHaveBeenCalled();
 });
@@ -1404,6 +1410,99 @@ it("opens the submitted domain among existing senders and waits for the customer
   expect(h.verifySender).toHaveBeenCalledExactlyOnceWith("chosen");
   expect(container.textContent).toContain("Manage sending");
   expect(buttonNamed("Verify").closest("section")?.querySelector('[role="status"]')?.textContent).toContain("Ready to send");
+});
+
+it("keeps an older sender ready while its optional return path is reviewed, checked and activated", async () => {
+  const domain = "studio.test", id = "studio", host = "bounce.studio.test";
+  const sender = { id, domain, state: "ready", ownership: "verified", records: [
+    { type: "CNAME", name: "key._domainkey." + domain, value: "key.provider.test", status: "verified" },
+  ] };
+  h.summary.mockResolvedValue({ plan: "team", service: null, sendingConfigured: true });
+  h.sendingDomains.mockResolvedValue({ data: [sender] });
+  h.sendingKeys.mockResolvedValue({ data: [] });
+  h.sender.mockResolvedValue(sender);
+  const records = [
+    { type: "MX", name: host, value: "15 feedback.provider.test.", status: "pending" },
+    { type: "TXT", name: host, value: "v=spf1 include:provider.test ~all", status: "verified" },
+  ];
+  const dmarc = { name: "_dmarc." + domain, status: "published", suggestedValue: null };
+  const path = { required: false, host, records, status: "pending_dns" };
+  const checked = { ...path, status: "available", records: records.map(record => ({ ...record, status: "verified" })) };
+  h.deliverability.mockResolvedValueOnce({ id, domain, dmarc, returnPath: path })
+    .mockResolvedValueOnce({ id, domain, dmarc, returnPath: checked })
+    .mockResolvedValue({ id, domain, dmarc, returnPath: { ...checked, status: "active" } });
+  h.enableReturnPath.mockResolvedValue({ ...checked, status: "verifying" });
+  h.returnPathDnsPlan.mockResolvedValue({ data: {
+    status: "matched", credentialId: "cred_1", planId: "bounce_1", zoneName: domain, provider: "cloudflare",
+    records: [{ name: host, type: "MX", desired: "feedback.provider.test", priority: 15, action: "create" }],
+  } });
+  h.returnPathDnsApply.mockResolvedValue({ data: { provisioned: true, records: [] } });
+  await renderView("tab=sending&senderId=" + id);
+  expect(h.deliverability).not.toHaveBeenCalled();
+  await renderView("tab=dns&domain=" + domain);
+  expect(h.deliverability).toHaveBeenCalledExactlyOnceWith(id);
+  expect(container.textContent).toContain("Ready to send");
+  expect(container.textContent).toContain(host);
+  expect(container.textContent).toContain("feedback.provider.test");
+  expect(container.textContent).toContain("priority 15");
+  expect(container.textContent).toContain(records[1]!.value);
+  expect(container.textContent).not.toContain("Enable return path");
+  expect(h.returnPathDnsPlan).not.toHaveBeenCalled();
+  await chooseDnsMethod(container);
+  expect(h.returnPathDnsPlan).toHaveBeenCalledExactlyOnceWith(id, "cred_1");
+  await act(async () => buttonNamed("Auto-configure DNS").click());
+  expect(h.returnPathDnsApply).toHaveBeenCalledExactlyOnceWith(id, "bounce_1");
+  expect(h.senderDnsApply).not.toHaveBeenCalled();
+  expect(h.inboxDnsApply).not.toHaveBeenCalled();
+  await act(async () => buttonNamed("Check return path").click());
+  expect(h.enableReturnPath).not.toHaveBeenCalled();
+  await act(async () => buttonNamed("Enable return path").click());
+  expect(h.enableReturnPath).toHaveBeenCalledExactlyOnceWith(id);
+  expect(container.textContent).toContain("Return path active");
+  expect(container.textContent).not.toContain("Enable return path");
+  expect(h.verifySender).not.toHaveBeenCalled();
+});
+
+it("keeps conflicting return paths and inherited DMARC policies out of DNS writes", async () => {
+  const service = { id: "managed-mail-shared", placement: "standard", hostname: "mail.pool.test" };
+  const sender = { id: "sender", domain: "news.studio.test", state: "ready", records: [] };
+  h.summary.mockResolvedValue({ plan: "team", service, sendingConfigured: true });
+  h.mailboxDomains.mockResolvedValue({ domains: [] });
+  h.sendingDomains.mockResolvedValue({ data: [sender] });
+  h.sender.mockResolvedValue(sender);
+  h.deliverability.mockResolvedValue({ ...sender,
+    dmarc: { name: "_dmarc.studio.test", status: "published", suggestedValue: null },
+    returnPath: { host: "bounce.news.studio.test", required: false, status: "conflict", records: [] },
+  });
+  await renderView("tab=dns&serviceId=" + service.id + "&domain=" + sender.domain);
+  expect(container.textContent).toContain("A different return path");
+  expect(container.textContent).toContain("_dmarc.studio.test");
+  expect(container.textContent).not.toContain("Enable return path");
+  expect(container.querySelector('input[type="radio"]')).toBeNull();
+  expect(h.returnPathDnsPlan).not.toHaveBeenCalled();
+});
+
+it("keeps required DNS in the main panel and suggests DMARC only for the selected sender", async () => {
+  const domain = "news.studio.test", id = "news", host = "openship-bounce." + domain;
+  const records = [
+    { type: "MX", name: host, value: "10 feedback.provider.test", status: "verified" },
+    { type: "TXT", name: host, value: "v=spf1 include:provider.test ~all", status: "verified" },
+  ];
+  const sender = { id, domain, state: "ready", ownership: "verified", records };
+  h.summary.mockResolvedValue({ plan: "team", service: null, sendingConfigured: true });
+  h.sendingDomains.mockResolvedValue({ data: [sender] });
+  h.sender.mockResolvedValue(sender);
+  h.deliverability.mockResolvedValue({
+    id, domain, dmarc: { name: "_dmarc." + domain, status: "missing", suggestedValue: "v=DMARC1; p=none" },
+    returnPath: { host, required: true, status: "active", records },
+  });
+  await renderView("tab=dns&domain=" + domain);
+  expect(container.textContent).toContain("_dmarc." + domain);
+  expect(container.textContent).toContain("v=DMARC1; p=none");
+  expect(container.textContent?.match(/feedback[.]provider[.]test/g)).toHaveLength(2); // desktop and mobile table cells
+  expect(container.textContent).not.toContain("Optional return path");
+  expect(h.returnPathDnsPlan).not.toHaveBeenCalled();
+  expect(h.enableReturnPath).not.toHaveBeenCalled();
 });
 
 it("creates an OpenShip domain API key and copies its masked secret once", async () => {

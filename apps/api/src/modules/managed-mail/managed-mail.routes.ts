@@ -8,11 +8,11 @@ import {
 import { configureInboxDomain, inboxDnsRecords } from "./inbox-domain";
 import { requireMailboxSmtpAdmin, listMailboxPasswords, createMailboxPassword, revokeMailboxPassword } from "./mailbox-smtp.controller";
 import { openCustomerWebmail } from "@repo/platform/engine/modules/managed-mail/customer-webmail";
-import { senderDnsRecords } from "./sender-dns";
+import { returnPathDnsRecords, senderDnsRecords } from "./sender-dns";
 import { mailDnsRequest } from "../mail/dns-request";
 import { reviewMailRecords } from "../mail/admin/domain-dns-provider.service";
 import type { DnsRecordInput } from "@repo/platform/engine/modules/dns/types";
-import type { SendingDomainStatus } from "@repo/contracts/managed-mail";
+import type { SenderDeliverability, SendingDomainStatus } from "@repo/contracts/managed-mail";
 import { discoverMailbox } from "./discovery";
 import { connectHostedSending } from "@repo/platform/engine/modules/managed-mail/hosted-sending";
 import { Hono, type Context } from "hono";
@@ -62,6 +62,8 @@ import {
   getSendingDomain,
   ownedSendingDomains,
   verifySendingDomain,
+  senderDeliverability,
+  enableSenderReturnPath,
   prepareSendingDomain,
   verifiedSendingKey,
   sendManagedTestEmail,
@@ -355,16 +357,36 @@ async function readSender(org: string, c: Context): Promise<SendingDomainStatus>
   return request<SendingDomainStatus>(mailRoutePath(senderRoute, { id }));
 }
 cloudRoute("get", senderRoute, senderAdmin, readSender);
-async function senderDns(c: Context, action: "plan" | "apply") {
+const deliverabilityRoute = "/sending/domains/:id/deliverability";
+async function readDeliverability(org: string, c: Context): Promise<SenderDeliverability> {
+  const id = providerId(c);
+  if (env.CLOUD_MODE) return senderDeliverability(await requestSendingOwner(org, c), id);
+  const request = await linkedMailRequest(getRequestContext(c), c.req.query("serviceId"));
+  return request<SenderDeliverability>(mailRoutePath(deliverabilityRoute, { id }));
+}
+cloudRoute("get", deliverabilityRoute, senderAdmin, readDeliverability);
+cloudRoute("post", "/sending/domains/:id/return-path", { ...senderAdmin, rateLimit: "billing-portal" }, async (org, c) =>
+  enableSenderReturnPath(await requestSendingOwner(org, c), providerId(c)),
+);
+async function senderDns(c: Context, action: "plan" | "apply", source: "sender" | "return-path") {
   const request = await mailDnsRequest(c, action);
-  const sender = await readSender(request.organizationId, c);
+  const id = providerId(c);
+  const sender = source === "sender"
+    ? { source, info: await readSender(request.organizationId, c) } as const
+    : { source, info: await readDeliverability(request.organizationId, c) } as const;
+  if (sender.info.id !== id) throw new AppError("Sender domain not found.", 404);
+  const records = sender.source === "return-path" ? returnPathDnsRecords(sender.info) : senderDnsRecords(sender.info);
   const data = await reviewMailRecords(
-    { ...request, serverId: c.req.query("serviceId") }, ["sender", providerId(c)], sender.domain, senderDnsRecords(sender),
+    { ...request, serverId: c.req.query("serviceId") }, [source, id], sender.info.domain, records,
   );
   return c.json({ data });
 }
-r.post(senderRoute + "/dns/plan", { ...senderAdmin, readOnly: true, query: DnsPlanSelectionSchema }, c => senderDns(c, "plan"));
-r.post(senderRoute + "/dns/apply", { ...senderAdmin, body: DnsReviewInputSchema }, c => senderDns(c, "apply"));
+const planSenderDns = { ...senderAdmin, readOnly: true, query: DnsPlanSelectionSchema } as const;
+const applySenderDns = { ...senderAdmin, body: DnsReviewInputSchema } as const;
+r.post(senderRoute + "/dns/plan", planSenderDns, c => senderDns(c, "plan", "sender"));
+r.post(senderRoute + "/dns/apply", applySenderDns, c => senderDns(c, "apply", "sender"));
+r.post(senderRoute + "/return-path/dns/plan", planSenderDns, c => senderDns(c, "plan", "return-path"));
+r.post(senderRoute + "/return-path/dns/apply", applySenderDns, c => senderDns(c, "apply", "return-path"));
 cloudRoute("post", "/sending/domains/:id/verify", senderAdmin, async (org, c) =>
   verifySendingDomain(await requestSendingOwner(org, c), providerId(c)),
 );

@@ -12,6 +12,10 @@ it("keeps each plan bound to its own sending routes across interleaved requests"
   dedicated.queue();
   managedMailApi.domains();
   dedicated.keys();
+  dedicated.deliverability("sender");
+  shared.returnPathDnsPlan("other", "cloudflare");
+  shared.returnPathDnsApply("other", "reviewed-mx");
+  dedicated.enableReturnPath("sender");
   dedicated.senderDnsApply("sender", "reviewed-plan");
   dedicated.testEmail("sender", { to: "a@example.test", idempotencyKey: "test-submission-key" });
   dedicated.enableApiRelay("local-vps", "sender");
@@ -22,8 +26,12 @@ it("keeps each plan bound to its own sending routes across interleaved requests"
     "mail/sending/domains?serviceId=managed-mail-business", "mail/sending/usage?serviceId=managed-mail-shared",
     "mail/sending/queue?serviceId=managed-mail-business",
     "mail/sending/domains", "mail/sending/keys?serviceId=managed-mail-business",
+    "mail/sending/domains/sender/deliverability?serviceId=managed-mail-business",
   ]);
   expect(vi.mocked(api.post).mock.calls.map(args => args[0])).toEqual([
+    "mail/sending/domains/other/return-path/dns/plan?serviceId=managed-mail-shared",
+    "mail/sending/domains/other/return-path/dns/apply?serviceId=managed-mail-shared",
+    "mail/sending/domains/sender/return-path?serviceId=managed-mail-business",
     "mail/sending/domains/sender/dns/apply?serviceId=managed-mail-business",
     "mail/sending/domains/sender/test-email?serviceId=managed-mail-business",
     "mail/managed/local-vps/sending/sender/api-relay?serviceId=managed-mail-business",

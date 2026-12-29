@@ -28,7 +28,7 @@ import {
 } from "@/lib/api";
 import { isManagedMailId } from "@repo/contracts/managed-mail";
 import { MailboxSendingButton, useSenderDomain, useSenderDomains } from "./sender-domain-form";
-import { senderDnsComplete, senderDnsProvider, senderRecordRows } from "./sender-domain-verification";
+import { SenderDeliverabilityPanel, senderDnsComplete, senderDnsProvider, senderRecordRows } from "./sender-domain-verification";
 import { useSendingApi } from "../mail-sending-context";
 import { useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
 import { Button } from "@/components/ui/button";
@@ -287,6 +287,8 @@ function HostedDomainDns({
         {panel}
       </DnsSetup>}
     {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    {sending?.state === "ready" && !sender.error &&
+      <SenderDeliverabilityPanel key={sending.id} sender={sending} disabled={busy || applying} onApplyingChange={trackApplying} />}
     {sending?.reason && <p role="status" className="text-sm text-muted-foreground">{sending.reason}</p>}
     {hasInboxDomain && !domains.loading && !identity && !domains.error && <MailboxSendingButton domain={domain} />}
   </div>;

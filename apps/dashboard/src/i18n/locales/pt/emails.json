@@ -51,6 +51,24 @@
         "failed": "Falha no envio"
       }
     },
+    "returnPath": {
+      "title": "Caminho de retorno opcional",
+      "check": "Verificar caminho de retorno",
+      "enable": "Ativar caminho de retorno",
+      "pending_dns": "Use um subdomínio dedicado para o alinhamento SPF. Publique aqui um registro MX e um SPF. Se outro serviço usar este nome, mantenha os registros existentes e contate o suporte.",
+      "available": "Os dois registros DNS foram verificados. Ative o caminho de retorno para usar este subdomínio para devoluções.",
+      "verifying": "O provedor de e-mail está verificando o caminho de retorno. Confira novamente em breve.",
+      "active": "Caminho de retorno ativo",
+      "failed": "O provedor não conseguiu verificar o caminho de retorno. Confira os registros e tente novamente.",
+      "conflict": "Já existe outro caminho de retorno configurado. Mantenha os registros existentes e contate o suporte.",
+      "lookup_error": "Falha na consulta DNS. Confira novamente mais tarde.",
+      "dmarc": {
+        "published": "DMARC publicado em",
+        "missing": "Nenhuma política DMARC encontrada. Registro de monitoramento sugerido para",
+        "review": "Revise a política DMARC existente em",
+        "lookup_error": "Falha na consulta DNS. Confira novamente mais tarde."
+      }
+    },
     "verification": {
       "checking": "Verificando o DNS…",
       "checkedAt": "Última verificação {time}",
@@ -61,6 +79,7 @@
       "ownershipHint": "Confira o registro TXT de propriedade no seu provedor de DNS e tente novamente.",
       "propagationHint": "Se você atualizou os registros recentemente, aguarde a propagação das alterações de DNS e tente novamente.",
       "records": {
+        "bounceMx": "Apenas para devoluções. Mantenha o MX de recebimento de e-mails.",
         "pending": "Aguardando confirmação",
         "verified": "Verificado",
         "lookup_error": "Falha na consulta DNS"

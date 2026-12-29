@@ -51,6 +51,24 @@
         "failed": "Sending failed"
       }
     },
+    "returnPath": {
+      "title": "Optional return path",
+      "check": "Check return path",
+      "enable": "Enable return path",
+      "pending_dns": "Use a dedicated subdomain for SPF alignment. Publish one MX and one SPF record here. If another service uses this name, keep its records and contact support.",
+      "available": "Both DNS records are verified. Enable the return path to use this subdomain for bounces.",
+      "verifying": "The mail provider is checking the return path. Check again shortly.",
+      "active": "Return path active",
+      "failed": "The provider could not verify the return path. Check the records and try again.",
+      "conflict": "A different return path is already configured. Keep the existing records and contact support.",
+      "lookup_error": "DNS lookup failed. Check again later.",
+      "dmarc": {
+        "published": "DMARC published at",
+        "missing": "No DMARC policy found. Suggested monitoring record for",
+        "review": "Review the existing DMARC policy at",
+        "lookup_error": "DNS lookup failed. Check again later."
+      }
+    },
     "verification": {
       "checking": "Checking DNS…",
       "checkedAt": "Last checked {time}",
@@ -61,6 +79,7 @@
       "ownershipHint": "Check the ownership TXT record at your DNS provider, then verify again.",
       "propagationHint": "If you recently updated the records, allow time for DNS to propagate and verify again.",
       "records": {
+        "bounceMx": "For bounces only. Keep the MX for incoming mail unchanged.",
         "pending": "Awaiting confirmation",
         "verified": "Verified",
         "lookup_error": "DNS lookup failed"

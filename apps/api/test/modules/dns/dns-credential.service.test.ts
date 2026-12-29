@@ -377,6 +377,27 @@ describe("planRecords", () => {
     expect(provider.upsertRecord).not.toHaveBeenCalled();
   });
 
+  it("never adopts an existing mailbox MX or SPF for an optional return path", async () => {
+    const name = "bounce.example.com";
+    const mx = { name, type: "MX", content: "feedback.provider.test", priority: 10, createOnly: true } as const;
+    const spf = { name, type: "TXT", content: "v=spf1 include:provider.test ~all", createOnly: true } as const;
+    for (const [desired, existing] of [
+      [mx, [rec({ name, type: "MX", content: "mail.other.test", priority: 10, comment: null })]],
+      [mx, [rec({ ...mx, priority: 1 })]],
+      [mx, [rec(mx), rec({ ...mx, content: "mail.other.test" })]],
+      [spf, [rec({ ...spf, content: "v=spf1 mx -all" })]],
+    ] as const) {
+      provider.listRecords.mockResolvedValue([...existing]);
+      expect((await planRecords("org_1", "example.com", [desired])).records[0]?.action).toBe("conflict");
+      expect((await provisionRecords("org_1", "example.com", [desired])).provisioned).toBe(false);
+    }
+    provider.listRecords.mockResolvedValue([rec({ ...spf, content: "verify=other" })]);
+    expect((await planRecords("org_1", "example.com", [spf])).records[0]?.action).toBe("create");
+    provider.listRecords.mockResolvedValue([rec(mx)]);
+    expect((await planRecords("org_1", "example.com", [mx])).records[0]?.action).toBe("in-sync");
+    expect(provider.upsertRecord).not.toHaveBeenCalled();
+  });
+
   it("shows only the public MX targets and priorities without changing delivery", async () => {
     const name = "example.com";
     const inputs = [{ name, type: "MX", content: "mail.example.com", priority: 10 }] as const;

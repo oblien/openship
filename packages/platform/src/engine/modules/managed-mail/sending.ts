@@ -234,6 +234,26 @@ async function hasReadySender(org: string, funded: ReadonlySet<string | null>) {
   return false;
 }
 
+/** DNS guidance is a control-plane read. Keep it out of sending, key checks and polling. */
+export async function senderDeliverability(owner: SendingOwner, id: string) {
+  const { domain } = await readyDomain(owner, id);
+  const { dmarc, returnPath } = await getOblienClient().mail.domains.getDeliverability(owner.namespace, id);
+  return { id, domain, dmarc, returnPath };
+}
+
+export async function enableSenderReturnPath(owner: SendingOwner, id: string) {
+  // Serialize with sender release and reassignment. The provider rechecks DNS,
+  // ownership, DKIM and any existing MAIL FROM before changing the identity.
+  return sendingLock(owner.org).run(async () => {
+    const sender = await readyDomain(owner, id);
+    if (sender.records.some(record => record.type === "MX"))
+      throw new AppError("Use domain verification for this sender’s required return path.", 409);
+    if (!owner.enabled || !await sendingEntitlement(owner))
+      throw new AppError("An active email plan is required.", 402, "MAIL_PLAN_REQUIRED");
+    return getOblienClient().mail.domains.enableReturnPath(owner.namespace, id);
+  });
+}
+
 export async function verifySendingDomain(owner: SendingOwner, id: string) {
   await getSendingDomain(owner, id);
   const result = await getOblienClient().mail.domains.verify(owner.namespace, id);

@@ -669,6 +669,10 @@ Use `--schema` for JSON configuration commands. Mail is a remote, self-hosted fe
 | Register a sender domain and retrieve its verification requirements. | HTTP only | `POST /api/mail/sending/domains`<br />`mail_sender:admin` |
 | Release a sender domain from the workspace. | HTTP only | `DELETE /api/mail/sending/domains/:id`<br />`billing:admin` |
 | Read a sending domain and its DNS verification state. | HTTP only | `GET /api/mail/sending/domains/:id`<br />`mail_sender:admin` |
+| Check a ready sender’s return path and published DMARC policy. | HTTP only | `GET /api/mail/sending/domains/:id/deliverability`<br />`mail_sender:admin` |
+| Enable a ready sender’s optional return path after its MX and SPF records verify. | HTTP only | `POST /api/mail/sending/domains/:id/return-path`<br />`mail_sender:admin` |
+| Preview the optional return path’s MX and SPF records. | HTTP only | `POST /api/mail/sending/domains/:id/return-path/dns/plan`<br />`mail_sender:admin` |
+| Apply a reviewed return path DNS plan without replacing existing mail records. | HTTP only | `POST /api/mail/sending/domains/:id/return-path/dns/apply`<br />`mail_sender:admin` |
 | Issue a send-only OpenShip API key for a verified domain. | HTTP only | `POST /api/mail/sending/domains/:id/key`<br />`mail_sender:admin` |
 | Preview the sender domain’s DNS records against the workspace’s connected provider. | HTTP only | `POST /api/mail/sending/domains/:id/dns/plan`<br />`mail_sender:admin` |
 | Apply the sender domain’s DNS records using the workspace’s connected provider. | HTTP only | `POST /api/mail/sending/domains/:id/dns/apply`<br />`mail_sender:admin` |

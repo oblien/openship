@@ -20,7 +20,7 @@ export type MailDnsReview = {
  * also binds the preview to the account, zone, desired records and live state. */
 export function reviewMailRecords(
   request: MailDnsReview,
-  source: ["mailbox"] | ["inbox", InboxDnsRequest["stage"], string] | ["sender", string],
+  source: ["mailbox"] | ["inbox", InboxDnsRequest["stage"], string] | ["sender" | "return-path", string],
   domain: string,
   records: DnsRecordInput[],
 ) {
