@@ -1086,6 +1086,73 @@ describe("applyWorkspaceContext - install command rewriting", () => {
     expect(result?.apps).toMatchObject([memberApp, pnpmApp]);
   });
 
+  // Expected members were read from npm 11, pnpm 11, Bun 1.4 and Yarn 4.5 on the same patterns.
+  it.each([
+    [["apps/{web,api}"], ["apps/web", "apps/api"], ["apps/docs"]],
+    [["{apps,packages}/*"], ["apps/web", "packages/ui"], ["services/api"]],
+    [["{apps/*,packages/*}"], ["apps/web", "packages/ui"], ["services/api"]],
+    [["apps/{web,{api,docs}}"], ["apps/web", "apps/api", "apps/docs"], ["apps/admin"]],
+    [["apps/{,v}web"], ["apps/web", "apps/vweb"], ["apps/api"]],
+    [["apps/{web}"], [], ["apps/web"]],
+    [["apps/{{web},api}"], ["apps/api"], ["apps/web"]],
+    [["apps/[vw]eb"], ["apps/web"], ["apps/vweb", "apps/api"]],
+    [["apps/[a-v]*"], ["apps/api", "apps/vweb"], ["apps/web"]],
+    [["apps/[!w]*"], ["apps/api"], ["apps/web"]],
+    [["apps/?eb"], ["apps/web"], ["apps/vweb"]],
+    [["apps/*", "!apps/{api,docs}"], ["apps/web"], ["apps/api", "apps/docs"]],
+  ])(
+    "installs a single app from the workspace root only when %j includes it",
+    (patterns, members, others) => {
+      const install = (directory: string) =>
+        applyWorkspaceContext(yarnRoot(patterns), buildProjectRootSnapshot(nextApp(directory)))
+          .stack.installCommand;
+      expect(members.map(install)).toEqual(members.map(() => "cd ../.. && yarn install"));
+      expect(others.map(install)).toEqual(others.map(() => "npm i --force"));
+    },
+  );
+
+  it.each([
+    ["npm@11.0.0", ["apps/*", "!apps/**", "apps/web"], ["apps/web", "apps/api"]],
+    ["npm@11.0.0", ["apps/*", "!apps/web", "apps/w*"], ["apps/api"]],
+    ["npm@11.0.0", ["!apps/web", "apps/*"], ["apps/api"]],
+    ["npm@11.0.0", ["apps/web", "!apps/web"], []],
+    ["bun@1.4.0", ["apps/*", "!apps/**", "apps/web"], ["apps/web"]],
+    ["bun@1.4.0", ["apps/*", "!apps/*", "apps/w*"], []],
+    ["bun@1.4.0", ["!apps/web", "apps/*"], ["apps/api"]],
+    ["bun@1.4.0", ["./apps/web", "!apps/web"], ["apps/web"]],
+    ["pnpm@11.0.0", ["apps/*", "!apps/**", "apps/web"], []],
+    ["yarn@4.5.3", ["apps/*", "!apps/**", "apps/web"], []],
+  ])(
+    "follows %s when exclusions in %j overlap other patterns",
+    (packageManager, patterns, members) => {
+      const isPnpm = packageManager.startsWith("pnpm");
+      const root = {
+        rootDirectory: "",
+        files: [{ name: "package.json" }, ...(isPnpm ? [{ name: "pnpm-workspace.yaml" }] : [])],
+        packageJson: { packageManager, workspaces: isPnpm ? undefined : patterns },
+        fileContents: isPnpm
+          ? { "pnpm-workspace.yaml": `packages:\n${patterns.map((p) => `  - "${p}"\n`).join("")}` }
+          : undefined,
+      };
+      const installsFromRoot = (directory: string) =>
+        applyWorkspaceContext(
+          root,
+          buildProjectRootSnapshot(nextApp(directory)),
+        ).stack.installCommand.startsWith("cd ../.. && ");
+      expect(["apps/web", "apps/api"].filter(installsFromRoot)).toEqual(members);
+    },
+  );
+
+  it("does not expand a hostile brace pattern", () => {
+    const patterns = ["apps/web", `apps/${"{a,b}".repeat(40)}`];
+    const app = buildProjectRootSnapshot(nextApp("apps/web"));
+    expect(applyWorkspaceContext(yarnRoot(patterns), app).stack.installCommand).toBe(
+      "cd ../.. && yarn install",
+    );
+    const other = buildProjectRootSnapshot(nextApp(`apps/${"a".repeat(40)}`));
+    expect(applyWorkspaceContext(yarnRoot(patterns), other)).toBe(other);
+  });
+
   it("rejects a hostile wildcard pattern without backtracking", () => {
     const result = discoverMonorepoApps(yarnRoot(["apps/web", `apps/${"*a".repeat(30)}b`]), [
       nextApp("apps/web"),

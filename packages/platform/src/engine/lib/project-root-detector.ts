@@ -114,6 +114,7 @@ const LIBRARY_ROOT_SEGMENTS = new Set([
 ]);
 
 const MAX_PROJECT_ROOT_HINTS = 24;
+const MAX_BRACE_EXPANSIONS = 256;
 
 /**
  * Single source of truth for project-root selection heuristics. Tuning weights here
@@ -187,23 +188,86 @@ function sourcePriority(source: ProjectRootHint["source"]): number {
 
 // Patterns come from the repository being deployed, so no RegExp: repeated
 // wildcards would backtrack catastrophically.
-function matchesSegment(segment: string, glob: string): boolean {
-  const [first = "", ...rest] = glob.split("*");
-  const last = rest.pop();
-  if (last === undefined) return segment === first;
-  const end = segment.length - last.length;
-  if (end < first.length || !segment.startsWith(first) || !segment.endsWith(last)) return false;
 
-  let from = first.length;
-  for (const part of rest) {
-    const at = segment.indexOf(part, from);
-    if (at < 0 || at + part.length > end) return false;
-    from = at + part.length;
+/** The first `{a,b}` group with no other such group inside it. */
+function findBraceGroup(pattern: string): { open: number; close: number } | undefined {
+  const groups: { open: number; hasChoice: boolean }[] = [];
+  for (let at = 0; at < pattern.length; at++) {
+    if (pattern[at] === "{") groups.push({ open: at, hasChoice: false });
+    else if (pattern[at] === "," && groups.length) groups.at(-1)!.hasChoice = true;
+    else if (pattern[at] === "}") {
+      const group = groups.pop();
+      // Package managers read a group without a comma as plain text.
+      if (group?.hasChoice) return { open: group.open, close: at };
+    }
   }
-  return true;
+}
+
+/** Expand `{a,b}` groups. A pattern with too many combinations stays literal. */
+function expandBraces(pattern: string): string[] {
+  const expanded: string[] = [];
+  const pending = [pattern];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const group = findBraceGroup(next);
+    if (!group) {
+      expanded.push(next);
+      continue;
+    }
+    for (const choice of next.slice(group.open + 1, group.close).split(",")) {
+      pending.push(next.slice(0, group.open) + choice + next.slice(group.close + 1));
+      if (pending.length + expanded.length > MAX_BRACE_EXPANSIONS) return [pattern];
+    }
+  }
+  return expanded;
+}
+
+/** Length of the glob token at `at` when it matches `char`, otherwise 0. */
+function matchesCharacter(char: string, glob: string, at: number): number {
+  if (glob[at] === "?") return 1;
+  const close = glob[at] === "[" ? glob.indexOf("]", at + 2) : -1;
+  if (close < 0) return glob[at] === char ? 1 : 0;
+
+  const negated = glob[at + 1] === "!" || glob[at + 1] === "^";
+  let included = false;
+  for (let i = at + (negated ? 2 : 1); i < close; i++) {
+    const isRange = glob[i + 1] === "-" && i + 2 < close;
+    const last = isRange ? glob[i + 2]! : glob[i]!;
+    if (char >= glob[i]! && char <= last) included = true;
+    if (isRange) i += 2;
+  }
+  return included === negated ? 0 : close - at + 1;
+}
+
+function matchesSegment(segment: string, glob: string): boolean {
+  let at = 0;
+  let globAt = 0;
+  // Only the latest * can need to consume more, so there is nothing else to retry.
+  let star = -1;
+  let starEnd = 0;
+  while (at < segment.length) {
+    const matched = glob[globAt] === "*" ? 0 : matchesCharacter(segment[at]!, glob, globAt);
+    if (matched) {
+      at++;
+      globAt += matched;
+    } else if (glob[globAt] === "*") {
+      star = globAt++;
+      starEnd = at;
+    } else if (star >= 0) {
+      globAt = star + 1;
+      at = ++starEnd;
+    } else {
+      return false;
+    }
+  }
+  while (glob[globAt] === "*") globAt++;
+  return globAt === glob.length;
 }
 
 function matchesWorkspacePattern(rootDirectory: string, pattern: string): boolean {
+  return expandBraces(pattern).some((expanded) => matchesExpandedPattern(rootDirectory, expanded));
+}
+
+function matchesExpandedPattern(rootDirectory: string, pattern: string): boolean {
   const normalizedRoot = normalizeProjectRootDirectory(rootDirectory);
   const normalizedPattern = normalizeProjectRootDirectory(pattern);
   if (!normalizedRoot || !normalizedPattern) {
@@ -556,13 +620,27 @@ function workspaceContext(root: ProjectRootSnapshotInput) {
     .filter(({ detector }) => isJsPackageManager(detector.packageManager))
     .flatMap(({ patterns }) => patterns);
   const jsWorkspace = jsPatterns.length > 0;
-  const excluded = jsPatterns.filter((p) => p.startsWith("!")).map((p) => p.slice(1));
   const packageManager = detectPackageManager(root.files, manifest, root.fileContents, { jsWorkspace });
+  const excluded = jsPatterns.flatMap((pattern, index) => {
+    if (!pattern.startsWith("!")) return [];
+    const exclusion = pattern.slice(1);
+    // npm drops an exclusion once a later pattern falls inside it.
+    const isDropped =
+      packageManager === "npm" &&
+      jsPatterns
+        .slice(index + 1)
+        .some((later) => !later.startsWith("!") && matchesWorkspacePattern(later, exclusion));
+    return isDropped ? [] : [exclusion];
+  });
   return {
     packageManager,
     jsManager: jsWorkspace && isJsPackageManager(packageManager) ? packageManager : undefined,
     isJsMember: (rootDirectory: string) => {
       const matches = (pattern: string) => matchesWorkspacePattern(rootDirectory, pattern);
+      // Bun always includes a directory listed by name.
+      const isListed = (pattern: string) =>
+        normalizeProjectRootDirectory(pattern) === normalizeProjectRootDirectory(rootDirectory);
+      if (packageManager === "bun" && jsPatterns.some(isListed)) return true;
       return jsPatterns.some(matches) && !excluded.some(matches);
     },
   };
