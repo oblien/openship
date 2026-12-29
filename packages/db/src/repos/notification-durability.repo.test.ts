@@ -60,6 +60,75 @@ describe("durable credit notifications with real Postgres semantics", () => {
     await delivery.createOnce("evt1", { ...data, userId: "u2" });
     expect(await db.select().from(schema.notificationDelivery)).toHaveLength(3);
   });
+  it("keeps the first access warning immediate and freezes each later summary before delivery", async () => {
+    await db.insert(schema.notificationChannel).values({ id: "ch1", userId: data.userId, kind: "email", label: "Ops", config: {}, verified: true });
+    const add = (target: string, reason = "plan", org = "org1") => delivery.queueBackupAccessEmail(
+      JSON.stringify([reason, target]), reason, { ...data, organizationId: org, category: "backup.failed",
+        payload: { resourceType: "backup_run", resourceId: target, errorMessage: reason } },
+    );
+    await add("first");
+    await Promise.all(Array.from({ length: 10 }, (_, i) => add("next" + (i % 5))));
+    await add("first");
+    await add("next0", "workspace");
+    await add("next0", "plan", "org2");
+    const immediate = await delivery.claimQueued();
+    expect(immediate).toHaveLength(3);
+    expect(immediate.map(row => (row.payload as { resourceId: string }).resourceId).sort()).toEqual(["first", "next0", "next0"]);
+    const scheduled = (await delivery.listForUser("u1", "org1")).filter(row => row.status === "queued");
+    expect(scheduled).toHaveLength(1);
+    const summary = scheduled[0]!;
+    expect(summary.nextAttemptAt.getTime()).toBeGreaterThan(Date.now());
+    expect(summary.nextAttemptAt.getTime()).toBeLessThanOrEqual(Date.now() + 3600000);
+    const items = (summary.payload as { scheduledBackupDigest: Record<string, { resourceId: string }> }).scheduledBackupDigest;
+    expect(Object.values(items).map(item => item.resourceId).sort()).toEqual(["next0", "next1", "next2", "next3", "next4"]);
+    await client.exec("UPDATE notification_delivery SET next_attempt_at = NOW() - INTERVAL '1 second' WHERE status = 'queued'");
+    expect((await delivery.claimQueued()).map(row => row.id)).toEqual([summary.id]);
+    await delivery.markFailed(summary.id, "Temporary", true, 1);
+    await add("later");
+    await add("next0");
+    const [retry] = await delivery.claimQueued();
+    expect(retry).toMatchObject({ id: summary.id, attempts: 1, payload: summary.payload });
+    expect((await delivery.findById(summary.id))?.payload).toEqual(summary.payload);
+    expect((await delivery.listForUser("u1", "org1")).filter(row => row.status === "queued")).toHaveLength(1);
+  });
+
+  it("caps scheduled summaries, deduplicates older individual notices and leaves due batches alone", async () => {
+    await db.insert(schema.notificationChannel).values({ id: "ch1", userId: data.userId, kind: "email", label: "Ops", config: {}, verified: true });
+    const warning = (id: string) => ({ ...data, category: "backup.failed", payload: { resourceType: "backup_run", resourceId: id } });
+    const add = (id: string) => delivery.queueBackupAccessEmail(id, "incident", warning(id));
+    await delivery.createOnce("legacy", warning("legacy"));
+    await add("first");
+    for (let i = 1; i <= 27; i++) await add(String(i));
+    await add("2");
+    await add("legacy");
+    const sizes = async () => (await delivery.listForUser("u1", "org1")).map(row =>
+      Object.keys((row.payload as { scheduledBackupDigest?: object }).scheduledBackupDigest ?? {}).length).sort((a, b) => a - b);
+    expect(await sizes()).toEqual([0, 0, 2, 25]);
+    await client.exec("UPDATE notification_delivery SET next_attempt_at = NOW() - INTERVAL '1 second'");
+    await add("28");
+    expect(await sizes()).toEqual([0, 0, 1, 2, 25]);
+    expect(await delivery.claimQueued()).toHaveLength(4);
+  });
+
+  it("uses the next UTC hour even if a self-hosted database uses a different time zone", async () => {
+    await client.exec("SET TIME ZONE 'Asia/Kathmandu'");
+    try {
+      await db.insert(schema.notificationChannel).values({ id: "ch1", userId: data.userId, kind: "email", label: "Ops", config: {}, verified: true });
+      for (const id of ["first", "second", "third"]) {
+        await delivery.queueBackupAccessEmail(id, "incident", { ...data, category: "backup.failed",
+          payload: { resourceType: "backup_run", resourceId: id } });
+      }
+      expect(await delivery.claimQueued()).toHaveLength(1);
+      const result = await client.query(`
+        SELECT EXTRACT(MINUTE FROM next_attempt_at AT TIME ZONE 'Asia/Kathmandu' AT TIME ZONE 'UTC')::int AS minute,
+               next_attempt_at <= NOW() + INTERVAL '1 hour' AS due
+        FROM notification_delivery WHERE status = 'queued'`);
+      expect(result.rows).toEqual([{ minute: 0, due: true }]);
+    } finally {
+      await client.exec("RESET TIME ZONE");
+    }
+  });
+
   it("keeps stable IDs after process interruption and persists backoff beyond a worker restart", async () => {
     await delivery.createOnce("evt1", data);
     const [claimed] = await delivery.claimQueued();

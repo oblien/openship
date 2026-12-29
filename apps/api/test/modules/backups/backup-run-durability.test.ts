@@ -21,6 +21,7 @@
 
 import { describe, expect, it, beforeEach, vi } from "vitest";
 
+import { AppError } from "@repo/core";
 import { createBackupRunRepo } from "../../../../../packages/db/src/repos/backup.repo";
 
 // ─── Postgres-shaped DB fake ─────────────────────────────────────────────────
@@ -156,7 +157,8 @@ describe("backupRun.transition — status must not ride a payload that can fail"
 
 const h = vi.hoisted(() => ({
   controlPlane: false,
-  recoveryFailure: false,
+  recoveryFailure: null as Error | null,
+  preflightError: null as Error | null,
   run: null as Record<string, unknown> | null,
   policy: null as Record<string, unknown> | null,
   services: [] as Array<Record<string, unknown>>,
@@ -232,7 +234,7 @@ vi.mock("@repo/platform/engine/modules/mail/backup-lifecycle", () => ({
   prepareMailBackup: async () => ({
     payload: { payloadConfig: {} },
     metadata: { version: 2, domain: "example.test", messageData: false, keys: false },
-    cleanup: async () => { if (h.recoveryFailure) throw new Error("mail restart refused"); },
+    cleanup: async () => { if (h.recoveryFailure) throw h.recoveryFailure; },
   }),
 }));
 
@@ -257,7 +259,10 @@ vi.mock("@repo/adapters", async () => {
     buildManifest: () => ({ version: 1 }),
     resolveDestination: () => ({
       deleteMany: async (keys: string[]) => ({ deleted: keys, failed: [] }),
-      preflight: async () => ({ ok: true }),
+      preflight: async () => {
+        if (h.preflightError) throw h.preflightError;
+        return { ok: true };
+      },
       put: async (_key: string, body: AsyncIterable<Buffer>) => {
         let bytesWritten = 0;
         for await (const chunk of body) bytesWritten += chunk.length;
@@ -348,7 +353,8 @@ function wireRun(): PgFake {
 
 beforeEach(() => {
   h.controlPlane = false;
-  h.recoveryFailure = false;
+  h.recoveryFailure = null;
+  h.preflightError = null;
   h.executionRow = null;
   h.policy = {
     id: "pol_1",
@@ -539,12 +545,35 @@ describe("BackupOrchestrator.execute — hook output cannot fail the backup", ()
     expect(pg.row.errorMessage).toMatch(/control plane/i);
   });
 
+  it.each([
+    ["cron", true, true],
+    ["manual", true, false],
+    ["cron", false, false],
+  ] as const)("groups only typed scheduled denials (trigger %s, typed %s)", async (trigger, typed, grouped) => {
+    const pg = wireRun();
+    h.run!.triggeredBy = trigger;
+    h.preflightError = typed ? new AppError("Manage plan required", 402, "MANAGEMENT_PLAN_REQUIRED") : new Error("Manage plan required");
+    await new BackupOrchestrator().execute("bkr_live");
+    expect(pg.row.status).toBe("failed");
+    expect(h.notifications).toHaveLength(1);
+    expect(h.notifications[0]).toMatchObject({
+      eventType: "backup_run.failed",
+      resourceId: "bkr_live",
+      backupAccessGroup: grouped ? expect.stringContaining('"MANAGEMENT_PLAN_REQUIRED","backup-access","dst_1"') : undefined,
+      emailIdempotencyKey: grouped ? expect.stringContaining('"backup","pol_1",null,null,"mail_1","dst_1"') : undefined,
+    });
+  });
+
   it("records source recovery failures before the terminal verdict and still acknowledges execution", async () => {
     const pg = wireRun();
-    h.recoveryFailure = true;
+    h.run!.triggeredBy = "cron";
+    h.recoveryFailure = new AppError("mail restart refused", 402, "MANAGEMENT_PLAN_REQUIRED");
     await new BackupOrchestrator().execute("bkr_live");
     expect(pg.row.status).toBe("failed");
     expect(pg.row.errorMessage).toContain("Mail recovery needs attention: mail restart refused");
+    expect(h.notifications[0]).toMatchObject({
+      eventType: "backup_run.failed", backupAccessGroup: undefined, emailIdempotencyKey: undefined,
+    });
     expect(h.acknowledgements).toEqual([{ runId: "bkr_live", status: "failed" }]);
   });
 

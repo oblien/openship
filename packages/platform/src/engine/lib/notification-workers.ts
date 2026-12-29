@@ -39,7 +39,7 @@ import {
   XProviderError,
   type XChannelConfig,
 } from "@repo/platform/engine/lib/notification-x";
-import { canReceiveNotification } from "./notification-access";
+import { deliveryForRecipient } from "./notification-access";
 import { notificationPreferenceAllows } from "./notification-preferences";
 
 /* ─── Render helpers ─────────────────────────────────────────────────────── */
@@ -102,9 +102,10 @@ function notificationContent(delivery: NotificationDelivery) {
   if (payload.logExcerpt)
     fields.push({ label: "Logs", value: String(payload.logExcerpt).trim(), kind: "logs" });
 
+  const count = delivery.category === "backup.failed" && typeof payload.backupCount === "number" && payload.backupCount;
   return {
-    title: own?.title ?? cat?.label ?? delivery.category,
-    description: own?.description ?? cat?.description,
+    title: count ? `${count} scheduled backups blocked` : own?.title ?? cat?.label ?? delivery.category,
+    description: count ? "Review these runs in Backups. Scheduled checks will continue." : own?.description ?? cat?.description,
     message: payload.message ? String(payload.message) : undefined,
     fields,
   };
@@ -609,9 +610,9 @@ async function deliverQueuedNotifications(): Promise<void> {
           await repos.notificationDelivery.markFailed(delivery.id, "Channel not found", false, attempt);
           return;
         }
-        if (channel.userId !== delivery.userId || !channel.enabled || !channel.verified ||
-            !(await canReceiveNotification(delivery.userId, delivery.organizationId, delivery)) ||
-            !(await notificationPreferenceAllows(delivery.userId, delivery.organizationId, delivery.category, channel))) {
+        const visible = channel.userId === delivery.userId && channel.kind === delivery.channelKind && channel.enabled && channel.verified
+          ? await deliveryForRecipient(delivery) : null;
+        if (!visible || !(await notificationPreferenceAllows(delivery.userId, delivery.organizationId, delivery.category, channel, delivery.payload))) {
           await repos.notificationDelivery.markFailed(delivery.id, "Channel or recipient access is no longer available", false, attempt);
           return;
         }
@@ -628,7 +629,7 @@ async function deliverQueuedNotifications(): Promise<void> {
         }
 
         if (!(await repos.notificationDelivery.renewLease(delivery.id, attempt))) return;
-        await worker(delivery, channel);
+        await worker(visible, channel);
         await repos.notificationDelivery.markSent(delivery.id, attempt);
         await repos.notificationChannel.touchLastDelivered(channel.id).catch((diagnosticFailure) => {
           observeCaughtError(diagnosticFailure, "platform/engine/lib/notification-workers");

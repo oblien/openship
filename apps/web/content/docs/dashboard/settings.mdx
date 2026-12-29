@@ -148,6 +148,12 @@ Decide what you get told about and where it goes.
 - **Organization defaults** — the subscriptions applied when a new member joins. Members can override their
   own per-channel.
 
+If a plan, billing status, stopped workspace or missing deployment server blocks a scheduled backup,
+OpenShip emails the first warning immediately. For the rest of that UTC day, other affected targets
+with the same cause and destination appear in hourly emails of up to 25 runs. Repeated blocks on the
+same target get one reminder per day. Each run stays in Backups. Manual failures, restore alerts
+and other delivery channels keep their usual timing.
+
 ## Audit log
 
 *(Admin or owner only.)* A running feed of every change in the organization — who did it, what changed, and

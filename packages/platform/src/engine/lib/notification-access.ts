@@ -1,6 +1,6 @@
 import { AppError, isRecord } from "@repo/contracts";
 import type { ResourceType } from "@repo/core";
-import { repos } from "@repo/db";
+import { repos, type NotificationDelivery } from "@repo/db";
 import type { ExecutionContext } from "../../context";
 import { authorization } from "./authorization";
 import { buildBackgroundContext } from "./background-context";
@@ -42,7 +42,13 @@ export async function canReadNotification(ctx: ExecutionContext, input: { catego
   if (type && rooted.has(type)) {
     if (!id || !(await read(type as ResourceType, id))) return false;
     if (["backup_policy", "backup_run", "backup_restore"].includes(type)) {
-      const source = type === "backup_policy" ? await repos.backupPolicy.findById(id) : type === "backup_run" ? await repos.backupRun.findById(id) : await repos.backupRestore.findById(id);
+      const run = type === "backup_run" ? await repos.backupRun.findById(id) : null;
+      // Runs outlive deleted sources. A missing foreign key must not turn a
+      // project or mail-server alert into a destination-wide permission.
+      if (type === "backup_run" && (!run || run.organizationId !== context.organizationId ||
+          !(run.sourceKind === "mail_server" ? run.mailServerId : run.projectId))) return false;
+      const source = type === "backup_policy" ? await repos.backupPolicy.findById(id)
+        : type === "backup_restore" ? await repos.backupRestore.findById(id) : run;
       if (!source) return false;
       if (source.projectId && !(await read("project", source.projectId))) return false;
       if ("mailServerId" in source && source.mailServerId && !(await read("mail_server", source.mailServerId))) return false;
@@ -65,6 +71,43 @@ export async function canReadNotification(ctx: ExecutionContext, input: { catego
   return resource ? read(resource, "*", true) : false;
 }
 
+function recipientContext(userId: string, organizationId: string) {
+  return buildBackgroundContext({ userId, organizationId, role: "restricted", label: "notification" });
+}
+
 export function canReceiveNotification(userId: string, organizationId: string, input: { category: string; payload: unknown }) {
-  return canReadNotification(buildBackgroundContext({ userId, organizationId, role: "restricted", label: "notification" }), input);
+  return canReadNotification(recipientContext(userId, organizationId), input);
+}
+
+/** A digest is stored privately. Rebuild it from still-visible runs for every
+ * read and delivery. A stale permission on one project cannot expose another. */
+export async function visibleDelivery(ctx: ExecutionContext, row: NotificationDelivery): Promise<NotificationDelivery | null> {
+  if (ctx.userId !== row.userId || ctx.organizationId !== row.organizationId) return null;
+  if (row.category !== "backup.failed" || !isRecord(row.payload) || typeof row.payload.backupAccessGroup !== "string")
+    return await canReadNotification(ctx, row) ? row : null;
+  if (row.channelKind !== "email") return null;
+  const { backupAccessGroup, scheduledBackupDigest, ...first } = row.payload;
+  if (!isRecord(scheduledBackupDigest)) {
+    return await canReadNotification(ctx, row) ? { ...row, payload: first } : null;
+  }
+  const items = Object.values(scheduledBackupDigest);
+  const runs: Record<string, unknown>[] = [];
+  for (const payload of items) {
+    if (!isRecord(payload) || payload.resourceType !== "backup_run" || typeof payload.resourceId !== "string") continue;
+    if (await canReadNotification(ctx, { category: row.category, payload })) runs.push(payload);
+  }
+  if (!runs.length) return null;
+  if (runs.length === 1) return { ...row, payload: runs[0] };
+  const lines = runs.map(run => [run.projectName, run.serviceName, run.policyName ?? run.policyId, run.resourceId]
+    .filter(Boolean).join(" · "));
+  const messages = new Set(runs.map(run => run.errorMessage).filter(Boolean));
+  return { ...row, payload: {
+    eventType: "backup_run.failed", backupCount: runs.length,
+    destinationName: runs[0]!.destinationName, destinationId: runs[0]!.destinationId,
+    message: lines.join("\n"), errorMessage: [...messages].join("\n"),
+  } };
+}
+
+export function deliveryForRecipient(row: NotificationDelivery) {
+  return visibleDelivery(recipientContext(row.userId, row.organizationId), row);
 }
