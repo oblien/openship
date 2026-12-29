@@ -518,6 +518,26 @@ const IN_CONTAINER_EXEC_WATCHDOG = [
   "exit $__osr",
 ].join("\n");
 
+/** Docker can keep a TTY exec alive after the controller and its timers vanish.
+ * Keep the deadline inside this exec. No host PID lookup or container signal.
+ * Minimal images without timeout still get a prompt timeout in bash and ash. */
+export function serviceShellCommand(hardCapMs?: number): string[] {
+  const shell = "$(command -v bash || echo /bin/sh)";
+  if (hardCapMs === undefined) return ["/bin/sh", "-lc", "exec " + shell];
+  if (!Number.isSafeInteger(hardCapMs) || hardCapMs <= 0)
+    throw new Error("Invalid service terminal lifetime");
+  return [
+    "/bin/sh", "-lc",
+    [
+      "shell=" + shell,
+      'if command -v timeout >/dev/null 2>&1; then exec timeout -s HUP "$1" "$shell"; fi',
+      'export TMOUT="${TMOUT:-$1}"',
+      'exec "$shell"',
+    ].join("\n"),
+    "openship-service-terminal", String(Math.ceil(hardCapMs / 1000)),
+  ];
+}
+
 /** argv for a one-shot in-container exec that kills itself after `timeoutMs`. */
 export function buildInContainerExecCmd(command: string, timeoutMs: number): string[] {
   const seconds = Math.max(1, Math.ceil(timeoutMs / 1000));
@@ -6031,10 +6051,6 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     const rows = clampShellWindow(opts?.rows, 24, 1, 500);
     const term = opts?.term || "xterm-256color";
 
-    // Probe shell availability: prefer bash, fall back to sh. Both
-    // are safe to invoke as `cmd -c env-prefix exec target-shell` so
-    // the chosen shell ends up as PID 1 of the exec (clean exit
-    // semantics — closing stdin from the WS terminates the shell).
     const inspect = await container.inspect().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/runtime/docker"); return null; });
     if (!inspect?.State.Running) {
       throw new Error(
@@ -6047,7 +6063,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
       AttachStdout: true,
       AttachStderr: true,
       Tty: true,
-      Cmd: ["/bin/sh", "-lc", "exec $(command -v bash || echo /bin/sh)"],
+      Cmd: serviceShellCommand(opts?.hardCapMs),
       Env: [`TERM=${term}`],
     });
 

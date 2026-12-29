@@ -33,7 +33,7 @@ import {
   TERMINAL_COLS_MAX as COLS_MAX, TERMINAL_ROWS_MAX as ROWS_MAX,
 } from "@repo/contracts";
 import { randomUUID } from "node:crypto";
-import { trustedOrigins } from "@repo/platform/engine/config/env";
+import { env, trustedOrigins } from "@repo/platform/engine/config/env";
 import { upgradeWebSocket } from "../../lib/ws";
 import { prepareCloudTerminal, cloudTerminalHandlers } from "../../lib/cloud/terminal-bridge";
 import { repos } from "@repo/db";
@@ -238,7 +238,7 @@ async function resolveServiceForOrg(
     return {
       ok: true, projectId: project.id, containerId, runtime,
       openShell: () => activity!.run(() => runtime.openServiceShell!(containerId, {
-        cols: 80, rows: 24, term: "xterm-256color",
+        cols: 80, rows: 24, term: "xterm-256color", hardCapMs: env.TERMINAL_HARD_CAP_MS,
       })),
       release: () => releasing ??= (async () => {
         disposeRuntime(runtime);

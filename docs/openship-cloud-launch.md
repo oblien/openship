@@ -1,5 +1,25 @@
 # Openship Cloud release gate
 
+## Protected builds and managed service terminals
+
+Before promoting an API built from source, run `bun run --cwd apps/api cloud:check`
+against the candidate's Cloud environment. Require a passing **Protected BuildKit
+manifest** check. The check resolves the published worker without the development
+tag or a warm image cache. Wait for the worker publication job to verify both
+architectures. If the manifest is unavailable, keep the current API serving traffic
+and rerun the check after publication. Keep build protection enabled.
+
+Managed service terminals also apply `TERMINAL_HARD_CAP_MS` inside the Docker
+exec so an API disconnect cannot leave the usual interactive shell open forever.
+Images without `timeout` rely on shell support for the `TMOUT` prompt timer.
+Workspace recovery still requires the controller lock and confirmation from
+Docker that the execs have exited. A timeout alone never releases a server claim.
+
+When investigating a stuck operation, check both unstarted deployments and
+waiting Git pushes under Actions before releasing a claim. Either can start when
+the server becomes free. Preserve the active release and get approval before
+canceling work.
+
 ## Optional workload delegation
 
 OpenShip Cloud can use its own Oblien service account to issue short-lived

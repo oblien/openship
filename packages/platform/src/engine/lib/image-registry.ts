@@ -17,7 +17,6 @@
  */
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { env } from "../config/env";
 import { readRegistryToken } from "./registry-auth";
 import { safeFetch, type SafeFetchResponse } from "./safe-fetch";
 
@@ -78,7 +77,7 @@ export function parseImageRef(image: string): ParsedRef | null {
   return { registry: DEFAULT_REGISTRY, repo, ref };
 }
 
-async function fetchToken(challenge: string): Promise<string | null> {
+async function fetchToken(challenge: string, allowPrivate: boolean): Promise<string | null> {
   // WWW-Authenticate: Bearer realm="https://auth.docker.io/token",service="…",scope="…"
   const m = /Bearer (.+)/i.exec(challenge);
   if (!m) return null;
@@ -100,7 +99,7 @@ async function fetchToken(challenge: string): Promise<string | null> {
     const res = await safeFetch(url.toString(), {
       headers: { "User-Agent": "openship" },
       timeoutMs: 10_000,
-      allowPrivate: !env.CLOUD_MODE,
+      allowPrivate,
       maxRedirects: 3,
     });
     if (!res.ok) return null;
@@ -115,6 +114,7 @@ async function headManifest(
   registry: string,
   repo: string,
   ref: string,
+  allowPrivate: boolean,
   token?: string,
 ): Promise<SafeFetchResponse | null> {
   try {
@@ -129,7 +129,7 @@ async function headManifest(
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       timeoutMs: 10_000,
-      allowPrivate: !env.CLOUD_MODE,
+      allowPrivate,
       maxRedirects: 3,
     });
   } catch (diagnosticFailure) {
@@ -149,22 +149,29 @@ export async function resolveLatestImageDigest(image: string, options?: { refres
   // few-minute entry is acceptable for a background scan.
   if (!options?.refresh && cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.digest;
 
-  const digest = await resolveUncached(image);
+  const { env } = await import("../config/env");
+  const digest = await resolveUncached(image, !env.CLOUD_MODE);
   cache.set(image, { digest, at: Date.now() });
   return digest;
 }
 
-async function resolveUncached(image: string): Promise<string | null> {
+/** Release checks must probe the public registry even on a warm installation.
+ * No application credentials, private targets or process cache are needed. */
+export function resolvePublicImageDigest(image: string): Promise<string | null> {
+  return resolveUncached(image, false);
+}
+
+async function resolveUncached(image: string, allowPrivate: boolean): Promise<string | null> {
   const parsed = parseImageRef(image);
   if (!parsed) return null;
   const { registry, repo, ref } = parsed;
 
   // First try anonymous; a public registry answers 401 with a token challenge.
-  let res = await headManifest(registry, repo, ref);
+  let res = await headManifest(registry, repo, ref, allowPrivate);
   if (res && res.status === 401) {
-    const token = await fetchToken(res.headers["www-authenticate"] ?? "");
+    const token = await fetchToken(res.headers["www-authenticate"] ?? "", allowPrivate);
     if (!token) return null;
-    res = await headManifest(registry, repo, ref, token);
+    res = await headManifest(registry, repo, ref, allowPrivate, token);
   }
   if (!res || !res.ok) return null;
   const digest = res.headers["docker-content-digest"];
