@@ -1,0 +1,32 @@
+---
+title: "用 AI 智能体从 Git 部署 Next.js 应用"
+description: "让 Claude Code、Codex 或 Cursor 在 OpenShip 配置预发布项目、设置环境变量并验证部署结果。"
+date: "2026-12-18"
+category: "Guide"
+imageAlt: "OpenShip 展示预发布环境中 Next.js 应用的构建命令、启动命令、端口和日志级别"
+author: "OpenShip Team"
+---
+
+团队需要一个可访问的网址来评审 `main` 上的改动。生产环境也使用同一个仓库，因此要为智能体指定独立的预发布项目，并明确服务器名称。
+
+## 首次部署前检查计划
+
+将 GitHub 连接到 OpenShip，再[通过 MCP 连接编辑器](/agents#mcp)。允许访问仓库和预发布服务器。智能体创建或配置项目需要项目写入权限，发布版本需要部署写入权限。
+
+> 检查 `acme/storefront` 的 `main` 分支，在 Staging 服务器上查找 `storefront-staging`。告诉我框架、构建命令、启动命令和端口。先不要修改任何内容。
+
+本例中应当看到 Next.js、`npm run build`、`npm start` 和端口 `3000`。如果一个仓库里有多个包，请确认命令会在商城所在的包中执行。
+
+## 设置一个变量并部署
+
+这家商城读取 `LOG_LEVEL`，并提供 `/health` 路由。请换成你的应用实际使用的变量和路径。
+
+> 复用 `storefront-staging`，如果项目不存在，就在 Staging 上创建。使用我们核对过的配置，只设置 `LOG_LEVEL=info`。部署 `main`，返回部署 ID、网址和健康检查结果。保持生产环境不变。
+
+OpenShip 支持[单独更新指定变量](/docs/api/projects#environment-variables)。请直接在控制台输入密钥，保留已隐藏的值。
+
+## 验证实际运行的版本
+
+打开网址并检查部署的提交。`/health` 返回的 `200` 仍可能来自旧版应用。如果部署状态为 `action_required`，先问清楚需要做什么决定，再考虑重试。
+
+如果构建失败，可以[让智能体提出修复方案](/blog/ai-agent-deployment-failures)。

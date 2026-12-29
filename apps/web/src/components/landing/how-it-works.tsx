@@ -1,40 +1,11 @@
 import { Fragment } from "react";
 import Image from "next/image";
 import { Icon } from "@repo/ui/icons";
-import { deploymentDestinations, type DeploymentDestination } from "@/lib/cloud-providers";
-import { ServiceLabel } from "@/components/marketing/service-label";
+import { DEPLOYMENT_DESTINATIONS, providerPath } from "@/lib/cloud-providers";
+import { DeploymentDiagram } from "./deployment-diagram";
 import { FeatureIllustration } from "@repo/ui/illustrations";
 import { getCopy } from "@/i18n/copy-server";
 import { Link } from "@/i18n/Link";
-import { RepositoryLabel } from "./repository-label";
-import { ServiceBranches } from "./service-branches";
-
-function DeploymentDiagram({ destination }: { destination: DeploymentDestination }) {
-  return (
-    <div className="cloud-graph" dir="ltr">
-      <div className="cloud-source">
-        <RepositoryLabel />
-        <span>
-          <Icon name="git-branch" size={14} aria-hidden="true" /> main
-        </span>
-      </div>
-      <svg viewBox="0 0 600 60" preserveAspectRatio="none" aria-hidden="true">
-        <path d="M300 0V60" />
-      </svg>
-      <div className="cloud-runtime">
-        <ServiceLabel service={destination.runtime} />
-      </div>
-      <ServiceBranches />
-      <ul className="cloud-resources">
-        {destination.resources.map((service) => (
-          <li key={service.name}>
-            <ServiceLabel service={service} />
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
 
 export async function HowItWorks() {
   const copy = await getCopy();
@@ -48,7 +19,7 @@ export async function HowItWorks() {
           </h2>
           <p>
             {copy(
-              "Run your website on Cloudflare, your API on AWS and your background jobs on Google Cloud. Deploy and manage them all from one dashboard.",
+              "Run your apps, APIs and background jobs on a VPS or across multiple clouds. Deploy from Git or a Docker image and track every release in OpenShip.",
             )}
           </p>
         </header>
@@ -56,8 +27,9 @@ export async function HowItWorks() {
         <fieldset>
           <legend className="sr-only">{copy("Cloud providers")}</legend>
           <div className="cloud-picker">
-            {deploymentDestinations(copy).map((destination) => {
-              const { id, name, shortName, logo } = destination;
+            {DEPLOYMENT_DESTINATIONS.map((destination) => {
+              const { id, shortName, logo } = destination;
+              const name = copy(destination.name);
               return (
                 <Fragment key={id}>
                   <label className="cloud-choice" data-provider={id}>
@@ -66,7 +38,7 @@ export async function HowItWorks() {
                       type="radio"
                       name="cloud-provider"
                       value={id}
-                      defaultChecked={id === "aws"}
+                      defaultChecked={id === "servers"}
                       aria-controls={`cloud-${id}`}
                     />
                     <Image src={logo} alt="" width={40} height={40} unoptimized />
@@ -80,11 +52,11 @@ export async function HowItWorks() {
                     aria-label={name}
                   >
                     <div className="cloud-copy">
-                      <h3>{destination.title}</h3>
-                      <p>{destination.description}</p>
-                      <p>{destination.options}</p>
+                      <h3>{copy(destination.title)}</h3>
+                      <p>{copy(destination.description)}</p>
+                      <p>{copy(destination.options)}</p>
                       <Link
-                        href={`/cloud-providers#${id}`}
+                        href={providerPath(id)}
                         className="th-btn rounded-full px-6 py-3 text-[14px]"
                       >
                         {id === "servers"
@@ -93,7 +65,10 @@ export async function HowItWorks() {
                         <Icon name="arrow-right" size={16} aria-hidden="true" />
                       </Link>
                     </div>
-                    <DeploymentDiagram destination={destination} />
+                    <DeploymentDiagram
+                      runtime={destination.runtime}
+                      resources={destination.resources}
+                    />
                   </article>
                 </Fragment>
               );

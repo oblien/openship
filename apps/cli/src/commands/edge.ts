@@ -1330,6 +1330,17 @@ async function runGeo(opts: GeoOpts): Promise<void> {
     } else if (!g.pathsEnabled) {
       info(chalk.dim("\n  Top-path collection is off — enable per-path aggregation in the dashboard to populate it."));
     }
+    if (g.slowRoutes?.length) {
+      info("\n  Slow routes today (1 s or longer to start answering):");
+      printTable(
+        g.slowRoutes.map((r) => ({
+          route: r.route,
+          requests: fmtInt(r.count),
+          longest: `${(r.maxMs / 1000).toFixed(1)} s`,
+        })),
+        ["route", "requests", "longest"],
+      );
+    }
     const statuses = Object.entries(g.statuses ?? {});
     if (statuses.length) info(`\n  Statuses:  ${statuses.map(([k, v]) => `${k}=${fmtInt(v)}`).join("   ")}`);
   } catch (e) {
@@ -1339,7 +1350,7 @@ async function runGeo(opts: GeoOpts): Promise<void> {
 }
 
 const analyticsCommand = new Command("analytics")
-  .description("Per-domain analytics for a project: visitors, countries, top paths")
+  .description("Per-domain analytics for a project: visitors, countries, top paths, slow routes")
   .requiredOption("-p, --project <id>", "Project ID")
   .option("--domain <host>", "Scope to a single tracked domain")
   .option("--from <ts>", "Window start (ISO 8601 or epoch ms; default 7 days)")

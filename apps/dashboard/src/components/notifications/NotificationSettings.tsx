@@ -1,6 +1,5 @@
 "use client";
 
-import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 /**
@@ -46,7 +45,8 @@ import {
   type ChannelKind,
 } from "@/lib/api";
 import { getApiErrorMessage } from "@/lib/api";
-import { authClient, useSession } from "@/lib/auth-client";
+import { useSession } from "@/lib/auth-client";
+import { useOrganizationRole } from "@/hooks/use-organization-role";
 import { useAuth } from "@/context/AuthContext";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { ChannelLogo, CHANNEL_LABELS } from "@/components/ui/ChannelLogo";
@@ -263,7 +263,6 @@ function NotificationPreferences({
   mode = "settings",
   section = "all",
 }: NotificationSettingsProps) {
-  const { user } = useAuth();
   const { t, locale } = useI18n();
   const active = useActiveView();
   const generation = useRef(0);
@@ -275,9 +274,7 @@ function NotificationPreferences({
   const [channels, setChannels] = useState<NotificationChannel[]>([]);
   const [subscriptions, setSubscriptions] = useState<NotificationSubscription[]>([]);
   const [defaults, setDefaults] = useState<NotificationDefault[]>([]);
-  const [role, setRole] = useState<string | null>(null);
-
-  const isAdmin = role === "owner" || role === "admin";
+  const isAdmin = useOrganizationRole("admin");
 
   // `silent` re-fetches without flipping the full-page `loading` flag — used after
   // a toggle/mutation so only the clicked control shows its pending state (its
@@ -316,36 +313,6 @@ function NotificationPreferences({
   useEffect(() => {
     void refresh();
   }, [refresh]);
-
-  // Resolve caller's role in active org so we can gate the defaults UI.
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const result = await (
-          authClient as unknown as {
-            organization: {
-              getFullOrganization: () => Promise<{
-                data?: { members?: Array<{ userId: string; role: string }>; id: string } | null;
-              }>;
-            };
-          }
-        ).organization.getFullOrganization();
-        if (cancelled) return;
-        const me = result.data?.members?.find((m) => m.userId === user?.id);
-        setRole(me?.role ?? null);
-      } catch (diagnosticFailure) {
-        observeCaughtError(
-          diagnosticFailure,
-          "dashboard/app/(dashboard)/settings/_components/NotificationsTab",
-        );
-        if (!cancelled) setRole(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [user?.id]);
 
   if (loading) {
     return (

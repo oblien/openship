@@ -26,6 +26,24 @@ it("uses shared referral routes and rejects client-supplied beneficiary fields",
   ).rejects.toThrow();
   expect(request).toHaveBeenCalledTimes(1);
 });
+
+it("deletes a revoked referral link using the account-scoped route", async () => {
+  const id = "18f9eda9-6310-4440-a115-7907da5c485b";
+  const request = vi.fn(async (_url: string, _init?: RequestInit) =>
+    Response.json({ data: { id, deleted: true } }),
+  );
+  const client = new OpenshipClient({
+    baseUrl: "https://ship.example.test",
+    token: "personal",
+    fetch: request,
+  });
+  await expect(client.referralProgram.deleteOffer({ id })).resolves.toEqual({ id, deleted: true });
+  const [url, init] = request.mock.calls[0]!;
+  expect(url).toBe("https://ship.example.test/api/referral-program/offers/delete");
+  expect(init?.method).toBe("POST");
+  expect(JSON.parse(String(init?.body))).toEqual({ id });
+});
+
 it("submits a cash payout request without exposing any operator action", async () => {
   const id = "a9f5dc30-d050-4435-b729-c8f7218b3e5b";
   const request = vi.fn(async (_url: string, _init?: RequestInit) =>

@@ -11,7 +11,7 @@ import {
   type ResourceConfig,
 } from "@repo/adapters";
 import { repos } from "@repo/db";
-import { AppError, withTimeout } from "@repo/core";
+import { AppError } from "@repo/core";
 import { env } from "../config/env";
 import { remoteServerConnection } from "./cloud/server-connection";
 import { requireLinkedCloudServer } from "./cloud/server-link";
@@ -24,7 +24,7 @@ import { findActiveDeployment } from "./active-deployment";
 import type { DeploymentMeta } from "./deployment-runtime";
 import { cacheStore } from "./cache-store/index";
 import { decideCloudBuildResources } from "./cloud-build-resources";
-import { sampleServerUsage, unavailableServerUsage } from "./server-usage";
+import { readDockerStorage, sampleServerUsage, unavailableServerUsage } from "./server-usage";
 import { registryAuthResolver } from "../modules/credentials/registry-auth";
 export { unavailableServerUsage as unavailableWorkspaceUsage } from "./server-usage";
 
@@ -210,18 +210,7 @@ export async function measureCloudWorkspace(
   try {
     const [sample, storage, localProjects] = await Promise.all([
       sampleServerUsage(runtime.executor),
-      (async () => {
-        const info = await withTimeout(
-          runtime.docker.info(),
-          5_000,
-          "Storage driver inspection timed out",
-        );
-        // fuse-overlayfs sizes writable layers by walking both full directory
-        // trees in daemon memory. A caller timeout does not stop that work.
-        // Keep host totals available; detailed attribution stays unknown.
-        if (info.Driver === "fuse-overlayfs") return null;
-        return withTimeout(runtime.docker.df(), 15_000, "Storage inventory timed out");
-      })().catch((diagnosticFailure) => {
+      readDockerStorage(runtime.docker).catch((diagnosticFailure) => {
         observeCaughtError(diagnosticFailure, "platform/engine/lib/cloud-workspace-host");
         return null;
       }),

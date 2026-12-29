@@ -21,7 +21,7 @@ export function assertResourceInOrg<T extends { organizationId?: string | null }
  * same answer for the same reason — pausing the PROJECT stops the api container,
  * deleting its `postgres` SERVICE drops the control plane's own database, and its
  * DEPLOYMENT row is an adopt over a CLI-supervised host process, so rolling it
- * back or pinning it would detach the live app. Read paths (status, logs, shell,
+ * back or pinning it would detach the live app. Read paths (status, logs,
  * container info) are deliberately NOT gated: showing the operator that state is
  * the reason the self-app is linked at all.
  *

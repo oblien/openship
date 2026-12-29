@@ -5,7 +5,7 @@ export { resolveProjectAuthority, type ProjectSource } from "@repo/platform/engi
  * selector lives in a body/query. Resource routes use the secure router's
  * shared gateway, so new project/server actions cannot omit forwarding. */
 import type { Context, Next } from "hono";
-import { CLOUD_UNREACHABLE_CODE, type Capability } from "@repo/core";
+import { CLOUD_UNREACHABLE_CODE, hasOrganizationRole, type Capability } from "@repo/core";
 import { authorization } from "@repo/platform/engine/lib/authorization";
 import { env } from "@repo/platform/engine/config/index";
 import { getRequestContext } from "../request-context";
@@ -50,7 +50,7 @@ export async function proxyToSaaS(
   // A local membership is not proof that an unknown object is in the
   // linked tenant. Check before forwarding a delegated request, and bind
   // both calls to the same account for the duration of the handoff.
-  const identity = ctx.role === "owner" ? undefined : await linkedCloudIdentity(organizationId);
+  const identity = hasOrganizationRole(ctx, "owner") ? undefined : await linkedCloudIdentity(organizationId);
   if (identity) {
     const access = await confirmCloudResource(organizationId, resource, identity, c.req.raw?.signal);
     if (access === "unavailable")

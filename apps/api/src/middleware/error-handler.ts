@@ -38,6 +38,11 @@ export function handleApiError(err: unknown, c: Context) {
 
   if (err instanceof AppError) {
     const { message, code, statusCode } = err;
+    if (statusCode === 429 && err instanceof OperationError) {
+      const delay = err.details?.retryAfterSeconds;
+      if (typeof delay === "number" && Number.isInteger(delay) && delay >= 0 && delay <= 86_400)
+        c.header("Retry-After", String(delay));
+    }
     /** Extra fields a plan-gate refusal contributes to the JSON body. Kept local
      *  and duck-typed so the error handler doesn't import the billing layer. */
     function planErrorDetail(e: AppError): Record<string, unknown> {

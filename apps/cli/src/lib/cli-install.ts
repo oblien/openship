@@ -11,9 +11,10 @@
  * binary itself was delivered. Parallels lib/source-install.ts.
  */
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { atomicWrite } from "./update-files";
 import { OS_DIR } from "./paths";
 
 export interface CliInstall {
@@ -31,7 +32,7 @@ const MARKER = join(OS_DIR, "cli-install.json");
 
 export function parseCliInstall(raw: string): CliInstall | null {
   try {
-    const obj = JSON.parse(raw) as Partial<CliInstall>;
+    const obj = JSON.parse(raw.replace(/^\uFEFF/, "")) as Partial<CliInstall>;
     if (!obj || obj.method !== "tarball" || typeof obj.tag !== "string" || !obj.tag) return null;
     return {
       method: "tarball",
@@ -58,5 +59,5 @@ export function readCliInstall(): CliInstall | null {
 /** Persist the marker (used by `openship update` to record the new tag/runtime). */
 export function writeCliInstall(info: CliInstall): void {
   mkdirSync(OS_DIR, { recursive: true });
-  writeFileSync(MARKER, `${JSON.stringify(info, null, 2)}\n`);
+  atomicWrite(MARKER, `${JSON.stringify(info, null, 2)}\n`);
 }

@@ -2520,7 +2520,9 @@ export async function execInServiceContainer(
   serviceId: string,
   opts: { command: string; cwd?: string; timeoutMs?: number; maxOutputBytes?: number },
 ) {
-  const { runtime, containerId } = await resolveServiceContainer(ctx, projectId, serviceId);
+  const target = await serviceRuntimeTarget(ctx, projectId, serviceId);
+  assertNotControlPlane(target.project);
+  const { runtime, containerId } = await resolveServiceContainer(ctx, projectId, serviceId, target);
   try {
     if (!runtime.supports("isolatedExec") || !runtime.inContainerExecutor) {
       throw new Error(

@@ -29,23 +29,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getBranding, type Branding } from './branding';
-
-/**
- * Operator-supplied strings are interpolated into markup, so they are escaped
- * without exception. `branding-admin.ts` bounds their LENGTH but not their
- * content, and holding the PATCH token is not the same authority as "may run
- * script in every visitor's browser": an unescaped `"` in siteTitle closes the
- * attribute and a `<` opens a tag. Escaping the full attribute set (& < > " ')
- * is correct for both the attribute and text positions used below.
- */
-export function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+import { escapeHtml } from './escape-html';
+export { escapeHtml } from './escape-html';
 
 /** Which <head> slots carry branding, and where each takes its value from. */
 type Slot = {

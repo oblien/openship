@@ -13,7 +13,11 @@ afterEach(async () => {
 const DARK_PANE = "#1A1A1A";
 const DARK_TEXT = "#FAFAFA";
 
-function render(html: string, theme: "light" | "dark") {
+function render(
+  html: string,
+  theme: "light" | "dark",
+  attachments?: Parameters<typeof renderSanitizedMailHtml>[3],
+) {
   browser = new Window();
   browser.document.body.style.cssText =
     theme === "dark"
@@ -26,6 +30,7 @@ function render(html: string, theme: "light" | "dark") {
     root as unknown as ShadowRoot,
     blockRemoteContent(sanitizeMailHtml(html)).html,
     theme,
+    attachments,
   );
   const computed = (element: TestElement) => browser!.getComputedStyle(element);
   return {
@@ -54,6 +59,29 @@ function render(html: string, theme: "light" | "dark") {
     },
   };
 }
+
+it("previews embedded banners and linked icons by content ID without loading remote images", () => {
+  const { root } = render(
+    '<img width="600" src="cid:hero@mail" style="width:100%;height:auto">' +
+      '<a href="https://example.test"><img width="28" height="28" src="cid:social@mail"></a>' +
+      '<img src="https://example.test/pixel"><img src="cid:doc"><img src="cid:missing">',
+    "light",
+    [
+      { contentId: "social@mail", type: "image/png", base64: "aWNvbg==" },
+      { contentId: "hero@mail", type: "image/jpeg", base64: "YmFubmVy" },
+      { contentId: "doc", type: "text/html", base64: "ZG9j" },
+    ],
+  );
+  const [banner, icon, remote, doc, missing] = root.querySelectorAll("img");
+  expect(banner.getAttribute("src")).toBe("data:image/jpeg;base64,YmFubmVy");
+  expect(banner.style.width).toBe("100%");
+  expect(icon.getAttribute("src")).toBe("data:image/png;base64,aWNvbg==");
+  expect(icon.getAttribute("width")).toBe("28");
+  expect(icon.parentElement?.getAttribute("href")).toBe("https://example.test");
+  expect(remote.getAttribute("src")).toStartWith("data:image/gif;");
+  expect(doc.getAttribute("src")).toBe("cid:doc");
+  expect(missing.getAttribute("src")).toBe("cid:missing");
+});
 
 const SUPPORT_EMAIL =
   '<table style="background:#fff;border:1px solid #e5e7eb"><tr><td><h1>Openship Support</h1>' +

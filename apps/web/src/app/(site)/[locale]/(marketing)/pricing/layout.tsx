@@ -19,7 +19,7 @@ import { faq } from "./_data";
 
 export const revalidate = 60;
 const DESCRIPTION =
-  "Compare OpenShip Cloud plans for CPU, RAM and storage. Every paid Cloud plan includes support, an uptime SLA and service credits.";
+  "Compare OpenShip plans for cloud hosting, VPS management and email. Compute plans renew at the same price every month or year.";
 const pageMetadata: Metadata = {
   title: "Pricing",
   description: DESCRIPTION,

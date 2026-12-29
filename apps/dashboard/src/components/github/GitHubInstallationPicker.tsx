@@ -107,8 +107,12 @@ export function GitHubInstallationPicker({
   return (
     <div className="space-y-5" aria-busy={pending !== null}>
       <div className="space-y-1.5">
-        <h2 className="text-xl font-semibold text-foreground">{copy.title}</h2>
+        <h2 className="break-words text-xl font-semibold text-foreground">
+          {copy.title}
+          {selection.workspaceName && <> · <bdi>{selection.workspaceName}</bdi></>}
+        </h2>
         <p className="text-sm text-muted-foreground">{copy.description}</p>
+        <p className="text-xs text-muted-foreground">{copy.sharedHint}</p>
       </div>
       <div className="max-h-80 space-y-2 overflow-y-auto">
         {selection.installations.map((installation) => (
@@ -126,6 +130,9 @@ export function GitHubInstallationPicker({
               </span>
               <span className="block text-xs text-muted-foreground">
                 {installation.connected ? copy.connected : copy.connect}
+                {installation.repositorySelection && (
+                  <> · {installation.repositorySelection === "all" ? copy.allRepositories : copy.selectedRepositories}</>
+                )}
               </span>
             </span>
             <Icon
@@ -135,7 +142,6 @@ export function GitHubInstallationPicker({
           </button>
         ))}
       </div>
-      <p className="text-xs text-muted-foreground">{copy.sharedHint}</p>
       {error && (
         <div role="alert" className="space-y-2 rounded-xl bg-danger-bg p-3 text-sm text-danger">
           <p>{error}</p>

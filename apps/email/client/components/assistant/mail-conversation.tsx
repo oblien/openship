@@ -1,4 +1,4 @@
-import { mailToolLabels, permissions } from "@/lib/agent-setup";
+import { mailToolLabels, permissions, sendingSummary } from "@/lib/agent-setup";
 import { useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
@@ -301,11 +301,7 @@ function MailChat({
             <AssistantIcon className="mb-4 size-6" />
             <h3 className="text-lg font-medium tracking-tight">A little help with your mail</h3>
             <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
-              {scopes.includes("mail:send-direct")
-                ? "Assistant can send mail without approval."
-                : scopes.includes("mail:send")
-                  ? "Review proposed sends in Scheduled."
-                  : "Sending is off."}{" "}
+              {sendingSummary(scopes)}.{" "}
               <Link to="/settings/agents" className="underline underline-offset-2">
                 Manage access
               </Link>

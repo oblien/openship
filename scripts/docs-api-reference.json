@@ -189,7 +189,7 @@
     "projects.remove": {
       "page": "projects",
       "section": "Lifecycle",
-      "description": "Tear down the project and remove its records; inspect the returned steps.",
+      "description": "Tear down the project and inspect the returned steps. Pass expectedDeploymentId to require the reviewed release.",
       "route": "DELETE /api/projects/:id"
     },
     "projects.getInfo": {
@@ -495,7 +495,7 @@
     "projects.disable": {
       "page": "projects",
       "section": "Lifecycle",
-      "description": "Disable the project runtime.",
+      "description": "Disable the project runtime. Pass expectedDeploymentId to stop only the reviewed release.",
       "route": "POST /api/projects/:id/disable"
     },
     "projects.retryRouting": {
@@ -3090,6 +3090,18 @@
       "description": "Link an existing Cloud server to this organization after verifying its administrator and account identity; return the local serverId for deployments.",
       "route": "POST /api/system/servers/managed/connect"
     },
+    "servers.usageConsumers": {
+      "page": "servers",
+      "section": "Server lifecycle",
+      "description": "Inspect connected server CPU and memory consumers or Docker storage by readable project on demand.",
+      "route": "GET /api/system/servers/:id/usage/consumers"
+    },
+    "servers.usageHistory": {
+      "page": "servers",
+      "section": "Server lifecycle",
+      "description": "Read connected server usage history with readable projects and top processes.",
+      "route": "GET /api/system/servers/:id/usage/history"
+    },
     "servers.usage": {
       "page": "servers",
       "section": "Managed servers",
@@ -3749,7 +3761,7 @@
     },
     "instance.exposeTunnel": {
       "page": "data-transfer",
-      "description": "Expose this instance via an edge tunnel.",
+      "description": "Hosted Edge Tunnels have been retired (HTTP 410).",
       "route": "POST /api/system/migration/start-tunnel"
     },
     "instance.switchBack": {
@@ -4112,8 +4124,14 @@
     "billing.getManagement": {
       "page": "billing",
       "section": "Hosted management",
-      "description": "Read hosted management pricing, paid access and the connected-server allowance.",
+      "description": "Read hosted management pricing, trial eligibility, access and the connected-server allowance.",
       "route": "GET /api/billing/manage"
+    },
+    "billing.startManagementTrial": {
+      "page": "billing",
+      "section": "Hosted management",
+      "description": "Start a one-month Manage Basic trial as the verified workspace owner. No card required.",
+      "route": "POST /api/billing/manage/trial"
     },
     "billing.purchaseManagement": {
       "page": "billing",
@@ -4192,6 +4210,12 @@
       "section": "Operations",
       "description": "Revoke your link for new referrals; accepted contracts retain their terms.",
       "route": "POST /api/referral-program/offers/revoke"
+    },
+    "referralProgram.deleteOffer": {
+      "page": "referrals",
+      "section": "Operations",
+      "description": "Remove a revoked link from your list while preserving referral and earnings history.",
+      "route": "POST /api/referral-program/offers/delete"
     },
     "referralProgram.referrals": {
       "page": "referrals",
@@ -4328,7 +4352,7 @@
     "mail.send": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Send text or HTML with optional attachments, inline images and reply headers using a domain-scoped OpenShip API key. The response confirms acceptance for delivery.",
+      "description": "Send transactional or approved list mail with a domain-scoped OpenShip API key. The response confirms acceptance for delivery.",
       "route": "POST /api/mail/send"
     },
     "servers.getFirewall": {
@@ -4745,6 +4769,18 @@
     "POST /api/projects/folder/files": {
       "page": "sources",
       "description": "Stage UTF-8 source files through JSON or MCP without Git (4 MB JSON limit)."
+    },
+    "GET /api/projects/folder/static": {
+      "page": "sources",
+      "description": "Check free upload availability and read the project, primary address and active deployment."
+    },
+    "POST /api/projects/folder/static/session": {
+      "page": "sources",
+      "description": "Reserve the project and get a private upload permit for a built site."
+    },
+    "POST /api/projects/folder/static/publish": {
+      "page": "sources",
+      "description": "Publish the completed upload with its signed session ID."
     },
     "POST /api/projects/folder/upload/:sessionId": {
       "page": "sources",
@@ -5563,6 +5599,10 @@
       "page": "referrals",
       "description": "Compatibility alias for POST /api/referral-program/offers/revoke. New clients use the referral-program route."
     },
+    "POST /api/affiliates/offers/delete": {
+      "page": "referrals",
+      "description": "Compatibility alias for POST /api/referral-program/offers/delete. New clients use the referral-program route."
+    },
     "GET /api/affiliates/referrals": {
       "page": "referrals",
       "description": "Compatibility alias for GET /api/referral-program/referrals. New clients use the referral-program route."
@@ -5638,6 +5678,11 @@
       "page": "mail",
       "section": "Worker administration",
       "description": "Install the domain’s managed sending configuration in webmail."
+    },
+    "POST /api/mail/marketing-webhook/:namespace": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Receive signed newsletter pause events for one workspace."
     },
     "GET /api/mail/discovery": {
       "page": "mail",
@@ -5898,6 +5943,11 @@
       "page": "mail",
       "section": "Managed sending",
       "description": "Read the purchase state, credited sends, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL."
+    },
+    "GET /api/mail/sending/queue": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read the workspace sending queue, newsletter capacity and delivery outcomes."
     },
     "GET /api/mail/sending/usage": {
       "page": "mail",

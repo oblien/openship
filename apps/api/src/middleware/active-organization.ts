@@ -13,6 +13,7 @@
  * preserved for forensic queries (who deployed, who restored).
  */
 
+import { hasOrganizationRole, type TeamRole } from "@repo/core";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { Context, Next } from "hono";
 import { repos } from "@repo/db";
@@ -134,10 +135,9 @@ export interface RequireRoleOptions {
 }
 
 export function requireRole(
-  min: "member" | "admin" | "owner",
+  min: TeamRole,
   options: RequireRoleOptions = {},
 ) {
-  const RANK = { member: 0, admin: 1, owner: 2 } as const;
   const targetOrg = options.targetOrg ?? "active";
 
   return async (c: Context, next: Next) => {
@@ -178,12 +178,9 @@ export function requireRole(
     if (!m) {
       return c.json({ error: "Not a member of this organization" }, 403);
     }
-    // Deny any role not in RANK rather than comparing `undefined`. A member row
-    // with role "restricted" used to make `RANK[role] < RANK[min]` evaluate
-    // `undefined < n` → false, so requireRole FAILED OPEN for exactly the
-    // least-trusted role.
-    const rank = RANK[m.role as keyof typeof RANK];
-    if (rank === undefined || rank < RANK[min]) {
+    // The route checks credential grants separately. This checks the member's
+    // current role in the target organization, including after a demotion.
+    if (!hasOrganizationRole(m, min)) {
       return c.json(
         { error: `Requires ${min} role`, code: "INSUFFICIENT_ROLE" },
         403,

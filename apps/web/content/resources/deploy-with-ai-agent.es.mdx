@@ -1,0 +1,32 @@
+---
+title: "Despliega una aplicación Next.js desde Git con un agente de IA"
+description: "Pide a Claude Code, Codex o Cursor que configure un proyecto de pruebas en OpenShip, defina una variable de entorno y verifique el despliegue."
+date: "2026-12-18"
+category: "Guide"
+imageAlt: "OpenShip muestra los comandos de compilación e inicio, el puerto y el nivel de registro de una aplicación Next.js en pruebas"
+author: "OpenShip Team"
+---
+
+Tu equipo necesita una URL para revisar un cambio en `main`. Como producción ya usa el mismo repositorio, asigna al agente un proyecto de pruebas independiente e indica el nombre del servidor.
+
+## Revisa el plan antes del primer despliegue
+
+Conecta GitHub a OpenShip y [tu editor mediante MCP](/agents#mcp). Permite el acceso al repositorio y al servidor de pruebas. El agente necesita permisos de escritura en proyectos para crear o configurar el proyecto y en despliegues para publicar la versión.
+
+> Inspecciona la rama `main` de `acme/storefront`. Busca `storefront-staging` en el servidor Staging. Muéstrame el framework, los comandos de compilación e inicio y el puerto. Espera antes de hacer cambios.
+
+Aquí esperamos Next.js, `npm run build`, `npm start` y el puerto `3000`. En un monorepo comprueba que los comandos se ejecuten en el paquete de la tienda.
+
+## Define una variable y despliega
+
+Esta tienda lee `LOG_LEVEL` y responde en `/health`. Usa la variable y la ruta de tu aplicación.
+
+> Reutiliza `storefront-staging` o créalo en Staging si falta. Aplica la configuración revisada y define solo `LOG_LEVEL=info`. Despliega `main` y devuelve el ID del despliegue, la URL y el resultado de la comprobación de estado. No cambies producción.
+
+OpenShip permite [actualizar variables individuales](/docs/api/projects#environment-variables). Introduce los secretos directamente en el panel. Deja intactos los valores ocultos.
+
+## Verifica la versión en ejecución
+
+Abre la URL y comprueba el commit desplegado. Una respuesta `200` de `/health` podría venir de la versión anterior. Si aparece `action_required`, pregunta qué decisión está pendiente antes de reintentar.
+
+Si falla la compilación, [pide al agente que proponga una corrección](/blog/ai-agent-deployment-failures).

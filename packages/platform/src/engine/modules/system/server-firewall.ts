@@ -3,7 +3,7 @@ import { connectedOblienVm } from "../../lib/connected-oblien-vm";
 import { assertServerExecution } from "./server-access";
 import { AppError } from "@repo/core";
 import type { ServerDependencies } from "../../../servers";
-import type { FirewallReadState } from "oblien";
+import type { FirewallReadState } from "@repo/adapters";
 
 type Ports = { start: number; end: number };
 function portRules(ports: number[], ranges: Ports[] = [], all = false) {

@@ -13,6 +13,10 @@ Open your plan under **Emails → Sending**, select a verified domain, and creat
 
 For a two-way address such as `support@example.com`, create a mailbox or an alias that forwards to an inbox, and point the domain’s MX at the receiving mail server. You can also direct replies from a send-only address to that support inbox. [See the SDK and HTTP examples](/docs/api/mail#send-from-an-address-without-an-inbox).
 
+For newsletters, enable mailbox sending for the domain here, then open **Newsletters** in webmail.
+See [Email newsletters and campaigns](/docs/guides/email-webmail/newsletters) for marketing access,
+subscriber groups and the campaign queue.
+
 ## Sender names in webmail
 
 In **Settings → General → Sender name**, enter the name recipients should see and choose **Save changes**. For example, the composer shows `Alex from Support <alex@example.com>`. Leave the field blank to use just the address. Each mailbox has its own setting on shared, dedicated, and self-hosted webmail. To change the name for one message, click the pen beside **From** in Compose. **Recipients will see** previews the result. Choose **Use mailbox default** to restore your usual name. A one-message edit leaves your default in place for the next message. Scheduled messages keep the name chosen when they were queued.
@@ -213,6 +217,19 @@ creates a new one — DKIM is generated automatically, and a per-domain DNS bann
 its MX/SPF/DKIM/DMARC records before mail flows. Row actions let you **Edit** (description, default quota,
 active) or **Delete** (with a cascade checkbox when a domain still has mailboxes or aliases). Newly-added
 domains show a reputation warm-up banner.
+
+Self-hosted servers create a `postmaster@` mailbox for each new domain by default. To forward mail to
+an existing inbox, open **Add domain → Advanced** and enter the address in **Forward postmaster@ to**.
+OpenShip saves the domain and alias together. If forwarding fails, correct the address or server
+configuration and try adding the domain again.
+
+If your outbound relay handles all senders, the DNS banner reminds you to verify the new domain with
+the provider. A provider that requires verification may reject mail until you finish this step.
+
+On ports 587 and 465, the standard OpenShip Mail container removes `User-Agent`, `X-Mailer` and
+`X-Android-Message-ID` from the outgoing message. This rule leaves attached messages and incoming
+mail on port 25 alone. If you configured a custom Postfix cleanup service or gave the cleanup
+service its own header checks, your policy takes precedence.
 
 ### Mailboxes
 

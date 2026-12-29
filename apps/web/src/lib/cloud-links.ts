@@ -17,9 +17,10 @@ export function cloudPlanHref(planId?: string, interval?: "monthly" | "annual"):
   return url.toString();
 }
 
-export function managePlanHref(plan?: "basic" | "priority"): string {
+export function managePlanHref(plan?: "basic" | "priority", interval?: "monthly" | "annual"): string {
   const url = new URL("/billing/manage", CLOUD_DASHBOARD_URL);
   if (plan) url.searchParams.set("plan", plan);
+  if (plan && interval === "annual") url.searchParams.set("interval", interval);
   return url.toString();
 }
 

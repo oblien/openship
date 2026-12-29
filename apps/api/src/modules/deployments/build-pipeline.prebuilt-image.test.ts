@@ -159,7 +159,8 @@ vi.mock("@repo/adapters", async (importOriginal) => {
 
 vi.mock("../../lib/controller-helpers", () => ({ platform: vi.fn() }));
 
-vi.mock("@repo/platform/engine/lib/deployment-runtime", () => ({
+vi.mock("@repo/platform/engine/lib/deployment-runtime", async (original) => ({
+  ...await original<typeof import("@repo/platform/engine/lib/deployment-runtime")>(),
   disposeRuntime: vi.fn(),
   resolveDeploymentRuntime: vi.fn(),
   resolveDeploymentPlatform: vi.fn(),

@@ -3,6 +3,7 @@ import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostic
 import type { Context, Next } from "hono";
 import { randomUUID } from "node:crypto";
 import { repos, type PublicPersonalAccessToken } from "@repo/db";
+import { contextUser, type AuthenticatedUser } from "@repo/platform";
 import { MAIL_SEND_PATH, MAIL_SERVICE_HEADER, MAIL_TENANT_TOKEN_PREFIX } from "@repo/contracts/managed-mail";
 import { SDK_SCOPE_HEADER, ValidationError } from "@repo/contracts";
 import { auth } from "@repo/platform/engine/lib/auth";
@@ -124,7 +125,7 @@ export function enforceBoundOrgAndReadOnly(
 async function finishBearer(
   c: Context,
   next: Next,
-  user: { id: string; email?: string | null; name?: string | null },
+  user: AuthenticatedUser,
   principalId: string,
   boundOrg: string | null,
   patScope: { tokenId: string; scoped: boolean } | undefined,
@@ -343,7 +344,7 @@ async function tryBearerAuth(
   );
 }
 
-export async function authMiddleware(c: Context, next: Next) {
+export async function authMiddleware(c: Context, next: Next, policy?: { freshSession?: boolean }) {
   // ── 0. Bearer credential (PAT `opsh_pat_…` or OAuth MCP token) ──────
   // Handled before Better Auth so a bearer is never mis-parsed as a cookie
   // session. Both kinds resolve through one path (resolveBearerIdentity);
@@ -356,6 +357,7 @@ export async function authMiddleware(c: Context, next: Next) {
   try {
     session = await auth.api.getSession({
       headers: c.req.raw.headers,
+      ...(policy?.freshSession && { query: { disableCookieCache: true } }),
     });
   } catch (err) {
     // HIGH F2: a thrown error from getSession (DB outage, decryption
@@ -443,7 +445,7 @@ export async function authMiddleware(c: Context, next: Next) {
  */
 async function applyAuthedRequest(
   c: Context,
-  user: { id: string; email?: string | null; name?: string | null },
+  user: AuthenticatedUser,
   session: { id?: string; userId?: string; activeOrganizationId?: string | null } | null,
   sessionKind: SessionKind,
   patScope?: { tokenId: string; scoped: boolean },
@@ -492,11 +494,7 @@ async function applyAuthedRequest(
   c.set(
     "ctx",
     buildRequestContext({
-      user: {
-        id: user.id,
-        email: (user as { email?: string | null }).email ?? "",
-        name: (user as { name?: string | null }).name ?? null,
-      },
+      user: contextUser(user),
       organizationId: orgId,
       role,
       membershipId: membership.id,

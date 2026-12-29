@@ -27,10 +27,11 @@ import { randomBytes } from "node:crypto";
 import { resolvePinnedHost } from "../../system/outbound-target";
 import { decryptCredential } from "../common/credentials";
 import { registerDestination } from "../registry";
-import { safeErrorMessage } from "@repo/core";
+import { mapConcurrent, safeErrorMessage } from "@repo/core";
 import type {
   BackupDestination,
   BackupDestinationRow,
+  BackupUploadSession,
   DestinationCapability,
   HeadInfo,
   ListOpts,
@@ -64,6 +65,10 @@ const UPLOAD_BUFFER_BYTES = 8 * 1024 * 1024;
 // Stay below ssh2's default write packet limit for non-OpenSSH peers too.
 const SFTP_WRITE_CHUNK_BYTES = 31 * 1024;
 const SFTP_CONTROL_TIMEOUT_MS = 10_000;
+// ssh2's ReadStream waits for each reply. Keep several independent ranges in flight
+// without buffering a second block or issuing an unbounded number of requests.
+const READ_RANGE_BYTES = 64 * 1024;
+const READ_CONCURRENCY = 8;
 
 async function* sftpWriteChunks(body: Readable): AsyncGenerator<Buffer> {
   for await (const value of body) {
@@ -79,6 +84,7 @@ function sftpRequest<T = void>(
   label: string,
   start: (done: (error?: Error | null, value?: T) => void) => void,
   signal?: AbortSignal,
+  timeoutMs = SFTP_CONTROL_TIMEOUT_MS,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -93,7 +99,7 @@ function sftpRequest<T = void>(
     const onAbort = () => finish(signal?.reason ?? new Error("SFTP connection closed"));
     const timer = setTimeout(
       () => finish(new Error(`SFTP ${label} timed out`)),
-      SFTP_CONTROL_TIMEOUT_MS,
+      timeoutMs,
     );
     signal?.addEventListener("abort", onAbort, { once: true });
     if (signal?.aborted) return onAbort();
@@ -104,6 +110,40 @@ function sftpRequest<T = void>(
       finish(error as Error);
     }
   });
+}
+
+async function readStoredBlock(
+  sftp: SFTPWrapper,
+  signal: AbortSignal,
+  path: string,
+  size: number,
+): Promise<Buffer> {
+  const handle = await sftpRequest<Buffer>("block open", done => sftp.open(path, "r", done), signal);
+  try {
+    // The recorded gzip size is bounded by incrementalBackupStorage. Probe one byte
+    // past it too: a file that grew since stat must not pass on a valid prefix.
+    const bytes = Buffer.allocUnsafe(size + 1);
+    const starts = Array.from({ length: Math.ceil(size / READ_RANGE_BYTES) }, (_, i) => i * READ_RANGE_BYTES);
+    starts.push(size);
+    await mapConcurrent(starts, READ_CONCURRENCY, async start => {
+      const end = start === size ? size + 1 : Math.min(start + READ_RANGE_BYTES, size);
+      let offset = start;
+      while (offset < end) {
+        const count = await sftpRequest<number>("block read", done => {
+          sftp.read(handle, bytes, offset, end - offset, offset, done);
+        }, signal, TRANSFER_IDLE_TIMEOUT_MS);
+        if (start === size) {
+          if (count) throw new Error("Backup object is larger than its recorded size");
+          return;
+        }
+        if (!count) throw new Error("Backup object is shorter than its recorded size");
+        offset += count; // Short non-EOF reads are legal even within a range.
+      }
+    });
+    return bytes.subarray(0, size);
+  } finally {
+    await sftpRequest("block close", done => sftp.close(handle, done), signal);
+  }
 }
 
 interface ConnectionConfig {
@@ -331,25 +371,35 @@ class SftpDestinationImpl implements BackupDestination {
     }
   }
 
-  async withUploadSession<T>(work: (put: BackupDestination["put"]) => Promise<T>): Promise<T> {
+  async withUploadSession<T>(work: (session: BackupUploadSession) => Promise<T>): Promise<T> {
     const release = new AbortController();
     let ready: Promise<SftpUploadSession> | undefined;
     let closed: Promise<void> | undefined;
+    const connect = () => ready ??= new Promise<SftpUploadSession>((resolve, reject) => {
+      closed = this.withSftp((sftp, signal) => {
+        resolve({ sftp, signal, directories: new Set() });
+        return new Promise<void>((done) => {
+          release.signal.addEventListener("abort", () => done(), { once: true });
+        });
+      }, undefined, release.signal).catch(reject);
+    });
     try {
-      return await work(async (key, body) => {
-        ready ??= new Promise((resolve, reject) => {
-          closed = this.withSftp((sftp, signal) => {
-            resolve({ sftp, signal, directories: new Set() });
-            return new Promise<void>((done) => {
-              release.signal.addEventListener("abort", () => done(), { once: true });
-            });
-          }, undefined, release.signal).catch(reject);
-        });
-        const session = await ready.catch(error => {
-          body.destroy();
-          throw error;
-        });
-        return this.putObject(key, body, session);
+      return await work({
+        put: async (key, body) => {
+          const session = await connect().catch(error => {
+            body.destroy();
+            throw error;
+          });
+          return this.putObject(key, body, session);
+        },
+        head: async key => {
+          const { sftp, signal } = await connect();
+          return this.statObject(sftp, signal, this.fullPath(key));
+        },
+        readBlock: async (key, size) => {
+          const { sftp, signal } = await connect();
+          return readStoredBlock(sftp, signal, this.fullPath(key), size);
+        },
       });
     } finally {
       release.abort();
@@ -523,22 +573,19 @@ class SftpDestinationImpl implements BackupDestination {
 
   async head(key: string): Promise<HeadInfo | null> {
     const target = this.fullPath(key);
-    return this.withSftp(
-        (sftp, signal) =>
-          sftpRequest<HeadInfo | null>("file stat", (done) => {
-            sftp.stat(target, (err, stats) => {
-              if (err) {
-                const code = (err as { code?: number }).code;
-                if (code === 2) return done(null, null); // SFTP_STATUS_NO_SUCH_FILE
-                return done(err);
-              }
-              done(null, {
-                sizeBytes: stats.size,
-                uploadedAt: new Date(stats.mtime * 1000),
-              });
-            });
-          }, signal),
-      );
+    return this.withSftp((sftp, signal) => this.statObject(sftp, signal, target));
+  }
+
+  private statObject(sftp: SFTPWrapper, signal: AbortSignal, target: string) {
+    return sftpRequest<HeadInfo | null>("file stat", (done) => {
+      sftp.stat(target, (err, stats) => {
+        if (err) {
+          if ("code" in err && err.code === 2) return done(null, null); // SFTP_STATUS_NO_SUCH_FILE
+          return done(err);
+        }
+        done(null, { sizeBytes: stats.size, uploadedAt: new Date(stats.mtime * 1000) });
+      });
+    }, signal);
   }
 
   async list(prefix: string, opts?: ListOpts): Promise<ListPage> {

@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { MailIcon } from '@/components/icons/mail-icons';
-import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import { MailboxAvatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -8,37 +8,55 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { senderDisplayNameSchema } from '@zero/server/schemas';
 import { m } from '@/paraglide/messages';
 
-type Props = {
-  email: string;
-  defaultName: string;
+type EditableSender = {
+  readOnly?: false;
   aliases: { email: string; name?: string; primary: boolean }[];
   override?: string;
   onSelectAddress: (email: string) => void;
   onChange: (value: string | null) => void;
 };
 
-export function ComposerSender({ email, defaultName, aliases, override, onSelectAddress, onChange }: Props) {
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  const name = override ?? defaultName;
-  const preview = name.trim() ? `${name.trim()} <${email}>` : email;
-  const validation = senderDisplayNameSchema.safeParse(name);
+type Props = {
+  email: string;
+  defaultName: string;
+  picture?: string | null;
+} & ({ readOnly: true } | EditableSender);
 
+export function ComposerSender(props: Props) {
+  const { email, defaultName, picture } = props;
+  const name = props.readOnly ? defaultName : props.override ?? defaultName;
+  const preview = name.trim() ? `${name.trim()} <${email}>` : email;
+  const identity = (
+    <>
+      <MailboxAvatar account={{ email, name }} image={picture} className="size-5 shrink-0 rounded-full" />
+      <span className="truncate">{preview}</span>
+    </>
+  );
+  const chip = "flex min-w-0 items-center gap-1.5 rounded-full border px-2 py-1 text-sm text-black dark:text-white";
   return (
     <div className="flex shrink-0 items-center gap-2 border-b border-[#E7E7E7] px-3 py-2 dark:border-[#252525]">
       <span className="text-sm font-medium text-muted-foreground dark:text-[#8C8C8C]">
         {m['pages.settings.general.fromLabel']()}:
       </span>
+      {props.readOnly ? <span className={chip} title={preview}>{identity}</span> : (
+        <SenderEditor {...props} name={name} preview={preview} triggerClass={chip}>{identity}</SenderEditor>
+      )}
+    </div>
+  );
+}
+
+function SenderEditor({ email, name, aliases, override, onSelectAddress, onChange, preview, triggerClass, children }:
+  EditableSender & { email: string; name: string; preview: string; triggerClass: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const validation = senderDisplayNameSchema.safeParse(name);
+
+  return (
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button type="button" aria-label={`Edit sender name, ${preview}`}
-            className="flex min-w-0 items-center gap-1 rounded-full border px-2 py-1 text-sm text-black hover:underline focus-visible:ring-2 focus-visible:ring-ring dark:text-white">
-            <Avatar aria-hidden className="size-5 shrink-0">
-              <AvatarFallback className="bg-offsetLight text-xs font-bold text-muted-foreground dark:bg-[#373737] dark:text-[#9B9B9B]">
-                {email.charAt(0).toUpperCase()}
-              </AvatarFallback>
-            </Avatar>
-            <span className="truncate">{preview}</span>
+            className={triggerClass + " hover:underline focus-visible:ring-2 focus-visible:ring-ring"}>
+            {children}
             <MailIcon name="pen" className="size-4 shrink-0 text-muted-foreground" />
           </button>
         </PopoverTrigger>
@@ -85,6 +103,5 @@ export function ComposerSender({ email, defaultName, aliases, override, onSelect
           </div>
         </PopoverContent>
       </Popover>
-    </div>
   );
 }

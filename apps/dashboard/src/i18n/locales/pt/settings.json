@@ -136,7 +136,6 @@
     "connectPrompt": "Conecte sua conta do GitHub para implantar repositórios",
     "checkingConnection": "Verificando conexão…",
     "addAccount": "Adicionar conta",
-    "installApp": "Instalar GitHub App",
     "manageOnGithub": "Gerenciar no GitHub",
     "disconnect": "Desconectar",
     "disconnectTitle": "Desconectar {label}",
@@ -719,6 +718,7 @@
       "moveCodeHint": "No Desktop de destino, abra Configurações → Instância → {more} → {receive}. Escolha {paste} e cole este código.",
       "receiveCodeHint": "Na origem, abra Configurações → Instância → {move} ou {another}, depois {existing}. Cole o código de recebimento criado aqui.",
       "codeExpiry": "Expira em 10 minutos. Mantenha este código em segredo.",
+      "encryptedBackupRecovery": "Antes de transferir o histórico de backups criptografados, salve o valor original de organizationId, as chaves dos objetos e os metadados das execuções. Guarde o BETTER_AUTH_SECRET original separadamente. A chave fica na origem.",
       "replaceDestinationConfirmation": "Transferir todos os espaços de trabalho, usuários e credenciais para o destino. Seus dados existentes são substituídos após salvar um snapshot de recuperação."
     },
     "title": "Instância",

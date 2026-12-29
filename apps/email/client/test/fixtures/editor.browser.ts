@@ -41,6 +41,7 @@ Object.assign(window, {
     let sentAs: string | undefined;
     function Composer({ name }: { name: string }) {
       const editor = useComposeEditor({
+        initialValue: '<p>Saved draft</p><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="Banner">',
         onModEnter: () => { sentAs = name; return true; },
       });
       return createElement(EditorContent, { editor });
@@ -48,6 +49,7 @@ Object.assign(window, {
     try {
       flushSync(() => root.render(createElement(Composer, { name: "" })));
       flushSync(() => root.render(createElement(Composer, { name: "Osama from OpenShip" })));
+      if (!composer.querySelector('img[alt="Banner"]')) throw new Error("Saved draft lost its image");
       const mac = /Mac/.test(navigator.platform);
       composer.querySelector('[contenteditable="true"]')!.dispatchEvent(new KeyboardEvent("keydown", {
         key: "Enter", code: "Enter", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true,

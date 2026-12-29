@@ -175,7 +175,6 @@
     "connectPrompt": "Depoları dağıtmak için GitHub hesabınızı bağlayın",
     "checkingConnection": "Bağlantı kontrol ediliyor…",
     "addAccount": "Hesap ekle",
-    "installApp": "GitHub Uygulamasını Kur",
     "manageOnGithub": "GitHub'da Yönet",
     "disconnect": "Bağlantıyı Kes",
     "disconnectTitle": "{label} Bağlantısını Kes",
@@ -758,6 +757,7 @@
       "moveCodeHint": "Alıcı Desktop cihazında Ayarlar → Örnek → {more} → {receive} yolunu açın. {paste} seçeneğini seçin ve bu kodu yapıştırın.",
       "receiveCodeHint": "Kaynakta Ayarlar → Örnek → {move} veya {another}, ardından {existing} yolunu açın. Burada oluşturulan alma kodunu yapıştırın.",
       "codeExpiry": "10 dakika sonra süresi dolar. Bu kodu gizli tutun.",
+      "encryptedBackupRecovery": "Şifrelenmiş yedek geçmişini taşımadan önce kaynaktaki organizationId değerini, nesne anahtarlarını ve çalıştırma meta verilerini kaydedin. Özgün BETTER_AUTH_SECRET değerini ayrı bir yerde tutun. Anahtar kaynakta kalır.",
       "replaceDestinationConfirmation": "Tüm çalışma alanlarını, kullanıcıları ve kimlik bilgilerini hedefe taşıyın. Kurtarma anlık görüntüsü kaydedildikten sonra hedefin mevcut verileri değiştirilir."
     },
     "title": "Kurulum",

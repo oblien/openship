@@ -13,7 +13,7 @@ export function MailWelcomeCard({ title, description, visual = "inbox", children
   title: string;
   description: string;
   visual?: "inbox" | "webmail-address";
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   const { t } = useI18n();
   return (

@@ -121,6 +121,15 @@ function runProjectLock<T>(
   }, signal);
 }
 
+/** A folder deployment has no tenant runtime. Its Pages address is also
+ * its cleanup identity and must survive project configuration edits. */
+export function staticUploadProjectError() {
+  return new AppError(
+    "This project serves uploaded files. Upload a new folder to replace them or delete the project to release its address.",
+    409, "STATIC_UPLOAD_PROJECT",
+  );
+}
+
 /**
  * The sole admission gate for code that can mutate a project's live remote
  * state (routes, certificates, or equivalent) after its DB mutation commits.
@@ -138,6 +147,7 @@ export function withLiveProjectRuntimeMutation<T>(
     const project = await repos.project.findById(projectId);
     if (!project || project.deletionInProgress) return undefined;
     await assertRuntimeTransitionSettled(projectId);
+    if (project.staticPublisherKey) throw staticUploadProjectError();
     return mutate(project);
   });
 }

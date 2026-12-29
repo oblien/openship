@@ -74,10 +74,12 @@ export const deployCommand = new Command("deploy")
   .option("--smart-route", "Rebuild only services changed since the active deploy")
   .option("--refresh", "Re-apply current env to the active deploy (no git pull, no rebuild)")
   .option("--accept-compose-changes", "Accept the current Compose source as reviewed for this deploy")
+  .option("--artifact <file>", "Upload a prebuilt application ZIP to self-hosted Docker")
+  .option("--entry <path>", "Select an entry point inside --artifact when multiple apps are present")
   .option("--folder", "Upload the current folder as source (also works inside a Git repository)")
   .option(
     "--name <name>",
-    "Project name for a folder (non-git) deploy (defaults to the directory name)",
+    "Project name for a folder or artifact upload",
   )
   .option("--server <id>", "Registered server ID (see `openship server list`)")
   .option("--watch", "Stream the deployment logs until it finishes")
@@ -108,7 +110,15 @@ export const deployCommand = new Command("deploy")
       );
       exitCommand(1);
     }
-    const folderUpload = path !== undefined || opts.folder || (!inGitRepo && !gitOnlyFlags && opts.name);
+    if (
+      (opts.entry !== undefined && (!opts.entry.trim() || !opts.artifact)) ||
+      (opts.artifact !== undefined && (!opts.artifact.trim() || path !== undefined || opts.folder ||
+        gitOnlyFlags || opts.serviceIds || opts.forceAll))
+    ) {
+      err("Use --artifact <file> with optional --entry <path> and no source path, folder, service or Git flags.");
+      exitCommand(1);
+    }
+    const folderUpload = opts.artifact || path !== undefined || opts.folder || (!inGitRepo && !gitOnlyFlags && opts.name);
     const targetProjectId: string | undefined = opts.project || link?.projectId;
     if (!inGitRepo && !gitOnlyFlags && !folderUpload && !targetProjectId) {
       err(
@@ -128,10 +138,12 @@ export const deployCommand = new Command("deploy")
     let payload: Record<string, unknown> | undefined;
 
     if (folderUpload) {
-      const spinner = isJsonMode() ? null : ora("Deploying folder").start();
+      const spinner = isJsonMode() ? null : ora("Deploying source").start();
       try {
         const result = await getShipClient().deploy({
-          source: { type: "directory", path: sourceDirectory },
+          source: opts.artifact
+            ? { type: "artifact", path: resolve(opts.artifact), entry: opts.entry }
+            : { type: "directory", path: sourceDirectory },
           name: opts.name,
           projectId: opts.project || link?.projectId,
           environment: env,
@@ -146,9 +158,12 @@ export const deployCommand = new Command("deploy")
           success: true,
           deployment_id: result.deployment_id,
           project_id: result.project_id,
+          ...(result.artifact && { artifact: result.artifact }),
           ...(result.configDiagnostics && { configDiagnostics: result.configDiagnostics }),
         };
         spinner?.succeed(deploymentId ? `Deployment queued: ${deploymentId}` : "Deployment queued");
+        if (result.artifact && !isJsonMode())
+          info(result.artifact.entry + " (" + result.artifact.runtime + ")");
         // AFTER the spinner resolves, or these lines land mid-spinner-frame. The
         // deploy already went ahead on whatever parsed (#641) — this only says
         // which parts of openship.json didn't apply. The server strips control
@@ -160,7 +175,7 @@ export const deployCommand = new Command("deploy")
         for (const w of result.configDiagnostics?.warnings ?? []) info(`    ⚠ ${w}`);
       } catch (e) {
       rethrowCommandExit(e);
-        spinner?.fail("Folder deploy failed");
+        spinner?.fail("Source deploy failed");
         err(e instanceof ApiError ? e.message : String(e));
         exitCommand(1);
       }

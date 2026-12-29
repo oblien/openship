@@ -328,6 +328,9 @@ try {
     assert.equal(invoke(installed, home, ["--version"]), version);
     assert.equal(JSON.parse(readFileSync(join(home, "cli-install.json"), "utf8")).tag, `v${version}`);
     assert.equal(readlinkSync(join(home, "cli/current")), `v${version}`);
+    const binding = readFileSync(join(home, "cli/current/.runtime"), "utf8").trim();
+    const runtime = binding === "system" ? process.execPath : join(home, "runtime", binding, "bin/node");
+    run(runtime, ["-e", "const c = require('node:crypto'); if (!c.encapsulate || !c.decapsulate) process.exit(1)"]);
   }
   await verifyAccess(home, savedCookie);
   const after = envFile(home);

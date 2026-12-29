@@ -14,7 +14,7 @@ import { Icon as UiIcon } from "@repo/ui/icons";
  * you set the rules once.
  *
  * Self-hosted / desktop only (the SaaS has no operator-managed infra) and
- * owner-gated like the other instance-level cards.
+ * visible to instance administrators.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -22,27 +22,19 @@ import Link from "next/link";
 
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { systemApi } from "@/lib/api/system";
-import { authClient, useSession } from "@/lib/auth-client";
+import { useInstanceAdmin } from "@/context/AuthContext";
 import { usePlatform } from "@/context/PlatformContext";
 import { useToast } from "@/context/ToastContext";
 import { SettingsSection } from "./SettingsSection";
 import { SettingsToggleRow } from "./SettingsToggleRow";
 
-/** Same narrow cast the other instance cards use to reach the org member list. */
-const orgClient = (authClient as unknown as {
-  organization: {
-    listMembers: () => Promise<{ data?: { members?: Array<{ userId: string; role: string }> } }>;
-  };
-}).organization;
-
 export function InfrastructureTab() {
   const { t } = useI18n();
-  const { data: session } = useSession();
+  const isInstanceAdmin = useInstanceAdmin();
   const { isServerHost } = usePlatform();
   const { showToast } = useToast();
   const copy = t.settings.infrastructure;
 
-  const [isOwner, setIsOwner] = useState<boolean | null>(null);
   const [autoUpdateInfra, setAutoUpdateInfra] = useState(false);
   const [autoScanInfra, setAutoScanInfra] = useState(true);
   /** Whether this box is a deploy target for itself (#527). `fromEnv` is set when
@@ -54,26 +46,7 @@ export function InfrastructureTab() {
   const [rollup, setRollup] = useState<{ attention: number; updates: number } | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    orgClient
-      .listMembers()
-      .then((res) => {
-        if (cancelled) return;
-        const me = res.data?.members?.find((m) => m.userId === session?.user?.id);
-        setIsOwner(me?.role === "owner");
-      })
-      .catch((diagnosticFailure) => {
-        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/settings/_components/InfrastructureTab");
-        if (!cancelled) setIsOwner(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [session?.user?.id]);
-
-  // Owner-only, so don't spend the reads until we know.
-  useEffect(() => {
-    if (isOwner !== true) return;
+    if (!isInstanceAdmin) return;
     let cancelled = false;
     void Promise.all([
       systemApi.containerIssues().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/settings/_components/InfrastructureTab"); return null; }),
@@ -105,7 +78,7 @@ export function InfrastructureTab() {
     return () => {
       cancelled = true;
     };
-  }, [isOwner, isServerHost]);
+  }, [isInstanceAdmin, isServerHost]);
 
   const toggleAutoInfra = useCallback((v: boolean) => {
     setAutoUpdateInfra(v);
@@ -132,8 +105,7 @@ export function InfrastructureTab() {
     [copy, hostControlFromEnv, showToast],
   );
 
-  // Same rule as the other instance cards: non-owners see nothing, not a denied card.
-  if (isOwner !== true) return null;
+  if (!isInstanceAdmin) return null;
 
   const parts = rollup
     ? [

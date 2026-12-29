@@ -34,25 +34,34 @@ export class ClusterImageBuilder {
     const result = await builder.build(config, logger);
     if (!result.imageRef || result.status === "failed" || result.status === "cancelled")
       return result;
+    const imageRef = await this.publish(result.imageRef, config.sessionId, logger, true);
+    return { ...result, imageRef, artifactOwned: false };
+  }
+
+  /** The running Docker image is retained through migration and rollback. */
+  async publish(source: string, sessionId: string, logger?: BuildLogger, removeBuild = false) {
+    if (!this.options.imageRepository)
+      throw new Error("Choose a registry repository for cluster source builds.");
+    const builder = await this.buildRuntime();
     logger?.log(
       "Publishing this release so every eligible cluster server can pull the same image.\n",
     );
-    await this.rememberArchitecture(result.imageRef, builder);
-    const publishedTag = clusterBuildImageTag(this.options.imageRepository, config.sessionId);
+    await this.rememberArchitecture(source, builder);
+    const publishedTag = clusterBuildImageTag(this.options.imageRepository, sessionId);
     try {
       const imageRef = await builder.publishImage(
-        result.imageRef,
+        source,
         publishedTag,
         this.options.signal(),
       );
-      this.artifacts.set(imageRef, this.artifacts.get(result.imageRef)!);
-      return { ...result, imageRef, artifactOwned: false };
+      this.artifacts.set(imageRef, this.artifacts.get(source)!);
+      return imageRef;
     } finally {
       // Cluster nodes pull from the registry; the builder's generated aliases
       // are disposable cache, not the retained release artifact.
       for (const image of [
         publishedTag,
-        ...(ownsBuiltImage(result.imageRef) ? [result.imageRef] : []),
+        ...(removeBuild && ownsBuiltImage(source) ? [source] : []),
       ]) {
         await builder.removeImage(image).catch((error) => {
           observeCaughtError(error, "adapters/runtime/cluster-image-builder");

@@ -541,6 +541,7 @@ export async function compareCommits(
   const request = (async (): Promise<CompareCommitsResult | null> => {
     try {
       const data = await githubFetch<{
+        behind_by?: number;
         files?: Array<{ filename: string; previous_filename?: string }>;
       }>({
         ctx,
@@ -548,7 +549,11 @@ export async function compareCommits(
         repo,
         url: `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
       });
-      const returnedFiles = data.files ?? [];
+      // GitHub compares from the merge base. After a rebase, the live
+      // revision can contain changes absent from that file list. Neither
+      // path selection nor the Compose scan may use an incomplete diff.
+      if ((data.behind_by ?? 0) > 0 || !data.files) return null;
+      const returnedFiles = data.files;
       const out = new Set<string>();
       for (const f of returnedFiles) {
         if (f.filename) out.add(f.filename);

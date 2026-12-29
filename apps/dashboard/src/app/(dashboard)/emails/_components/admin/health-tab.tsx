@@ -301,7 +301,7 @@ export function ReachabilitySection({
 }) {
   const { t } = useI18n();
   const h = t.emailsAdmin.health;
-  const providerBlocked =
+  const publicPortsBlocked =
     reachability?.status === "fail" &&
     reachability.ports.some((port) => port.status === "blocked");
   return (
@@ -339,9 +339,9 @@ export function ReachabilitySection({
         <ReachabilitySkeleton />
       ) : reachability ? (
         <>
-          {providerBlocked && (
+          {publicPortsBlocked && (
             <div className="px-5 py-3 text-sm text-danger border-b border-danger-border bg-danger-bg">
-              {h.reachability.remediation}
+              {reachability.detail ?? h.reachability.remediation}
             </div>
           )}
           {reachability.status === "unknown" && reachability.detail && (

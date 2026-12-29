@@ -9,7 +9,7 @@ import { member, organization } from "../schema/organization";
 // rather than re-derived here, so there is one definition of each row shape.
 import type { NewProjectGroup } from "./project-group.repo";
 import type { NewService } from "./service.repo";
-import { personalAccessTokenGrant } from "../schema/personal-access-token-grant";
+import { insertPatGrants } from "./personal-access-token-grant.repo";
 import { personalAccessToken } from "../schema/personal-access-token";
 import { assertCloudWorkspacePlacement } from "./cloud-workspace.repo";
 import {
@@ -66,6 +66,29 @@ async function lockImportCredential(
 }
 
 export type NewProject = typeof project.$inferInsert;
+type ProjectCreatorAccess = { tokenId: string };
+
+/** Both simple and multi-record creation commit placement, the project and
+ * the scoped creator's grant together. A revoked credential rolls it all back. */
+async function insertProject(tx: DatabaseTransaction, row: NewProject, access?: ProjectCreatorAccess) {
+  await assertCloudWorkspacePlacement(tx, row);
+  if (access) {
+    const [token] = await tx.select().from(personalAccessToken)
+      .where(eq(personalAccessToken.id, access.tokenId)).for("update");
+    if (!token || token.revokedAt || (token.expiresAt && token.expiresAt.getTime() <= Date.now()))
+      throw new UnauthorizedError("Project creation credential is no longer valid");
+    if (token.readOnly || token.organizationId !== row.organizationId)
+      throw new ForbiddenError("Project creation credential cannot write to this organization");
+  }
+  const [created] = await tx.insert(project).values(row).returning();
+  if (access) {
+    await insertPatGrants(tx, access.tokenId, [{
+      resourceType: "project", resourceId: created!.id, permissions: ["read", "write", "admin"],
+    }]);
+  }
+  return created!;
+}
+
 export type EnvVar = typeof envVar.$inferSelect;
 export type NewEnvVar = typeof envVar.$inferInsert;
 
@@ -103,6 +126,11 @@ function envVarScope(projectId: string, environment?: string, serviceId?: string
  * join `deployment` on `project.active_deployment_id`, which is what makes the
  * fallback readable at all.
  */
+const ownedActiveDeployment = and(
+  eq(project.activeDeploymentId, deployment.id),
+  eq(project.id, deployment.projectId),
+  eq(project.organizationId, deployment.organizationId),
+);
 const boundServerId = sql<string>`coalesce(${project.serverId}, ${deployment.meta} ->> 'serverId')`;
 
 /** Older project and group rows predate the provider column. */
@@ -379,12 +407,18 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       };
     },
 
+    async findStaticUpload(organizationId: string) {
+      return db.query.project.findFirst({
+        where: and(eq(project.organizationId, organizationId), isNotNull(project.staticPublisherKey), isNull(project.deletedAt)),
+      });
+    },
+
     /** Teardown needs both the project and its credential, including after a partial release. */
     async hasHostedDestinations(organizationId: string): Promise<boolean> {
       const rows = await db.select({ id: project.id }).from(project).where(and(
         eq(project.organizationId, organizationId),
         isNull(project.deletedAt),
-        or(isNotNull(project.awsRelease), isNotNull(project.cloudflareRelease)),
+        or(isNotNull(project.awsRelease), isNotNull(project.cloudflareRelease), isNotNull(project.staticPublisherKey)),
       )).limit(1);
       return rows.length > 0;
     },
@@ -649,7 +683,7 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
 
     async create(
       data: Omit<NewProject, "id"> & { id?: string; expectedCloudflareAccountId?: string },
-      access?: { tokenId: string },
+      access?: ProjectCreatorAccess,
     ) {
       // `id` is normally generated, but re-import (recovering an Openship project
       // from a server's `.openship/manifest.json`) passes the ORIGINAL id so the
@@ -665,27 +699,9 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
         row.cloudflareRelease ||
         row.providerImport?.kind === "worker"
       ) {
-        // A create-only credential must acquire access in the same commit as
-        // its new project. A revoked/missing token rolls back the project too.
-        await db.transaction(async (tx) => {
+        inserted = await db.transaction(async (tx) => {
           await reserveWorker(tx, row, expectedCloudflareAccountId);
-          await assertCloudWorkspacePlacement(tx, row);
-          if (access) {
-          const [token] = await tx.select().from(personalAccessToken)
-            .where(eq(personalAccessToken.id, access.tokenId)).for("update");
-          if (!token || token.revokedAt || (token.expiresAt && token.expiresAt.getTime() <= Date.now()))
-            throw new UnauthorizedError("Project creation credential is no longer valid");
-          if (token.readOnly || (token.organizationId && token.organizationId !== row.organizationId))
-            throw new ForbiddenError("Project creation credential cannot write to this organization");
-          }
-          [inserted] = await tx.insert(project).values(row).returning();
-          if (access) {
-          await tx.insert(personalAccessTokenGrant).values({
-            id: generateId("patgrant"), tokenId: access.tokenId,
-            resourceType: "project", resourceId: id,
-            permissionsJson: JSON.stringify(["read", "write", "admin"]),
-          });
-          }
+          return insertProject(tx, row, access);
         });
       } else {
         [inserted] = await db.insert(project).values(row).returning();
@@ -723,8 +739,11 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
      * scoped to a service) resolves a SOURCE service id to the row that now stands for it.
      */
     async createProjectWithRecords(input: {
+      access?: ProjectCreatorAccess;
       importCredential?: ImportCredential;
       group: Omit<NewProjectGroup, "id">;
+      /** Reserve the public address atomically with its owning project. */
+      primaryDomain?: Pick<typeof domain.$inferInsert, "hostname" | "domainType">;
       /** Project row minus the two ids this method owns. */
       project: Omit<NewProject, "id" | "groupId">;
       /** `sourceId` is only used to key the returned map (and the env rows below). */
@@ -773,9 +792,13 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
             credentialId,
             input.importCredential,
           );
-        await assertCloudWorkspacePlacement(tx, projectRow);
         await tx.insert(projectGroup).values({ id: groupId, ...input.group });
-        [inserted] = await tx.insert(project).values(projectRow).returning();
+        inserted = await insertProject(tx, projectRow, input.access);
+        if (input.primaryDomain) {
+          await tx.insert(domain).values({
+            id: generateId("dom"), projectId, isPrimary: true, ...input.primaryDomain,
+          });
+        }
         if (input.services.length > 0) {
           await tx.insert(service).values(
             input.services.map((svc) => ({
@@ -1053,7 +1076,7 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
           count: sql<number>`count(*)::int`,
         })
         .from(project)
-        .innerJoin(deployment, eq(project.activeDeploymentId, deployment.id))
+        .innerJoin(deployment, ownedActiveDeployment)
         .where(
           and(
             eq(project.organizationId, organizationId),
@@ -1099,11 +1122,13 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
           groupName: projectGroup.name,
           isApp: project.isApp,
           appTemplateId: project.appTemplateId,
-          activeDeploymentId: project.activeDeploymentId,
+          activeDeploymentId: deployment.id,
+          disabledAt: project.disabledAt,
+          isProviderImport: sql<boolean>`${project.providerImport} is not null`,
         })
         .from(project)
-        .innerJoin(deployment, eq(project.activeDeploymentId, deployment.id))
-        .leftJoin(projectGroup, eq(project.groupId, projectGroup.id))
+        .innerJoin(deployment, ownedActiveDeployment)
+        .leftJoin(projectGroup, and(eq(project.groupId, projectGroup.id), eq(project.organizationId, projectGroup.organizationId)))
         .where(
           and(
             eq(project.organizationId, organizationId),

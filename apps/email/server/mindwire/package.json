@@ -1,6 +1,10 @@
 {
   "name": "@openship/webmail-native-assistant",
   "private": true,
+  "overrides": {
+    "semver@7.8.5": "7.8.6",
+    "ws@8.22.0": "8.23.4"
+  },
   "dependencies": {
     "mindwire": "file:./mindwire.tgz"
   }

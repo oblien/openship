@@ -10,7 +10,7 @@
 
 import { and, asc, eq } from "drizzle-orm";
 import type { db as Db, DatabaseTransaction } from "../client";
-import { AppError } from "@repo/core";
+import { AppError, hasOrganizationRole } from "@repo/core";
 import { member } from "../schema/organization";
 import { user } from "../schema/auth";
 
@@ -22,7 +22,7 @@ export async function lockOrganizationAdmin(tx: DatabaseTransaction, organizatio
   const [membership] = await tx.select({ role: member.role }).from(member)
     .where(and(eq(member.organizationId, organizationId), eq(member.userId, userId)))
     .for("share");
-  if (!membership || !["owner", "admin"].includes(membership.role))
+  if (!hasOrganizationRole(membership, "admin"))
     throw new AppError("Requires admin role", 403, "INSUFFICIENT_ROLE");
 }
 

@@ -346,8 +346,8 @@ async function mintToken(ctx: RequestContext, body: TCreateTokenBody, deadline?:
 /** The managed-mail issuer has already verified the sender in this organization's namespace. */
 export async function createMailSendToken(ctx: RequestContext, domainId: string, domain: string) {
   assertCredentialManagement(ctx);
-  if (!await checkPermissionOnResource(ctx, { resourceType: "billing", resourceId: "*", action: "admin" }))
-    throw new AppError("Email key management requires billing administration.", 403);
+  if (!await checkPermissionOnResource(ctx, { resourceType: "mail_sender", resourceId: "*", action: "admin" }))
+    throw new AppError("Email key management requires sender administration.", 403);
   return persistToken(ctx, { name: ("OpenShip Mail · " + domain).slice(0, 100) }, [
     { resourceType: "mail_sender", resourceId: domainId, permissions: ["write"] },
   ]);

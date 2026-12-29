@@ -93,6 +93,7 @@ describe("owned source archives", () => {
     { path: "../escape" }, { path: "/absolute" }, { path: "C:/absolute" }, { path: "a\\..\\escape" },
     { path: "link", type: "SymbolicLink", linkpath: "../../outside" },
     { path: "link", type: "Link", linkpath: "../outside" },
+    { path: ".git" }, { path: "nested/.GiT/config" }, { path: ".git/", type: "Directory" },
     { path: "fifo", type: "FIFO" }, { path: "huge", size: MAX_SOURCE_BYTES + 1 },
   ])("rejects unsafe archive member $path before writing source files", async member => {
     const root = await directory(), destination = join(root, "source");
@@ -112,6 +113,13 @@ describe("owned source archives", () => {
     await writeFile(path, bytes.subarray(0, 10));
     await expect(extractSourceArchive(path, destination)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     expect(await readdir(destination)).toEqual([]);
+  });
+
+  it("reports excessive compression as a validation error during extraction", async () => {
+    const root = await directory(), destination = join(root, "source"), path = join(root, "archive.tar.gz");
+    await mkdir(destination);
+    await writeFile(path, archive([{ path: "image.png", content: "a".repeat(25_000_000) }]));
+    await expect(extractSourceArchive(path, destination)).rejects.toThrow("Invalid source archive");
   });
 
   it("checks the gzip trailer even after the last valid tar header", async () => {
@@ -144,6 +152,13 @@ describe("owned source archives", () => {
 });
 
 describe("release archives", () => {
+  it("rejects nested cache tags before any download or write", async () => {
+    const cacheDir = await directory();
+    await expect(fetchAndExtractRelease({ cacheDir, tag: "release/candidate", asset: "app.tgz" }))
+      .rejects.toThrow(/cache key/);
+    expect(await readdir(cacheDir)).toEqual([]);
+  });
+
   it("validates every member before publishing and reuses the verified cache", async () => {
     const cacheDir = await directory();
     const fetchRelease = async (contents: Buffer) => {

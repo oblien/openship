@@ -40,7 +40,7 @@ export function BillingIntervalPicker({
   const { t } = useI18n();
   return (
     <div
-      className="inline-flex gap-1 rounded-xl bg-muted/40 p-1"
+      className="inline-flex max-w-full gap-1 rounded-xl bg-muted/40 p-1"
       role="group"
       aria-label={t.billing.pricing.billingInterval}
     >
@@ -49,6 +49,7 @@ export function BillingIntervalPicker({
           key={interval}
           type="button"
           size="sm"
+          className="h-auto min-h-8 flex-wrap gap-y-1 py-1"
           aria-pressed={value === interval}
           onClick={() => onChange(interval)}
           disabled={disabled}

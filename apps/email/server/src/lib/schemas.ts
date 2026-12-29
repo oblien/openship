@@ -9,6 +9,11 @@
 import { z } from 'zod';
 import { sanitizeSignatureHtml } from './signature';
 
+// Custom IMAP keywords only. System flags and folder moves have separate permissions.
+export const mailLabel = z.string()
+  .regex(/^[\p{L}\p{N}_-]{1,64}$/u)
+  .refine((value) => !/^(INBOX|SPAM)$/i.test(value));
+
 // Webmail ships separately from the Cloud API. This estimate is for display only.
 // Cloud recomputes the charge using the authenticated submission's decoded bytes.
 export function managedAttachmentUsage(sizes: number[]) {

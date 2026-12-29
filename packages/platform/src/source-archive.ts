@@ -1,12 +1,13 @@
 /** Validate untrusted source archives before extracting into an owned empty directory. */
-import { createReadStream } from "node:fs";
-import { posix } from "node:path";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { dirname, join, posix } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { createGunzip } from "node:zlib";
+import { crc32, createGunzip } from "node:zlib";
 import { list, extract } from "tar";
 import { ValidationError } from "@repo/contracts";
-import { MAX_SOURCE_BYTES, MAX_SOURCE_ENTRIES } from "./source-files";
+import { assertNoGitMetadata, MAX_SOURCE_BYTES, MAX_SOURCE_ENTRIES } from "./source-files";
 
 export function sourceByteLimit(limit = MAX_SOURCE_BYTES): Transform {
   let bytes = 0;
@@ -21,6 +22,7 @@ export function sourceByteLimit(limit = MAX_SOURCE_BYTES): Transform {
 function memberPath(path: string): string {
   if (!path || path.length > 4096 || /[\\\0:]/.test(path) || path.startsWith("/") || path.startsWith("~") || path.split("/").includes(".."))
     throw new ValidationError("Source archive contains an unsafe path");
+  assertNoGitMetadata(path);
   return posix.normalize(path).replace(/\/$/, "");
 }
 
@@ -57,6 +59,14 @@ export async function extractSourceArchive(archive: string, destination: string)
       });
       for await (const _chunk of bounded) { /* drain through the limit */ }
     });
+    if (!members.size) throw new ValidationError("Source archive is empty");
+    // Extraction applies tar's compression-ratio guard in addition to our
+    // byte limits. Surface those archive errors as validation failures too.
+    await extract({
+      file: archive, cwd: destination, strict: true, preservePaths: false,
+      preserveOwner: false, chmod: false, maxMetaEntrySize: 1024 * 1024,
+      filter(_path, entry) { entry.mode = (entry.mode ?? 0o644) & 0o777; return true; },
+    });
   } catch (error) {
     if (error instanceof ValidationError) throw error;
     if ((error as { code?: string }).code === "Z_BUF_ERROR")
@@ -64,10 +74,45 @@ export async function extractSourceArchive(archive: string, destination: string)
     if (/^(?:TAR_|Z_)/.test(String((error as { code?: string }).code))) throw new ValidationError("Invalid source archive");
     throw error;
   }
-  if (!members.size) throw new ValidationError("Source archive is empty");
-  await extract({
-    file: archive, cwd: destination, strict: true, preservePaths: false,
-    preserveOwner: false, chmod: false, maxMetaEntrySize: 1024 * 1024,
-    filter(_path, entry) { entry.mode = (entry.mode ?? 0o644) & 0o777; return true; },
-  });
+}
+
+// Read one member at a time. Never follow links or trust the advertised
+// uncompressed length without also limiting and checksumming the stream.
+export async function extractArtifactZip(archive: string, root: string) {
+  const { openPromise } = await import("yauzl");
+  const zip = await openPromise(archive, { strictFileNames: true, autoClose: false });
+  const seen = new Set<string>();
+  const files = new Set<string>();
+  let remaining = 1024 ** 3;
+  try {
+    if (zip.entryCount > MAX_SOURCE_ENTRIES) throw new ValidationError("Too many ZIP entries");
+    for await (const entry of zip.eachEntry()) {
+      const directory = entry.fileName.endsWith("/");
+      const name = directory ? entry.fileName.slice(0, -1) : entry.fileName;
+      const kind = (entry.externalFileAttributes >>> 16) & 0xf000;
+      if (memberPath(name) !== name || /[\x00-\x1f\x7f]/.test(name) ||
+          name.split("/").some(part => !part || part === "." || part === "..") ||
+          seen.has(name) || entry.isEncrypted() || ![0, 8].includes(entry.compressionMethod) ||
+          (kind && kind !== (directory ? 0x4000 : 0x8000)) || (directory && entry.uncompressedSize))
+        throw new ValidationError("Unsupported or duplicate ZIP entry");
+      seen.add(name);
+      if (!Number.isSafeInteger(entry.uncompressedSize) || entry.uncompressedSize < 0)
+        throw new ValidationError("Invalid ZIP member size");
+      remaining -= entry.uncompressedSize;
+      if (remaining < 0) throw new ValidationError("Expanded artifact ZIP exceeds 1 GiB");
+      const path = join(root, name);
+      await mkdir(directory ? path : dirname(path), { recursive: true });
+      if (directory) continue;
+      const stream = await zip.openReadStreamPromise(entry);
+      let checksum = 0;
+      const limit = sourceByteLimit(entry.uncompressedSize);
+      limit.on("data", chunk => { checksum = crc32(chunk, checksum); });
+      await pipeline(stream, limit, createWriteStream(path, { flags: "wx", mode: 0o644 }));
+      if (checksum !== entry.crc32) throw new ValidationError("Corrupt artifact ZIP member");
+      files.add(name);
+    }
+    return files;
+  } finally {
+    zip.close();
+  }
 }

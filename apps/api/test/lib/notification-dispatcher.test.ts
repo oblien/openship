@@ -17,8 +17,9 @@ const h = vi.hoisted(() => ({
   lookupFailure: false,
   deniedUsers: new Set<string>(),
   seededUsers: [] as string[],
-  durable: [] as Array<{ key: string; userId: string; organizationId: string; channelId: string }>,
+  durable: [] as Array<{ key: string; userId: string; organizationId: string; channelId: string; payload?: Record<string, unknown> }>,
   created: [] as Array<{ userId: string; channelId: string; channelKind: string; category: string }>,
+  scoped: new Map<string, Array<{ id: string; userId: string; channelId: string }>>(),
   enabledSubs: [] as Array<{ id: string; userId: string; channelId: string }>,
   channelsById: {} as Record<string, { id: string; kind: string; enabled: boolean; verified: boolean; userId: string } | undefined>,
   defaults: [] as Array<{ category: string; defaultEnabled: boolean; defaultChannelKinds: string[] }>,
@@ -29,11 +30,21 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@repo/db", () => ({
+  db: { transaction: async (save: (database: object) => Promise<void>) => save({}) },
   createNotificationDeliveryRepo: () => ({ createOnce: async (key: string, data: { userId: string; organizationId: string; channelId: string }) => { h.durable.push({ key, ...data }); } }),
   repos: {
     notificationSubscription: {
-      listEnabledForDispatch: async () => { if (h.lookupFailure) throw new Error("database unavailable"); return h.enabledSubs; },
-      listUserIdsWithSubscription: async () => h.touchedUserIds,
+      listEnabledForDispatch: async (_org: string, category: string | string[]) => {
+        if (h.lookupFailure) throw new Error("database unavailable");
+        if (typeof category === "string") return h.enabledSubs;
+        return category.flatMap(key => (h.scoped.get(key) ?? []).map(sub => ({ ...sub, category: key })))
+          .filter(sub => {
+            const channel = h.channelsById[sub.channelId];
+            return channel?.enabled && channel.verified && channel.userId === sub.userId;
+          });
+      },
+      listUserIdsWithSubscription: async (_org: string, keys: string | string[]) =>
+        typeof keys === "string" ? h.touchedUserIds : keys.flatMap(key => (h.scoped.get(key) ?? []).map(sub => sub.userId)),
     },
     notificationChannel: {
       ensureAccountChannels: async (userId: string) => { h.seededUsers.push(userId); },
@@ -48,7 +59,7 @@ vi.mock("@repo/db", () => ({
       listByOrganization: async () => h.members,
     },
     notificationDelivery: {
-      createOnce: async (key: string, data: { userId: string; organizationId: string; channelId: string }) => { h.durable.push({ key, ...data }); },
+      createOnce: async (key: string, data: { userId: string; organizationId: string; channelId: string; payload?: Record<string, unknown> }) => { h.durable.push({ key, ...data }); },
       create: async (row: { userId: string; channelId: string; channelKind: string; category: string }) => {
         h.created.push({ userId: row.userId, channelId: row.channelId, channelKind: row.channelKind, category: row.category });
         return row;
@@ -78,6 +89,7 @@ const ch = (id: string, userId: string, kind: string, over?: Partial<{ enabled: 
 beforeEach(() => {
   h.lookupFailure = false; h.deniedUsers.clear(); h.seededUsers = []; h.durable = [];
   h.created = [];
+  h.scoped.clear();
   h.enabledSubs = [];
   h.channelsById = {};
   h.defaults = [];
@@ -87,7 +99,112 @@ beforeEach(() => {
   h.jobTriggers = [];
 });
 
+import { db } from "@repo/db";
+import { applicationFailureCheck, prepareApplicationFailure } from "@repo/platform/engine/modules/notifications/application-failure";
+
+async function notifyApplicationFailure(input: Parameters<typeof prepareApplicationFailure>[0]) {
+  const save = await prepareApplicationFailure(input);
+  if (!save.count) return false;
+  await db.transaction(save);
+  return true;
+}
+
 describe("notification dispatcher", () => {
+  it("keeps application failure monitoring off until a subscription or workspace default enables it", async () => {
+    expect(await applicationFailureCheck(["p"])("org", "p")).toBe(false);
+    h.defaults.push({ category: "application.failure", defaultEnabled: true, defaultChannelKinds: ["email"] });
+    expect(await applicationFailureCheck(["p"])("org", "p")).toBe(true);
+  });
+  it("leaves an alert eligible until a channel can receive it", async () => {
+    h.scoped.set("application.failure:p1", [{ id: "s", userId: "owner", channelId: "hook" }]);
+    h.channelsById.hook = ch("hook", "owner", "webhook", { verified: false });
+    expect(await applicationFailureCheck(["p1"])("org", "p1")).toBe(false);
+    const event = { organizationId: "org", projectId: "p1", deploymentId: "d",
+      level: "error" as const, journey: "answer", code: "stream_failed", count: 1, latestEventAtMs: Date.now(), scannedAtMs: Date.now() };
+    expect(await notifyApplicationFailure(event)).toBe(false);
+    h.channelsById.hook.verified = true;
+    expect(await notifyApplicationFailure(event)).toBe(true);
+    expect(h.durable).toHaveLength(1);
+  });
+  it("respects a project choice when the workspace defaults to email", async () => {
+    h.defaults.push({ category: "application.failure", defaultEnabled: true, defaultChannelKinds: ["email"] });
+    h.members.push({ userId: "owner" });
+    h.verifiedByKinds.push(ch("mail", "owner", "email"));
+    h.channelsById.hook = ch("hook", "owner", "webhook");
+    h.scoped.set("application.failure:p1", [{ id: "s", userId: "owner", channelId: "hook" }]);
+    const failure = { organizationId: "org", deploymentId: "d", level: "error" as const,
+      journey: "ask", code: "stream_failed", count: 1, latestEventAtMs: Date.now(), scannedAtMs: Date.now() };
+    await notifyApplicationFailure({ ...failure, projectId: "p1" });
+    await notifyApplicationFailure({ ...failure, projectId: "p2" });
+    expect(h.durable.map(row => row.channelId)).toEqual(["hook", "mail"]);
+  });
+  it("delivers application failures only to subscribed projects and rechecks access", async () => {
+    const failure = { organizationId: "org", projectId: "p1", deploymentId: "d1",
+      level: "error" as const, journey: "answer", code: "stream_failed", count: 1, latestEventAtMs: Date.now(), scannedAtMs: Date.now() };
+    h.channelsById.hook = ch("hook", "owner", "webhook");
+    h.scoped.set("application.failure:p1", [{ id: "s", userId: "owner", channelId: "hook" }]);
+    const applicationFailureEnabled = applicationFailureCheck(["p1", "p2"]);
+    expect(await applicationFailureEnabled("org", "p2")).toBe(false);
+    expect(await applicationFailureEnabled("org", "p1")).toBe(true);
+    await notifyApplicationFailure({ ...failure, projectId: "p2" });
+    await notifyApplicationFailure(failure);
+    h.deniedUsers.add("owner");
+    expect(await applicationFailureEnabled("org", "p1")).toBe(false);
+    await notifyApplicationFailure(failure);
+    expect(h.durable).toHaveLength(1);
+    expect(h.durable[0]).toMatchObject({ channelId: "hook", category: "application.failure",
+      payload: { resourceType: "project", resourceId: "p1", journey: "answer", code: "stream_failed" } });
+    expect(h.durable[0].payload?.additionalFailures).toBeUndefined();
+  });
+
+  it("canonicalizes idempotencyKey across deployments and swapped batch order, and truncates the message after three extras", async () => {
+    h.channelsById.hook = ch("hook", "owner", "webhook");
+    h.scoped.set("application.failure:p1", [{ id: "s", userId: "owner", channelId: "hook" }]);
+    const now = Date.now();
+    await notifyApplicationFailure({
+      organizationId: "org",
+      projectId: "p1",
+      deploymentId: "d1",
+      scannedAtMs: now,
+      level: "error",
+      journey: "answer",
+      code: "stream_failed",
+      count: 2,
+      latestEventAtMs: now,
+      additionalFailures: [
+        { level: "warn", journey: "import", code: "retry_a", count: 3, latestEventAtMs: now - 1000 },
+        { level: "warn", journey: "import", code: "retry_b", count: 3, latestEventAtMs: now - 2000 },
+        { level: "warn", journey: "import", code: "retry_c", count: 3, latestEventAtMs: now - 3000 },
+        { level: "warn", journey: "import", code: "retry_d", count: 3, latestEventAtMs: now - 4000 },
+      ],
+    });
+    await notifyApplicationFailure({
+      organizationId: "org",
+      projectId: "p1",
+      deploymentId: "d2",
+      scannedAtMs: now + 1_000,
+      level: "warn",
+      journey: "import",
+      code: "retry_a",
+      count: 5,
+      latestEventAtMs: now - 1000,
+      additionalFailures: [
+        { level: "error", journey: "answer", code: "stream_failed", count: 1, latestEventAtMs: now },
+        { level: "warn", journey: "import", code: "retry_b", count: 3, latestEventAtMs: now - 2000 },
+        { level: "warn", journey: "import", code: "retry_c", count: 3, latestEventAtMs: now - 3000 },
+        { level: "warn", journey: "import", code: "retry_d", count: 3, latestEventAtMs: now - 4000 },
+      ],
+    });
+    expect(h.durable).toHaveLength(2);
+    expect(h.durable[0].key).toBe(h.durable[1].key);
+    expect(String(h.durable[0].payload?.message)).toContain(
+      "(+4 more in same scan: import retry_a (3), import retry_b (3), import retry_c (3), ...)",
+    );
+
+    expect(h.durable[0].payload?.additionalFailures).toHaveLength(4);
+    expect(h.durable[0].payload?.scannedAtMs).toBe(now);
+  });
+
   it("keeps incidents distinct and allows a reminder on the next UTC day", () => {
     vi.useFakeTimers();
     try {

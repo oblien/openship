@@ -392,6 +392,8 @@ export interface PermissionSpec {
    * A successful adapter must apply its returned operation context.
    */
   authorizationHandledByOperation?: boolean;
+  /** Resolve current account claims at authentication time, bypassing the session cookie cache. */
+  freshSession?: true;
   /** Whole-instance authority, independent of workspace grants. Enforced by the
    * shared instance policy and used to filter the MCP catalog. */
   instanceAdmin?: true;

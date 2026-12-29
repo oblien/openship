@@ -1,3 +1,4 @@
+import type { TarTransferOptions } from "../archive";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import Dockerode from "dockerode";
 import { PassThrough } from "node:stream";
@@ -276,7 +277,7 @@ export class DockerEdgeExecutor implements CommandExecutor {
     localPath: string,
     remotePath: string,
     onLog?: (log: LogEntry) => void,
-    options?: { excludes?: string[]; includes?: string[]; alsoInclude?: string[] },
+    options?: TarTransferOptions,
   ): Promise<void> {
     if (this.fileMode === "container") {
       // Routing never transfers trees, and there's no meaningful local source on

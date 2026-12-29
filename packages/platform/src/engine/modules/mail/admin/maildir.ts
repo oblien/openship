@@ -115,10 +115,22 @@ export async function createMaildirOnDisk(
   const home = maildirHome(layout);
   const root = `${home}${MAILDIR_SUBDIR}`;
   const dirs = [home.slice(0, -1), root, ...["cur", "new", "tmp"].map((dir) => `${root}/${dir}`)];
+  // `mkdir -p` also creates the domain and hash-prefix parents above the
+  // home, as root. Dovecot (vmail) then cannot create children under a
+  // fresh prefix (#2139), so hand those parents to vmail too. Only the
+  // ancestors between the storage node and the home: no recursive chown,
+  // and the bind-mounted storage base/node stay untouched.
+  const nodeDir = `${STORAGE_BASE}/${layout.storagenode}`;
+  const parents = dirs[0]
+    .slice(nodeDir.length + 1)
+    .split("/")
+    .slice(0, -1)
+    .map((_, i, parts) => `${nodeDir}/${parts.slice(0, i + 1).join("/")}`);
   const script = [
-    ...dirs.map(canonicalPathCheck),
+    ...[...parents, ...dirs].map(canonicalPathCheck),
     `mkdir -p ${dirs.slice(2).map(shellQuote).join(" ")}`,
-    `chown vmail:vmail ${dirs.map(shellQuote).join(" ")}`,
+    `chown vmail:vmail ${[...parents, ...dirs].map(shellQuote).join(" ")}`,
+    `chmod u+rwx ${parents.map(shellQuote).join(" ")}`,
     `chmod 0700 ${dirs.map(shellQuote).join(" ")}`,
   ].join(" && ");
 

@@ -8,26 +8,31 @@
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
-const ssh = vi.hoisted(() => ({ state: { code: 0, output: "ok" } }));
+const ssh = vi.hoisted(() => ({ executions: 0, state: { code: 0, output: "ok" } }));
 vi.mock("@repo/platform/engine/lib/ssh-manager", () => ({
   sshManager: {
     acquire: async () => ({}),
     retain: () => {},
     release: () => {},
     withExecutor: async (_sid: string, fn: (ex: { streamExec: (cmd: string, onLine: (e: unknown) => void) => Promise<{ code: number; output: string }> }) => unknown) =>
-      fn({ streamExec: async () => ({ code: ssh.state.code, output: ssh.state.output }) }),
+      fn({ streamExec: async () => {
+        ssh.executions++;
+        return { code: ssh.state.code, output: ssh.state.output };
+      } }),
   },
 }));
 
 import { db, schema, repos, resetJobs, seedOwner, installFakeRunner } from "./_harness";
 import * as jobService from "@repo/platform/engine/modules/jobs/job.service";
 import { runDueOnceJobs } from "@repo/platform/engine/modules/jobs/job-command";
+import { drainBackgroundWork } from "@repo/platform/engine/lib/background-work";
 
 const runner = installFakeRunner();
 let owner: Awaited<ReturnType<typeof seedOwner>>;
 
 beforeEach(async () => {
   await resetJobs();
+  ssh.executions = 0;
   ssh.state = { code: 0, output: "ok" };
   owner = await seedOwner();
   await db.insert(schema.servers).values({ id: "srv-1", organizationId: owner.orgId, name: "Jobs server", sshHost: "192.0.2.10" })
@@ -110,10 +115,90 @@ describe("one-shot dispatch (runDueOnceJobs)", () => {
     expect(fired).toBe(1);
 
     // the due job ran + was disabled; the future one is untouched
-    await waitFor(async () => (await repos.jobRun.listRecent({ jobId: due, limit: 1 })).length > 0);
+    await drainBackgroundWork();
     expect((await repos.job.findByKey(due))?.enabled).toBe(false);
     expect((await repos.jobRun.listRecent({ jobId: future, limit: 1 })).length).toBe(0);
     expect((await repos.job.findByKey(future))?.enabled).toBe(true);
+  });
+
+  it("allows Run Now after the scheduled command completes", async () => {
+    const key = await insertCommandJob({ scheduleType: "once", runAt: new Date(Date.now() - 60_000) });
+    await runDueOnceJobs();
+    await drainBackgroundWork();
+
+    const { runId } = await jobService.runJobNow(key);
+    await drainBackgroundWork();
+
+    expect(ssh.executions).toBe(2);
+    expect(await repos.jobRun.listRecent({ jobId: key })).toEqual(expect.arrayContaining([
+      expect.objectContaining({ trigger: "once", status: "success" }),
+      expect.objectContaining({ id: runId, trigger: "manual", status: "success" }),
+    ]));
+  });
+
+  it("executes once when sweeps overlap on the same due schedule", async () => {
+    const key = await insertCommandJob({ scheduleType: "once", runAt: new Date(Date.now() - 60_000) });
+    const due = await repos.job.listAll();
+    const list = vi.spyOn(repos.job, "listAll").mockResolvedValueOnce(due).mockResolvedValueOnce(due);
+    try {
+      const results = await Promise.all([runDueOnceJobs(), runDueOnceJobs()]);
+      expect(results.reduce((total, { fired }) => total + fired, 0)).toBe(1);
+      await drainBackgroundWork();
+    } finally {
+      list.mockRestore();
+    }
+
+    expect(ssh.executions).toBe(1);
+    expect(await repos.jobRun.listRecent({ jobId: key })).toMatchObject([{ trigger: "once", status: "success" }]);
+    expect(await repos.job.findByKey(key)).toMatchObject({ enabled: false, runAt: null });
+  });
+
+  it("retries a failed disable without replaying the command after a job edit", async () => {
+    const runAt = new Date(Date.now() - 60_000);
+    const key = await insertCommandJob({ scheduleType: "once", runAt });
+    const disable = vi.spyOn(repos.job, "completeOnceCommand").mockRejectedValueOnce(new Error("disable failed"));
+    try {
+      await expect(runDueOnceJobs()).rejects.toThrow("disable failed");
+    } finally {
+      disable.mockRestore();
+    }
+    await drainBackgroundWork();
+    expect(ssh.executions).toBe(1);
+    expect(await repos.job.findByKey(key)).toMatchObject({ enabled: true, runAt });
+
+    await repos.job.update(key, { label: "Renamed" });
+    expect(await runDueOnceJobs()).toEqual({ fired: 1 });
+    await drainBackgroundWork();
+    expect(ssh.executions).toBe(1);
+    expect(await repos.jobRun.listRecent({ jobId: key })).toMatchObject([{ trigger: "once", status: "success" }]);
+    expect(await repos.job.findByKey(key)).toMatchObject({ enabled: false, runAt: null, label: "Renamed" });
+  });
+
+  it("preserves and executes a new schedule written before the previous sweep disables it", async () => {
+    const key = await insertCommandJob({ scheduleType: "once", runAt: new Date(Date.now() - 60_000) });
+    const rescheduledAt = new Date(Date.now() - 1_000);
+    const completeOnceCommand = repos.job.completeOnceCommand;
+    const disable = vi.spyOn(repos.job, "completeOnceCommand").mockImplementationOnce(async (id, runAt) => {
+      await repos.job.update(key, { runAt: rescheduledAt });
+      return completeOnceCommand(id, runAt);
+    });
+    try {
+      await runDueOnceJobs();
+    } finally {
+      disable.mockRestore();
+    }
+    await drainBackgroundWork();
+    expect(ssh.executions).toBe(1);
+    expect(await repos.job.findByKey(key)).toMatchObject({ enabled: true, runAt: rescheduledAt });
+
+    expect(await runDueOnceJobs()).toEqual({ fired: 1 });
+    await drainBackgroundWork();
+    expect(ssh.executions).toBe(2);
+    expect(await repos.jobRun.listRecent({ jobId: key })).toMatchObject([
+      { trigger: "once", status: "success" },
+      { trigger: "once", status: "success" },
+    ]);
+    expect(await repos.job.findByKey(key)).toMatchObject({ enabled: false, runAt: null });
   });
 });
 

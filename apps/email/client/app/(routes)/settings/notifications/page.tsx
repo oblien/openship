@@ -26,7 +26,10 @@ const issues = {
   unavailable: 'Remove this channel and connect it again.',
 };
 
-function description(item: Channel) {
+export function channelDescription(item: Channel) {
+  if (item.kind === 'hubspot' && item.issue === 'delivery' && !item.enabled) {
+    return 'Sync paused after repeated failures. Check HubSpot for partial records. Resuming syncs only new mail and skips missed messages.';
+  }
   if (item.issue) {
     return (
       issues[item.issue] +
@@ -107,11 +110,16 @@ function ChannelsList({ data, refresh }: { data: Channels; refresh: () => void }
                 className="flex flex-wrap items-center gap-3 rounded-2xl bg-foreground/[0.04] p-4"
               >
                 <ChannelIcon kind={item.kind} />
-                <div className="min-w-0 flex-[1_1_140px] space-y-1">
+                <div
+                  className="min-w-0 flex-[1_1_140px] space-y-1 data-[warning=true]:basis-52"
+                  data-warning={item.kind === 'hubspot' && !item.enabled && !!item.issue}
+                >
                   <p className="break-words font-medium">
                     {item.preferences?.label ?? 'Unavailable channel'}
                   </p>
-                  <p className="break-words text-[13px] text-muted-foreground">{description(item)}</p>
+                  <p id={`channel-status-${item.id}`} className="break-words text-[13px] text-muted-foreground">
+                    {channelDescription(item)}
+                  </p>
                 </div>
                 <div className="ms-auto flex items-center gap-3">
                   <Button
@@ -126,6 +134,7 @@ function ChannelsList({ data, refresh }: { data: Channels; refresh: () => void }
                   {item.kind && (
                     <Switch
                       aria-label={`Notifications for ${item.preferences.label}`}
+                      aria-describedby={`channel-status-${item.id}`}
                       checked={item.enabled}
                       disabled={toggle.isPending}
                       onCheckedChange={(enabled) =>

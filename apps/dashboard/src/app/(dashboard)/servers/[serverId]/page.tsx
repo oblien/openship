@@ -10,6 +10,7 @@ import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { use, useState, useEffect, useCallback, useRef } from "react";
 import { BlurIp } from "@/components/BlurIp";
+import dynamic from "next/dynamic";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { ApiError, getApiErrorMessage, isAbortError, systemApi } from "@/lib/api";
 import { useToast } from "@/context/ToastContext";
@@ -26,6 +27,7 @@ import { PromptDetails } from "@/components/import-project/PromptDetails";
 import { ServerForm } from "@/components/servers/server-form";
 import { ServerSecurityRuns } from "@/components/updates/ServerSecurityRuns";
 import { OverviewTab } from "./_components/overview-tab";
+import { ServerUsageHistory } from "@/components/servers/ServerUsageHistory";
 import { ServerFirewall } from "./_components/server-firewall";
 import { ComponentsTab } from "./_components/components-tab";
 import { ServerModuleUpdates } from "./_components/module-updates";
@@ -55,9 +57,12 @@ import { ServerSwarm } from "@/components/servers/ServerSwarm";
 import { Button } from "@/components/ui/button";
 import DropdownMenu, { type MenuAction } from "@/components/ui/DropdownMenu";
 import { ServerUsage } from "@/components/servers/ServerUsage";
-import { SERVER_TABS as TABS, type ServerTab as Tab } from "./_components/server-tabs";
+import type { ServerMetric } from "@/components/servers/ServerResourceInspector";
+import { SERVER_TABS as TABS, serverTabHref, type ServerTab as Tab } from "./_components/server-tabs";
 import { ManagedResourceDetail } from "@/components/resources/ManagedResourcesPage";
 
+
+const ServerResourceInspector = dynamic(() => import("@/components/servers/ServerResourceInspector"));
 
 type ManualActionMode = "remove" | null;
 
@@ -106,6 +111,7 @@ function ServerDetail({ serverId }: { serverId: string }) {
   const ready = !managed || (!connectionIssue && ["ready", "running", "active"].includes(managed.state));
   const canInspect = !!server && !managed && (server.capabilities?.exec ?? !managed) && ready;
   const canMonitor = !managed && (server?.capabilities?.monitor ?? !managed) && ready;
+  const canViewActivity = !!server && canMonitor && server.connection !== "oblien";
   const canTerminal = !managed && (server?.capabilities?.terminal ?? !managed) && ready;
   const pending = ["queued", "running"].includes(managed?.operation?.status ?? "");
   const deleting = useRef(false);
@@ -120,13 +126,16 @@ function ServerDetail({ serverId }: { serverId: string }) {
   const [requestedTab, setActiveTab] = useState<Tab>("overview");
   const visibleTabs = TABS.filter(tab => {
     if (tab.desktopOnly && !isDesktop) return false;
+    if (tab.key === "activity") return canViewActivity;
     if (tab.key === "firewall") return !!server?.providerConsole;
     if (tab.key === "terminal") return canTerminal;
     if (tab.key === "components" || tab.key === "security") return canInspect;
     return tab.key === "overview" || hostConfiguration;
   });
   const activeTab = visibleTabs.some(tab => tab.key === requestedTab) ? requestedTab : "overview";
-  const fullWidth = activeTab === "migrations" || activeTab === "runs" || server?.connection === "oblien";
+  const rawMetric = searchParams.get("metric");
+  const metric = rawMetric === "disk" || rawMetric === "memory" ? rawMetric : "cpu";
+  const fullWidth = activeTab === "activity" || activeTab === "migrations" || activeTab === "runs" || server?.connection === "oblien";
   // Follow real tab links and browser navigation as well as the initial URL.
   useEffect(() => {
     const tab = searchParams.get("tab");
@@ -138,27 +147,16 @@ function ServerDetail({ serverId }: { serverId: string }) {
       router.replace("/settings?tab=git");
     }
   }, [server, searchParams, router]);
-  // Switch tab AND persist it in the URL (?tab=), so a reload / "service restart"
-  // reopens the same tab. Shallow replace (no scroll) preserves other params.
+  const tabHref = useCallback(
+    (key: Tab, metric?: ServerMetric) => serverTabHref(pathname, searchParams.toString(), key, metric),
+    [searchParams, pathname],
+  );
   const changeTab = useCallback(
     (key: Tab) => {
       setActiveTab(key);
-      const params = new URLSearchParams(Array.from(searchParams.entries()));
-      params.set("tab", key);
-      router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+      router.replace(tabHref(key), { scroll: false });
     },
-    [searchParams, router, pathname],
-  );
-  // Real URL for each tab (`?tab=`, other params preserved) so the tabs are
-  // proper links — cmd/ctrl/middle-click opens the tab in a new browser tab,
-  // and the link is copyable. Plain clicks still switch client-side via changeTab.
-  const tabHref = useCallback(
-    (key: Tab) => {
-      const params = new URLSearchParams(Array.from(searchParams.entries()));
-      params.set("tab", key);
-      return `${pathname}?${params.toString()}`;
-    },
-    [searchParams, pathname],
+    [tabHref, router],
   );
   const [isRemoving, setIsRemoving] = useState(false);
   const [activeActionComponent, setActiveActionComponent] = useState<string | null>(null);
@@ -757,8 +755,7 @@ function ServerDetail({ serverId }: { serverId: string }) {
           }))}
         />
 
-        {/* Main Grid — the Migrations tab spans full width (its flow renders its
-            own right column: connection card → migrate config / live progress). */}
+        {/* Activity and the other full-width views provide their own columns. */}
         <div className={`grid grid-cols-1 gap-6 items-start ${fullWidth ? "" : "@min-[60rem]/server-detail:grid-cols-[minmax(0,1fr)_340px]"}`}>
           {/* Left column */}
           <div className="min-w-0 space-y-5">
@@ -766,6 +763,7 @@ function ServerDetail({ serverId }: { serverId: string }) {
             {/* Tab content */}
             {activeTab === "overview" && <>
               {canMonitor && <OverviewTab
+                activityHref={canViewActivity ? metric => tabHref("activity", metric) : undefined}
                 stats={monitor.stats}
                 components={components}
                 checking={checking}
@@ -774,12 +772,22 @@ function ServerDetail({ serverId }: { serverId: string }) {
                 onReconnectMonitor={monitor.reconnect}
                 showComponents={canInspect}
               />}
+              {canViewActivity && !isDesktop && (
+                <ServerUsageHistory key={serverId} serverId={serverId} />
+              )}
               {server.gpu && <GpuCard key={`gpu:${serverId}:${server.gpu.override ?? "auto"}`} server={server} onChanged={updated => setServer(current => current ? { ...current, ...updated } : updated)} />}
               {server.buildCacheBudgetBytes !== undefined && server.capabilities?.buildCacheBudget && <BuildCacheCard key={`build-cache:${serverId}:${server.buildCacheBudgetBytes ?? "auto"}`} server={server} onChanged={updated => setServer(current => current ? { ...current, ...updated } : updated)} />}
               {canInspect && components.some(component => component.name === "docker" && component.installed) && <ServerSwarm serverId={serverId} />}
               <ServerUsage serverId={serverId} showProjects metrics={!canMonitor} />
             </>}
 
+            {activeTab === "activity" && canViewActivity && (
+              <ServerResourceInspector serverId={serverId} metric={metric}
+                onMetricChange={next => {
+                  // A different sort of the same sample should never navigate or reset scroll.
+                  if (next !== metric) window.history.replaceState(null, "", tabHref("activity", next));
+                }} />
+            )}
             {activeTab === "runs" && <ServerSecurityRuns serverId={serverId} />}
 
             {activeTab === "firewall" && <ServerFirewall serverId={serverId} />}

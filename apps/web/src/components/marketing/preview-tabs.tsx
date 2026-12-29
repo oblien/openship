@@ -3,7 +3,7 @@ import { Icon, type IconName } from "@repo/ui/icons";
 type PreviewOption = {
   value: string;
   label: string;
-  icon: IconName;
+  icon?: IconName;
   controls: string;
 };
 
@@ -30,7 +30,7 @@ export function PreviewTabs({
             defaultChecked={index === 0}
             aria-controls={controls}
           />
-          <Icon name={icon} size={16} aria-hidden="true" />
+          {icon && <Icon name={icon} size={16} aria-hidden="true" />}
           {label}
         </label>
       ))}

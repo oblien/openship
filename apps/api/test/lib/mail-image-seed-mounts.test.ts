@@ -154,3 +154,9 @@ describe("persisted mail logs are rotated (issue #1701)", () => {
     expect(DOCKERFILE).toContain("/usr/sbin/logrotate");
   });
 });
+
+describe("submission header scrubbing (issue #818)", () => {
+  it("runs on every boot without being able to stop the mail server", () => {
+    expect(ENTRYPOINT).toMatch(/postfix-submission-privacy\.sh[ \t]*\\\r?\n[ \t]*\|\|/);
+  });
+});

@@ -10,7 +10,7 @@
  *   clone/checkout → bun install → build-release → frozen-lockfile install
  *
  * The result is a `{ apiDir, dashboardDir }` the caller runs through the normal
- * `up` foreground path: the API runs from raw TS via bun (dist/api), the
+ * `up` foreground path: the API uses its release start script (dist/api), the
  * dashboard is the standalone build pointed at via OPENSHIP_DASHBOARD_DIR.
  *
  * This is an UNVERIFIED dev/preview build (no signed release asset, no
@@ -32,7 +32,7 @@ export const SOURCE_CHECKOUT_DIR = join(OS_DIR, "src");
 export const SOURCE_DIST_DIR = join(OS_DIR, "from-source-dist");
 
 export interface FromSourceRun {
-  /** release-dist/api — the API runs here via `bun run src/index.ts`. */
+  /** release-dist/api — the API runs here via `bun run start`. */
   apiDir: string;
   /** release-dist/dashboard — set as OPENSHIP_DASHBOARD_DIR (has apps/dashboard/server.js). */
   dashboardDir: string;

@@ -10,15 +10,15 @@ import { useState } from "react";
 import { SettingsSection } from "./SettingsSection";
 import { ExportPanel } from "@/components/data-transfer/ExportPanel";
 import { ImportModal as DataTransferImportModal } from "@/components/data-transfer/ImportModal";
-import { useAuth } from "@/context/AuthContext";
+import { useInstanceAdmin } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { useI18n } from "@/components/i18n-provider";
 
 export function DataTransferTab() {
-	const { user } = useAuth();
+	const isInstanceAdmin = useInstanceAdmin();
 	const { showToast } = useToast();
 	const { t } = useI18n();
-	if (user?.role !== "admin") return null;
+	if (!isInstanceAdmin) return null;
 
 	return (
 		<SettingsSection

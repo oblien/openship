@@ -1,5 +1,6 @@
 import { PRESERVED_ARTIFACT_METADATA_KEYS } from "@repo/adapters";
 import type { BackupRun, BackupRestore } from "@repo/db";
+import { presentRestoreProgress } from "./progress";
 import { ENV_MASK } from "../../lib/secret-env";
 
 /** Commands remain intact in storage for restore execution, but are not read-model secrets. */
@@ -15,5 +16,5 @@ export function presentBackupRun(row: BackupRun) {
 }
 export function presentBackupRestore(row: BackupRestore) {
   // Preparation returns the in-force token only to an authorized restore caller.
-  return { ...row, confirmationToken: null };
+  return { ...row, ...presentRestoreProgress(row), confirmationToken: null };
 }

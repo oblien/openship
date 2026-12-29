@@ -37,6 +37,13 @@ discount reduces the referrer’s share. A plan restriction uses the VM capacity
 fingerprint from the live catalog. Revoking a link prevents new reservations and
 preserves accepted checkout and subscription terms.
 
+Revoke the link first, even if it has expired or is disabled. When the links list
+returns `status: "revoked"` and `canDelete: true`, call
+`client.referralProgram.deleteOffer({ id: link.id })`. You can safely retry
+with the same link ID. A `409` means the link still needs revocation. A `404`
+means the link is missing or outside your account. The code stays revoked and
+existing referrals, commissions and payouts keep their history.
+
 Eligible purchases use the normal subscription endpoint with optional
 `referralCode`. Only monthly or annual Cloud VM plans at least $10 monthly
 equivalent qualify. Manage plans and credit top-ups do not. Reporting uses anonymized
@@ -55,6 +62,7 @@ See the [referral guide](/docs/guides/referrals) for the customer workflow.
 | List your links and immutable discount/commission terms. | `referralProgram.offers(input?)` | `GET /api/referral-program/offers`<br />`billing:read` |
 | Create an idempotent link or code within the operator-authorized commission budget. | `referralProgram.createOffer(input)` | `POST /api/referral-program/offers`<br />`billing:write` |
 | Revoke your link for new referrals; accepted contracts retain their terms. | `referralProgram.revokeOffer(input)` | `POST /api/referral-program/offers/revoke`<br />`billing:write` |
+| Remove a revoked link from your list while preserving referral and earnings history. | `referralProgram.deleteOffer(input)` | `POST /api/referral-program/offers/delete`<br />`billing:write` |
 | List anonymized customers, renewals, paid-through dates and reward expiry. | `referralProgram.referrals(input?)` | `GET /api/referral-program/referrals`<br />`billing:read` |
 | Read invoice and commission history for one of your referrals. | `referralProgram.payments(input)` | `GET /api/referral-program/referrals/payments`<br />`billing:read` |
 | List your cash payout requests and their review status. | `referralProgram.payouts(input?)` | `GET /api/referral-program/payouts`<br />`billing:read` |
@@ -72,6 +80,7 @@ See the [referral guide](/docs/guides/referrals) for the customer workflow.
 | Compatibility alias for GET /api/referral-program/offers. New clients use the referral-program route. | HTTP only | `GET /api/affiliates/offers`<br />`billing:read` |
 | Compatibility alias for POST /api/referral-program/offers. New clients use the referral-program route. | HTTP only | `POST /api/affiliates/offers`<br />`billing:write` |
 | Compatibility alias for POST /api/referral-program/offers/revoke. New clients use the referral-program route. | HTTP only | `POST /api/affiliates/offers/revoke`<br />`billing:write` |
+| Compatibility alias for POST /api/referral-program/offers/delete. New clients use the referral-program route. | HTTP only | `POST /api/affiliates/offers/delete`<br />`billing:write` |
 | Compatibility alias for GET /api/referral-program/referrals. New clients use the referral-program route. | HTTP only | `GET /api/affiliates/referrals`<br />`billing:read` |
 | Compatibility alias for GET /api/referral-program/referrals/payments. New clients use the referral-program route. | HTTP only | `GET /api/affiliates/referrals/payments`<br />`billing:read` |
 | Compatibility alias for GET /api/referral-program/payouts. New clients use the referral-program route. | HTTP only | `GET /api/affiliates/payouts`<br />`billing:read` |

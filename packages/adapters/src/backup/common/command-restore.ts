@@ -164,14 +164,7 @@ export async function pipeRestoreCommand(
   }
 }
 
-/** Restore an archive through the same command transport as logical dumps. */
-export async function receiveCommandArchive(
-  pipe: (cmd: string[], body: Readable, opts?: ExecuteCommandOpts) => Promise<ExecExitInfo>,
-  target: string,
-  body: Readable,
-  opts?: ReceiveStreamOpts,
-): Promise<{ bytesWritten: number }> {
-  // Volume IDs become host paths only in these non-Docker executors.
+function restoreTargetPath(target: string): string {
   if (
     !target.startsWith("/") ||
     target.split("/").includes("..") ||
@@ -180,18 +173,37 @@ export async function receiveCommandArchive(
   ) {
     throw new Error("An absolute, non-root restore path is required");
   }
+  return shellQuote(target);
+}
+
+/** Some find implementations report success even if a child removal failed.
+ * Check the directory itself, including hidden files, before extracting. */
+export function clearRestoreDirectory(target: string): string {
+  const path = restoreTargetPath(target);
+  return [
+    `find ${path} -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + &&`,
+    `remaining=$(find ${path}/. -mindepth 1 -maxdepth 1 -print -quit) &&`,
+    '[ -z "$remaining" ] || { echo "Could not clear the restore folder. Extraction stopped." >&2; exit 91; }',
+  ].join("\n");
+}
+
+/** Restore an archive through the same command transport as logical dumps. */
+export async function receiveCommandArchive(
+  pipe: (cmd: string[], body: Readable, opts?: ExecuteCommandOpts) => Promise<ExecExitInfo>,
+  target: string,
+  body: Readable,
+  opts?: ReceiveStreamOpts,
+): Promise<{ bytesWritten: number }> {
+  const quoted = restoreTargetPath(target);
   const codec = opts?.compression ?? "zstd";
   const tool = codec === "zstd" ? "zstd" : codec === "gzip" ? "gzip" : null;
-  const quoted = shellQuote(target);
   const prelude = [
     tool
       ? `command -v ${tool} >/dev/null 2>&1 || { echo "openship: '${tool}' is not installed on this host; your data is untouched." >&2; exit 90; }`
       : "",
     `command -v tar >/dev/null 2>&1 || exit 90`,
     `mkdir -p ${quoted} || exit 91`,
-    opts?.clearTarget
-      ? `find ${quoted} -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || exit 91`
-      : "",
+    opts?.clearTarget ? clearRestoreDirectory(target) : "",
   ]
     .filter(Boolean)
     .join("\n");

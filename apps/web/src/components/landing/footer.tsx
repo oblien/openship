@@ -5,6 +5,7 @@ import { Link } from "@/i18n/Link";
 const footerLinks = {
   Product: [
     { label: "App deployments", href: "/deployments" },
+    { label: "AI agents & MCP", href: "/agents" },
     { label: "Features", href: "/features" },
     { label: "Cloud providers", href: "/cloud-providers" },
     { label: "Apps", href: "/apps" },

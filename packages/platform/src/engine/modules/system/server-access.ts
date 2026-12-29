@@ -54,10 +54,16 @@ export function assertDeploymentServer(server: Pick<Server, "purpose">): void {
     throw new AppError("This connection is available only for project migration", 403, "MIGRATION_SOURCE_ONLY");
 }
 
+/** Connected hosts only. Neither provider destinations nor migration credentials are infrastructure targets. */
+export function isInfrastructureServer(server: Server) {
+  return !server.workspaceId && !server.oblienCredentialId && server.purpose !== "migration_source" &&
+    (!env.CLOUD_MODE || !server.isLocal);
+}
+
 /** Infrastructure components belong to customer-operated hosts, never provider VMs. */
 export async function infrastructureServers(organizationId: string) {
   const servers = await repos.server.listByOrganization(organizationId);
-  return servers.filter(server => !server.workspaceId && server.purpose !== "migration_source" && (!env.CLOUD_MODE || !server.isLocal));
+  return servers.filter(isInfrastructureServer);
 }
 
 export async function readableServers<T extends { id: string }>(ctx: ExecutionContext, rows: T[]) {

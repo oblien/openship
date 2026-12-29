@@ -35,7 +35,7 @@ vi.mock("./action.service", () => ({
   triggerActionWorkflow: h.trigger,
   rerunActionWorkflow: h.rerun,
 }));
-import { dispatchActionWebhook, enqueueActionWebhook } from "./triggers";
+import { dispatchActionSchedules, dispatchActionWebhook, enqueueActionWebhook } from "./triggers";
 import { GitHubApiError } from "../github/github.error";
 
 const base = "a".repeat(40),
@@ -100,6 +100,31 @@ beforeEach(() => {
 });
 const dispatch = (value = event()) =>
   dispatchActionWebhook("pull_request", value, "delivery", target);
+
+it("dispatches a UTC schedule on its minute boundary with a stable delivery key", async () => {
+  const cron = "0 9 * * THU";
+  const workflow = {
+    id: target.workflowId,
+    organizationId: target.organizationId,
+    controller: "openship",
+    createdAt: new Date("2026-09-01T00:00:00Z"),
+    authority: {},
+    definition: { triggers: { schedule: [{ cron }] } },
+  };
+  h.workflows.mockResolvedValue([workflow, { ...workflow, controller: "github" }]);
+  await dispatchActionSchedules(new Date("2026-09-10T08:59:59.999Z"));
+  expect(h.trigger).not.toHaveBeenCalled();
+  await dispatchActionSchedules(new Date("2026-09-10T09:00:00.000Z"));
+  expect(h.trigger).toHaveBeenCalledExactlyOnceWith(
+    { organizationId: "org" },
+    workflow,
+    { eventName: "schedule", key: expect.any(String), event: { schedule: cron } },
+  );
+  await dispatchActionSchedules(new Date("2026-09-10T09:00:59.999Z"));
+  expect(h.trigger.mock.calls[1]?.[2].key).toBe(h.trigger.mock.calls[0]?.[2].key);
+  await dispatchActionSchedules(new Date("2026-09-10T09:01:00.001Z"));
+  expect(h.trigger).toHaveBeenCalledTimes(2);
+});
 
 it.each(["push", "pull_request"])(
   "ignores a workflow absent at the %s revision",
@@ -229,6 +254,11 @@ describe("independent pull request webhook revisions", () => {
     expect(h.trigger.mock.calls[0]![2]).toMatchObject({ revision: merge, event: payload });
     expect(h.fetch.mock.calls.some(([request]) => request.url.includes(old))).toBe(false);
   });
+  it("runs a merge GitHub built on a newer base than the event names", async () => {
+    commit.parents[0]!.sha = old;
+    await dispatch();
+    expect(h.trigger.mock.calls[0]![2]).toMatchObject({ revision: merge, workflowRevision: base });
+  });
   it.each([
     [
       "head commit",
@@ -325,12 +355,6 @@ describe("independent pull request webhook revisions", () => {
       "commit receipt SHA",
       () => {
         commit.sha = old;
-      },
-    ],
-    [
-      "base parent",
-      () => {
-        commit.parents[0]!.sha = old;
       },
     ],
     [

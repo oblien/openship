@@ -239,6 +239,7 @@ describe("GitHub redirect completion", () => {
       connected: false,
       flow: "installations",
       state: "selection-attempt",
+      workspaceName: "Acme workspace",
       installUrl: "https://github.com/install?state=selection-attempt",
       installations: [
         {
@@ -247,6 +248,7 @@ describe("GitHub redirect completion", () => {
           avatarUrl: "https://avatars.githubusercontent.com/u/42?v=4",
           type: "Organization",
           connected: false,
+          repositorySelection: "all",
         },
       ],
     });
@@ -257,6 +259,10 @@ describe("GitHub redirect completion", () => {
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     expect(dialog).not.toBeNull();
     expect(document.activeElement).toBe(dialog);
+    expect(dialog!.textContent).toContain("Acme workspace");
+    expect(dialog!.textContent).toContain("All repositories");
+    expect(dialog!.textContent).toContain("Review repository access on GitHub");
+    expect(h.claimInstallation).not.toHaveBeenCalled();
     const pick = [...dialog!.querySelectorAll("button")].find((button) => button.textContent?.includes("connected-team"))!;
     expect(pick.querySelector("img")?.getAttribute("src")).toBe(
       "https://avatars.githubusercontent.com/u/42?v=4",
@@ -302,8 +308,9 @@ describe("GitHub redirect completion", () => {
     serverState = oauthOnly;
     await render();
     const reads = h.getStatusDeduped.mock.calls.length;
+    expect(container.textContent).toContain("ask the workspace owner");
     const installButton = [...container.querySelectorAll("button")].find((button) =>
-      button.textContent?.toLowerCase().includes("install"),
+      button.textContent?.includes("Connect GitHub App"),
     );
     expect(installButton).toBeDefined();
     await act(async () => installButton!.click());

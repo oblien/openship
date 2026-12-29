@@ -108,19 +108,16 @@ async function fixture(acceptComposeChanges?: boolean) {
   const deploy = vi.fn(async (request: ActionDeploymentRequest, lease: string) => {
     let deployment = await repos.actions.deploymentForActionRequest(owner.orgId, request.id);
     if (!deployment)
-      deployment = await repos.deployment.create(
-        {
-          projectId,
-          organizationId: owner.orgId,
-          status: "queued",
-          trigger: "actions",
-          branch: "main",
-          commitSha: request.revision,
-          actionRequestId: request.id,
-        },
-        undefined,
-        lease,
-      );
+      deployment = await repos.deployment.create({
+        projectId,
+        organizationId: owner.orgId,
+        status: "queued",
+        trigger: "actions",
+        branch: "main",
+        commitSha: request.revision,
+        actionRequestId: request.id,
+        queuedBuild: { actionLeaseOwner: lease },
+      });
     if (!deployment)
       throw new AppError("A deployment is already running", 409, "DEPLOYMENT_IN_PROGRESS");
     if (state.failAfterInsert) {
@@ -291,19 +288,16 @@ describe("required Actions deployment admission with real database transactions"
       false,
     );
     const insert = (lease = "controller") =>
-      repos.deployment.create(
-        {
-          projectId: f.projectId,
-          organizationId: f.owner.orgId,
-          status: "queued",
-          trigger: "actions",
-          branch: "main",
-          commitSha: revision,
-          actionRequestId: f.receipt.id,
-        },
-        undefined,
-        lease,
-      );
+      repos.deployment.create({
+        projectId: f.projectId,
+        organizationId: f.owner.orgId,
+        status: "queued",
+        trigger: "actions",
+        branch: "main",
+        commitSha: revision,
+        actionRequestId: f.receipt.id,
+        queuedBuild: { actionLeaseOwner: lease },
+      });
     await expect(insert()).rejects.toMatchObject({ code: "ACTIONS_CHECKS_PENDING" });
     await expect(insert("old-controller")).rejects.toMatchObject({
       code: "ACTIONS_DEPLOYMENT_CHANGED",

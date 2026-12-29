@@ -162,6 +162,13 @@ beforeEach(() => {
   };
 });
 
+it("rejects a pre-migration Docker release after switching to a cluster", async () => {
+  h.project!.clusterId = "swarm-1";
+  await expect(resolveRestorePlan("dep-target")).rejects.toMatchObject({
+    code: "CLUSTER_TARGET_CONFLICT",
+  });
+});
+
 describe("static rollback inspects the selected deployment's filesystem", () => {
   function staticTarget(path: string, deployTarget: "cloud" | "server" | "local") {
     h.target!.containerId = path;

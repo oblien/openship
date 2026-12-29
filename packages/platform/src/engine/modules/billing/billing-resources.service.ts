@@ -6,6 +6,7 @@ import { type PlanTierId } from "@repo/core";
 import type { BillingResources } from "@repo/contracts";
 import { env } from "../../config/env";
 import { getOblienClient } from "../../lib/oblien-client";
+import { issueWorkloadToken } from "../../lib/oblien-workload";
 import { buildMinutePeriod } from "../../lib/plan-guard";
 import { CLOUD_EDGE_BANDWIDTH_GB } from "./billing-catalog";
 import { cloudBillingOwner, type CloudWorkspaceScope } from "../../lib/cloud-workspace-scope";
@@ -29,9 +30,7 @@ function timedClient(options: ConstructorParameters<typeof Oblien>[0], signal: A
   // The SDK owns endpoint formatting; its default transport has no redirect
   // control. Never forward owner credentials or a scoped token to another host.
   const base = oblienApiBaseUrl(options.baseUrl);
-  const headers = { "Content-Type": "application/json", ...("token" in options
-    ? { Authorization: `Bearer ${options.token}` }
-    : { "X-Client-ID": options.clientId, "X-Client-Secret": options.clientSecret }) };
+  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${options.token}` };
   client._http.request = async <T>({ path, method, query, body }: Parameters<Oblien["_http"]["request"]>[0]): Promise<T> => {
     const url = oblienApiUrl(base, path);
     for (const [key, value] of Object.entries(query ?? {})) if (value !== undefined) url.searchParams.set(key, String(value));
@@ -47,9 +46,7 @@ function timedClient(options: ConstructorParameters<typeof Oblien>[0], signal: A
 async function readEdge(namespace: string, from: Date, to: Date, signal: AbortSignal) {
   // A namespace token prevents domain discovery or a reassigned hostname from
   // ever returning another customer's traffic. It stays entirely on our server.
-  getOblienClient(); // Enforce the SaaS-only credential boundary.
-  const owner = timedClient({ clientId: env.OBLIEN_CLIENT_ID!, clientSecret: env.OBLIEN_CLIENT_SECRET!, baseUrl: env.OBLIEN_API_URL }, signal);
-  const token = await owner.tokens.create({ scope: "namespace", namespace, ttl: 60 });
+  const token = await issueWorkloadToken(namespace, 60, options => timedClient(options, signal));
   if (!token.success || token.scope !== "namespace" || !token.token) throw new Error("Invalid scoped analytics token");
   const client = timedClient({ token: token.token, baseUrl: env.OBLIEN_API_URL }, signal);
   const home = domainsSchema.parse(await client.analytics.home({ namespace }));
@@ -103,7 +100,7 @@ export async function getBillingResources(organizationId: string, workspaceId?: 
     const [compute, edge] = await observedAllSettled([
       (async () => {
         getOblienClient();
-        const client = timedClient({ clientId: env.OBLIEN_CLIENT_ID!, clientSecret: env.OBLIEN_CLIENT_SECRET!, baseUrl: env.OBLIEN_API_URL }, signal);
+        const client = timedClient({ token: env.OBLIEN_TOKEN!, baseUrl: env.OBLIEN_API_URL }, signal);
         const result = computeSchema.parse(await client.namespaces.usageUnits(namespace, { from: start.toISOString(), to: computeTo.toISOString(), groupBy: "day" }));
         if (result.data.namespace !== namespace) throw new Error("Usage namespace mismatch");
         const totals = result.data.totals;

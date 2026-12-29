@@ -1,3 +1,4 @@
+import { bindClusterProject } from "./cluster-runtime.repo";
 import type { RoleContainerRef, DeploymentVerification, HostedTarget } from "@repo/core";
 import {
   reportCaughtError as observeCaughtError,
@@ -36,6 +37,7 @@ import type { Database, DatabaseTransaction } from "../connection";
 import { createConfigurationSecrets, type ConfigurationEncryption } from "../configuration-secrets";
 import {
   envVar,
+  domain,
   deployment,
   deploymentRegistryCleanup,
   buildSession,
@@ -186,6 +188,22 @@ function hasContentDigest(column: RecordedImageColumn, hashes: string[]) {
 
 export function createDeploymentRepo(db: Database, encryption: ConfigurationEncryption) {
   const codec = createConfigurationSecrets(encryption);
+
+  // Both the teardown barrier and the Updates feed must include cancelled
+  // deployments whose worker still owns a live build session.
+  async function inFlightForProjects(projectIds: string[]) {
+    if (!projectIds.length) return [];
+    const rows = await db.query.deployment.findMany({
+      where: and(
+        inArray(deployment.projectId, projectIds),
+        or(
+          inArray(deployment.status, ["queued", "building", "deploying"]),
+          liveBuildExecutionCondition(),
+        ),
+      ),
+    });
+    return rows.map(codec.openDeployment);
+  }
 
   const cloudBuildRequestedAt = () => sql`case
     when jsonb_typeof(${deployment.meta}->'cloudBuildRequestedAt') = 'number'
@@ -707,15 +725,13 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
      * status side at one; the EXISTS side covers its still-running cancelled
      * worker without trusting that terminal-looking status. */
     async listInFlightByProject(projectId: string): Promise<Deployment[]> {
-      return (await db.query.deployment.findMany({
-        where: and(
-          eq(deployment.projectId, projectId),
-          or(
-            inArray(deployment.status, ["queued", "building", "deploying"]),
-            liveBuildExecutionCondition(),
-          ),
-        ),
-      })).map(codec.openDeployment);
+      return inFlightForProjects([projectId]);
+    },
+
+    async listInFlightByProjects(projectIds: string[]): Promise<Map<string, Deployment[]>> {
+      const out = new Map<string, Deployment[]>(projectIds.map((id) => [id, []]));
+      for (const row of await inFlightForProjects(projectIds)) out.get(row.projectId)?.push(row);
+      return out;
     },
 
     /** Deployments whose containers may still run outside the active release.
@@ -816,16 +832,25 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
      * partial unique index. In either refusal case this returns `undefined`.
      */
     async create(
-      data: Omit<NewDeployment, "id"> & { id?: string },
-      resourceChanges?: DeploymentResourceChanges,
-      actionLeaseOwner?: string,
-      roleChanges?: DeploymentRoleChanges,
-      previewAdmission?: { id: string; token: string },
+      data: Omit<NewDeployment, "id"> & {
+        id?: string;
+        /** Queue the worker session in the same transaction. Imports and
+         * direct static uploads have no build worker. */
+        queuedBuild?: {
+          expectedActiveDeploymentId?: string | null;
+          resourceChanges?: DeploymentResourceChanges;
+          actionLeaseOwner?: string;
+          roleChanges?: DeploymentRoleChanges;
+          previewAdmission?: { id: string; token: string };
+        };
+      },
     ): Promise<Deployment | undefined> {
       // `id` is normally generated; re-import (live re-attach) passes the ORIGINAL
       // deployment id so the still-running containers (labelled `openship.deployment=<id>`)
       // stay attached and the Services-tab live query matches them.
-      const { id: providedId, ...rest } = data;
+      const { id: providedId, queuedBuild, ...rest } = data;
+      const { expectedActiveDeploymentId, resourceChanges, actionLeaseOwner, roleChanges, previewAdmission } =
+        queuedBuild ?? {};
       const id = providedId ?? generateId("dep");
       return withProjectWorkAdmission(db, rest.projectId, rest.organizationId, async (tx) => {
         const [pending] = await tx
@@ -851,8 +876,19 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
           if (intent!.headSha === rest.commitSha && intent!.deploymentId)
             throw new AppError("This preview commit already has a deployment", 409);
         }
+        // withProjectWorkAdmission holds the project row through insertion. A
+        // release that finished during planning must invalidate its old diff.
+        const needsTarget = rest.trigger === "webhook" || rest.actionRequestId ||
+          roleChanges || resourceChanges || expectedActiveDeploymentId !== undefined;
+        const [target] = needsTarget
+          ? await tx.select().from(project).where(eq(project.id, rest.projectId))
+          : [];
+        if (expectedActiveDeploymentId !== undefined && target?.activeDeploymentId !== expectedActiveDeploymentId)
+          throw new AppError(
+            "The active release changed. Refresh the deployment list and review the changes again.",
+            409, "UPDATE_SCOPE_CHANGED",
+          );
         if (rest.trigger === "webhook" && !rest.actionRequestId) {
-          const [target] = await tx.select().from(project).where(eq(project.id, rest.projectId));
           const [required] = await tx.select({ id: actionProject.workflowId }).from(actionProject)
             .where(and(eq(actionProject.projectId, rest.projectId), eq(actionProject.required, true))).limit(1);
           if (target?.autoDeploy && required)
@@ -863,7 +899,6 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
             eq(actionDeployment.id, rest.actionRequestId), eq(actionDeployment.projectId, rest.projectId),
             eq(actionDeployment.organizationId, rest.organizationId),
           )).for("update");
-          const [target] = await tx.select().from(project).where(eq(project.id, rest.projectId));
           await assertAutomaticApproval(tx, receipt, target, {
             owner: actionLeaseOwner, revision: rest.commitSha, branch: rest.branch,
           });
@@ -891,8 +926,12 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
           .values(codec.sealDeployment({ id, ...rest }))
           .onConflictDoNothing()
           .returning();
+        if (inserted && queuedBuild) {
+          await tx.insert(buildSession).values({
+            id: generateId("bld"), deploymentId: inserted.id, projectId: inserted.projectId, status: "queued",
+          });
+        }
         if (inserted && previewAdmission) {
-          await tx.insert(buildSession).values({ id: generateId("bs"), deploymentId: inserted.id, projectId: inserted.projectId, status: "queued" });
           await tx.update(pullRequestPreview).set({ headSha: inserted.commitSha, deploymentId: inserted.id, status: "deploying", error: null, updatedAt: new Date() })
             .where(eq(pullRequestPreview.id, previewAdmission.id));
         }
@@ -914,19 +953,15 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
             retired.map(row => row.id), "skipped", inserted.id);
         }
         if (inserted && roleChanges) {
-          const [owner] = await tx.select().from(project).where(eq(project.id, rest.projectId));
-          if (owner?.activeDeploymentId !== roleChanges.expectedActiveDeploymentId ||
-              owner.updatedAt.getTime() !== roleChanges.expectedProjectUpdatedAt.getTime()) {
+          if (target?.activeDeploymentId !== roleChanges.expectedActiveDeploymentId ||
+              target.updatedAt.getTime() !== roleChanges.expectedProjectUpdatedAt.getTime()) {
             throw new AppError("The active release or project changed. Reload the role settings.", 409, "ROLE_CONFIGURATION_CHANGED");
           }
           await tx.update(project).set({ roles: roleChanges.roles, updatedAt: new Date() }).where(eq(project.id, rest.projectId));
-          await tx.insert(buildSession).values({ id: generateId("bld"), deploymentId: id,
-            projectId: rest.projectId, status: "queued" });
         }
         if (inserted && resourceChanges) {
-          const [owner] = await tx.select().from(project).where(eq(project.id, rest.projectId));
-          if (owner?.activeDeploymentId !== resourceChanges.expectedActiveDeploymentId ||
-              owner.updatedAt.getTime() !== resourceChanges.expectedProjectUpdatedAt.getTime()) {
+          if (target?.activeDeploymentId !== resourceChanges.expectedActiveDeploymentId ||
+              target.updatedAt.getTime() !== resourceChanges.expectedProjectUpdatedAt.getTime()) {
             throw new AppError("The active deployment changed. Review the resource adjustment again.", 409, "CLOUD_CAPACITY_CHANGED");
           }
           // Advanced settings are encrypted as one JSON value. Open the locked
@@ -950,10 +985,6 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
               updatedAt: new Date(),
             })).where(eq(service.id, current.id));
           }
-          // The saved overrides, deployment intent and queue entry commit
-          // together. A failed admission cannot leave settings half-saved.
-          await tx.insert(buildSession).values({ id: generateId("bld"), deploymentId: id,
-            projectId: rest.projectId, status: "queued" });
         }
         return codec.openDeployment(inserted as Deployment | undefined);
       });
@@ -1264,6 +1295,33 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       return rows.length > 0;
     },
 
+    /** One commit point for the reviewed destination, live pointer and release.
+     * A concurrent cancellation or changed project rolls back all three writes. */
+    async promoteDockerMigration(input: {
+      organizationId: string; projectId: string; id: string; containerId: string;
+      clusterId: string; runtimeId: string; config: import("@repo/core").ClusterWorkloadConfig;
+      serverId: string; previousId: string; expectedUpdatedAt: string;
+      release: Pick<NewDeployment, "meta" | "url" | "version" | "buildDurationMs">;
+    }) {
+      return db.transaction(async tx => {
+        await bindClusterProject(
+          tx, input.organizationId, input.projectId, input.clusterId, input.config, input.expectedUpdatedAt,
+          { ...input, deploymentId: input.id },
+        );
+        const [published] = await tx.update(deployment)
+          .set(codec.sealDeployment({
+            ...input.release, containerId: input.containerId, status: "ready", errorMessage: null, updatedAt: new Date(),
+          }))
+          .where(and(
+            eq(deployment.id, input.id), eq(deployment.projectId, input.projectId),
+            eq(deployment.organizationId, input.organizationId), eq(deployment.status, "deploying"),
+            sql`${deployment.meta} ->> 'clusterRuntimeId' = ${input.runtimeId}`,
+            sql`${deployment.meta} #>> '{dockerMigration,deploymentId}' = ${input.previousId}`,
+          )).returning();
+        if (!published) throw new AppError("The migration is no longer current.", 409, "CLUSTER_WORKLOAD_CONFLICT");
+      });
+    },
+
     /** Routing changes keep the same release and encrypted service snapshot. */
     async recordAwsComposeRouting(input: {
       id: string; projectId: string; organizationId: string; revision: string;
@@ -1311,7 +1369,7 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       id: string;
       projectId: string;
       organizationId: string;
-      provider: HostedTarget;
+      provider: HostedTarget | "cloud";
       url?: string;
       receipt: unknown;
       deployWarning?: string;
@@ -1325,7 +1383,8 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       if (!required
         .every(value => typeof value === "string" && value.trim().length > 0))
         throw new Error("Missing managed release receipt.");
-      const key = input.provider === "aws" ? "awsPublication" : "cloudflarePublication";
+      const key = input.provider === "cloud" ? "pagesPublication"
+        : input.provider === "aws" ? "awsPublication" : "cloudflarePublication";
       const change = input.workerChange;
       if (change && input.provider !== "cloudflare") throw new Error("Invalid Worker publication.");
       const patch = {
@@ -1386,6 +1445,16 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
           )
           .returning();
         if (!active) throw new Error("Managed publication project is unavailable.");
+        if (input.provider === "cloud") {
+          if (!active.staticPublisherKey || typeof receipt?.resource !== "string" ||
+              input.url !== "https://" + receipt.resource || receipt.revision !== input.id)
+            throw new Error("Invalid Pages publication.");
+          const [route] = await tx.update(domain).set({
+            verified: true, verifiedAt: now, status: "active", sslStatus: "active",
+          }).where(and(eq(domain.projectId, active.id), eq(domain.hostname, receipt.resource),
+            eq(domain.isPrimary, true), eq(domain.domainType, "free"))).returning();
+          if (!route) throw new Error("Pages project address changed.");
+        }
         if (change?.secretActions?.length && !change.repair)
           await promoteWorkerSecrets(tx, saved, change.secretActions);
       });
@@ -1816,21 +1885,13 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       return rows.map((row) => codec.openDeployment(row)!);
     },
 
-    /**
-     * Persist the smart-deploy changed-files snapshot onto an existing
-     * deployment row. Called by the GitHub webhook after the deployment
-     * is created — the path set + truncation flag are forensic data,
-     * not deploy-gating, so they're written post-hoc.
-     */
-    async setChangedPaths(
-      id: string,
-      changedPaths: string[] | null,
-      changedPathsTruncated: boolean,
-    ) {
-      await db
-        .update(deployment)
-        .set({ changedPaths, changedPathsTruncated, updatedAt: new Date() })
-        .where(eq(deployment.id, id));
+    /** Include failed or cancelled attempts without opening release configuration. */
+    async hasProjectDeployments(projectId: string): Promise<boolean> {
+      const row = await db.query.deployment.findFirst({
+        columns: { id: true },
+        where: eq(deployment.projectId, projectId),
+      });
+      return !!row;
     },
 
     /** Find the most recent deployment for a project (any status) */

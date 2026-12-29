@@ -647,7 +647,9 @@ describe("deployment preparation HTTP/native parity", () => {
     h.sourceContent.mockResolvedValue({ ok: false, readPaths: [] });
     const local = await native();
     for (const deployments of [remote().deployments, local.deployments]) {
-      await expect(deployments.prepare({ owner: "acme", repo: "app", includeEnv: true })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(deployments.prepare({ owner: "acme", repo: "app", includeEnv: true })).rejects.toMatchObject({
+        code: "NOT_FOUND", message: expect.stringContaining("workspace owner"),
+      });
     }
     expect(h.localInfo).not.toHaveBeenCalled();
     expect(h.audit).not.toHaveBeenCalled();

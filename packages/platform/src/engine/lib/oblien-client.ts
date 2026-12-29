@@ -9,7 +9,7 @@ export function getOblienClient(): Oblien {
   if (_client) return _client;
 
   // Hard gate: master Oblien credentials must only live on the SaaS
-  // API process. If a self-hosted install somehow set OBLIEN_CLIENT_ID
+  // API process. If a self-hosted install somehow set OBLIEN_TOKEN
   // (env-var typo, copied .env from cloud, etc.) and called this
   // function, the resulting client would have multi-tenant authority
   // — refuse to instantiate. CLOUD_MODE is the same flag every other
@@ -21,14 +21,10 @@ export function getOblienClient(): Oblien {
     );
   }
 
-  const clientId = env.OBLIEN_CLIENT_ID;
-  const clientSecret = env.OBLIEN_CLIENT_SECRET;
+  const token = env.OBLIEN_TOKEN;
+  if (!token) throw new Error("Oblien token not configured (OBLIEN_TOKEN)");
 
-  if (!clientId || !clientSecret) {
-    throw new Error("Oblien credentials not configured (OBLIEN_CLIENT_ID / OBLIEN_CLIENT_SECRET)");
-  }
-
-  _client = new Oblien({ clientId, clientSecret, baseUrl: env.OBLIEN_API_URL });
+  _client = new Oblien({ token, baseUrl: env.OBLIEN_API_URL });
   return _client;
 }
 
@@ -41,6 +37,6 @@ export function __resetOblienClientForTests(): void {
 export function getOblienBillingApi(): OblienBillingApi {
   return new OblienBillingApi({
     baseUrl: env.OBLIEN_API_URL,
-    ...(env.CLOUD_MODE ? { clientId: env.OBLIEN_CLIENT_ID, clientSecret: env.OBLIEN_CLIENT_SECRET } : {}),
+    ...(env.CLOUD_MODE ? { token: env.OBLIEN_TOKEN } : {}),
   });
 }

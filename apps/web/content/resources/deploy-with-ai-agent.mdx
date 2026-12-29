@@ -1,0 +1,32 @@
+---
+title: "Deploy a Next.js app from Git with an AI agent"
+description: "Ask Claude Code, Codex or Cursor to configure a staging project in OpenShip, set an environment variable and verify the deployment."
+date: "2026-12-18"
+category: "Guide"
+imageAlt: "OpenShip showing the build command, start command, port and log level for a Next.js app on staging"
+author: "OpenShip Team"
+---
+
+A change on `main` is ready for review. You want a working URL for your team, and production already runs from the same repository. Give your agent a separate staging project and name the server explicitly.
+
+## Check the plan before the first deploy
+
+Connect GitHub to OpenShip and [connect your editor over MCP](/agents#mcp). Allow access to the repository and staging server. The agent needs project write access to create or configure a project and deployment write access to release it.
+
+> Inspect `acme/storefront` on `main`. Find `storefront-staging` on the Staging server. Show me the framework, build command, start command and port. Stop before making changes.
+
+For this app, the expected settings are Next.js, `npm run build`, `npm start` and port `3000`. In a monorepo, check that the commands run in the package that contains the storefront.
+
+## Set one variable and deploy
+
+This storefront reads `LOG_LEVEL` and serves `/health`. Replace both with settings your app actually uses.
+
+> Reuse `storefront-staging` or create it on Staging if missing. Use the settings we reviewed. Set only `LOG_LEVEL=info`. Deploy `main` and return the deployment ID, URL and health check result. Leave production untouched.
+
+OpenShip can [update individual variables](/docs/api/projects#environment-variables). Enter secret values directly in the dashboard. If a value is masked, leave it alone.
+
+## Verify the running version
+
+Open the URL and check the deployed commit. A response of `200` from `/health` could still come from an older release. If the deployment shows `action_required`, ask what decision is pending before retrying.
+
+If the build fails, [have an agent propose a fix](/blog/ai-agent-deployment-failures).

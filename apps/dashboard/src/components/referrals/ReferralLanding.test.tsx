@@ -198,7 +198,7 @@ it.each([
   await render();
   if (interval === "annual") await click("Yearly");
   const card = host.querySelector('article[aria-label="Hobby"]')!;
-  expect(card.querySelector(".text-2xl")?.textContent).toBe(price);
+  expect(card.querySelector("[data-plan-price]")?.textContent).toBe(price);
   if (price !== "Free") expect(card.textContent).toContain(interval === "annual" ? pricingUi("en").perYear : pricingUi("en").perMonth);
   expect(card.querySelector("s")?.textContent ?? null).toBe(original);
   expect(card.textContent).toContain(billing);

@@ -32,7 +32,7 @@ describe("feature questions", () => {
       const messages = (await import(`../src/i18n/messages/${locale}.json`)).default;
       const copy = createCopy(createTranslator({ locale, messages, namespace: "Copy" }));
       for (const feature of withFaq) {
-        const text = productMarkdown(`/features/${feature.slug}`, copy, locale);
+        const text = productMarkdown(`/features/${feature.slug}`, copy, locale, true);
         expect(text).toContain(`## ${copy("Common questions")}`);
         for (const item of feature.faq ?? []) {
           expect(text).toContain(`### ${copy(item.q)}`);

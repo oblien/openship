@@ -40,7 +40,9 @@ export function CloudMailSetup({ data, limits, busy, availabilityCheck, onActiva
       {checking ? t.emailsAdmin.certificate.checking : copy.checkAvailability}
     </Button>}
   </>;
-  const hostingStatus = provisioning ?? (
+  const hostingNotice = provisioning || (data.canManageMailBilling === false
+    ? <MailWelcomeCard title={copy.hostingTitle} description={copy.mailboxOwnerHint} /> : null);
+  const hostingStatus = hostingNotice ?? (
     <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-card p-5">
       <div className="flex items-start gap-3">
         <Icon name="inbox" className="mt-0.5 size-5 text-muted-foreground" />
@@ -59,7 +61,7 @@ export function CloudMailSetup({ data, limits, busy, availabilityCheck, onActiva
       setup={{
         hostingStatus,
         inboxDomainSetup,
-        mailboxes: provisioning ?? <MailWelcomeCard title={copy.inboxOfferTitle} description={copy.includedInboxDescription}>
+        mailboxes: hostingNotice ?? <MailWelcomeCard title={copy.inboxOfferTitle} description={copy.includedInboxDescription}>
             {unavailable && <p role="status" aria-busy={checking} className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
               <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-warning" />{availability}
             </p>}

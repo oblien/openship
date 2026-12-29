@@ -1,0 +1,30 @@
+---
+title: "Turn a failed deployment into a draft pull request"
+description: "Configure an OpenShip agent to investigate a failed build, show the evidence and propose a change for review on GitHub."
+date: "2026-12-18"
+category: "Guide"
+imageAlt: "A draft pull request correcting the Cart import in the checkout component"
+author: "OpenShip Team"
+---
+
+The storefront build fails with `Cannot find module './Cart'`. The last release still serves customers. Restarting it could interrupt traffic and would leave the broken import in the next build.
+
+## Start with the build log
+
+In **AI Agents → Automations**, create a **Deployment failed** trigger for the staging app. Choose a [read-only investigator](/blog/mcp-agent-permissions), allow it to read the relevant source paths and select **Investigate & notify**. Give it a specific task.
+
+> Find the first error in the failed build. Quote the relevant log line, identify the commit and check the import against the files at that commit. If you can’t confirm the cause, say what’s missing.
+
+Enable the flow for the next failure. In this example, `src/checkout.tsx` imports `./Cart`, but the file moved to `src/ui/Cart.tsx`. That evidence supports a one-line fix.
+
+## Review a proposed change
+
+For future failures, choose **Ask before fixing** and allow **Open a pull request**. Connect the app’s GitHub repository and grant write access only to the paths the agent may change. After editing access, review the flow and enable it again.
+
+Check the base commit and diff in the conversation or **Run history**. Here, only the import should change to `./ui/Cart`. If the base has changed, investigate the newer commit.
+
+## Check the fix on staging
+
+Approval creates a branch and a draft PR. Run the build, test checkout and review the diff before merging. After the [staging deployment](/blog/deploy-with-ai-agent), confirm the new commit is live.
+
+Use a separate [service health automation](/docs/dashboard/assistant#automations) for a running app that stops responding.

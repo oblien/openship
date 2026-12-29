@@ -14,7 +14,7 @@ export const selectedMailbox = privateMailbox
     if (input.mailboxId !== mailboxId(ctx.session))
       throw new TRPCError({
         code: "FORBIDDEN",
-        message: "Your mailbox changed. Reopen settings.",
+        message: "Your mailbox changed. Reload the page and try again.",
       });
     return next();
   });

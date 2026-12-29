@@ -224,6 +224,7 @@ async function connectCloudApp(
       connected: false,
       flow: "installations",
       state,
+      workspaceName: selection.workspaceName,
       installUrl: selection.installUrl,
       installations: selection.installations,
     } satisfies GitHubInstallationSelection;

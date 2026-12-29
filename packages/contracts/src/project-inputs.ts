@@ -16,6 +16,7 @@ import {
   DEFAULT_GIT_PROVIDER,
   STACK_IDS,
   MAX_IMAGE_URL_LENGTH,
+  RELEASE_VERSION_PATTERN,
   RUNTIME_VERSION_PATTERN,
   RUNTIME_VERSION_MAX_LENGTH,
   ALL_PACKAGE_MANAGERS,
@@ -380,7 +381,7 @@ export const ReleaseSourceSchema = Type.Object({
   sha256: Type.Optional(Type.String({ maxLength: 128 })),
   versionUrl: Type.Optional(Type.String({ maxLength: 2000 })),
   channel: Type.Optional(Type.String({ maxLength: 64 })),
-  pinnedVersion: Type.Optional(Type.String({ maxLength: 64 })),
+  pinnedVersion: Type.Optional(Type.String({ maxLength: 64, pattern: RELEASE_VERSION_PATTERN.source })),
   trackReleases: Type.Optional(Type.Boolean()),
 });
 
@@ -613,7 +614,7 @@ export const EnsureProjectBody = Type.Composite([
     uploadSessionId: Type.Optional(
       Type.String({
         description:
-          "Folder-upload session the `services` came from. Only used to restore environment values the scan masked (`••••••••`) — it never changes the project's source or config. Pass it whenever you echo scanned services back, or those secrets are dropped.",
+          "Upload session for the scanned source. Required for published artifacts and to restore masked service environment values.",
       }),
     ),
   }),
@@ -622,6 +623,9 @@ export const EnsureProjectBody = Type.Composite([
 /** POST /projects/folder/session — open a folder-upload deploy session. */
 export const FolderSessionBody = Type.Object(
   {
+    artifact: Type.Optional(Type.Literal(true, {
+      description: "Upload a prebuilt application ZIP for inspection on self-hosted Docker.",
+    })),
     serverId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
     projectId: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
     stack: Type.Optional(

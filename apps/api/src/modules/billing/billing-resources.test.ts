@@ -4,7 +4,7 @@ vi.mock("@repo/db", () => ({ repos: { organization: { findById: h.org }, cloudWo
   listByOrganization: async (id: string) => { const row = await h.org(id); return [{ ...row, id: `workspace-${id}`, organizationId: id, namespace: row.oblienNamespace }]; },
 }, deployment: { sumBuildMillisForOrg: h.build } } }));
 vi.mock("@repo/platform/engine/config/env", () => ({ env: {
-  CLOUD_MODE: true, OBLIEN_CLIENT_ID: "test-owner", OBLIEN_CLIENT_SECRET: "test-secret", OBLIEN_API_URL: "https://provider.test",
+  CLOUD_MODE: true, OBLIEN_TOKEN: "test-owner", OBLIEN_API_URL: "https://provider.test",
 } }));
 vi.mock("@repo/platform/engine/lib/oblien-client", () => ({ getOblienClient: h.guard, getOblienBillingApi: vi.fn() }));
 import { getBillingResources, __resetBillingResourcesForTests } from "@repo/platform/engine/modules/billing/billing-resources.service";
@@ -28,7 +28,7 @@ beforeEach(() => {
     const url = new URL(String(input));
     const headers = new Headers(init?.headers);
     if (url.pathname.endsWith("/usage-units")) {
-      expect(headers.get("X-Client-ID")).toBe("test-owner");
+      expect(headers.get("Authorization")).toBe("Bearer test-owner");
       expect(url.searchParams.get("from")).toBe("2026-09-01T00:00:00.000Z");
       const namespace = url.pathname.split("/")[2];
       return Response.json({ success: true, data: { namespace: wrongNamespace ? "somebody-else" : namespace,

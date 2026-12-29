@@ -565,5 +565,9 @@
     "refused": "Refused",
     "unrecognized": "Not recognized",
     "hint": "Check the named configuration files and update any unsupported settings before your next deploy."
+  },
+  "composeUnsupported": {
+    "title": "Some Compose options will not be applied",
+    "description": "These services still deploy, without the options listed below. Check that your app does not depend on them."
   }
 }

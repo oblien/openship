@@ -26,6 +26,38 @@ describe("shared static releases on managed ingress", () => {
     expect(h.pages.create).not.toHaveBeenCalled();
     expect(h.executor.exec).not.toHaveBeenCalled();
   });
+  it("refuses to create a Page when the provider returns an incomplete lookup", async () => {
+    h.pages.get.mockResolvedValueOnce({ success: false });
+    await expect(h.infra.registerRoute({
+      domain: "site.opsh.io", staticRoot: `${h.scope.staticReleaseRoot}/release-a`, tls: true,
+    })).rejects.toThrow();
+    expect(h.pages.create).not.toHaveBeenCalled();
+    expect(h.executor.exec).not.toHaveBeenCalled();
+  });
+
+  it("checks Page ownership again after staging and before replacing a release", async () => {
+    const route = { domain: "site.opsh.io", staticRoot: `${h.scope.staticReleaseRoot}/release-a`, tls: true };
+    await h.infra.registerRoute(route);
+    const original = h.executor.exec.getMockImplementation()!;
+    h.executor.exec.mockImplementation(async command => {
+      if (command.includes("cp -a")) {
+        h.records.set("site", { ...h.records.get("site"), source_vm_id: "another-vm" });
+      }
+      return original(command);
+    });
+    await expect(h.infra.registerRoute(route)).rejects.toThrow("not owned");
+    expect(h.pages.deploy).not.toHaveBeenCalled();
+    expect(h.routes.set).toHaveBeenCalledOnce();
+  });
+
+  it("requires a successful deploy reply for a reused route directory", async () => {
+    const route = { domain: "site.opsh.io", staticRoot: `${h.scope.staticReleaseRoot}/dist`, tls: true };
+    await h.infra.registerRoute(route);
+    h.pages.deploy.mockRejectedValueOnce(new Error("lost deploy reply"));
+    await expect(h.infra.registerRoute(route)).rejects.toThrow("lost deploy reply");
+    expect(h.routes.set).toHaveBeenCalledOnce();
+  });
+
   it("republishes the previous export when edge activation fails", async () => {
     await h.infra.registerRoute({ domain: "site.opsh.io", staticRoot: `${h.scope.staticReleaseRoot}/release-a`, tls: true });
     const original = h.executor.exec.getMockImplementation()!;

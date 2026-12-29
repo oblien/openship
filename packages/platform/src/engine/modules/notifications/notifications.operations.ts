@@ -1,4 +1,3 @@
-import { ForbiddenError } from "@repo/contracts";
 import type { NotificationDependencies } from "../../../notifications";
 import * as service from "./notifications.service";
 
@@ -10,12 +9,7 @@ export const notificationsDependencies: NotificationDependencies = {
     listSubscriptions: service.listSubscriptions,
     upsertSubscription: service.upsertSubscription,
     listDefaults: service.listDefaults,
-    async upsertDefault(ctx, input) {
-      // A regular member's broad feature access is not org administration.
-      // Restricted principals already passed the explicit notifications:admin grant.
-      if (ctx.role === "member") throw new ForbiddenError("Requires organization administration");
-      return service.upsertDefault(ctx, input);
-    },
+    upsertDefault: service.upsertDefault,
     listDeliveries: service.listDeliveries,
     unseenCount: service.unseenCount,
   },

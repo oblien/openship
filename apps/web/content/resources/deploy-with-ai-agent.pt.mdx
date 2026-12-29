@@ -1,0 +1,32 @@
+---
+title: "Implante um app Next.js do Git com um agente de IA"
+description: "Peça ao Claude Code, Codex ou Cursor para configurar um projeto de homologação no OpenShip, definir uma variável de ambiente e verificar a implantação."
+date: "2026-12-18"
+category: "Guide"
+imageAlt: "Comandos de build e inicialização, porta e nível de log de um app Next.js em homologação no OpenShip"
+author: "OpenShip Team"
+---
+
+Sua equipe precisa de uma URL para revisar uma alteração na `main`. Como a produção usa o mesmo repositório, reserve um projeto separado para homologação e informe o nome do servidor ao agente.
+
+## Confira o plano antes da primeira implantação
+
+Conecte o GitHub ao OpenShip e [seu editor via MCP](/agents#mcp). Permita o acesso ao repositório e ao servidor de homologação. O agente precisa de permissão de escrita em projetos para criar ou configurar o projeto e em implantações para publicar a versão.
+
+> Examine a `main` de `acme/storefront`. Procure `storefront-staging` no servidor Staging. Mostre o framework, os comandos de build e inicialização e a porta. Aguarde antes de fazer alterações.
+
+Neste exemplo, esperamos Next.js, `npm run build`, `npm start` e a porta `3000`. Em um monorepo, confirme que os comandos serão executados no pacote da loja.
+
+## Defina uma variável e implante
+
+Esta loja lê `LOG_LEVEL` e responde em `/health`. Use a variável e a rota reais do seu app.
+
+> Reutilize `storefront-staging` ou crie o projeto em Staging se ele não existir. Use a configuração revisada. Defina apenas `LOG_LEVEL=info`. Implante a `main` e informe o ID da implantação, a URL e o resultado da verificação de integridade. Mantenha a produção intacta.
+
+O OpenShip permite [atualizar variáveis individualmente](/docs/api/projects#environment-variables). Insira os segredos diretamente no painel e preserve os valores ocultos.
+
+## Confira a versão em execução
+
+Abra a URL e confira o commit implantado. Uma resposta `200` de `/health` ainda pode vir da versão anterior. Se aparecer `action_required`, pergunte qual decisão está pendente antes de tentar novamente.
+
+Se o build falhar, [peça ao agente que proponha uma correção](/blog/ai-agent-deployment-failures).

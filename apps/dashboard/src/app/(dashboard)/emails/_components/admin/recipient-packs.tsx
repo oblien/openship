@@ -82,10 +82,10 @@ export function RecipientPacks({
               const amount = (thousands * 1000).toLocaleString(locale);
               const name = interpolate(c.packRecipients, { amount });
               return (
-                <PricingCard key={thousands} name={name} icon={<Icon name="send" className="size-5" />}>
+                <PricingCard key={thousands} name={name} illustration="mail">
                   <p className="text-2xl font-medium tracking-tight tabular-nums">{price(thousands)}</p>
-                  <p className="mt-1 text-xs text-muted-foreground">{t.billing.topups.oneTime}</p>
-                  <Button className="mt-5 w-full" variant="secondary" disabled={busy} onClick={() => buy(thousands)}
+                  <p className="text-xs text-muted-foreground">{t.billing.topups.oneTime}</p>
+                  <Button className="w-full" variant="secondary" disabled={busy} onClick={() => buy(thousands)}
                     aria-label={`${t.billing.topups.buy} · ${name} · ${price(thousands)}`}>
                     {t.billing.topups.buy}<Icon name="arrow-right" className="size-3.5 rtl:rotate-180" />
                   </Button>

@@ -73,6 +73,7 @@ describe("source release transfer entry points (#869)", () => {
     const source = JSON.parse(await readFile(join(repo, "package.json"), "utf8"));
     const shipped = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
     expect(shipped.version).toBe("0.0.0-test");
+    expect(shipped.overrides).toEqual(source.overrides);
     expect(shipped.patchedDependencies).toEqual(source.patchedDependencies);
     for (const path of Object.values(source.patchedDependencies ?? {}) as string[]) {
       expect(await readFile(join(directory, path), "utf8")).toBe(await readFile(join(repo, path), "utf8"));
@@ -116,7 +117,7 @@ describe("source release transfer entry points (#869)", () => {
     await mkdir(join(directory, "api/src"));
     await mkdir(join(directory, "dashboard/apps/dashboard"), { recursive: true });
     const child = (name: string) => `import { writeFileSync } from "node:fs";
-writeFileSync(${JSON.stringify(join(directory, name))}, JSON.stringify({ assets: process.env.OPENSHIP_PGLITE_ASSETS_DIR ?? null, ordinary: process.env.AUDIT_INHERITED, port: process.env.PORT }));
+writeFileSync(${JSON.stringify(join(directory, name))}, JSON.stringify({ bun: !!process.versions.bun, assets: process.env.OPENSHIP_PGLITE_ASSETS_DIR ?? null, ordinary: process.env.AUDIT_INHERITED, port: process.env.PORT }));
 setInterval(() => {}, 1000);`;
     await writeFile(join(directory, "api/src/index.ts"), child("api.json"));
     await writeFile(
@@ -139,11 +140,13 @@ setInterval(() => {}, 1000);`;
           expect(JSON.parse(await readFile(join(directory, "api.json"), "utf8"))).toEqual({
             assets: null,
             ordinary: "kept",
+            bun: false,
             port: "4000",
           });
           expect(JSON.parse(await readFile(join(directory, "dashboard.json"), "utf8"))).toEqual({
             assets: null,
             ordinary: "kept",
+            bun: false,
             port: "3000",
           });
         },

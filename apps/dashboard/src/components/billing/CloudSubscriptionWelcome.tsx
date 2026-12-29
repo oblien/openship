@@ -1,8 +1,8 @@
 "use client";
 
 import { cloudSpaceHref } from "@/lib/cloud-spaces";
-import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { useEffect, useId, useState } from "react";
+import { useBillingNotice } from "./useBillingNotice";
+import { useId } from "react";
 import Link from "next/link";
 import { useBillingScope } from "@/components/billing/BillingWorkspaceContext";
 import { PLANS } from "@repo/core";
@@ -17,17 +17,6 @@ import type { BillingState } from "@/lib/api/billing";
 import { PlanCapacity, PlanResources } from "./PlanResources";
 import { FeatureIllustration } from "@repo/ui/illustrations";
 import { scopedBillingHref } from "@/lib/billing-links";
-
-function readAcknowledged(key: string): string[] {
-  try {
-    const value: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
-    return Array.isArray(value)
-      ? value.filter((id): id is string => typeof id === "string").slice(-20)
-      : [];
-  } catch {
-    return [];
-  }
-}
 
 /** Mounted only after the existing checkout verifier confirms payment and access. */
 export function CloudSubscriptionWelcome({
@@ -59,30 +48,10 @@ function CheckoutWelcome({
   checkoutId: string;
   userId: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const storageKey = `openship:subscription-welcome:${userId}`;
-  const purchaseKey = state.workspace ? `${state.workspace.id}:${checkoutId}` : checkoutId;
-
-  useEffect(() => {
-    setOpen(!readAcknowledged(storageKey).includes(purchaseKey));
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === storageKey && readAcknowledged(storageKey).includes(purchaseKey))
-        setOpen(false);
-    };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
-  }, [purchaseKey, storageKey]);
-
-  function dismiss() {
-    setOpen(false);
-    try {
-      const acknowledged = readAcknowledged(storageKey).filter((id) => id !== purchaseKey);
-      localStorage.setItem(storageKey, JSON.stringify([...acknowledged, purchaseKey].slice(-20)));
-    } catch (diagnosticFailure) {
-      observeCaughtError(diagnosticFailure, "dashboard/components/billing/CloudSubscriptionWelcome");
-      // Storage is optional; dismissing must work in restricted browsers too.
-    }
-  }
+  const { open, dismiss } = useBillingNotice(
+    `openship:subscription-welcome:${userId}`,
+    state.workspace ? `${state.workspace.id}:${checkoutId}` : checkoutId,
+  );
 
   return (
     <Modal isOpen={open} onClose={dismiss} showCloseButton={false} width="100%" maxWidth="520px">

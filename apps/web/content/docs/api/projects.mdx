@@ -478,9 +478,9 @@ IDs.
 | Return a page of accessible projects. | `projects.list(input?)` | `GET /api/projects`<br />`project:list` |
 | Read one project and its active deployment ID. | `projects.get(id)` | `GET /api/projects/:id`<br />`project:read` |
 | Update project configuration. | `projects.update(id, input)` | `PATCH /api/projects/:id`<br />`project:write` |
-| Tear down the project and remove its records; inspect the returned steps. | `projects.remove(id, input?)` | `DELETE /api/projects/:id`<br />`project:admin` |
+| Tear down the project and inspect the returned steps. Pass expectedDeploymentId to require the reviewed release. | `projects.remove(id, input?)` | `DELETE /api/projects/:id`<br />`project:admin` |
 | Enable the project runtime. | `projects.enable(id)` | `POST /api/projects/:id/enable`<br />`project:write` |
-| Disable the project runtime. | `projects.disable(id)` | `POST /api/projects/:id/disable`<br />`project:write` |
+| Disable the project runtime. Pass expectedDeploymentId to stop only the reviewed release. | `projects.disable(id, input?)` | `POST /api/projects/:id/disable`<br />`project:write` |
 | Inspect resources that project deletion would affect. | `projects.deletionPreview(id)` | `GET /api/projects/:id/deletion-preview`<br />`project:read` |
 
 ### Source and deployment

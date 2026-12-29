@@ -66,6 +66,92 @@ single sub-tab labelled **Requests**. On a **self-hosted** static deploy there's
 Logs tab simply reads *"No runtime logs."* That's expected, not a bug.
 </Callout>
 
+## Application failure alerts
+
+A container can stay healthy while an operation inside it fails. To get an alert when that happens,
+enable **Application failures** for a verified channel in **Settings → Notifications**. To watch just one
+project, use a [project subscription](/docs/api/notifications#application-failure-subscriptions) instead.
+
+Have your production app write a single line like this to its runtime logs when the operation fails:
+
+```text
+{"openship":"application.failure","level":"error","journey":"checkout","code":"payment_failed"}
+```
+
+Use exactly these four fields. Write the JSON object on one line, at most 512 characters long,
+without a timestamp prefix, extra fields or surrounding spaces. The scanner uses the container log
+timestamp. If your logger adds fields automatically, write the serialized object directly to stdout.
+
+- `level` must be `error` or `warn`. One error triggers an alert. Warnings need three matching entries
+  in five minutes for the same deployment, journey and code.
+- `journey` identifies the operation. Use a stable name such as `checkout` or a route such as
+  `POST /orders`. Leave out customer data, query strings and full URLs.
+- `code` must start with a lowercase letter and contain only lowercase letters, digits and underscores
+  (48 characters maximum).
+
+### When you get a reminder
+
+OpenShip tracks each combination of project, level, journey and code across production deployments.
+If the same failure continues, the next reminder is due 15 minutes after the first alert. The next
+wait is one hour, then four hours between reminders. Each wait starts when an alert is queued.
+More log lines during that wait do not postpone the reminder.
+
+For example, if checkout keeps failing from 09:00 onward, you can expect alerts around 09:00,
+09:15, 10:15 and 14:15. The scanner only sends a reminder when it still finds matching failures
+in the five-minute log window. After eight hours without a match, the next alert starts a new sequence.
+The schedule survives an OpenShip restart, including matches that did not trigger a notification.
+Disabling a project clears its schedule on the next full monitoring sweep.
+
+One project alert can include up to 64 failure groups. OpenShip skips groups that are still
+waiting for a reminder before applying this limit. Remaining groups can appear in the next
+scan if their log lines are still in the five-minute window.
+
+Each failure keeps its own clock. If checkout triggers an alert at 09:00 and a new search
+error appears after a deployment at 09:05, the next alert contains only the search error.
+At 09:15, checkout can trigger a reminder while search is still waiting. When several groups
+are due together, a webhook receives the highest-priority error first and the others in
+[`additionalFailures`](/docs/api/notifications#application-failure-subscriptions).
+
+### Check that an alert arrived
+
+Use a test project with a production deployment and a channel you control. After deployment settles,
+wait two minutes, then have the app emit the example once. Check **Logs → Terminal** for the exact
+line, then check your [delivery history](/docs/api/notifications#read-the-alert-feed) after the next
+scheduled health check. Look for `checkout` and `payment_failed`. A channel test alone only checks
+delivery to the destination.
+
+If the line is visible but there's no alert, check the following:
+
+- The scanner reads running production containers on scheduled checks. Manual and filtered checks
+  skip this scan. Scanning also pauses during deployment and for two minutes afterward.
+- Only the latest 500 lines per scanned container are read. A burst of logs can push a failure
+  out of view before the five-minute window ends. Each scan reads at most 60 containers per server group. The next scan
+  resumes after the last container read. On a busy server the log window can still expire before
+  the next turn. Restarting the controller resets the rotation.
+- Check the last alert for that project and failure. A new deployment keeps the same reminder
+  schedule. Multiple failures due in one scan appear together in a single project alert.
+
+## Slow response alerts
+
+For apps behind a self-hosted OpenShip edge, turn on **Top Paths** for your project.
+In **Settings → Notifications**, enable **Slow responses** on a verified channel.
+You can also [subscribe to a single project](/docs/api/notifications#slow-response-subscriptions).
+Both switches start off.
+
+The edge measures how long your app takes to send the first response headers. A stream
+that starts right away can stay open for hours without triggering an alert. An upload
+can count toward the wait if you disable request buffering.
+
+- `openship edge analytics -p prj_123` lists today's slow routes, starting at one second.
+- Production routes that take at least 10 seconds can trigger an alert once per week.
+  The scheduled scrape runs every 30 minutes and groups alerts by project.
+- Timings cover verified domains on the updated self-hosted edge. Static files served
+  directly by the edge and managed Cloud traffic have no upstream timing here.
+
+The route label includes the HTTP method and masked path. Keep secrets out of URLs.
+For a response that stalls after the first headers, report an
+[application failure](#application-failure-alerts) from your app.
+
 ## Request logs — the **Server** sub-tab
 
 The **Server** sub-tab (titled **HTTP Request Logs**) shows one line for every web request that reached your app.

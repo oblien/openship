@@ -15,6 +15,7 @@ import { Hono, type Handler } from "hono";
 import { db, eq, schema } from "@repo/db";
 import { env } from "@repo/platform/engine/config/env";
 import { auth } from "@repo/platform/engine/lib/auth";
+import { forwardAuthRequest } from "@repo/platform/engine/lib/auth-request";
 import { withMcpIssuer } from "@repo/platform/engine/lib/mcp-issuer";
 import { normalizeMcpRedirectUri } from "../../lib/oauth-redirect";
 import { authMiddleware } from "../../middleware/auth";
@@ -82,7 +83,7 @@ const handleProviderRequest: Handler = async (c) =>
     };
     const alias = aliases[url.pathname.slice("/api/auth".length)];
     if (alias) url.pathname = `/api/auth${alias}`;
-    const forwarded = new Request(url, c.req.raw);
+    const forwarded = forwardAuthRequest(c.req.raw, url);
     // Better Auth prefers JSON when Accept lists it. Let the provider send its
     // usual redirect for browser navigation, including through the old alias.
     if (

@@ -18,7 +18,7 @@ import { ActionCredits, actionBillingNamespace } from "./billing";
 import { ensureActionsBillingNamespace, ensureFundedActionRunners } from "./billing-namespace";
 
 const purchasesConfigured = () =>
-  env.BILLING_ENABLED && !!env.OBLIEN_CLIENT_ID && !!env.OBLIEN_CLIENT_SECRET;
+  env.BILLING_ENABLED && !!env.OBLIEN_TOKEN;
 
 function requireCloud() {
   if (!env.CLOUD_MODE)

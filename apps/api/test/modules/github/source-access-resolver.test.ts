@@ -28,6 +28,9 @@ vi.mock("@repo/db", () => ({
 }));
 
 import {
+  canUseGitHubRepo,
+  filterAllowedAccounts,
+  filterAllowedRepos,
   resolveSourceAccess,
   checkSourceTier,
   filterTreeEntries,
@@ -185,6 +188,69 @@ describe("the scope is the surface, the permissions are still the verb", () => {
     });
     expect(await canWrite("src/gen/x.ts")).toBe(true);
     expect(await canWrite("src/hand.ts")).toBe(false);
+  });
+});
+
+describe("changes to the issuing member's Git access", () => {
+  const token = scopedCtx();
+  const repository = { resourceType: "github_repository", resourceId: "hydralerne/charts" };
+  const all: G = { resourceType: "github", resourceId: "*", permissions: RW, scope: {
+    v: 1, read: { paths: ["**"] }, write: { paths: ["**"] },
+  } };
+
+  it("limits an existing token to the current repositories, operations and paths", async () => {
+    listByToken.mockResolvedValue([all]);
+    memberFind.mockResolvedValue({ role: "owner" });
+    expect(await canUseGitHubRepo(token, TARGET, "write")).toBe(true);
+    memberFind.mockResolvedValue({ role: "restricted" });
+    listByMember.mockResolvedValue([{ ...repository, permissions: ["read"], scope: {
+      v: 1, read: { paths: ["src/**"] },
+    } }]);
+    expect(await canUseGitHubRepo(token, TARGET, "read")).toBe(true);
+    expect(await canUseGitHubRepo(token, TARGET, "write")).toBe(false);
+    expect(await filterAllowedRepos(token, [TARGET, { ...TARGET, repo: "other" }], x => x)).toEqual([TARGET]);
+    expect(await filterAllowedAccounts(token, [TARGET.owner, "other"], x => x)).toEqual([TARGET.owner]);
+    expect(await resolveSourceAccess(token, TARGET)).toEqual({ readPaths: ["src/**"], writePaths: [] });
+    expect(await canRead("secret.txt")).toBe(false);
+    listByMember.mockResolvedValue([]);
+    expect(await canUseGitHubRepo(token, TARGET, "read")).toBe(false);
+    expect(await canRead("src/index.ts")).toBe(false);
+    expect(await filterAllowedAccounts(token, [TARGET.owner], x => x)).toEqual([]);
+  });
+
+  it("keeps only paths covered by both grants, independently for reads and writes", async () => {
+    listByMember.mockResolvedValue([{ ...all, scope: {
+      v: 1, read: { paths: ["src/**", "docs/**"] }, write: { paths: ["src/generated/**"] },
+    } }]);
+    listByToken.mockResolvedValue([{ ...repository, permissions: RW, scope: {
+      v: 1, read: { paths: ["src/lib/**", "tools/**"] }, write: { paths: ["src/**"] },
+    } }]);
+    expect(await resolveSourceAccess(token, TARGET)).toEqual({
+      readPaths: ["src/lib/**"], writePaths: ["src/generated/**"],
+    });
+  });
+
+  it("hides an account when the grants cover disjoint repositories under it", async () => {
+    listByMember.mockResolvedValue([{ ...repository, permissions: RW }]);
+    listByToken.mockResolvedValue([{ ...repository, resourceId: "hydralerne/other", permissions: RW }]);
+    expect(await filterAllowedAccounts(token, [TARGET.owner], x => x)).toEqual([]);
+    expect(await canUseGitHubRepo(token, { owner: TARGET.owner }, "read")).toBe(false);
+  });
+
+  it("honors read-only, expiry and organization limits on Git operations and source", async () => {
+    grants(all);
+    const readOnly = { ...token, credential: { organizationId: "org1", readOnly: true } };
+    expect(await canUseGitHubRepo(readOnly, TARGET, "read")).toBe(true);
+    expect(await canUseGitHubRepo(readOnly, TARGET, "write")).toBe(false);
+    expect(await resolveSourceAccess(readOnly, TARGET)).toEqual({ readPaths: ["**"], writePaths: [] });
+    for (const credential of [
+      { organizationId: "org1", readOnly: false, expiresAt: Date.now() - 1 },
+      { organizationId: "org2", readOnly: false },
+    ]) {
+      const ctx = { ...token, credential };
+      expect(await canUseGitHubRepo(ctx, TARGET, "read")).toBe(false);
+      expect(await resolveSourceAccess(ctx, TARGET)).toEqual({ readPaths: [], writePaths: [] });
+    }
   });
 });
 

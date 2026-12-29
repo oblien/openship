@@ -1,16 +1,41 @@
 import type { AppLocale } from "@repo/core/locale";
 import type { Copy } from "@/i18n/copy";
 import { localizedHref } from "@/i18n/routing";
-import { FEATURES, CATEGORY_ORDER, CATEGORY_BLURB, getFeature } from "./features";
-import { CLOUD_SETUP_GUIDE, CLOUD_TITLE, deploymentDestinations } from "./cloud-providers";
+import {
+  AGENTS_TITLE,
+  AGENTS_SUMMARY,
+  AGENT_QUESTIONS,
+  AUTOMATIONS_INTRO,
+  AGENT_WORKFLOWS,
+  PROJECT_SETUP,
+  INCIDENT_EXAMPLES,
+  MCP_TITLE,
+  MCP_INTRO,
+  MCP_SETUP,
+  MCP_CLIENTS,
+  SPECIALISTS_TITLE,
+  SPECIALISTS_INTRO,
+  SPECIALISTS,
+} from "./agents";
+import { FEATURES, CATEGORY_ORDER, CATEGORY_BLURB, getFeature, featureQuestions } from "./features";
+import {
+  CLOUD_INTRO,
+  CLOUD_TITLE,
+  DEPLOYMENT_DESTINATIONS,
+  exampleStack,
+  PROVIDER_DIRECTORY,
+  providerPath,
+  type Service,
+} from "./cloud-providers";
 import { COMPARISONS, comparisonReviewedAt, comparisonName, comparisonRows } from "./comparisons";
 import {
   CLOUD_DESCRIPTION,
   CLOUD_QUESTIONS,
   CONTROL_PLANE_MODES,
-  HOME_QUESTIONS,
+  homeQuestions,
   PRODUCT_ADVANTAGES,
   PRODUCT_QUESTIONS,
+  PROVIDER_QUESTIONS,
   PRODUCT_SUMMARY,
   type ProductQuestion,
 } from "./product";
@@ -26,7 +51,9 @@ import { selfHostedComparisonMarkdown } from "./self-hosted-comparison-markdown"
 /** Explicit public pages only: this is never a filesystem or URL proxy. */
 export const PRODUCT_MARKDOWN_PATHS = [
   "/",
+  "/agents",
   "/cloud-providers",
+  ...DEPLOYMENT_DESTINATIONS.map(({ id }) => providerPath(id)),
   "/features",
   ...FEATURES.map(({ slug }) => `/features/${slug}`),
   "/compare",
@@ -34,7 +61,7 @@ export const PRODUCT_MARKDOWN_PATHS = [
   SELF_HOSTED_COMPARISON_PATH,
 ];
 
-export function productMarkdown(path: string, copy: Copy, locale: AppLocale): string | undefined {
+export function productMarkdown(path: string, copy: Copy, locale: AppLocale, freeStatic = false): string | undefined {
   if (!PRODUCT_MARKDOWN_PATHS.includes(path)) return undefined;
   const url = (href: string) => SITE_URL + localizedHref(href, locale);
   const link = (title: string, href: string) => `[${copy(title)}](${url(href)})`;
@@ -53,39 +80,106 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
       [
         introduction,
         link("Explore cloud providers", "/cloud-providers"),
+        link("AI agents & MCP", "/agents"),
         link("Platform features", "/features"),
         link("Pricing", "/pricing"),
         link("OpenShip documentation", "/docs"),
         `## ${copy("OpenShip at a glance")}`,
-        questions(HOME_QUESTIONS),
+        questions(homeQuestions(freeStatic)),
       ].join("\n\n") +
       "\n"
     );
   }
+
+  if (path === "/agents") {
+    const workflow = (item: (typeof AGENT_WORKFLOWS)[number]) => {
+      const steps = item.steps
+        .map(({ task }) => copy(task).replace(/<\/?channel>/g, ""))
+        .join(" → ");
+      return `### ${copy(item.title)}\n\n${steps}\n\n${copy(item.finding)}`;
+    };
+    return (
+      heading(copy(AGENTS_TITLE)) +
+      [
+        copy(AGENTS_SUMMARY),
+        `## ${copy("Start with a prompt.")}`,
+        `> ${copy(PROJECT_SETUP.prompt)}`,
+        workflow(PROJECT_SETUP),
+        PROJECT_SETUP.settings
+          .map(({ label, value }) => `- ${copy(label)} · \`${value}\``)
+          .join("\n"),
+        link(PROJECT_SETUP.guide.label, PROJECT_SETUP.guide.href),
+        `## ${copy("Choose what happens next.")}`,
+        copy(AUTOMATIONS_INTRO),
+        ...INCIDENT_EXAMPLES.flatMap((item) => [
+          workflow(item),
+          link(item.guide.label, item.guide.href),
+        ]),
+        `## ${copy(SPECIALISTS_TITLE)}`,
+        copy(SPECIALISTS_INTRO),
+        ...SPECIALISTS.map(({ name, prompt }) => `- **${copy(name)}** — ${copy(prompt)}`),
+        link("Create a specialist", "/docs/dashboard/assistant#agents-for-scoped-work"),
+        `## ${copy(MCP_TITLE)}`,
+        copy(MCP_INTRO),
+        copy(MCP_SETUP),
+        ...MCP_CLIENTS.map(
+          ({ name, file, code }) =>
+            `### ${name} · ${file}\n\n\`\`\`${file.endsWith(".json") ? "json" : "bash"}\n${code}\n\`\`\``,
+        ),
+        link("Read the MCP guide", "/docs/mcp"),
+        `## ${copy("Common questions")}`,
+        questions(AGENT_QUESTIONS),
+      ].join("\n\n") +
+      "\n"
+    );
+  }
+
+  const stack = (services: Service[]) =>
+    `### ${copy("Example stack")}\n\n` +
+    services.map(({ name, detail }) => `- ${name} · ${copy(detail)}`).join("\n");
 
   if (path === "/cloud-providers") {
     return (
       heading(copy(CLOUD_TITLE)) +
       [
         copy(CLOUD_DESCRIPTION),
-        link("Connect an account", CLOUD_SETUP_GUIDE),
+        copy(CLOUD_INTRO),
         link("Explore imports", "/features/cloud-imports"),
-        ...deploymentDestinations(copy).map((provider) => {
-          const related = getFeature(provider.feature);
-          const stack = [provider.runtime, ...provider.resources]
-            .map(({ name, detail }) => `- ${name} · ${copy(detail)}`)
-            .join("\n");
-          return [
-            `## ${provider.name}`,
-            provider.summary,
-            provider.setup,
-            `### ${copy("Example stack")}\n\n${stack}`,
+        ...PROVIDER_DIRECTORY.map((provider) =>
+          [
+            `## ${copy(provider.name)}`,
+            copy(provider.summary),
+            stack(provider.stack),
+            link(provider.name, provider.href),
             link("Read the guide", provider.guide),
-            ...(related ? [link(related.title, `/features/${related.slug}`)] : []),
+          ].join("\n\n"),
+        ),
+        `## ${copy("Common questions")}`,
+        questions(CLOUD_QUESTIONS),
+      ].join("\n\n") +
+      "\n"
+    );
+  }
+  const provider = DEPLOYMENT_DESTINATIONS.find(({ id }) => path === providerPath(id));
+  if (provider) {
+    return (
+      heading(copy(provider.headline)) +
+      [
+        copy(provider.summary),
+        copy(provider.setup),
+        stack(exampleStack(provider)),
+        ...provider.highlights.map(({ title, description, feature }) => {
+          const related = getFeature(feature);
+          return [
+            `## ${copy(title)}`,
+            copy(description),
+            ...(related ? [link(related.title, `/features/${feature}`)] : []),
           ].join("\n\n");
         }),
         `## ${copy("Common questions")}`,
-        questions(CLOUD_QUESTIONS),
+        questions(PROVIDER_QUESTIONS[provider.id]),
+        link("Read the guide", provider.guide),
+        link("Explore cloud providers", "/cloud-providers"),
       ].join("\n\n") +
       "\n"
     );
@@ -111,6 +205,7 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
   }
   const feature = FEATURES.find((item) => path === `/features/${item.slug}`);
   if (feature) {
+    const faq = featureQuestions(feature, freeStatic);
     return (
       heading(copy(feature.title)) +
       [
@@ -119,10 +214,10 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
         ...feature.body.map((p) => copy(p)),
         ...feature.highlights.map((item) => `## ${copy(item.title)}\n\n${copy(item.desc)}`),
         ...(feature.availability ? [copy(feature.availability)] : []),
-        ...(feature.faq?.length
+        ...(faq?.length
           ? [
               `## ${copy("Common questions")}`,
-              ...feature.faq.map((item) => `### ${copy(item.q)}\n\n${copy(item.a)}`),
+              ...faq.map((item) => `### ${copy(item.q)}\n\n${copy(item.a)}`),
             ]
           : []),
         link("Read the guide", feature.guide),
@@ -151,7 +246,7 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
     );
   }
   if (path === SELF_HOSTED_COMPARISON_PATH) {
-    return heading(SELF_HOSTED_TITLE) + selfHostedComparisonMarkdown(copy) + "\n";
+    return heading(SELF_HOSTED_TITLE) + selfHostedComparisonMarkdown(copy, freeStatic) + "\n";
   }
   const item = COMPARISONS.find((item) => path === `/compare/${item.slug}`)!;
   const name = comparisonName(item, copy);
@@ -178,7 +273,7 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
         return `### ${copy(advantage.title)}\n\n${copy(advantage.description)}\n\n${link("Explore this capability", `/features/${advantage.feature}`)}`;
       }),
       `## ${copy("The practical differences")}\n\n| ${copy("What matters")} | OpenShip | ${name} |\n| --- | --- | --- |\n` +
-        comparisonRows(item)
+        comparisonRows(item, freeStatic)
           .map(
             ({ label, ours, oursValues, theirs, figures }) =>
               `| ${cell(label)} | ${cell(ours, figures?.ours, oursValues)} | ${cell(theirs, figures?.theirs)} |`,

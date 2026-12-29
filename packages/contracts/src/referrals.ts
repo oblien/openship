@@ -146,6 +146,7 @@ export const ReferralOfferSchema = Type.Object({
   createdAt: Type.String(),
   expiresAt: nullableString,
   revokedAt: nullableString,
+  canDelete: Type.Optional(Type.Boolean()),
 });
 export const ReferralCustomerSchema = Type.Object({
   id,
@@ -251,6 +252,11 @@ export const ReferralOperationSchemas = {
   },
   createOffer: { action: "write", input: CreateReferralOfferSchema, output: ReferralOfferSchema },
   revokeOffer: { action: "write", input: target, output: ReferralOfferSchema },
+  deleteOffer: {
+    action: "write",
+    input: target,
+    output: Type.Object({ id, deleted: Type.Literal(true) }, { additionalProperties: false }),
+  },
   referrals: {
     action: "read",
     input: ReferralListInput,
@@ -304,6 +310,7 @@ export const ReferralRoutes = {
   offers: { method: "GET", path: "/referral-program/offers" },
   createOffer: { method: "POST", path: "/referral-program/offers" },
   revokeOffer: { method: "POST", path: "/referral-program/offers/revoke" },
+  deleteOffer: { method: "POST", path: "/referral-program/offers/delete" },
   referrals: { method: "GET", path: "/referral-program/referrals" },
   payments: { method: "GET", path: "/referral-program/referrals/payments" },
   payouts: { method: "GET", path: "/referral-program/payouts" },

@@ -6,13 +6,13 @@
   text-align: center;
   padding-top: clamp(120px, 10vw, 162px);
 }
-.providers-intro h1 {
-  font-size: clamp(46px, 6vw, 84px);
+.providers h1 {
+  font-size: clamp(46px, 5.3vw, 76px);
   font-weight: 500;
   letter-spacing: -0.055em;
-  line-height: 1.1;
-  margin: 16px auto 22px;
+  line-height: 1.08;
   text-wrap: balance;
+  margin-bottom: 22px;
 }
 .providers-intro h1 em {
   color: var(--th-text-secondary);
@@ -21,20 +21,23 @@
 .providers-intro h1:dir(rtl) em {
   font-style: normal;
 }
-.providers-intro h1 + p {
+.providers-intro p {
   margin-inline: auto;
-  max-width: 680px;
+  max-width: 780px;
   text-wrap: balance;
   font-size: clamp(16px, 1.4vw, 19px);
-  line-height: 1.65;
+  line-height: 1.6;
   color: var(--th-text-body);
 }
 .providers-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 18px 28px;
+  gap: 16px 26px;
   margin-block-start: 28px;
+}
+.providers-intro .providers-actions {
+  justify-content: center;
 }
 .providers-actions a {
   white-space: normal;
@@ -42,12 +45,20 @@
 .providers-actions svg {
   flex: none;
 }
-.providers-intro .providers-actions {
-  justify-content: center;
+.providers-actions .th-btn:focus-visible {
+  background: var(--th-text-heading);
 }
 .provider-map {
-  max-width: 980px;
-  margin: clamp(42px, 4vw, 64px) auto clamp(64px, 7vw, 102px);
+  max-width: 1000px;
+  margin: clamp(36px, 3.6vw, 58px) auto clamp(56px, 5vw, 82px);
+}
+.provider-map h2 {
+  text-align: center;
+  font-size: clamp(28px, 3vw, 40px);
+  font-weight: 500;
+  line-height: 1.15;
+  letter-spacing: -0.04em;
+  margin-bottom: 36px;
 }
 .provider-hub,
 .provider-map a span {
@@ -56,9 +67,9 @@
   margin-inline: auto;
 }
 .provider-hub {
-  width: 62px;
+  width: 56px;
   aspect-ratio: 1;
-  border-radius: 20px;
+  border-radius: 18px;
   background: #151517;
 }
 .provider-hub::after {
@@ -71,7 +82,7 @@
 .provider-map svg {
   display: block;
   width: 100%;
-  height: clamp(46px, 5.6vw, 78px);
+  height: clamp(42px, 4vw, 66px);
 }
 .provider-map path {
   fill: none;
@@ -81,26 +92,27 @@
 }
 .provider-map ul {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
 }
 .provider-map a {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
+  text-align: center;
   border-radius: 16px;
-  font-size: clamp(15px, 1.4vw, 18px);
+  font-size: clamp(14px, 1.3vw, 17px);
+  line-height: 1.3;
   font-weight: 500;
 }
 .provider-map a span {
   aspect-ratio: 1;
-  width: clamp(68px, 6.3vw, 88px);
+  width: clamp(60px, 5.6vw, 78px);
   border-radius: 30%;
   background: #f6f6f7;
+  transition: background 160ms ease;
 }
-.provider-map img,
-.provider-profile img {
+.providers img {
   object-fit: contain;
 }
 .provider-map img {
@@ -111,67 +123,87 @@
   width: 68%;
   height: 68%;
 }
-.provider-map a:is(:hover, :focus-visible) span {
+.providers [data-provider="openship-cloud"] img {
+  border-radius: 28%;
+}
+.provider-map a:is(:hover, :focus-visible, [aria-current]) span {
   background: #eaeaec;
 }
-.provider-map a:is(:hover, :focus-visible) bdi {
+.provider-map a:is(:hover, :focus-visible, [aria-current]) bdi {
   text-decoration: underline;
-  text-underline-offset: 4px;
+  text-underline-offset: 5px;
+}
+.provider-directory {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  margin-bottom: clamp(60px, 7vw, 112px);
 }
 .provider-profile {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(26px, 2.7vw, 40px);
+  border-radius: 30px;
+  background: #f7f7f8;
+  scroll-margin-top: 96px;
+}
+.provider-profile:target {
+  background: #eeeef1;
+}
+.provider-profile h2 a,
+.provider-brand {
+  display: inline-flex;
   align-items: center;
-  gap: clamp(40px, 6vw, 96px);
-  padding-block: clamp(48px, 6vw, 80px);
-  border-top: 1px solid var(--th-divider);
-  scroll-margin-top: 74px;
+  gap: 16px;
+  line-height: 1.2;
+  font-weight: 500;
 }
 .provider-profile h2 {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  margin-bottom: 24px;
-  font-size: clamp(30px, 2.8vw, 38px);
-  line-height: 1.18;
-  font-weight: 500;
+  font-size: clamp(27px, 2.4vw, 34px);
+  line-height: 1.2;
   letter-spacing: -0.04em;
+  margin-bottom: 14px;
 }
-.provider-profile img {
+.provider-profile h2 a:hover {
+  color: var(--th-text-body);
+}
+.provider-profile img,
+.provider-brand img {
   width: 44px;
   height: 44px;
+  flex: none;
 }
-.provider-profile p {
+.provider-profile p,
+.provider-lead h1 ~ p {
   font-size: 17px;
   line-height: 1.65;
   color: var(--th-text-body);
   text-wrap: pretty;
 }
-.provider-profile p + p {
-  margin-top: 12px;
+.provider-profile p {
+  margin-bottom: 26px;
 }
 .provider-profile figure {
-  background: #f7f7f8;
-  border-radius: 30px;
-  padding: clamp(24px, 2.65vw, 40px);
+  background: white;
+  padding: 20px 24px 24px;
+  border-radius: 20px;
+  margin-top: auto;
 }
 .provider-profile figcaption {
-  font-size: 15px;
-  font-weight: 500;
+  font-size: 14px;
+  color: var(--th-text-body);
+  margin-bottom: 18px;
 }
 .provider-profile ul {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 30px 20px;
-  padding-block-start: 24px;
-  margin-block-start: 20px;
-  border-top: 1px solid var(--th-divider);
+  gap: 20px 16px;
 }
 .provider-profile li {
   display: flex;
   align-items: center;
-  gap: 14px;
-  line-height: 1.45;
+  gap: 12px;
+  line-height: 1.4;
   font-size: 16px;
 }
 .provider-profile strong {
@@ -180,92 +212,197 @@
 .provider-profile small {
   display: block;
   color: var(--th-text-body);
-  margin-top: 2px;
 }
 .provider-profile .cloud-symbol {
   flex: none;
+  width: 34px;
+  height: 34px;
 }
 .providers .product-answers {
   border-top: 1px solid var(--th-divider);
 }
-@media (max-width: 1080px) {
+
+.provider-detail {
+  padding-top: clamp(128px, 10vw, 156px);
+}
+.provider-back {
+  color: var(--th-text-body);
+  margin-bottom: 36px;
+}
+.provider-back:dir(rtl) svg,
+.providers-actions:dir(rtl) svg {
+  transform: scaleX(-1);
+}
+.provider-lead {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  align-items: center;
+  gap: clamp(36px, 5vw, 76px);
+}
+.provider-brand {
+  margin-bottom: 22px;
+  font-size: 19px;
+}
+.provider-lead h1 {
+  font-size: clamp(44px, 4.4vw, 62px);
+}
+.provider-lead p + p {
+  margin-top: 12px;
+}
+.provider-demo {
+  display: grid;
+  align-items: center;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(42px, 5.5vw, 90px) 24px;
+  border-radius: 32px;
+  background: #f8f8f9;
+}
+.provider-benefits {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  margin-block: clamp(40px, 5vw, 76px) clamp(60px, 7vw, 104px);
+}
+.provider-benefits .marketing-link {
+  grid-template-columns: 1fr auto;
+  align-content: start;
+  gap: 14px;
+  padding: 24px;
+  border-radius: 22px;
+  background: #f7f7f8;
+}
+.provider-benefits .marketing-link:hover {
+  background: #efeff1;
+}
+.provider-benefits .marketing-link-copy {
+  grid-column: 1 / -1;
+}
+.provider-benefits .marketing-link-arrow {
+  grid-area: 1 / 2;
+}
+.provider-benefits .marketing-link h2 {
+  font-size: 22px;
+  letter-spacing: -0.035em;
+}
+.provider-benefits .marketing-link p {
+  font-size: 16px;
+}
+@media (max-width: 1060px) {
   .provider-profile li {
     font-size: 15px;
     gap: 10px;
   }
+  .provider-profile figure {
+    padding: 18px;
+  }
   .provider-profile .cloud-symbol {
-    width: 34px;
-    height: 34px;
+    width: 30px;
+    height: 30px;
+  }
+  .provider-demo {
+    padding-inline: 10px;
+  }
+  .provider-demo .cloud-resources li {
+    font-size: 14px;
   }
 }
 @media (max-width: 900px) {
-  .provider-profile {
+  .provider-directory,
+  .provider-lead,
+  .provider-benefits {
     grid-template-columns: minmax(0, 1fr);
-    gap: 32px;
   }
-  .provider-profile ul {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+  .provider-benefits .marketing-link {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 18px;
   }
-  .provider-profile li {
-    align-items: start;
-    flex-direction: column;
+  .provider-benefits .marketing-link-copy,
+  .provider-benefits .marketing-link-arrow {
+    grid-area: auto;
+  }
+  .provider-demo {
+    padding-block: 44px;
   }
 }
 @media (max-width: 700px) {
-  .provider-hub {
-    width: 48px;
-    border-radius: 16px;
+  .provider-detail {
+    padding-top: 104px;
   }
-  .provider-hub::after {
-    border-width: 3px;
+  .provider-map ul {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 20px;
+  }
+  .provider-map svg,
+  .provider-hub {
+    display: none;
   }
   .provider-map a {
-    font-size: 12px;
-    gap: 10px;
-    line-height: 1.3;
+    font-size: 13px;
+    gap: 9px;
   }
   .provider-map a span {
-    width: min(14vw, 62px);
+    width: 54px;
   }
-  .provider-map bdi {
-    text-align: center;
-  }
-  .provider-profile ul {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 22px 12px;
-  }
-  .provider-profile li {
-    flex-direction: row;
-    align-items: center;
-  }
-  .provider-profile h2 {
-    gap: 12px;
-    margin-bottom: 16px;
-  }
-  .provider-profile img {
-    width: 36px;
-    height: 36px;
-  }
-  .provider-profile p {
-    font-size: 16px;
-  }
-  .provider-profile figure {
+  .provider-profile {
     padding: 22px;
     border-radius: 24px;
   }
+  .provider-profile h2 a {
+    gap: 12px;
+  }
+  .provider-profile img,
+  .provider-brand img {
+    width: 36px;
+    height: 36px;
+  }
+  .provider-profile p,
+  .provider-lead h1 ~ p {
+    font-size: 16px;
+  }
   .providers-actions {
-    gap: 18px;
+    gap: 16px;
+  }
+  .provider-demo {
+    padding: 34px 8px;
+    border-radius: 22px;
+  }
+  .provider-benefits .marketing-link {
+    padding: 20px;
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+  }
+  .provider-benefits .marketing-link-copy {
+    grid-column: 1 / -1;
+  }
+  .provider-benefits .marketing-link-arrow {
+    grid-area: 1 / 2;
   }
 }
 @media (max-width: 480px) {
-  .provider-map {
-    margin-inline: -12px;
+  .providers-intro h1 {
+    font-size: min(11.25vw, 46px);
   }
-  .provider-map a {
-    font-size: 11px;
+  .providers-intro h1 em {
+    display: block;
+  }
+  .providers-actions {
+    flex-direction: column;
+    text-align: center;
+  }
+  .providers-actions .th-btn {
+    justify-content: center;
+    width: 100%;
   }
   .provider-profile li {
     flex-direction: column;
-    align-items: start;
+    align-items: flex-start;
+  }
+  .provider-profile ul {
+    gap: 18px 10px;
+  }
+  .provider-demo .cloud-resources li {
+    font-size: clamp(11px, 3.3vw, 14px);
   }
 }

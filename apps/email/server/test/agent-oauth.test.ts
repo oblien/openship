@@ -12,6 +12,8 @@ import { buildContext } from "../src/ctx";
 import { db, schema } from "../src/db";
 import { env } from "../src/env";
 import { saveSession, getSession, deleteSession, type SessionContext } from "../src/lib/session";
+import { mailPermissions, mailToolLabels } from "../src/lib/mail-permissions";
+import { mcpRequest } from "./fixtures/mail-mcp";
 import { agentOAuthRoutes } from "../src/mail/agent-oauth";
 import { authenticateGrant, createGrant } from "../src/mail/grants";
 import { mailboxId } from "../src/mail/identity";
@@ -56,7 +58,7 @@ afterEach(async () => {
   db.delete(schema.mailGrant).run();
 });
 
-async function begin(scope = "mail:read mail:draft mail:send") {
+async function begin(scope = "mail:read mail:draft mail:send", serverUrl = resource) {
   let url!: URL, client!: OAuthClientInformationMixed, verifier!: string, saved!: OAuthTokens;
   const provider: OAuthClientProvider = {
     redirectUrl: callback,
@@ -85,7 +87,7 @@ async function begin(scope = "mail:read mail:draft mail:send") {
     },
   };
   const options = {
-    serverUrl: resource,
+    serverUrl,
     scope,
     fetchFn: async (input: string | URL | Request, init?: RequestInit) => app.request(input, init),
   };
@@ -118,6 +120,11 @@ const token = (payload: Record<string, string>) =>
   });
 
 it("connects the MCP SDK via discovery, explicit consent and PKCE, then rotates and detects refresh replay", async () => {
+  const metadata = await app.request(origin + "/.well-known/oauth-authorization-server");
+  expect(await metadata.json()).toMatchObject({
+    issuer: origin,
+    authorization_response_iss_parameter_supported: true,
+  });
   const challenge = await app.request(resource);
   expect(challenge.status).toBe(401);
   expect(challenge.headers.get("www-authenticate")).toContain(
@@ -126,6 +133,7 @@ it("connects the MCP SDK via discovery, explicit consent and PKCE, then rotates 
   const { approval, client_id, exchange, verifier } = await begin();
   const back = new URL(await caller().authorize({ ...approval, scopes: ["mail:read"] }));
   expect(back.searchParams.get("state")).toBe("opaque");
+  expect(back.searchParams.get("iss")).toBe(origin);
   const code = back.searchParams.get("code")!;
   expect((await caller().list()).connections).toHaveLength(0);
   const request = {
@@ -191,6 +199,28 @@ it("connects the MCP SDK via discovery, explicit consent and PKCE, then rotates 
   expect((await token({ ...refresh, refresh_token: next.refresh_token! })).status).toBe(400);
 });
 
+it("publishes every current mailbox tool only after full OAuth consent", async () => {
+  const scopes = mailPermissions.map(({ scope }) => scope);
+  const { approval, exchange } = await begin(scopes.join(" "));
+  const back = new URL(await caller().authorize({ ...approval, scopes }));
+  const { access_token } = await exchange(back.searchParams.get("code")!);
+  const tools = await mcpRequest(access_token, "tools/list", {}, {}, origin);
+  expect(tools.status).toBe(200);
+  const body = await tools.json();
+  expect(body.result.tools.map((item: { name: string }) => item.name).sort()).toEqual(
+    Object.keys(mailToolLabels).sort(),
+  );
+  await caller().restrict({
+    mailboxId: mailboxId(session),
+    id: (await caller().list()).connections[0]!.id,
+    scopes: ["mail:newsletters"],
+  });
+  const restricted = await mcpRequest(access_token, "tools/list", {}, {}, origin);
+  expect(
+    (await restricted.json()).result.tools.map((item: { name: string }) => item.name).sort(),
+  ).toEqual(["mail_get_newsletter", "mail_list_newsletters", "mail_list_subscribers"]);
+});
+
 it("rejects unsafe registration and does not derive a public issuer from arbitrary hosts", async () => {
   expect(
     (await app.request("https://unknown.example/.well-known/oauth-authorization-server")).status,
@@ -211,6 +241,37 @@ it("rejects unsafe registration and does not derive a public issuer from arbitra
   }
 });
 
+it("binds the trailing slash alias to the same mailbox resource through exchange and refresh", async () => {
+  const metadata = await app.request(origin + "/.well-known/oauth-protected-resource/mcp/");
+  expect(await metadata.json()).toMatchObject({ resource, authorization_servers: [origin] });
+  const { approval, client_id, verifier } = await begin("mail:read", resource + "/");
+  const params = new URLSearchParams(approval.query);
+  expect(params.get("resource")).toBe(resource);
+  params.set("resource", resource + "/");
+  const back = new URL(
+    await caller().authorize({ ...approval, query: params.toString(), scopes: ["mail:read"] }),
+  );
+  const request = {
+    grant_type: "authorization_code",
+    client_id,
+    code: back.searchParams.get("code")!,
+    code_verifier: verifier,
+    redirect_uri: callback,
+  };
+  expect((await token({ ...request, resource: resource + "//" })).status).toBe(400);
+  const exchange = await token({ ...request, resource: resource + "/" });
+  expect(exchange.status).toBe(200);
+  const result = (await exchange.json()) as OAuthTokens;
+  const renew = { grant_type: "refresh_token", client_id, refresh_token: result.refresh_token! };
+  expect((await token({ ...renew, resource: "https://other.example/mcp/" })).status).toBe(400);
+  const refresh = await token({ ...renew, resource });
+  expect(refresh.status).toBe(200);
+  const renewed = (await refresh.json()) as OAuthTokens;
+  expect(authenticateGrant(renewed.access_token, "mail:read", resource)?.mailbox.email).toBe(
+    session.email,
+  );
+});
+
 it("checks callback, challenge, scope, mailbox and active session before granting access", async () => {
   const { approval, client_id, verifier } = await begin("mail:read");
   const input = { ...approval, scopes: ["mail:read" as const] };
@@ -218,6 +279,7 @@ it("checks callback, challenge, scope, mailbox and active session before grantin
     ["redirect_uri", callback + "/wrong"],
     ["code_challenge_method", "plain"],
     ["resource", origin],
+    ["resource", resource + "/other"],
     ["scope", "mail:admin"],
   ] as const) {
     const params = new URLSearchParams(approval.query);
@@ -232,6 +294,8 @@ it("checks callback, challenge, scope, mailbox and active session before grantin
   ).rejects.toThrow();
   await expect(caller().authorize({ ...approval, scopes: ["mail:draft"] })).rejects.toThrow();
   const denied = new URL(await caller().authorize({ ...approval, scopes: null }));
+  expect(denied.searchParams.get("iss")).toBe(origin);
+  expect(denied.searchParams.get("state")).toBe("opaque");
   expect(denied.searchParams.get("error")).toBe("access_denied");
   expect(denied.searchParams.has("code")).toBe(false);
   const approved = new URL(await caller().authorize(input));
@@ -428,8 +492,16 @@ it("upgrades existing SQLite grants without reissuing credentials", () => {
     old.exec("INSERT INTO mail_grant VALUES ('existing','owner','digest',42)");
     old.exec("CREATE TABLE mail_job (mailbox_id TEXT, state TEXT, due_at INTEGER, updated_at INTEGER)");
     old.exec("INSERT INTO mail_job VALUES ('owner', 'approval', 100, 10)");
+    old.exec(`CREATE TABLE newsletter_campaign (
+      id TEXT PRIMARY KEY, list_id TEXT, state TEXT, created_at INTEGER, next_at INTEGER, lease TEXT
+    )`);
+    old.exec("INSERT INTO newsletter_campaign (id, state) VALUES ('original', 'scheduled')");
     bootstrapSchema(old);
     bootstrapSchema(old);
+    expect(old.query("SELECT state, grant_id FROM newsletter_campaign").get()).toEqual({
+      state: "scheduled",
+      grant_id: null,
+    });
     expect(old.query("SELECT state, direct_send FROM mail_job").get()).toEqual({ state: "approval", direct_send: 0 });
     expect(old.query("SELECT token_hash, last_used_at, oauth FROM mail_grant").get()).toEqual({
       token_hash: "digest",

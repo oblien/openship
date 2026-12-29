@@ -1,9 +1,10 @@
 import type { Metadata, ResolvingMetadata } from "next";
 import Image from "next/image";
 import { getLocale } from "next-intl/server";
+import { CLOUD_DASHBOARD_URL } from "@repo/core";
 import { Icon } from "@repo/ui/icons";
 import { Footer, Navbar } from "@/components/landing";
-import { ServiceBranches } from "@/components/landing/service-branches";
+import { ProviderMap } from "./provider-map";
 import { MarketingCta } from "@/components/marketing/marketing-cta";
 import { ProductQuestions } from "@/components/marketing/product-overview";
 import { ServiceLabel } from "@/components/marketing/service-label";
@@ -12,8 +13,7 @@ import { Link } from "@/i18n/Link";
 import { getCopy } from "@/i18n/copy-server";
 import { localizedMetadata } from "@/i18n/metadata";
 import { localizedHref } from "@/i18n/routing";
-import { CLOUD_SETUP_GUIDE, CLOUD_TITLE, deploymentDestinations } from "@/lib/cloud-providers";
-import { getFeature } from "@/lib/features";
+import { CLOUD_INTRO, CLOUD_TITLE, PROVIDER_DIRECTORY } from "@/lib/cloud-providers";
 import { CLOUD_DESCRIPTION, CLOUD_QUESTIONS } from "@/lib/product";
 import { SITE_URL } from "@/lib/sitemap-builder";
 import { inheritSocialImages } from "@/lib/social-metadata";
@@ -43,7 +43,6 @@ export async function generateMetadata(
 export default async function CloudProvidersPage() {
   const [locale, copy] = await Promise.all([getLocale(), getCopy()]);
   const url = SITE_URL + localizedHref(path, locale);
-  const destinations = deploymentDestinations(copy);
 
   return (
     <>
@@ -59,12 +58,12 @@ export default async function CloudProvidersPage() {
           mainEntity: {
             "@type": "ItemList",
             name: copy("Cloud providers"),
-            itemListElement: destinations.map(({ id, name, summary }, index) => ({
+            itemListElement: PROVIDER_DIRECTORY.map(({ href, name, summary }, index) => ({
               "@type": "ListItem",
               position: index + 1,
-              name,
-              description: summary,
-              url: `${url}#${id}`,
+              name: copy(name),
+              description: copy(summary),
+              url: SITE_URL + localizedHref(href, locale),
             })),
           },
         }}
@@ -73,45 +72,30 @@ export default async function CloudProvidersPage() {
       <main className="marketing-page">
         <div className="site-container providers">
           <header className="providers-intro">
-            <p className="marketing-eyebrow">{copy("Cloud providers")}</p>
             <h1>
-              {copy.rich("Deploy to <em>your cloud.</em>", { em: (text) => <em>{text}</em> })}
+              {copy.rich("Deploy from Git. <em>Your cloud or ours.</em>", {
+                em: (text) => <em>{text}</em>,
+              })}
             </h1>
-            <p>{copy(CLOUD_DESCRIPTION)}</p>
+            <p>{copy(CLOUD_INTRO)}</p>
             <div className="providers-actions">
-              <Link href={CLOUD_SETUP_GUIDE} className="th-btn rounded-full px-6 py-3 text-[14px]">
-                {copy("Connect an account")} <Icon name="arrow-right" size={16} />
-              </Link>
-              <Link href="/docs/cloud/hosting-options" className="marketing-text-link">
-                {copy("Cloud guides")} <Icon name="book" size={16} />
-              </Link>
+              <a
+                href={new URL("/providers", CLOUD_DASHBOARD_URL).href}
+                className="th-btn rounded-full px-6 py-3 text-[14px]"
+              >
+                {copy("Connect an account")}{" "}
+                <Icon name="arrow-right" size={16} aria-hidden="true" />
+              </a>
               <Link href="/features/cloud-imports" className="marketing-text-link">
-                {copy("Explore imports")} <Icon name="arrow-right" size={16} />
+                {copy("Explore imports")} <Icon name="arrow-right" size={16} aria-hidden="true" />
               </Link>
             </div>
           </header>
+          <ProviderMap />
 
-          <nav className="provider-map" aria-label={copy("Cloud providers")}>
-            <span className="provider-hub" aria-hidden="true" />
-            <ServiceBranches count={destinations.length} />
-            <ul>
-              {destinations.map(({ id, shortName, logo }) => (
-                <li key={id}>
-                  <a href={`#${id}`} data-provider={id}>
-                    <span>
-                      <Image src={logo} alt="" width={52} height={52} unoptimized />
-                    </span>
-                    <bdi>{shortName}</bdi>
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </nav>
-
-          {destinations.map(
-            ({ id, name, logo, summary, setup, guide, runtime, resources, feature }) => {
-              const related = getFeature(feature);
-              return (
+          <section className="provider-directory" aria-label={copy("Cloud providers")}>
+            {PROVIDER_DIRECTORY.map(
+              ({ id, name, logo, shortName, summary, href, guide, stack }) => (
                 <article
                   className="provider-profile"
                   data-provider={id}
@@ -119,38 +103,39 @@ export default async function CloudProvidersPage() {
                   key={id}
                   aria-labelledby={`${id}-title`}
                 >
-                  <div>
-                    <h2 id={`${id}-title`}>
+                  <h2 id={`${id}-title`}>
+                    <Link href={href}>
                       <Image src={logo} width={46} height={46} alt="" unoptimized />
-                      <bdi>{name}</bdi>
-                    </h2>
-                    <p>{summary}</p>
-                    <p>{setup}</p>
-                    <div className="providers-actions">
-                      <Link href={guide} className="marketing-text-link">
-                        {copy("Read the guide")} <Icon name="arrow-up-right" size={16} />
-                      </Link>
-                      {related && (
-                        <Link href={`/features/${related.slug}`} className="marketing-text-link">
-                          {copy(related.title)} <Icon name="arrow-right" size={16} />
-                        </Link>
-                      )}
-                    </div>
-                  </div>
+                      <bdi>{copy(name)}</bdi>
+                    </Link>
+                  </h2>
+                  <p>{copy(summary)}</p>
                   <figure>
                     <figcaption>{copy("Example stack")}</figcaption>
                     <ul dir="ltr">
-                      {[runtime, ...resources].map((service) => (
+                      {stack.map((service) => (
                         <li key={service.name}>
                           <ServiceLabel service={service} />
                         </li>
                       ))}
                     </ul>
                   </figure>
+                  <div className="providers-actions">
+                    <Link href={href} className="th-btn rounded-full px-6 py-3 text-[14px]">
+                      {id === "servers"
+                        ? copy("Manage your own servers")
+                        : copy("Explore {provider}", { provider: shortName })}
+                      <Icon name="arrow-right" size={16} aria-hidden="true" />
+                    </Link>
+                    <Link href={guide} className="marketing-text-link">
+                      {copy("Read the guide")}{" "}
+                      <Icon name="arrow-up-right" size={16} aria-hidden="true" />
+                    </Link>
+                  </div>
                 </article>
-              );
-            },
-          )}
+              ),
+            )}
+          </section>
           <div className="product-answers">
             <ProductQuestions title="Common questions" questions={CLOUD_QUESTIONS} description="" />
           </div>

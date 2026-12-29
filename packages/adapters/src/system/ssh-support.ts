@@ -74,6 +74,18 @@ export function describeSshConnectFailure(config: SshConfig, originalMessage: st
   const target = formatSshTarget(config);
   const port = config.port ?? 22;
 
+  // The peer answered. Firewall and credential changes cannot resolve a KEX mismatch.
+  if (/no matching key exchange algorithm/i.test(originalMessage)) {
+    return (
+      `SSH reached ${target}, but the client and server could not agree on a key exchange algorithm. ` +
+      `Check the server's KexAlgorithms. For ML-KEM, run OpenShip on Node.js 24.7 or newer. (${originalMessage})`
+    );
+  }
+
+  if (originalMessage === "Host denied (verification failed)") {
+    return `SSH host key verification failed for ${target}. Verify the server fingerprint with its operator before reconnecting. (${originalMessage})`;
+  }
+
   // The container→host bridge. A firewall is BY FAR the likeliest cause here: the
   // address is a host-local one, so the packet traverses the host's filter/INPUT
   // chain, where a default-deny ufw/firewalld policy drops it — unlike a published

@@ -28,3 +28,5 @@ export const AWS_COMPUTE = {
 export const AWS_ADMINISTRATOR_POLICY_ARN = "arn:aws:iam::aws:policy/AdministratorAccess";
 /** Commercial AWS regions share this IAM role ARN format. */
 export const AWS_IAM_ROLE_ARN = /^arn:aws:iam::(\d{12}):role\/[\w+=,.@/-]{1,512}$/;
+/** Version-qualified connector. Capture region and account for deployment checks. */
+export const AWS_LAMBDA_CONNECTOR_ARN = /^arn:aws:lambda:([a-z0-9-]+):(\d{12}):network-connector:[a-zA-Z0-9_-]+:[1-9]\d*$/;

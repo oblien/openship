@@ -64,6 +64,23 @@ describe("mail public reachability", () => {
     expect(html).not.toContain(en.health.reachability.remediation);
   });
 
+  it("shows the server diagnosis once without contradicting it in the blocked rows", () => {
+    const reachability = reading("fail");
+    reachability.detail = "Check the Cloudflare proxy and use DNS only.";
+    reachability.ports = reachability.ports.map((port) => ({
+      ...port,
+      status: "blocked",
+      reachable: false,
+      failure: "timeout",
+      detail: "no response within 1500ms",
+    }));
+    const html = render(reachability);
+
+    expect(html.match(/DNS only/g)).toHaveLength(1);
+    expect(html).not.toMatch(/firewall/i);
+    expect(html).toContain(en.health.reachability.blockedTimeoutHint);
+  });
+
   it("keeps a refused SMTP connection visibly blocked", () => {
     const html = render(reading("fail"));
 

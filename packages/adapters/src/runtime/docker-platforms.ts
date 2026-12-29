@@ -1,5 +1,6 @@
 import {
   AppError,
+  ValidationError,
   ACTION_CONTAINER_PLATFORMS,
   shellQuote as q,
   type ActionArchitecture,
@@ -27,6 +28,15 @@ export function dockerArchitecture(value: string | undefined): ActionArchitectur
   if (value === "amd64" || value === "x86_64" || value === "x64") return "x64";
   if (value === "arm64" || value === "aarch64") return "arm64";
   return undefined;
+}
+
+/** Use the destination daemon, even when OpenShip itself runs on a different CPU. */
+export function assertLinuxDockerPlatform(info: Record<string, unknown>, required?: ActionArchitecture) {
+  const arch = typeof info.Architecture === "string" ? dockerArchitecture(info.Architecture) : undefined;
+  if (info.OSType !== "linux" || !arch)
+    throw new ValidationError("This application requires a Linux x64 or ARM64 Docker server.");
+  if (required && required !== arch)
+    throw new ValidationError("This application requires " + required + " but the selected server uses " + arch + ".");
 }
 
 const foreignPlatform = (native: ActionArchitecture): ActionContainerPlatform =>

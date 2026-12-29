@@ -1,30 +1,15 @@
 /**
- * Per-domain DNS-records record-keeping for the mail admin panel's
- * "add a new domain" flow.
- *
- * Adding a domain to an existing mail server is just an INSERT into
- * `vmail.domain` - Postfix accepts mail for it as soon as the row exists.
- * The only operator-facing work is publishing the MX/SPF/DMARC records
- * for the new domain so external senders can reach it and pass alignment.
- *
- * We persist that record set in the on-server `MailServerState.additionalDomains`
- * map so the dashboard's "publish DNS records" banner can render until the
- * operator clicks "I've set the records - continue". The banner mirrors the
- * install-step DNS hold banner.
- *
- * DKIM is intentionally NOT auto-provisioned for additional domains. iRedMail
- * uses per-domain keys generated via `amavisd genrsa` - running that from
- * within openship requires editing /etc/amavis/conf.d/50-user, reloading
- * amavis, and managing key paths on disk. That's a separate operator action
- * (or future feature) - for now we surface the three records that actually
- * need to be live for mail to flow.
+ * Additional domains keep their DNS records in MailServerState until removal.
+ * Acknowledging publication dismisses the banner and leaves the records available
+ * for later DNS checks. Primary domain setup uses the installer state.
  */
 
+import { relayProvider } from "@repo/core";
 import { sshManager } from "../../../lib/ssh-manager";
 import { mailDnsRecords, readState, mutateState } from "../mail-state";
 import type { DnsRecordSet, AdditionalDomainDns } from "../mail-state";
 import { buildSpfValue } from "../mail.service";
-import { withSpfInclude } from "./outbound-relay.service";
+import { relayForNewDomain, withSpfInclude } from "./outbound-relay.service";
 
 // ─── Record set construction ─────────────────────────────────────────────────
 
@@ -136,19 +121,21 @@ export async function getPublishableDomainDns(serverId: string, domain: string) 
   });
 }
 
+// The stored state can also contain a postmaster password.
+function publicDomainDns(domain: string, { records, createdAt, acknowledgedAt }: AdditionalDomainDns) {
+  return { domain, records, createdAt, acknowledgedAt };
+}
+
 /**
  * Look up the saved DNS state for a domain. Returns null if no record set
  * was ever generated for it (e.g. primary install domain - that lives in
  * `state.dnsRecords` instead).
  */
-export async function getDomainDnsState(
-  serverId: string,
-  domain: string,
-): Promise<AdditionalDomainDns | null> {
+export async function getDomainDnsState(serverId: string, domain: string) {
   return sshManager.withExecutor(serverId, async (exec) => {
     const state = await readState(exec);
-    if (!state) return null;
-    return state.additionalDomains?.[domain] ?? null;
+    const entry = state?.additionalDomains?.[domain];
+    return entry ? publicDomainDns(domain, entry) : null;
   });
 }
 
@@ -200,19 +187,19 @@ export async function deleteDomainDns(
   });
 }
 
-/**
- * Convenience: list every additional domain that still has DNS pending
- * (acknowledgedAt == null). The Domains tab uses this to render banners
- * above the table in one shot rather than fetching per-row.
- */
-export async function listPendingDomainDns(
-  serverId: string,
-): Promise<Array<{ domain: string; state: AdditionalDomainDns }>> {
+/** Load the pending records and the self-hosted relay reminder in one server read. */
+export async function listPendingDomainDns(serverId: string, ownedDomains?: ReadonlySet<string>) {
   return sshManager.withExecutor(serverId, async (exec) => {
     const state = await readState(exec);
-    if (!state || !state.additionalDomains) return [];
-    return Object.entries(state.additionalDomains)
-      .filter(([, ad]) => !ad.acknowledgedAt)
-      .map(([domain, ad]) => ({ domain, state: ad }));
+    const pending = Object.entries(state?.additionalDomains ?? {})
+      .filter(([domain, entry]) => !entry.acknowledgedAt && (!ownedDomains || ownedDomains.has(domain)))
+      .map(([domain, entry]) => publicDomainDns(domain, entry));
+
+    // Tenants never see the host's relay configuration.
+    if (ownedDomains || !pending.length) return { pending };
+    const relay = relayForNewDomain(state?.outboundRelay);
+    if (!relay) return { pending };
+    const provider = relayProvider(relay.provider);
+    return { pending, relayName: provider.id === "custom" ? relay.host : provider.label };
   });
 }

@@ -5,6 +5,10 @@ import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ProviderSettings } from "./ProviderProject";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
+import { Modal } from "@/components/ui/Modal";
+import { Button } from "@/components/ui/button";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
+import { projectEnvironmentSlug } from "@/context/project-environments";
 import { DeletionModal } from "./DeletionModal";
 import { ProjectRenameModal } from "./ProjectRenameModal";
 import DropdownMenu, { type MenuAction } from "@/components/ui/DropdownMenu";
@@ -173,6 +177,30 @@ const RuntimeSettings = ({ onDeleteProject }: Props) => {
    * surface knew anything at all.
    */
   const activeRun = projectData?.activeMigration ?? null;
+
+  // Server inspection links can request a review only. Consume the link once
+  // and discard the review if the operator switches environment or release.
+  const [review, setReview] = useState<{ action: "stop" | "delete"; deployment: string; projectId: string } | null>(null);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const action = url.searchParams.get("review");
+    if (action !== "stop" && action !== "delete") return;
+    if (projectEnvironmentSlug(projectId, url.pathname)?.[0] !== "advanced") return;
+    const deployment = url.searchParams.get("deployment");
+    url.searchParams.delete("review");
+    url.searchParams.delete("deployment");
+    window.history.replaceState(window.history.state, "", url);
+    if (deployment && deployment === projectData.activeDeploymentId) {
+      setReview({ action, deployment, projectId });
+    } else {
+      showToast(t.servers.consumers.stale, "error");
+    }
+  }, [projectId, projectData.activeDeploymentId, showToast, t.servers.consumers.stale]);
+  const pendingReview = !isDeleting && !activeRun && review?.projectId === projectId &&
+    review.deployment === projectData.activeDeploymentId ? review : null;
+  const reviewStop = pendingReview?.action === "stop" && supportsToggle && isProjectActive;
+  const closeReview = () => setReview(null);
+  const stopFocus = useDialogFocus(closeReview, reviewStop);
   // Parked (awaiting cutover / partial) vs advancing. Asked through the shared predicate so
   // this panel and the status pills can't disagree about which phases mean "your move".
   const runNeedsOperator = migrationNeedsOperator(activeRun);
@@ -233,12 +261,12 @@ const RuntimeSettings = ({ onDeleteProject }: Props) => {
     }
   };
 
-  const handleDisableProject = async () => {
-    const next = !isProjectActive;
+  const handleDisableProject = async (expectedDeploymentId?: string) => {
+    const next = expectedDeploymentId ? false : !isProjectActive;
     const ok = await runAction(
       "disableProject",
       async () => {
-        const result = await projectsApi.toggle(projectData.id, next);
+        const result = await projectsApi.toggle(projectData.id, next, expectedDeploymentId);
         if (managedRelease && result?.message) showToast(result.message, "info");
       },
       t.projectSettings.advanced.toast.toggleFailed,
@@ -473,7 +501,7 @@ const RuntimeSettings = ({ onDeleteProject }: Props) => {
               </div>
             </div>
             <button
-              onClick={handleDisableProject}
+              onClick={() => void handleDisableProject()}
               // Disabled during a migration: pause stops containers, which is exactly what the
               // run is orchestrating — the two would fight over the same containers.
               disabled={loading.disableProject || Boolean(activeRun)}
@@ -765,10 +793,31 @@ const RuntimeSettings = ({ onDeleteProject }: Props) => {
         onClose={() => setShowRenameModal(false)}
       />
 
+      {reviewStop && (
+        <Modal isOpen onClose={closeReview} showCloseButton={false} width="440px" maxWidth="100%">
+          <div role="alertdialog" aria-modal="true" aria-labelledby="review-stop-title" aria-describedby="review-stop-body"
+            ref={stopFocus.dialog} onKeyDown={stopFocus.onKeyDown} tabIndex={-1} className="space-y-4 p-6">
+            <h2 id="review-stop-title" className="break-words text-lg font-semibold">
+              {t.servers.consumers.stop} · {projectData.name}
+            </h2>
+            <p id="review-stop-body" className="text-sm leading-relaxed text-muted-foreground">{t.servers.consumers.stopHint}</p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="ghost" onClick={closeReview}>{t.servers.detail.cancel}</Button>
+              <Button variant="destructive" disabled={loading.disableProject}
+                onClick={() => { closeReview(); void handleDisableProject(pendingReview.deployment); }}>
+                {t.servers.consumers.stop}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       <DeletionModal
-        isOpen={showDeleteModal && !isDeleting}
-        onClose={() => setShowDeleteModal(false)}
-        onConfirm={onDeleteProject}
+        isOpen={(showDeleteModal || pendingReview?.action === "delete") && !isDeleting}
+        onClose={() => { setShowDeleteModal(false); closeReview(); }}
+        onConfirm={options => onDeleteProject(pendingReview?.action === "delete"
+          ? { ...options, expectedDeploymentId: pendingReview.deployment }
+          : options)}
         projectName={projectData?.name || projectData?.domain}
         projectId={projectData?.id}
         managedProvider={managedReleaseTarget(projectData)}

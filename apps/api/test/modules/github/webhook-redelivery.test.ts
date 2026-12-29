@@ -324,6 +324,7 @@ describe("pushes queued by deployment admission", () => {
 
 describe("single-root workspace push decisions (#1339)", () => {
   const manifests: Record<string, unknown> = {
+    "turbo.json": { globalDependencies: ["config/**"] },
     "package.json": { workspaces: ["apps/*", "packages/*"] },
     "apps/storefront/package.json": { name: "storefront", dependencies: { ui: "workspace:*" } },
     "apps/admin/package.json": { name: "admin" },
@@ -389,6 +390,111 @@ describe("single-root workspace push decisions (#1339)", () => {
     expect((await f.send(f.deliveryId)).status).toBe(200);
     expect(dispatch).toHaveBeenCalledTimes(deploy ? 1 : 0);
   });
+  it.each([
+    { files: ["config/app.json"] },
+    { files: ["config/app.json", "apps/storefront/page.tsx"] },
+    { files: ["config/app.json", "apps/admin/page.tsx"] },
+  ])("includes every service when the live diff touches a Turbo global input: %j", async ({ files }) => {
+    const f = await workspace();
+    for (const name of ["storefront", "admin"]) {
+      await seedService(f.project.id, { name, kind: "monorepo", enabled: true, rootDirectory: "apps/" + name });
+    }
+    impactIO.compare.mockResolvedValue({ files, truncated: false });
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatch).toHaveBeenCalledOnce();
+    const options = dispatch.mock.calls[0]![1];
+    expect(options).toMatchObject({ forceAll: false, changedPaths: files });
+    expect(options.serviceIds).toBeUndefined();
+  });
+
+  it.each([
+    { path: "bun.lock" },
+    { path: "packages/ui/button.ts" },
+  ])("keeps a shared change in the live diff even when absent from the push: $path", async ({ path }) => {
+    const f = await workspace();
+    await repos.project.update(f.project.id, { monorepoSharedPaths: ["packages/**"] });
+    await seedService(f.project.id, { name: "storefront", kind: "monorepo", rootDirectory: "apps/storefront" });
+    const files = [path, "apps/admin/page.tsx"];
+    impactIO.compare.mockResolvedValue({ files, truncated: false });
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    const options = dispatch.mock.calls[0]![1];
+    expect(options).toMatchObject({ forceAll: false, changedPaths: files });
+    expect(options.serviceIds).toBeUndefined();
+  });
+
+  it("compares a long push once and uses the live diff even when the payload is incomplete", async () => {
+    const f = await workspace();
+    f.body.commits = Array.from({ length: 20 }, () => f.body.commits[0]!);
+    f.body.before = "3".repeat(40);
+    const files = ["apps/storefront/app.tsx"];
+    impactIO.compare.mockResolvedValue({ files, truncated: false });
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(impactIO.compare).toHaveBeenCalledOnce();
+    expect(impactIO.compare.mock.calls[0]!.slice(-2)).toEqual(["1".repeat(40), "2".repeat(40)]);
+    expect(dispatch.mock.calls[0]![1]).toMatchObject({ changedPaths: files });
+  });
+
+  it("keeps outstanding Compose changes in a forced deployment", async () => {
+    const f = await workspace();
+    await repos.project.update(f.project.id, { forceDeployNext: true });
+    const files = ["compose.yaml", "apps/admin/page.tsx"];
+    impactIO.compare.mockResolvedValue({ files, truncated: false });
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(dispatch.mock.calls[0]![1]).toMatchObject({ forceAll: true, changedPaths: files });
+  });
+
+  it.each([
+    { compare: { files: [], truncated: false } },
+    { compare: null },
+  ])("keeps commit deduplication for a new delivery of the live SHA with compare=$compare", async ({ compare }) => {
+    const f = await workspace();
+    const live = await seedDeployment(f.project, { commitSha: f.body.after });
+    await repos.project.update(f.project.id, {
+      activeDeploymentId: live.id,
+      rootDirectory: "",
+      framework: "docker-compose",
+    });
+    await repos.service.syncFromCompose(f.project.id, [
+      { name: "web", build: "./apps/storefront" },
+      { name: "db", image: "postgres:16" },
+    ]);
+    impactIO.compare.mockResolvedValue(compare);
+
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    // Either skip here or let triggerDeployment apply its normal live-commit guard.
+    for (const [, options] of dispatch.mock.calls) {
+      expect(options.commitSha).toBe(f.body.after);
+      expect(options.forceAll).not.toBe(true);
+    }
+  });
+
+  it.each([
+    { rootDirectory: "", files: ["packages/ui/index.ts"] },
+    { rootDirectory: "", files: ["packages/ui/index.ts", "apps/admin/page.tsx"] },
+    { rootDirectory: "apps/storefront", files: ["packages/ui/index.ts", "apps/admin/page.tsx"] },
+  ])("includes the workspace consumer for root=$rootDirectory and $files", async ({ rootDirectory, files }) => {
+    const f = await workspace();
+    await repos.project.update(f.project.id, { framework: "monorepo", rootDirectory, monorepoSharedPaths: [] });
+    const storefront = await seedService(f.project.id, {
+      name: "storefront", kind: "monorepo", enabled: true, rootDirectory: "apps/storefront",
+    });
+    const admin = await seedService(f.project.id, {
+      name: "admin", kind: "monorepo", enabled: true, rootDirectory: "apps/admin",
+    });
+    f.body.commits[0]!.modified = files;
+    f.body.head_commit.modified = files;
+    impactIO.compare.mockResolvedValue({ files, truncated: false });
+
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatch).toHaveBeenCalledOnce();
+    const options = dispatch.mock.calls[0]![1];
+    const targets = files.includes("apps/admin/page.tsx") ? [storefront.id, admin.id] : [storefront.id];
+    expect(options.forceAll).toBe(false);
+    expect(new Set(options.serviceIds)).toEqual(new Set(targets));
+    expect(options.changedPaths).toEqual(files);
+  });
+
   it("builds a dependent shared package", async () => {
     const f = await workspace();
     impactIO.compare.mockResolvedValue({ files: ["packages/ui/index.ts"], truncated: false });
@@ -401,6 +507,29 @@ describe("single-root workspace push decisions (#1339)", () => {
       }),
     );
   });
+  it("targets the full live diff and marks image services for carry checks on signed pushes", async () => {
+    const f = await workspace();
+    await repos.project.update(f.project.id, { rootDirectory: "", framework: "docker-compose" });
+    await repos.service.syncFromCompose(f.project.id, [
+      { name: "web", build: "./apps/storefront" },
+      { name: "admin", build: "./apps/admin" },
+      { name: "api", build: "./api" },
+      { name: "db", image: "postgres:16" },
+    ]);
+    const services = await repos.service.listByProject(f.project.id);
+    const ids = (names: string[]) => services.filter(s => names.includes(s.name)).map(s => s.id);
+    const files = ["apps/admin/page.tsx", "apps/storefront/page.tsx"];
+    f.body.before = "3".repeat(40);
+    impactIO.compare.mockResolvedValue({ files, truncated: false });
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatch).toHaveBeenCalledOnce();
+    const options = dispatch.mock.calls[0]![1];
+    const current = await repos.project.findById(f.project.id);
+    expect(options).toMatchObject({ changedPaths: files, routedFromDeploymentId: current!.activeDeploymentId, forceAll: false });
+    expect(new Set(options.serviceIds)).toEqual(new Set(ids(["web", "admin", "db"])));
+    expect(options.serviceIds).toHaveLength(3);
+  });
+
   it("includes app changes since the active release even if this push only touched another app", async () => {
     const f = await workspace();
     // An intermediate app commit failed. Its app file is absent from THIS push.
@@ -419,7 +548,7 @@ describe("single-root workspace push decisions (#1339)", () => {
     );
     expect(dispatch).toHaveBeenCalledOnce();
   });
-  it.each(["first-deploy", "unknown-diff", "truncated-diff", "force-token", "force-next"])(
+  it.each(["first-deploy", "unknown-diff", "truncated-diff", "force-token", "force-next", "force-push"])(
     "does not suppress %s",
     async (reason) => {
       const f = await workspace();
@@ -428,13 +557,16 @@ describe("single-root workspace push decisions (#1339)", () => {
       if (reason === "unknown-diff") impactIO.compare.mockResolvedValue(null);
       if (reason === "truncated-diff")
         impactIO.compare.mockResolvedValue({ files: ["apps/admin/page.tsx"], truncated: true });
+      if (reason === "force-push") Object.assign(f.body, { forced: true });
       if (reason === "force-token") f.body.head_commit.message = "[force-deploy]";
       if (reason === "force-next")
         await repos.project.update(f.project.id, { forceDeployNext: true });
       expect((await f.send(f.deliveryId)).status).toBe(200);
       expect(dispatch).toHaveBeenCalledOnce();
-      if (reason.startsWith("force"))
-        expect(dispatch.mock.calls[0]![1]).toMatchObject({ forceAll: true });
+      const options = dispatch.mock.calls[0]![1];
+      expect(options.forceAll).toBe(reason.startsWith("force"));
+      expect(options.serviceIds).toBeUndefined();
+      if (!reason.startsWith("force")) expect(options.changedPaths).toBeNull();
     },
   );
 });

@@ -109,7 +109,7 @@ r.delete("/servers/:id/github", { tag: "server:write", authorizationHandledByOpe
 /* ── Team-mode migration ─────────────────────────────────────────
  * Path A (single_user → self_hosted_remote): preflight + start
  * Path B (single_user → cloud_hosted):       start-cloud
- * Path C (single_user → tunneled):           start-tunnel
+ * start-tunnel remains admin-only for older clients and reports the retirement.
  */
 // requireInstanceAdmin() is mandatory: migrating the instance exports every
 // org's data with all secrets DECRYPTED and ships it to a caller-named server.

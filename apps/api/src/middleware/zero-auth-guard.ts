@@ -1,7 +1,23 @@
-import type { Context } from "hono";
+import type { Context, Next } from "hono";
+import { isLoopbackAuthority } from "@repo/core";
 import { env } from "@repo/platform/engine/config/env";
 import { getAuthMode } from "@repo/platform/engine/lib/auth-mode";
 import { isLoopbackRequest, peerAddress } from "./loopback-peer";
+
+/**
+ * A browser can connect to loopback while addressing an unrelated domain.
+ * Reject that authority before CORS, authentication, upgrades or forwarding,
+ * including reads without an Origin. Keep the separate TCP peer check below.
+ */
+export async function localHostGuard(c: Context, next: Next) {
+  if (env.CLOUD_MODE) return next();
+  const desktop = env.DEPLOY_MODE === "desktop";
+  const optedIn = env.OPENSHIP_ALLOW_ZERO_AUTH && !env.OPENSHIP_REQUIRE_AUTH && !env.OPENSHIP_PUBLIC_URL;
+  if (!desktop && !optedIn) return next();
+  if (isLoopbackAuthority(c.req.header("host"))) return next();
+  if (!desktop && (await getAuthMode()) !== "none") return next();
+  return c.body(null, 403);
+}
 
 /**
  * Single source of truth for "may the zero-auth synthetic-admin path run for

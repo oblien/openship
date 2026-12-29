@@ -12,6 +12,7 @@ import { notificationsRouter } from './routes/notifications';
 import { settingsRouter } from './routes/settings';
 import { shortcutRouter } from './routes/shortcut';
 import { templatesRouter } from './routes/templates';
+import { newslettersRouter } from './routes/newsletters';
 import { userRouter } from './routes/user';
 import { cookiePreferencesRouter } from './routes/cookies';
 import { brandingRouter } from './routes/branding';
@@ -26,6 +27,7 @@ import {
 } from './routes/stubs';
 
 export const appRouter = router({
+  newsletters: newslettersRouter,
   assistant: assistantRouter,
   mailAgents: mailAgentsRouter,
   outbox: outboxRouter,

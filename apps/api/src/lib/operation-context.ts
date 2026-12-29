@@ -5,7 +5,7 @@ import { getRequestContext } from "./request-context";
 import { resolveCallSource, resolveCallClientId } from "./call-source";
 
 export function operationContext(c: Context): ExecutionContext {
-  return freezeContext({ ...freezeContext(getRequestContext(c)), source: resolveCallSource(c), sourceClientId: resolveCallClientId(c) });
+  return freezeContext({ ...getRequestContext(c), source: resolveCallSource(c), sourceClientId: resolveCallClientId(c) });
 }
 
 export function applyOperationContext(c: Context, context: ExecutionContext): void {

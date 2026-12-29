@@ -90,6 +90,11 @@ describe("app installation post-auth return", () => {
 });
 
 it("preserves a landing-page plan purchase through login without allowing arbitrary billing routes", () => {
+  for (const plan of ["basic", "priority"]) {
+    const manage = `/billing/manage?plan=${plan}&interval=annual`;
+    expect(validateReturnTo(manage)).toBe(manage);
+    expect(validateReturnTo(`${manage}&interval=monthly`)).toBeNull();
+  }
   const destination = "/billing/plans?newServer=1&plan=starter&startCheckout=1&checkoutIntent=72e918ec-8d9c-4b81-bf43-7a5790ca239a";
   const login = authContinuationHref("/login", destination);
   const signup = buildAuthPageHref("/register", new URL(login, "https://app.openship.io").searchParams);

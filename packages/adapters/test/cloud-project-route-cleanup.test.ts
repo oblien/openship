@@ -87,6 +87,17 @@ describe("project-scoped route cleanup", () => {
     expect(h.pages.delete).not.toHaveBeenCalled();
   });
 
+  it("rechecks the Page before deletion if its hostname was rebound during the domain check", async () => {
+    const domain = "app.example.com";
+    h.records.get("app")!.custom_domain = domain;
+    h.pages.getDomain.mockImplementationOnce(async () => {
+      h.records.set("app", { ...h.records.get("app"), custom_domain: "replacement.example.com" });
+      return { domain: { domain } };
+    });
+    await expect(h.infra.removeRoute(domain)).rejects.toThrow("not owned");
+    expect(h.pages.delete).not.toHaveBeenCalled();
+  });
+
   it("does not hide read failures or a changed custom-domain binding", async () => {
     h.pages.get.mockRejectedValueOnce(new Error("provider unavailable"));
     await expect(h.infra.removeProjectRoute("app.opsh.io")).rejects.toThrow("provider unavailable");

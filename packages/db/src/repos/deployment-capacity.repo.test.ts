@@ -39,6 +39,9 @@ const deploy = {
   meta: { capacityAdjustment: { key: "operation-key", requestHash: "request" } },
 };
 
+const admit = (resourceChanges = changes()) =>
+  repo.create({ ...deploy, queuedBuild: { resourceChanges } });
+
 beforeAll(async () => {
   await migrate(db, { migrationsFolder: fileURLToPath(new URL("../../drizzle", import.meta.url)) });
   await client.exec("SET session_replication_role = replica;");
@@ -95,7 +98,7 @@ describe("resource edits and deployment admission", () => {
   });
   it("commits both resource edits and the queue while preserving other service configuration", async () => {
     const before = await db.select().from(schema.service);
-    const dep = await repo.create(deploy, changes());
+    const dep = await admit();
     expect(dep?.id).toBeTruthy();
     expect(await repo.findBuildSessionByDeploymentId(dep!.id)).toMatchObject({
       status: "queued",
@@ -124,7 +127,7 @@ describe("resource edits and deployment admission", () => {
       .update(schema.service)
       .set(codec.sealService({ advanced: { resources: next } }))
       .where(eq(schema.service.id, "two"));
-    await expect(repo.create(deploy, changes())).rejects.toMatchObject({
+    await expect(admit()).rejects.toMatchObject({
       code: "CLOUD_CAPACITY_CHANGED",
     });
     const one = (await services()).find((s) => s.id === "one");
@@ -138,7 +141,7 @@ describe("resource edits and deployment admission", () => {
       .update(schema.service)
       .set({ updatedAt: new Date(stamp.getTime() + 1000) })
       .where(eq(schema.service.id, "one"));
-    await expect(repo.create(deploy, changes())).rejects.toMatchObject({
+    await expect(admit()).rejects.toMatchObject({
       code: "CLOUD_CAPACITY_CHANGED",
     });
     expect(await db.select().from(schema.buildSession)).toHaveLength(0);
@@ -149,7 +152,7 @@ describe("resource edits and deployment admission", () => {
       .update(schema.project)
       .set({ activeDeploymentId: "different" })
       .where(eq(schema.project.id, "project"));
-    await expect(repo.create(deploy, changes())).rejects.toMatchObject({
+    await expect(admit()).rejects.toMatchObject({
       code: "CLOUD_CAPACITY_CHANGED",
     });
     expect((await services()).every((s) => s.advanced?.resources?.cpuCores === 1)).toBe(true);
@@ -157,7 +160,7 @@ describe("resource edits and deployment admission", () => {
 
   it("does not save overrides when deletion or another deployment owns admission", async () => {
     await repo.create(deploy);
-    expect(await repo.create(deploy, changes())).toBeUndefined();
+    expect(await admit()).toBeUndefined();
     expect((await services()).every((s) => s.advanced?.resources?.cpuCores === 1)).toBe(true);
   });
 
@@ -166,7 +169,7 @@ describe("resource edits and deployment admission", () => {
       .update(schema.service)
       .set({ projectId: "foreign" })
       .where(eq(schema.service.id, "two"));
-    await expect(repo.create(deploy, changes())).rejects.toMatchObject({
+    await expect(admit()).rejects.toMatchObject({
       code: "CLOUD_CAPACITY_CHANGED",
     });
     expect(await db.select().from(schema.deployment)).toHaveLength(1);
@@ -180,7 +183,7 @@ describe("resource edits and deployment admission", () => {
       .update(schema.service)
       .set({ updatedAt: new Date(stamp.getTime() + 1000) })
       .where(eq(schema.service.id, "two"));
-    await expect(repo.create(deploy, input)).rejects.toMatchObject({
+    await expect(admit(input)).rejects.toMatchObject({
       code: "CLOUD_CAPACITY_CHANGED",
     });
     expect((await services()).find((s) => s.id === "one")!.advanced).toEqual(preserved);
@@ -191,7 +194,7 @@ describe("resource edits and deployment admission", () => {
     await db
       .insert(schema.service)
       .values({ id: "new", name: "unreviewed", projectId: "project", enabled: false });
-    await expect(repo.create(deploy, changes())).rejects.toMatchObject({
+    await expect(admit()).rejects.toMatchObject({
       code: "CLOUD_CAPACITY_CHANGED",
     });
     expect((await services()).find((s) => s.id === "one")!.advanced).toEqual(preserved);
@@ -201,7 +204,7 @@ describe("resource edits and deployment admission", () => {
   it("does not overwrite an unchanged sibling or its update timestamp", async () => {
     const input = changes();
     delete input.services[1]!.resources;
-    await repo.create(deploy, input);
+    await admit(input);
     const two = (await services()).find((s) => s.id === "two");
     expect(two!.updatedAt).toEqual(stamp);
     expect(two!.advanced).toEqual(preserved);
@@ -212,7 +215,7 @@ describe("resource edits and deployment admission", () => {
       .update(schema.project)
       .set({ updatedAt: new Date(stamp.getTime() + 1000) })
       .where(eq(schema.project.id, "project"));
-    await expect(repo.create(deploy, changes())).rejects.toMatchObject({
+    await expect(admit()).rejects.toMatchObject({
       code: "CLOUD_CAPACITY_CHANGED",
     });
     expect(await db.select().from(schema.buildSession)).toHaveLength(0);
@@ -220,7 +223,7 @@ describe("resource edits and deployment admission", () => {
 
   it("reads legacy plaintext settings and seals the edited field without dropping inline files", async () => {
     await db.update(schema.service).set({ advanced: preserved });
-    await repo.create(deploy, changes());
+    await admit();
     expect((await services()).map((s) => s.advanced)).toEqual([
       { ...preserved, resources: next },
       { ...preserved, resources: next },

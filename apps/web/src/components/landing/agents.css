@@ -1,0 +1,197 @@
+.agent-spotlight {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 8%;
+  padding-block: clamp(36px, 5vw, 72px) clamp(64px, 8vw, 116px);
+  scroll-margin-top: 72px;
+}
+.agent-spotlight header {
+  grid-area: 1 / 2;
+}
+.agent-spotlight h2 em {
+  display: block;
+}
+.agent-spotlight header p {
+  font-size: clamp(16px, 1.3vw, 18px);
+  line-height: 1.65;
+  max-width: 440px;
+  margin-block: 22px 30px;
+  color: var(--th-text-body);
+  text-wrap: pretty;
+}
+.agent-preview {
+  container-type: inline-size;
+  padding: clamp(24px, 3vw, 40px);
+  align-items: center;
+  gap: 34px;
+}
+.agent-preview::before {
+  background:
+    radial-gradient(ellipse at 28% 59%, #bfb1ffb0, transparent 49%),
+    radial-gradient(ellipse at 74% 57%, #a4dcffae, transparent 53%);
+}
+.agent-run {
+  grid-area: 2 / 1;
+  visibility: hidden;
+  width: min(100%, 412px);
+  display: grid;
+  justify-items: center;
+  gap: 30px;
+  color: #191922;
+  overflow-wrap: anywhere;
+}
+.agent-preview:has([value="deploy"]:checked) #agent-deploy,
+.agent-preview:has([value="debug"]:checked) #agent-debug,
+.agent-preview:has([value="automate"]:checked) #agent-automate {
+  visibility: visible;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: agent-arrive 0.3s ease-out;
+  }
+}
+@keyframes agent-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+}
+.agent-prompt,
+.agent-receipt {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-weight: 500;
+  padding: 12px 19px;
+  border-radius: 24px;
+  font-size: 15px;
+  background: #24232e;
+  color: #fff;
+}
+.agent-prompt {
+  text-wrap: balance;
+}
+.agent-prompt::after,
+.agent-receipt::before {
+  content: "";
+  position: absolute;
+  width: 2px;
+  height: 30px;
+  top: 100%;
+  background: #9491b999;
+  inset-inline-start: calc(50% - 1px);
+}
+.agent-receipt::before {
+  top: auto;
+  bottom: 100%;
+}
+.agent-reply,
+.agent-receipt {
+  background: #fff;
+  color: #17171b;
+  box-shadow:
+    0 16px 28px -14px #23214533,
+    0 3px 8px #26264308,
+    0 0 0 1px #10102009;
+}
+.agent-reply {
+  width: 100%;
+  border-radius: 24px;
+  padding: 22px 26px 24px;
+}
+.agent-speaker {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  font-size: 17px;
+  font-weight: 500;
+}
+.agent-speaker span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #5f5e6e;
+  font-size: 13px;
+  margin-inline-start: auto;
+}
+.agent-reply p {
+  margin-top: 12px;
+  color: #44444f;
+  line-height: 1.55;
+  font-size: 16px;
+}
+.agent-receipt {
+  font-size: 14px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.agent-receipt bdi {
+  color: #696977;
+  font-size: 13px;
+  font-weight: 400;
+}
+@media (max-width: 940px) {
+  .agent-spotlight {
+    gap: 5%;
+  }
+  .agent-preview {
+    padding-inline: 16px;
+  }
+}
+@container (max-width: 460px) {
+  .agent-preview .preview-tabs label {
+    padding-inline: 9px;
+    font-size: 13px;
+  }
+}
+@container (max-width: 390px) {
+  .agent-preview .preview-tabs {
+    padding: 4px;
+    gap: 1px;
+  }
+  .agent-preview .preview-tabs label {
+    font-size: clamp(10.5px, 4.2cqi, 13px);
+    padding-inline: clamp(4px, 1.8cqi, 8px);
+  }
+  .agent-preview .preview-tabs svg {
+    display: none;
+  }
+}
+@media (max-width: 800px) {
+  .agent-spotlight {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+    text-align: center;
+  }
+  .agent-spotlight header {
+    grid-area: auto;
+  }
+  .agent-spotlight header p {
+    margin-inline: auto;
+    text-wrap: balance;
+  }
+  .agent-spotlight .agent-links {
+    justify-content: center;
+  }
+  .agent-preview {
+    width: min(100%, 600px);
+    margin-inline: auto;
+  }
+  .agent-reply {
+    text-align: start;
+  }
+}
+@media (max-width: 500px) {
+  .agent-preview {
+    padding-inline: 12px;
+    gap: 22px;
+    border-radius: 26px;
+  }
+  .agent-reply {
+    padding: 18px;
+  }
+  .agent-prompt {
+    font-size: 14px;
+  }
+}

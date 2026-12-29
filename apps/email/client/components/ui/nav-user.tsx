@@ -1,10 +1,4 @@
-import {
-  Check,
-  LogOut,
-  MoonIcon,
-  Settings,
-  Plus,
-} from 'lucide-react';
+import { Check, LogOut, MoonIcon, Settings, Plus } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -15,7 +9,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useActiveConnection, useConnections } from '@/hooks/use-connections';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { MailboxAvatar } from '@/components/ui/avatar';
 import { useMutation } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLoading } from '../context/loading-context';
@@ -56,7 +50,7 @@ export function NavUser() {
     return `/settings/general?from=${encodeURIComponent(currentPath)}`;
   }, [pathname, category]);
 
-  const { data: activeAccount } = useActiveConnection();
+  const activeAccount = activeConnection;
 
   useEffect(() => setIsRendered(true), []);
 
@@ -115,21 +109,7 @@ export function NavUser() {
           textValue={connection.email}
           className="flex cursor-pointer items-center gap-3 py-2"
         >
-          <Avatar className="size-7 rounded-lg">
-            <AvatarImage
-              className="rounded-lg"
-              src={connection.picture || undefined}
-              alt={connection.name || connection.email}
-            />
-            <AvatarFallback className="rounded-lg text-[10px]">
-              {(connection.name || connection.email)
-                .split(' ')
-                .map((n) => n[0])
-                .join('')
-                .toUpperCase()
-                .slice(0, 2)}
-            </AvatarFallback>
-          </Avatar>
+          <MailboxAvatar className="size-7 rounded-lg" account={connection} />
           <div className="min-w-0 flex-1">
             {connection.name && connection.name !== connection.email && (
               <p className="truncate text-xs">{connection.name}</p>
@@ -169,22 +149,11 @@ export function NavUser() {
                   className="flex cursor-pointer items-center"
                 >
                   <span className="relative">
-                    <Avatar className="relative left-0.5 size-7 rounded-[5px]">
-                      <AvatarImage
-                        className="rounded-[5px]"
-                        src={activeAccount?.picture || undefined}
-                        alt={activeAccount?.name || activeAccount?.email}
-                      />
-
-                      <AvatarFallback className="rounded-[5px] text-[10px]">
-                        {(activeAccount?.name || activeAccount?.email || '')
-                          .split(' ')
-                          .map((n: string) => n[0])
-                          .join('')
-                          .toUpperCase()
-                          .slice(0, 2)}
-                      </AvatarFallback>
-                    </Avatar>
+                    <MailboxAvatar
+                      className="relative left-0.5 size-7 rounded-[5px]"
+                      account={activeAccount}
+                      image={session.user.image}
+                    />
                   </span>
                 </button>
               </DropdownMenuTrigger>
@@ -197,26 +166,11 @@ export function NavUser() {
                 {session && activeAccount && (
                   <>
                     <div className="flex flex-col items-center p-3 text-center">
-                      <Avatar className="border-border/50 mb-2 size-14 rounded-xl border">
-                        <AvatarImage
-                          className="rounded-xl"
-                          src={
-                            (activeAccount.picture ?? undefined) ||
-                            (session.user.image ?? undefined)
-                          }
-                          alt={activeAccount.name || session.user.name || 'User'}
-                        />
-                        <AvatarFallback className="rounded-xl">
-                          <span>
-                            {(activeAccount.name || session.user.name || 'User')
-                              .split(' ')
-                              .map((n) => n[0])
-                              .join('')
-                              .toUpperCase()
-                              .slice(0, 2)}
-                          </span>
-                        </AvatarFallback>
-                      </Avatar>
+                      <MailboxAvatar
+                        className="border-border/50 mb-2 size-14 rounded-xl border"
+                        account={activeAccount}
+                        image={session.user.image}
+                      />
                       <div className="w-full">
                         <div className="flex items-center justify-center gap-0.5 text-sm font-medium">
                           {activeAccount.name || session.user.name || 'User'}
@@ -252,7 +206,7 @@ export function NavUser() {
                   <DropdownMenuSeparator className="mt-1" />
                   <DropdownMenuItem onSelect={() => handleThemeToggle()} className="cursor-pointer">
                     <div className="flex w-full items-center gap-2">
-                    {resolvedTheme === 'dark' ? (
+                      {resolvedTheme === 'dark' ? (
                         <MoonIcon className="size-4 opacity-60" />
                       ) : (
                         <SunIcon className="size-4 opacity-60" />
@@ -284,21 +238,11 @@ export function NavUser() {
                   }`}
                 >
                   <div className="relative">
-                    <Avatar className="size-7 rounded-[5px]">
-                      <AvatarImage
-                        className="rounded-[5px]"
-                        src={activeAccount.picture || undefined}
-                        alt={activeAccount.name || activeAccount.email}
-                      />
-                      <AvatarFallback className="rounded-[5px] text-[10px]">
-                        {(activeAccount.name || activeAccount.email)
-                          .split(' ')
-                          .map((n) => n[0])
-                          .join('')
-                          .toUpperCase()
-                          .slice(0, 2)}
-                      </AvatarFallback>
-                    </Avatar>
+                    <MailboxAvatar
+                      className="size-7 rounded-[5px]"
+                      account={activeAccount}
+                      image={session.user.image}
+                    />
                     {activeAccount.id === activeConnection?.id && data.connections.length > 1 && (
                       <CircleCheck className="fill-mainBlue absolute -bottom-2 -right-2 size-4 rounded-full bg-white dark:bg-[#141414]" />
                     )}
@@ -323,21 +267,7 @@ export function NavUser() {
                       }`}
                     >
                       <div className="relative">
-                        <Avatar className="size-7 rounded-[5px]">
-                          <AvatarImage
-                            className="rounded-[5px]"
-                            src={connection.picture || undefined}
-                            alt={connection.name || connection.email}
-                          />
-                          <AvatarFallback className="rounded-[5px] text-[10px]">
-                            {(connection.name || connection.email)
-                              .split(' ')
-                              .map((n) => n[0])
-                              .join('')
-                              .toUpperCase()
-                              .slice(0, 2)}
-                          </AvatarFallback>
-                        </Avatar>
+                        <MailboxAvatar className="size-7 rounded-[5px]" account={connection} />
                         {connection.id === activeConnection?.id && otherConnections.length > 1 && (
                           <CircleCheck className="fill-mainBlue absolute -bottom-2 -right-2 size-4 rounded-full bg-white dark:bg-black" />
                         )}

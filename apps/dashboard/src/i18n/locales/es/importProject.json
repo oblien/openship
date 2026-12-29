@@ -565,5 +565,9 @@
     "refused": "Rechazado",
     "unrecognized": "No reconocido",
     "hint": "Revisa los archivos de configuración indicados y actualiza los ajustes no compatibles antes del próximo despliegue."
+  },
+  "composeUnsupported": {
+    "title": "Algunas opciones de Compose no se aplicarán",
+    "description": "Estos servicios se despliegan igualmente, sin las opciones indicadas abajo. Comprueba que tu aplicación no dependa de ellas."
   }
 }

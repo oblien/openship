@@ -23,7 +23,7 @@ Options:
   --expires <ISO date>  Optional expiry; otherwise renews monthly until revoked.
   --dry-run            Read and preview only; no provider or database writes.
 
-Run on the SaaS with CLOUD_MODE=true, DATABASE_URL and OBLIEN_CLIENT_ID/SECRET.
+Run on the SaaS with CLOUD_MODE=true, DATABASE_URL and OBLIEN_TOKEN.
 The API must be deployed with the plan-grant migration first. The CLI verifies
 the schema and never creates a checkout, charges a card, or replaces a paid plan.`;
 
@@ -47,7 +47,7 @@ async function main() {
   if (expiresAt && (!/^\d{4}-\d{2}-\d{2}T.+(?:Z|[+-]\d{2}:\d{2})$/.test(values.expires!) || !Number.isFinite(expiresAt.getTime()))) {
     throw new AppError("--expires must be an ISO timestamp with a timezone", 400, "USAGE");
   }
-  if (process.env.CLOUD_MODE !== "true" || !process.env.DATABASE_URL || !process.env.OBLIEN_CLIENT_ID || !process.env.OBLIEN_CLIENT_SECRET) {
+  if (process.env.CLOUD_MODE !== "true" || !process.env.DATABASE_URL || !process.env.OBLIEN_TOKEN) {
     throw new AppError("Run in the SaaS API environment with CLOUD_MODE, DATABASE_URL and Oblien credentials configured", 400, "CONFIGURATION");
   }
   const { getOblienBillingApi } = await import("@repo/platform/engine/lib/oblien-client");

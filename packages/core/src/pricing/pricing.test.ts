@@ -3,6 +3,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   PRICING,
+  managementIncludedServers,
+  managementPricing,
   resolveMailPricing,
   PLANS,
   PLAN_IDS,
@@ -24,8 +26,6 @@ import {
   validatePlanPriceIds,
   toPricingLocale,
   pricingUi,
-  activeCampaign,
-  effectiveMonthlyPrice,
   annualSavingsPercent,
   type PlanTierId,
   type PricingLocale,
@@ -62,6 +62,7 @@ describe("pricing catalog (pricing.json)", () => {
       .toEqual([[300, 5000], [900, 40000], [1900, 100000], [4900, 300000]]);
     expect(catalog.tiers.map(tier => [tier.sendingMonthlyCents, mailTierRecipients(tier, "sending")]))
       .toEqual([[100, 5000], [500, 25000], [1500, 75000], [4000, 200000]]);
+    expect(catalog.tiers.map(tier => tier.recipientsPerMinute)).toEqual([120, 240, 360, 600]);
     const packs = catalog.recipientPacks;
     expect(packs.thousands.map(n => [n * 1000, n * packs.centsPerThousand]))
       .toEqual([[2000, 100], [10000, 500], [50000, 2500]]);
@@ -92,12 +93,38 @@ describe("pricing catalog (pricing.json)", () => {
     expect(PLAN_IDS).toEqual(union);
   });
 
-  it("prices monthly compute from $12 and keeps management at $5", () => {
+  it("prices monthly compute from $12 and distinguishes Basic and Priority server allowances", () => {
     expect(PRICING.plans.map((p) => p.price.monthly)).toEqual([0, 1200, 2400, 4700, 11900, null]);
-    expect(PRICING.management.monthlyCents).toBe(500);
-    expect(PRICING.management.priorityMonthlyCents).toBe(2000);
+    expect(PRICING.management).toMatchObject({
+      monthlyCents: 500,
+      priorityMonthlyCents: 1000,
+      includedServers: 3,
+      priorityIncludedServers: 5,
+      extraServerMonthlyCents: 300,
+    });
     expect(resolvePlan("hobby").support).toBe("email");
     expect(resolvePlan("hobby").features).toContain("Email support");
+  });
+
+  it("offers two months off Manage plans and extra servers only with yearly checkout", () => {
+    expect(managementPricing(false).annual).toBeUndefined();
+    const { annual, monthlyCents } = managementPricing(true);
+    expect(annual).toEqual({ basicCents: 5000, priorityCents: 10000, extraServerCents: 3000 });
+    expect(annualSavingsPercent(monthlyCents, annual!.basicCents)).toBe(17);
+  });
+
+  it("uses the shared allowance only for catalogs without a separate Priority allowance", () => {
+    expect(managementIncludedServers(PRICING.management, "basic")).toBe(3);
+    expect(managementIncludedServers(PRICING.management, "priority")).toBe(5);
+    expect(managementIncludedServers({ includedServers: 2 }, "priority")).toBe(2);
+  });
+
+  it("rejects a Priority allowance outside the supported range", () => {
+    const catalog = structuredClone(PRICING);
+    for (const count of [catalog.management.includedServers - 1, catalog.management.maxServers + 1]) {
+      catalog.management.priorityIncludedServers = count;
+      expect(pricingCatalogSchema.safeParse(catalog).success).toBe(false);
+    }
   });
 
   it("ships exactly one popular tier", () => {
@@ -150,8 +177,10 @@ describe("pricing catalog (pricing.json)", () => {
     expect(planAllowsServices("free")).toBe(false);
   });
 
-  it("requires a subscription for Cloud projects and compute while retaining connected-server addresses", () => {
-    expect(planLimits("free").maxProjects).toBe(0);
+  it("includes one static project without compute, cloud builds or running services", () => {
+    expect(planLimits("free").maxProjects).toBe(1);
+    expect(planLimits("free").concurrentBuilds).toBe(0);
+    expect(resolvePlan("free").oblienLimits.max_workspaces).toBe(0);
     expect(planLimits("free").buildMinutesPerMonth).toBe(0);
     expect(planLimits("free").runningServices).toBe(0);
     expect(planLimits("free").freeSubdomains).toBe(10);
@@ -159,9 +188,12 @@ describe("pricing catalog (pricing.json)", () => {
     expect(planMonthlyCredits("free")).toBe(0);
   });
 
-  it("uses singular service copy for the one-service Hobby allowance", () => {
+  it("uses singular copy for one project or one running service", () => {
     for (const plan of PRICING.plans) {
-      expect(plan.limits.maxProjects, `${plan.id}.maxProjects`).not.toBe(1);
+      if (plan.limits.maxProjects === 1) {
+        expect(plan.features).toContain("staticOnly");
+        expect(plan.features).not.toContain("projects");
+      }
       if (plan.limits.runningServices === 1) expect(plan.features).toContain("oneRunningService");
       else expect(plan.features).not.toContain("oneRunningService");
     }
@@ -176,7 +208,7 @@ describe("pricing catalog (pricing.json)", () => {
       "workloads", // plan-guard: assertPlanAllowsDeployShape
       "services", // plan-guard: assertPlanAllowsServices
       "runningServices", // Oblien max_workspaces + plan-guard
-      "maxProjects", // plan-guard: assertProjectQuota
+      "maxProjects", // plan-guard: assertCloudProjectQuota
       "concurrentBuilds", // cloud-build-queue admission
       "maxResourceTier", // saved preset ceiling, plan-guard
       "maxServiceResources", // explicit per-service CPU/RAM, plan-guard
@@ -461,78 +493,9 @@ describe("campaigns (time-bounded automatic discounts)", () => {
     return pricingCatalogSchema.safeParse(clone);
   };
 
-  it("ships no campaign by default — list price until one is added", () => {
+  it("rejects even a well-formed automatic campaign because provider checkout cannot honor it", () => {
     expect(PRICING.campaigns).toEqual([]);
-  });
-
-  it("accepts a well-formed campaign", () => {
-    expect(withCampaigns([CAMPAIGN]).success).toBe(true);
-  });
-
-  it("rejects a bare date, which is timezone-ambiguous and ends a day early", () => {
-    // "2026-09-30" is UTC midnight; "2026-09-30T00:00:00" is LOCAL. The two are
-    // indistinguishable in review and differ by up to a day.
-    expect(withCampaigns([{ ...CAMPAIGN, endsAt: "2026-09-30" }]).success).toBe(false);
-    expect(withCampaigns([{ ...CAMPAIGN, endsAt: "2026-09-30T23:59:59" }]).success).toBe(false);
-    expect(withCampaigns([{ ...CAMPAIGN, endsAt: "2026-09-30T23:59:59+02:00" }]).success).toBe(true);
-  });
-
-  it("rejects a window that ends before it starts", () => {
-    expect(withCampaigns([{ ...CAMPAIGN, endsAt: "2026-08-01T00:00:00Z" }]).success).toBe(false);
-  });
-
-  it("rejects a campaign targeting an unknown plan", () => {
-    expect(withCampaigns([{ ...CAMPAIGN, appliesTo: ["ghost"] }]).success).toBe(false);
-    expect(withCampaigns([{ ...CAMPAIGN, appliesTo: ["pro"] }]).success).toBe(true);
-  });
-
-  it("rejects two campaigns overlapping on the same plan", () => {
-    // Whichever the resolver reached first would win silently, and the page and
-    // the Stripe coupon could disagree about which discount applied.
-    const second = { ...CAMPAIGN, id: "other", startsAt: "2026-09-15T00:00:00Z", endsAt: "2026-10-15T00:00:00Z" };
-    expect(withCampaigns([CAMPAIGN, second]).success).toBe(false);
-    // Non-overlapping windows are fine.
-    const later = { ...second, startsAt: "2026-10-01T00:00:00Z" };
-    expect(withCampaigns([CAMPAIGN, later]).success).toBe(true);
-    // Same window, different plans is fine.
-    const otherPlan = { ...second, appliesTo: ["team"] as string[] };
-    expect(withCampaigns([{ ...CAMPAIGN, appliesTo: ["pro"] }, otherPlan]).success).toBe(true);
-  });
-
-  it("rejects a percentage outside 1–100", () => {
-    expect(withCampaigns([{ ...CAMPAIGN, percentOff: 0 }]).success).toBe(false);
-    expect(withCampaigns([{ ...CAMPAIGN, percentOff: 101 }]).success).toBe(false);
-  });
-
-  it("computes the effective price from the LIST price, leaving list intact", () => {
-    // 50% off $39 = $19.50. List stays available for the struck-through number.
-    const list = 3900;
-    const discounted = Math.round(list * 0.5);
-    expect(discounted).toBe(1950);
-  });
-
-  it("never discounts a tier with no self-serve price", () => {
-    // Free is already 0 and enterprise is negotiated — a percentage off either is
-    // meaningless, and 0 × anything would render "$0 was $0".
-    const now = new Date("2026-09-15T00:00:00Z");
-    expect(activeCampaign("free", now)).toBeNull();
-    expect(activeCampaign("enterprise", now)).toBeNull();
-    expect(effectiveMonthlyPrice("enterprise", now).effectiveCents).toBeNull();
-  });
-
-  it("is a pure function of `now` — no module-level clock", () => {
-    // The catalog is imported into browser bundles and into a statically
-    // prerendered page. Anything read at module scope freezes at BUILD time, so a
-    // campaign resolved that way could never expire.
-    const before = new Date("2026-08-31T23:59:59Z");
-    const during = new Date("2026-09-15T12:00:00Z");
-    const after = new Date("2026-10-01T00:00:01Z");
-    // With no campaigns configured every instant yields list price — the shape of
-    // the assertion is what matters here; window logic is covered by the schema
-    // tests above plus the API's request-time resolution.
-    for (const t of [before, during, after]) {
-      expect(effectiveMonthlyPrice("pro", t).effectiveCents).toBe(effectiveMonthlyPrice("pro", t).listCents);
-    }
+    expect(withCampaigns([CAMPAIGN]).success).toBe(false);
   });
 });
 
@@ -656,6 +619,7 @@ describe("pricing copy (locales/*.json)", () => {
 describe("pricing resolution", () => {
   it("interpolates limits into localized feature copy", () => {
     const free = resolvePlan("free", "en");
+    expect(free.features).toContain("1 static project from a built folder");
     expect(free.features).toContain("0 build minutes per month");
     expect(free.features).toContain("10 free .opsh.io subdomains");
     expect(free.features.join(" ")).not.toMatch(/\{[a-z]/i);

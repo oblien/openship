@@ -7,6 +7,8 @@ import { db, schema } from '../src/db';
 import { env } from '../src/env';
 import * as imap from '../src/lib/imap';
 import * as http from '../src/lib/notification-channels';
+import { createGrant, manageAgent, type MailScope } from '../src/mail/grants';
+import { toolCaller } from './fixtures/mail-mcp';
 import { mailboxId } from '../src/mail/identity';
 import { channels, readGrant } from '../src/mail/notifications/channels';
 import { runNotificationPass } from '../src/mail/notifications/worker';
@@ -109,10 +111,62 @@ beforeEach(() => {
 afterEach(() => {
   mock.restore();
   db.delete(channels).run();
+  db.delete(schema.mailGrant).run();
   db.delete(schema.mailInstance)
     .where(inArray(schema.mailInstance.id, ['hosted-sending-namespace', 'dedicated-mail-namespace']))
     .run();
   Object.assign(env, defaults);
+});
+
+function notificationAgent(
+  session: ReturnType<typeof newSession>,
+  scopes: MailScope[] = ['mail:notifications'],
+) {
+  const { id, token } = createGrant(session, { name: 'Notices', scopes, expiresInDays: 1 });
+  return { id, call: toolCaller(token) };
+}
+
+it('manages existing channels over MCP without exposing credentials or changing destinations', async () => {
+  const a = account();
+  const { id } = await a.add();
+  const { call } = notificationAgent(a.session);
+  const list = 'mail_list_notification_channels';
+  const update = 'mail_manage_notification_channel';
+  const limited = notificationAgent(a.session, ['mail:settings', 'mail:read']);
+  await expect(limited.call(list)).rejects.toThrow('not granted');
+  await expect(limited.call(update, { id, change: { action: 'test' } })).rejects.toThrow('not granted');
+  const foreign = notificationAgent(newSession());
+  expect((await foreign.call(list)).channels).toEqual([]);
+  await expect(foreign.call(update, { id, change: { action: 'remove' } })).rejects.toThrow('not found');
+  const initial = await call(list);
+  expect(initial.channels[0]).toMatchObject({ id, kind: 'slack', enabled: true });
+  expect(JSON.stringify(initial)).not.toContain('secret');
+  const edit = { action: 'edit', preferences: { label: 'Billing', subject: 'Invoice' } };
+  await expect(call(update, { id, change: { ...edit, destination: discord } })).rejects.toThrow();
+  await call(update, { id, change: edit });
+  expect((await a.api.list()).channels[0]?.preferences).toEqual(edit.preferences);
+  await call(update, { id, change: { action: 'pause' } });
+  expect(rows()[0]?.credentials).toBeNull();
+  await call(update, { id, change: { action: 'resume' } });
+  expect((await call(list)).channels[0].enabled).toBe(true);
+  await call(update, { id, change: { action: 'test' } });
+  expect(calls.map((c) => c.url)).toEqual([slack.webhookUrl, slack.webhookUrl]);
+  await call(update, { id, change: { action: 'remove' } });
+  expect(rows()).toEqual([]);
+});
+
+it('keeps a channel paused if MCP access is withdrawn during resume', async () => {
+  const a = account();
+  const { id } = await a.add();
+  await a.manage(id, { action: 'pause' });
+  const agent = notificationAgent(a.session);
+  onOpen = async () => {
+    manageAgent(a.session, agent.id);
+  };
+  await expect(
+    agent.call('mail_manage_notification_channel', { id, change: { action: 'resume' } }),
+  ).rejects.toThrow('revoked');
+  expect(rows()[0]?.credentials).toBeNull();
 });
 
 it('rejects signed-out calls, stale tabs, and every operation on a different mailbox', async () => {

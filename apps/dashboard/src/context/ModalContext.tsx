@@ -36,6 +36,7 @@ interface ModalConfig {
   height?: string;
   maxHeight?: string;
   overflow?: 'hidden' | 'auto';
+  surface?: React.ComponentProps<typeof Modal>['surface'];
 }
 
 interface ModalInstance {
@@ -281,6 +282,7 @@ const ModalRenderer: React.FC<ModalRendererProps> = memo(({ instance = { config:
       closable={config.closable !== false}
       zIndex={zIndex}
       overflow={config.overflow || 'auto'}
+      surface={config.surface}
     >
       {modalContent}
     </Modal>

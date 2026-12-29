@@ -90,10 +90,8 @@ export interface RateLimitInput {
  * subject. Returns the result; caller decides how to respond to a
  * `!allowed` (typically 429 with Retry-After).
  *
- * Fail-open on store errors: if Redis is unreachable mid-request, the
- * call returns allowed=true rather than locking out every user. Rate-
- * limiting is a defense-in-depth layer, not the primary auth gate —
- * the trade-off favors availability over over-rejection on incident.
+ * Most policies allow requests through during a store outage.
+ * Diagnostic intake and free static publishing require a working counter.
  */
 export async function rateLimit(input: RateLimitInput): Promise<RateLimitResult> {
   if (!input.subjectId) {
@@ -107,10 +105,8 @@ export async function rateLimit(input: RateLimitInput): Promise<RateLimitResult>
     const s = await resolveStore();
     return await s.checkAndIncrement(key, policy.windowMs, policy.limit);
   } catch (err) {
-    if (input.policy === "diagnostics") {
-      // Public log intake can wait when its limiter is unavailable. Never turn
-      // a telemetry destination outage into unbounded anonymous ingestion.
-      errorDiagnostics.warn("api/lib/rate-limit/index", "Diagnostic intake rate limiter unavailable", err);
+    if (input.policy === "diagnostics" || input.policy === "static-publish") {
+      errorDiagnostics.warn("api/lib/rate-limit/index", `Rate limiter unavailable for ${input.policy}`, err);
       return { allowed: false, remaining: 0, resetMs: 1000 };
     }
     errorDiagnostics.warn("api/lib/rate-limit/index",

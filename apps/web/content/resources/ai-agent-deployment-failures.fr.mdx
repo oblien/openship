@@ -1,0 +1,30 @@
+---
+title: "Passer d’un déploiement en échec à une pull request en brouillon"
+description: "Configurez un agent OpenShip pour examiner un échec de compilation, en montrer la cause et proposer une modification à relire sur GitHub."
+date: "2026-12-18"
+category: "Guide"
+imageAlt: "Une pull request en brouillon corrige l’import de Cart sur la page de paiement"
+author: "OpenShip Team"
+---
+
+La compilation de la boutique échoue avec `Cannot find module './Cart'`. Les clients utilisent encore la version précédente. La redémarrer risquerait d’interrompre le service et l’import resterait incorrect à la prochaine compilation.
+
+## Partir du journal de compilation
+
+Dans **AI Agents → Automations**, créez un déclencheur **Deployment failed** pour la préproduction. Choisissez un [agent en lecture seule](/blog/mcp-agent-permissions), autorisez la lecture des fichiers concernés et sélectionnez **Investigate & notify**. Donnez-lui une tâche précise.
+
+> Trouve la première erreur de compilation. Cite la ligne du journal, identifie le commit et compare l’import aux fichiers de ce commit. Si la cause reste incertaine, précise ce qui manque.
+
+Activez le scénario pour le prochain échec. Ici, `src/checkout.tsx` importe `./Cart`, mais le fichier a déménagé dans `src/ui/Cart.tsx`. Une seule ligne doit changer.
+
+## Examiner la proposition
+
+Pour les prochains échecs, sélectionnez **Ask before fixing** et autorisez **Open a pull request**. Connectez le dépôt GitHub et limitez l’écriture aux chemins que l’agent peut modifier. Vérifiez et réactivez le scénario après toute modification des accès.
+
+Examinez le commit de base et les différences dans la conversation ou dans **Run history**. Seul le chemin de l’import doit devenir `./ui/Cart`. Si la base a changé, examinez le commit le plus récent.
+
+## Tester en préproduction
+
+Votre accord crée une branche et un brouillon de PR. Lancez la compilation, testez le paiement et relisez les modifications avant de fusionner. Après le [déploiement en préproduction](/blog/deploy-with-ai-agent), vérifiez que le nouveau commit est actif.
+
+Pour une application qui cesse de répondre, créez une [automatisation de surveillance distincte](/docs/dashboard/assistant#automations).

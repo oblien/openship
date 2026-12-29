@@ -166,10 +166,12 @@ describe('webmail submission over real local SMTP sockets', () => {
         caller.send({ to, subject, text, fromEmail: 'other@example.test' }),
       ).rejects.toMatchObject({ code: 'FORBIDDEN' });
 
+      const logo = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
       const queued = await caller.send({
         to,
         subject,
         text,
+        message: '<div>Report<img src="data:image/gif;base64,' + logo + '"></div>',
         fromEmail: mailbox.email,
         attachments: [{
           name: 'report.txt',
@@ -186,10 +188,15 @@ describe('webmail submission over real local SMTP sockets', () => {
       expect(server.deliveries).toEqual([{ delivered: true, secure: true }]);
       expect(readJob(mailbox, queued.messageId).state).toBe('done');
       expect(saved).toHaveLength(1);
-      const sent = await simpleParser(saved[0]!);
+      const sent = await simpleParser(saved[0]!, { skipImageLinks: true });
       expect(sent.messageId).toBe(`<${queued.messageId}@example.test>`);
       expect(sent.from?.value).toEqual([{ address: mailbox.email, name: mailbox.name }]);
-      expect(sent.attachments[0].content.toString()).toBe('report');
+      expect(sent.html).toContain('src="cid:image-1"');
+      expect(sent.attachments).toHaveLength(2);
+      expect(sent.attachments.find(file => file.filename === 'report.txt')?.content.toString()).toBe('report');
+      const inline = sent.attachments.find(file => file.cid === 'image-1');
+      expect(inline?.contentDisposition).toBe('inline');
+      expect(inline?.content.toString('base64')).toBe(logo);
     } finally {
       db.delete(schema.mailJob).run();
       await server.close();

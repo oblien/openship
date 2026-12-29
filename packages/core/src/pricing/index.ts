@@ -44,6 +44,37 @@ import copyRu from "./locales/ru.json";
 export const PRICING: PricingCatalogRaw = pricingCatalogSchema.parse(rawCatalog);
 export { planLimitsSchema } from "./schema";
 
+/** Start the in-app notice and the first email at the same point in the trial. */
+export const MANAGEMENT_TRIAL_NOTICE_DAYS = 7;
+
+/** Manage uses the same prepaid discount as Compute, including extra servers. */
+export function managementAnnualPrices() {
+  const months = 12 - PRICING.annual.monthsFree;
+  const { monthlyCents, priorityMonthlyCents, extraServerMonthlyCents } = PRICING.management;
+  return {
+    basicCents: monthlyCents * months,
+    priorityCents: priorityMonthlyCents * months,
+    extraServerCents: extraServerMonthlyCents * months,
+  };
+}
+
+export function managementPricing(yearlyAvailable: boolean) {
+  return {
+    ...PRICING.management,
+    ...(PRICING.annual.enabled && yearlyAvailable && { annual: managementAnnualPrices() }),
+  };
+}
+
+/** Older billing APIs advertise a single allowance for both Manage plans. */
+export function managementIncludedServers(
+  pricing: { includedServers: number; priorityIncludedServers?: number },
+  plan: "basic" | "priority",
+) {
+  return plan === "priority"
+    ? (pricing.priorityIncludedServers ?? pricing.includedServers)
+    : pricing.includedServers;
+}
+
 /** Plan tier identifier. Mirrors `pricing.json#plans[].id`; the pricing test
  *  asserts the two never drift (a new tier is a compile error, by design). */
 export type PlanTierId = "free" | "hobby" | "starter" | "pro" | "team" | "enterprise";
@@ -85,10 +116,10 @@ const COPY: Record<PricingLocale, PartialCopy> = {
   ru: copyRu,
 };
 
-/** Included mail is shared once per organization. Legacy enterprise contracts retain their baseline. */
+/** Only for subscriptions sold with Mail. Eligibility comes from the saved Compute contract. */
 export function includedComputeMail(tier: PlanTierId) {
   if (tier === "free") return null;
-  return PRICING.plans.find(plan => plan.id === tier)?.includedMail ?? PRICING.mail.plans.included;
+  return tier === "enterprise" ? PRICING.mail.plans.included : PRICING.mail.legacyCompute[tier];
 }
 
 export function sendingAllowanceCents(recipients: number, centsPerThousand: number) {
@@ -119,6 +150,7 @@ export function resolveMailPricing(locale: PricingLocale = "en") {
         checkoutPlan: plan.checkoutAvailable ? id : null,
         monthlyCents: mailMonthlyCents(id, "mailboxes"), domains: plan.domains, mailboxes: plan.mailboxes,
         storageMB: plan.storageMB, recipients: plan.recipients, mailboxRecipients: plan.mailboxRecipients,
+        recipientsPerMinute: plan.recipientsPerMinute,
         sendingMonthlyCents: mailMonthlyCents(id, "sending"),
       };
     }),
@@ -398,111 +430,6 @@ export function resolvePlans(locale: PricingLocale = "en"): PlanDefinition[] {
   return PLAN_IDS.map((id) => resolvePlan(id, locale));
 }
 
-/* ─── Campaigns (time-bounded automatic discounts) ────────────────────────── */
-
-export interface ActiveCampaign {
-  id: string;
-  percentOff: number;
-  /** Months the discount lasts per customer; null = subscription lifetime. */
-  durationMonths: number | null;
-  /** ISO instant the offer closes — for a countdown or a "ends <date>" line. */
-  endsAt: string;
-  /** Env var naming the Stripe coupon. Resolve server-side only. */
-  stripeCouponEnv: string;
-}
-
-/**
- * The campaign in effect for a plan at a given instant, or null.
- *
- * `now` is a REQUIRED argument and is never read from the module. Two concrete
- * reasons, both of which would ship a wrong price:
- *
- *   1. This module is imported into browser bundles and into the statically
- *      prerendered marketing site. Anything evaluated at module scope is frozen
- *      at BUILD time — a campaign baked in that way could never expire, and
- *      `export const revalidate` would not help, because re-running a component
- *      re-reads the same frozen constant.
- *   2. A pure function of `now` is testable at a boundary, which is where
- *      discount bugs live.
- *
- * Callers on a request path pass `new Date()`; prerendered pages must render
- * dynamically (or revalidate) for an expiry to ever take effect.
- */
-export function activeCampaign(planId: PlanTierId, now: Date): ActiveCampaign | null {
-  const plan = PLAN_BY_ID.get(planId);
-  // Nothing to discount on a tier with no self-serve price.
-  if (!plan || plan.price.monthly === null || plan.price.monthly === 0) return null;
-
-  const t = now.getTime();
-  const match = PRICING.campaigns.find((c) => {
-    if (Date.parse(c.startsAt) > t || Date.parse(c.endsAt) <= t) return false;
-    return c.appliesTo === "all" || c.appliesTo.includes(planId);
-  });
-  if (!match) return null;
-
-  return {
-    id: match.id,
-    percentOff: match.percentOff,
-    durationMonths: match.durationMonths,
-    endsAt: match.endsAt,
-    stripeCouponEnv: match.stripeCouponEnv,
-  };
-}
-
-/** Any campaign live at `now`, for a site-wide banner. */
-export function activeCampaigns(now: Date): ActiveCampaign[] {
-  const seen = new Set<string>();
-  const out: ActiveCampaign[] = [];
-  for (const id of PLAN_IDS) {
-    const c = activeCampaign(id, now);
-    if (c && !seen.has(c.id)) {
-      seen.add(c.id);
-      out.push(c);
-    }
-  }
-  return out;
-}
-
-export interface EffectivePrice {
-  /** The catalog price in cents — what gets struck through when discounted. */
-  listCents: number | null;
-  /** What the customer actually pays now, in cents. Equals `listCents` when
-   *  there's no campaign. */
-  effectiveCents: number | null;
-  campaign: ActiveCampaign | null;
-}
-
-/**
- * What a tier costs at `now`, list and effective.
- *
- * Rounds to whole cents the way Stripe does for a percentage coupon (its own
- * rounding is half-up on the minor unit), so the number shown matches the number
- * charged. A tier with no self-serve price passes through untouched.
- */
-export function effectiveMonthlyPrice(planId: PlanTierId, now: Date): EffectivePrice {
-  const listCents = PLAN_BY_ID.get(planId)?.price.monthly ?? null;
-  const campaign = activeCampaign(planId, now);
-  if (listCents === null || campaign === null) {
-    return { listCents, effectiveCents: listCents, campaign: null };
-  }
-  const effectiveCents = Math.round(listCents * (1 - campaign.percentOff / 100));
-  return { listCents, effectiveCents, campaign };
-}
-
-/**
- * Resolve the Stripe coupon id for a live campaign, from the env var the catalog
- * names. Server only, read at call time — same indirection as price ids, so no
- * live coupon id is committed or shipped to a browser.
- *
- * Null means "configured badly": the campaign is live in the catalog but its
- * coupon isn't set. Callers must fall back to charging LIST price rather than
- * guessing, because the alternative is advertising a discount Stripe won't apply.
- */
-export function resolveCampaignCouponId(campaign: ActiveCampaign): string | null {
-  const value = process.env[campaign.stripeCouponEnv];
-  return value && value.trim().length > 0 ? value.trim() : null;
-}
-
 /**
  * English-resolved tiers, keyed by id — the back-compatible view server code
  * reads for limits and quota pushes. User-facing surfaces should call
@@ -600,12 +527,7 @@ export function pricingUi(locale: PricingLocale = "en") {
     ctaContact: uiString(locale, "ctaContact"),
     billedMonthly: uiString(locale, "billedMonthly"),
     standardTitle: uiString(locale, "standardTitle"),
-    // Campaign strings are returned as TEMPLATES with their placeholders intact,
-    // like `ctaChoose`: `{percentOff}`, `{date}` and `{price}` are per-plan and
-    // per-render values (the discount differs by tier, the date needs the
-    // reader's own date formatting), so the client fills them. Omitting them here
-    // is what kept a live campaign's badge and end-date from ever reaching the
-    // dashboard even though the copy existed in all nine locales.
+    // Retain the pricing copy contract for referral badges and older clients.
     campaignBadge: uiString(locale, "campaignBadge"),
     campaignEnds: uiString(locale, "campaignEnds"),
     wasPrice: uiString(locale, "wasPrice"),

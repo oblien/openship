@@ -1,5 +1,5 @@
 /** Align each end of the connector with the center of its grid column. */
-export function ServiceBranches({ count = 3 }: { count?: number }) {
+export function ServiceBranches({ count }: { count: number }) {
   const center = count * 100;
   return (
     <svg viewBox={`0 0 ${2 * center} 74`} preserveAspectRatio="none" aria-hidden="true">

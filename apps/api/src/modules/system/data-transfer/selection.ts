@@ -10,7 +10,7 @@ export const EXPORT_HISTORY_CATEGORIES = [
 
 /** Optional, high-volume history. Configuration has separate selection controls. */
 export const HISTORY_TABLES: Record<ExportHistoryCategory, readonly string[]> = {
-  analytics: ["server_analytics", "server_analytics_geo", "resource_usage"],
+  analytics: ["server_analytics", "server_analytics_geo", "resource_usage", "server_usage"],
   // Kept together because notification_delivery.auditEventId references audit_event.
   activity: ["audit_event", "notification_delivery"],
   // Kept together because backup_restore.runId references backup_run.

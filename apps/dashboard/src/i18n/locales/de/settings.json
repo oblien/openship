@@ -136,7 +136,6 @@
     "connectPrompt": "Verbinde dein GitHub-Konto, um Repositories zu deployen",
     "checkingConnection": "Verbindung wird geprüft…",
     "addAccount": "Konto hinzufügen",
-    "installApp": "GitHub-App installieren",
     "manageOnGithub": "Auf GitHub verwalten",
     "disconnect": "Trennen",
     "disconnectTitle": "{label} trennen",
@@ -719,6 +718,7 @@
       "moveCodeHint": "Öffne auf dem empfangenden Desktop Einstellungen → Instanz → {more} → {receive}. Wähle {paste} und füge diesen Code ein.",
       "receiveCodeHint": "Öffne an der Quelle Einstellungen → Instanz → {move} oder {another}, dann {existing}. Füge den hier erstellten Empfangscode ein.",
       "codeExpiry": "Läuft nach 10 Minuten ab. Halte diesen Code geheim.",
+      "encryptedBackupRecovery": "Sichere vor dem Umzug des verschlüsselten Sicherungsverlaufs die ursprüngliche organizationId, die Objektschlüssel und die Metadaten der Läufe. Bewahre das ursprüngliche BETTER_AUTH_SECRET separat auf. Der Schlüssel bleibt auf dem Quellsystem.",
       "replaceDestinationConfirmation": "Alle Arbeitsbereiche, Benutzer und Zugangsdaten zum Ziel übertragen. Die vorhandenen Zieldaten werden nach einem Wiederherstellungssnapshot ersetzt."
     },
     "title": "Instanz",

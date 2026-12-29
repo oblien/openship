@@ -12,8 +12,9 @@ import { repos } from "@repo/db";
 import { env, runtimeTarget } from "../config/env";
 import { cacheStore } from "./cache-store/index";
 import { getOblienClient } from "./oblien-client";
+import { issueWorkloadToken, workloadService } from "./oblien-workload";
 import { createProvisionLock } from "./provision-lock";
-import { initialCloudNamespaceLimits } from "./cloud-resource-limits";
+import { initialCloudNamespacePolicy } from "./cloud-resource-limits";
 import { assertNamespaceHasQuota } from "../modules/billing/billing-oblien-quota";
 import { ensureCloudNamespace } from "./oblien-namespace";
 import { OBLIEN_WEBHOOK_EVENTS, oblienWebhookUrl } from "./oblien-webhook-config";
@@ -58,7 +59,7 @@ export async function ensureNamespace(organizationId: string, workspaceId?: Clou
     const slug = `os-w-${createHash("sha256").update(selected).digest("hex").slice(0, 40)}`;
     await ensureCloudNamespace({
       name: `Openship ${existing.workspace.name}`, slug,
-      resource_limits: await initialCloudNamespaceLimits(),
+      ...initialCloudNamespacePolicy(),
     });
     await repos.cloudWorkspace.setNamespace(selected, organizationId, slug);
     return slug;
@@ -107,7 +108,7 @@ export async function issueNamespaceToken(organizationId: string, workspaceId?: 
   }
   const namespace = await ensureNamespaceWithQuota(organizationId, workspaceId);
   try {
-    const result = await getOblienClient().tokens.create({ scope: "namespace", namespace, ttl: 1800 });
+    const result = await issueWorkloadToken(namespace, 1800);
     return { token: result.token, namespace, expiresAt: result.expiresAt, providerApiUrl: oblienApiBaseUrl(env.OBLIEN_API_URL).toString() };
   } catch (error) {
     errorDiagnostics.warn("platform/engine/lib/openship-cloud", `[oblien] token issuance failed for org ${organizationId}: ${safeErrorMessage(error)}`, error);
@@ -122,7 +123,7 @@ export async function issueNamespaceToken(organizationId: string, workspaceId?: 
 
 function namespaceTokenKey(organizationId: string, namespace: string, providerApiUrl: string) {
   return createHash("sha256").update(JSON.stringify([
-    organizationId, namespace, providerApiUrl, env.OBLIEN_CLIENT_ID, env.OBLIEN_CLIENT_SECRET,
+    organizationId, namespace, providerApiUrl, workloadService(namespace) ?? env.OBLIEN_TOKEN,
   ])).digest("hex");
 }
 

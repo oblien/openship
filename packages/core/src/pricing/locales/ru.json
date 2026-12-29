@@ -59,7 +59,7 @@
   },
   "features": {
     "everythingIn": "Всё из плана {inherited}, а также:",
-    "staticOnly": "Только статические сайты — SSG, SPA и чистый HTML",
+    "staticOnly": "{maxProjects} статический проект из готовой папки",
     "anyWorkload": "Любые нагрузки — контейнеры, Compose, воркеры, Postgres, Redis",
     "runningServices": "{runningServices} запущенных приложений, баз данных или воркеров",
     "buildMinutes": "{buildMinutes} минут сборки в месяц",

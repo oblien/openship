@@ -195,7 +195,6 @@
     "connectPrompt": "Connect your GitHub account to deploy repositories",
     "checkingConnection": "Checking connection…",
     "addAccount": "Add account",
-    "installApp": "Install GitHub App",
     "manageOnGithub": "Manage on GitHub",
     "disconnect": "Disconnect",
     "disconnectTitle": "Disconnect {label}",
@@ -779,6 +778,7 @@
       "moveCodeHint": "On the receiving Desktop, open Settings → Instance → {more} → {receive}. Choose {paste} and paste this code.",
       "receiveCodeHint": "On the source, open Settings → Instance → {move} or {another}, then {existing}. Paste the receive code created here.",
       "codeExpiry": "Expires after 10 minutes. Keep this code private.",
+      "encryptedBackupRecovery": "Before moving encrypted backup history, save the source organizationId, object keys and run metadata. Keep the original BETTER_AUTH_SECRET separately. The key stays on the source.",
       "replaceDestinationConfirmation": "Move all workspaces, users and credentials to the destination. Its existing data is replaced after saving a recovery snapshot."
     },
     "title": "Instance",

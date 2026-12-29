@@ -75,6 +75,16 @@ function int(name: string, fallback: number): number {
   return n;
 }
 
+// The entire directory and all outstanding campaigns must fit on the mail host.
+function newsletterLimit(name: string, fallback: number) {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  const value = Number(raw);
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value <= 0)
+    throw new Error(name + ' must be a positive integer');
+  return value;
+}
+
 export interface Env {
   sendingAdminToken?: string;
   managedSending: ReturnType<typeof appSendingSettings>;
@@ -97,6 +107,9 @@ export interface Env {
   DEFAULT_SMTP_PORT: number;
 
   SQLITE_PATH: string;
+  NEWSLETTER_MAX_CONTACTS: number;
+  NEWSLETTER_MAX_CAMPAIGNS: number;
+  NEWSLETTER_MAX_PENDING: number;
   MAIL_PUBLIC_URL: string | undefined;
   MAIL_HUBSPOT_CLIENT_ID: string | undefined;
   MAIL_HUBSPOT_CLIENT_SECRET: string | undefined;
@@ -161,6 +174,9 @@ export const env: Env = {
   DEFAULT_SMTP_PORT: int('DEFAULT_SMTP_PORT', 587),
 
   SQLITE_PATH: optional('SQLITE_PATH', './data/zero.db'),
+  NEWSLETTER_MAX_CONTACTS: newsletterLimit('NEWSLETTER_MAX_CONTACTS', 10_000),
+  NEWSLETTER_MAX_CAMPAIGNS: newsletterLimit('NEWSLETTER_MAX_CAMPAIGNS', 32),
+  NEWSLETTER_MAX_PENDING: newsletterLimit('NEWSLETTER_MAX_PENDING', 20_000),
   MAIL_PUBLIC_URL: process.env.MAIL_PUBLIC_URL?.trim() || undefined,
   MAIL_HUBSPOT_CLIENT_ID: process.env.MAIL_HUBSPOT_CLIENT_ID?.trim() || undefined,
   MAIL_HUBSPOT_CLIENT_SECRET: process.env.MAIL_HUBSPOT_CLIENT_SECRET?.trim() || undefined,

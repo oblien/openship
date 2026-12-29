@@ -3,112 +3,29 @@
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import React from "react";
-import type { OblienLimits, PlanLimits, PlanTierId } from "@repo/core";
-import type { ReferralPublicOffer } from "@repo/contracts";
+import type { PlanLimits, PlanTierId, pricingUi } from "@repo/core";
+import type { BillingPlans, ReferralPublicOffer } from "@repo/contracts";
 import { referralEstimate } from "@/components/referrals/referral-presentation";
 import { referralPlans } from "@/components/referrals/referral-plans";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
-import { PricingCard, PricingCardGrid } from "./PricingCard";
+import { FeatureIllustration, type FeatureIllustrationName } from "@repo/ui/illustrations";
+import { PricingCard, PricingCardGrid, PricingCharge } from "./PricingCard";
+import { formatPlanMoney } from "./plan-presentation";
 import { PlanResources } from "./PlanResources";
-import { PlanIcon } from "./PlanIcon";
 import { PlanUsageNote } from "./PlanUsageNote";
 
-/* ------------------------------------------------------------------ */
-/*  Types — mirror the shape returned by GET /api/billing/plans       */
-/* ------------------------------------------------------------------ */
+type CatalogPlan = BillingPlans["plans"][number];
+type CatalogCopy = ReturnType<typeof pricingUi>;
+type OptionalCopy = "campaignBadge" | "campaignEnds" | "wasPrice" | "standardTitle";
 
-/**
- * A live automatic discount on this plan, as the API reports it. The Stripe
- * coupon env name is deliberately absent from the payload — it is server config.
- */
-export interface ApiCampaign {
-  id: string;
-  percentOff: number;
-  /** Months the discount lasts per customer; null = subscription lifetime. */
-  durationMonths: number | null;
-  /** ISO instant the offer closes. */
-  endsAt: string;
-}
-
-export interface ApiPlan {
-  id: PlanTierId;
-  billingMode?: "monthly" | "metered";
-  configuration?: "preset" | "custom";
-  offerReference?: string;
-  availableForPurchase?: boolean;
-  name: string;
-  description: string;
-  popular: boolean;
-  /**
-   * The LIST price — cents OR null. Null = "contact sales" / no Stripe price.
-   * Every purchasability decision on this card keys off THIS field, never off
-   * the effective one: a 100%-off campaign must not turn a paid tier into the
-   * free tier's card.
-   */
-  price: { monthly: number | null; annual: number | null };
-  /** Same number as `price.monthly`, named for symmetry with `effectivePrice`. */
-  listPrice: { monthly: number | null };
-  /** What is actually charged right now — equals the list price when no
-   *  campaign is live. Evaluated per REQUEST server-side, so it expires. */
-  effectivePrice: { monthly: number | null };
-  campaign: ApiCampaign | null;
-  monthlyCredits: number | null;
-  /** Milli-credits granted for an annual cycle, reported separately by Oblien. */
-  annualCredits?: number | null;
-  /** Namespace edge traffic allowance, supplied by the Cloud plan catalog. */
-  edge?: { bandwidthGb: number | null };
-  /** Hosted mail included with the plan; the public pricing page shows the same block. */
-  includedMail?: { recipients: number; mailboxes: number; domains: number };
-  /**
-   * The tier's ceilings in CUSTOMER-FACING units, straight off the pricing
-   * catalog — typed as the catalog's own `PlanLimits` so a limit added or
-   * removed there is a compile error here rather than a silently dead field.
-   */
-  limits: PlanLimits;
-  /** Declared shared VM pool, supplied by the live catalog or saved paid offer. */
-  resourceLimits?: OblienLimits;
-  /** Finished localized strings, numbers already interpolated by the catalog. */
-  features: string[];
-  /** Optional for older APIs; aligned with features when supplied. */
-  featureKeys?: readonly string[];
-  /** "Everything in X, plus:" — a lead-in, NOT a bullet, so it renders above the
-   *  ticked list without a checkmark of its own. */
-  inheritedFrom?: string | null;
-  support: string;
-  contactSales?: string | null;
-}
-
-/**
- * `data.ui` — plan-card words that travel with the pricing catalog instead of
- * this app's dictionary, so the dashboard, the API and the marketing site can't
- * word the same ladder differently.
- */
-export interface ApiPricingUi {
-  perMonth: string;
-  perYear: string;
-  custom: string;
-  free: string;
-  unlimited: string;
-  mostPopular: string;
-  monthsFree: string;
-  ctaStart: string;
-  /** Carries a `{name}` placeholder — the only ui string the client fills. */
-  ctaChoose: string;
-  ctaContact: string;
-  billedMonthly: string;
-  /**
-   * Campaign words. OPTIONAL because they are newer than the endpoint: the
-   * catalog's `locales/*.json` define them but `pricingUi()` does not return
-   * them yet, so an API that hasn't caught up sends a `ui` block without them.
-   * Each is rendered only when present rather than defaulted to an English
-   * literal here — a hardcoded fallback sentence is exactly the drift the
-   * catalog-travels-with-the-copy rule exists to prevent.
-   */
-  campaignBadge?: string;
-  campaignEnds?: string;
-  wasPrice?: string;
-}
+// Accept readonly catalog fixtures and saved offers that predate the optional copy.
+export type ApiPlan = Omit<CatalogPlan, "limits" | "featureKeys" | "inheritedFrom" | "contactSales"> &
+  Partial<Pick<CatalogPlan, "inheritedFrom" | "contactSales">> & {
+    limits: PlanLimits;
+    featureKeys?: readonly string[];
+  };
+export type ApiPricingUi = Omit<CatalogCopy, OptionalCopy> & Partial<Pick<CatalogCopy, OptionalCopy>>;
 
 interface PricingCardsProps {
   plans: ApiPlan[];
@@ -130,24 +47,19 @@ interface PricingCardsProps {
 function formatPrice(
   cents: number | null,
   ui: ApiPricingUi,
+  locale: string,
   interval: "monthly" | "annual" = "monthly",
 ): { label: string; suffix: string | null } {
   if (cents === null) return { label: ui.custom, suffix: null };
   if (cents === 0) return { label: ui.free, suffix: null };
   // Whole dollars stay whole ($39, not $39.00); a cents-precise price keeps them.
   return {
-    label: `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`,
+    label: formatPlanMoney(cents, locale),
     suffix: interval === "annual" ? ui.perYear : ui.perMonth,
   };
 }
 
-/**
- * The two prices a card shows, and whether they differ.
- *
- * `listPrice`/`effectivePrice` are newer than this component's contract, so both
- * fall back to `price.monthly` — an older API sends only that, and reading it as
- * both list and charged keeps the card correct instead of blank.
- */
+// Only eligible referral offers have matching terms in managed checkout.
 function resolveCardPrice(
   plan: ApiPlan,
   interval: "monthly" | "annual",
@@ -158,25 +70,24 @@ function resolveCardPrice(
   discounted: boolean;
 } {
   const listCents = interval === "annual" ? plan.price.annual : plan.listPrice?.monthly ?? plan.price.monthly;
-  const chargedCents = referral
-    ? referralEstimate(listCents!, 0, referral.discountBps).paid
-    : interval === "annual" ? listCents : plan.effectivePrice?.monthly ?? listCents;
-  return {
-    listCents,
-    chargedCents,
-    // A campaign whose arithmetic didn't move the number (1% off a $0 tier) gets
-    // no strike-through — there is nothing to compare.
-    discounted:
-      (referral != null || (interval === "monthly" && plan.campaign != null)) &&
-      listCents != null &&
-      chargedCents != null &&
-      chargedCents !== listCents,
-  };
+  const chargedCents = referral && listCents != null
+    ? referralEstimate(listCents, 0, referral.discountBps).paid
+    : listCents;
+  return { listCents, chargedCents, discounted: chargedCents !== listCents };
 }
 
 /* ------------------------------------------------------------------ */
 /*  Component                                                          */
 /* ------------------------------------------------------------------ */
+
+const planArt = {
+  free: "local-folder-deploys",
+  hobby: "push-to-deploy",
+  starter: "deploy-anywhere",
+  pro: "server-management",
+  team: "autoscaling-load-balancing",
+  enterprise: "edge-routing",
+} satisfies Record<PlanTierId, FeatureIllustrationName>;
 
 export const PricingCards: React.FC<PricingCardsProps> = ({
   plans,
@@ -192,18 +103,12 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
 }) => {
   const { t, locale } = useI18n();
   const comparisonId = React.useId();
-  // The reader's own calendar for a campaign deadline. Built once per render
-  // rather than per card, and from `locale` (the chosen UI language) rather than
-  // the browser default, which is what every other localized date here uses.
-  const dateFmt = React.useMemo(
-    () => new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric" }),
-    [locale],
-  );
   // A negotiated plan has no list price. Keep it out of the resource comparison;
   // discounted paid plans still belong there, even when the offer costs $0.
   const pricedPlans = plans.filter((plan) => plan.price.monthly !== null && (plan.availableForPurchase !== false || plan.id === currentPlan));
   const customPlans = plans.filter((plan) => plan.price.monthly === null);
 
+  const visiblePlans = [...pricedPlans, ...customPlans];
   const comparison =
     pricedPlans.length > 0 ? (
       <PricingCardGrid count={pricedPlans.length}>
@@ -212,91 +117,74 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
             ? referralOffer : null;
           const { listCents, chargedCents, discounted } = resolveCardPrice(plan, interval, referral);
           const { label, suffix } = formatPrice(
-            discounted ? chargedCents : listCents,
+            chargedCents,
             ui,
+            locale,
             interval,
           );
-          const listLabel = formatPrice(listCents, ui, interval).label;
-          const campaign = discounted && !referral ? plan.campaign : null;
-          const percentOff = referral ? referral.discountBps / 100 : campaign?.percentOff;
-          // A missing `campaignBadge` still shows the magnitude: "-50%" is a number
-          // and a glyph, so it reads the same in every language.
-          const badgeLabel = discounted
-            ? ui.campaignBadge
-              ? interpolate(ui.campaignBadge, { percentOff: String(percentOff) })
-              : `-${percentOff}%`
-            : null;
-          // No fallback here on purpose: a bare date with no "offer ends" carrier
-          // sentence is unreadable, so the line is dropped rather than guessed.
-          const endsLabel =
-            campaign && ui.campaignEnds
-              ? interpolate(ui.campaignEnds, { date: dateFmt.format(new Date(campaign.endsAt)) })
-              : null;
+          const listLabel = formatPrice(listCents, ui, locale, interval).label;
+          const percentOff = referral ? referral.discountBps / 100 : 0;
+          const badgeLabel = ui.campaignBadge
+            ? interpolate(ui.campaignBadge, { percentOff: String(percentOff) })
+            : `-${percentOff}%`;
           const isCurrent = currentPlan === plan.id;
           const isPopular = plan.popular;
-          // Purchasability reads the LIST price, never the effective one. A 100%-off
-          // campaign leaves `effectivePrice.monthly === 0`, and keying off that would
-          // render a paid tier with the free tier's "Free forever" plate and no
-          // checkout button — the customer could never subscribe.
+          // A fully discounted paid tier still needs a checkout button.
           const isPaid = plan.price[interval] !== null && plan.price[interval]! > 0;
           const isSubscribing = subscribingPlan === plan.id;
-          const icon = <PlanIcon planId={plan.id} />;
+          const note = !isPaid
+            ? null
+            : interval === "monthly"
+              ? ui.billedMonthly
+              : chargedCents != null && chargedCents > 0
+                ? interpolate(t.billing.pricing.perMonthBilledYearly, {
+                    price: formatPlanMoney(Math.round(chargedCents / 12), locale),
+                  })
+                : t.billing.pricing.billedAnnually;
 
           return (
-            <PricingCard key={plan.id} id={`${comparisonId}-${plan.id}`} name={plan.name}
-              icon={icon} popularLabel={isPopular ? ui.mostPopular : undefined}>
-              {/* Price */}
-              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <span className="text-2xl font-medium tracking-tight tabular-nums text-foreground">
-                  {label}
-                </span>
-                {suffix && (
-                  <span className="text-sm font-medium text-muted-foreground">{suffix}</span>
-                )}
-                {discounted && (
+            <PricingCard
+              key={plan.id}
+              id={`${comparisonId}-${plan.id}`}
+              name={plan.name}
+              description={plan.description}
+              illustration={planArt[plan.id]}
+              popularLabel={isPopular ? ui.mostPopular : undefined}
+              selected={isCurrent}
+            >
+              <PricingCharge
+                amount={label}
+                per={suffix}
+                promotion={discounted && (
                   <>
-                    {/* The strike-through carries the meaning visually; `wasPrice`
-                      carries it for a screen reader, which cannot hear one. */}
                     <s
-                      className="text-sm font-medium tabular-nums text-muted-foreground"
-                      aria-label={
-                        ui.wasPrice ? interpolate(ui.wasPrice, { price: listLabel }) : undefined
-                      }
+                      className="text-sm tabular-nums text-muted-foreground"
+                      aria-label={ui.wasPrice ? interpolate(ui.wasPrice, { price: listLabel }) : undefined}
                     >
                       {listLabel}
                     </s>
-                    <span className="inline-flex items-center rounded-full bg-success-bg px-2 py-0.5 text-xs font-semibold text-success">
+                    <span className="rounded-full bg-success-bg px-2 py-0.5 text-xs font-semibold text-success">
                       {badgeLabel}
                     </span>
                   </>
                 )}
-              </div>
-              <p className="mt-1 min-h-5 text-xs text-muted-foreground">
-                {isPaid
-                  ? interval === "annual"
-                    ? chargedCents != null && chargedCents > 0
-                      ? interpolate(t.billing.pricing.perMonthBilledYearly, {
-                          price: formatPrice(Math.round(chargedCents / 12), ui).label,
-                        })
-                      : t.billing.pricing.billedAnnually
-                    : ui.billedMonthly
-                  : ""}
-              </p>
-              {referral && discounted && (
-                <p className="mt-0.5 text-xs font-medium text-success">
-                  {interpolate(t.referrals.referralDiscount, {
-                    percent: String(referral.discountBps / 100),
-                    months: String(referral.durationMonths),
-                  })}
-                </p>
-              )}
-              {endsLabel && <p className="mt-0.5 text-xs font-medium text-success">{endsLabel}</p>}
-              <p className="mb-4 mt-2 min-h-10 text-sm leading-5 text-muted-foreground">
-                {plan.description}
-              </p>
+                note={
+                  <>
+                    {note}
+                    {referral && discounted && (
+                      <span className="mt-0.5 block font-medium text-success">
+                        {interpolate(t.referrals.referralDiscount, {
+                          percent: String(referral.discountBps / 100),
+                          months: String(referral.durationMonths),
+                        })}
+                      </span>
+                    )}
+                  </>
+                }
+              />
 
               {/* CTA */}
-              <div className="mb-1">
+              <div className="min-w-0">
                 {isCurrent ? (
                   <div className="flex h-10 w-full items-center justify-center rounded-xl bg-muted/40 text-sm font-medium text-muted-foreground">
                     {t.billing.pricing.currentPlan}
@@ -311,7 +199,7 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
                     variant={isPopular ? "default" : "secondary"}
                     onClick={() => onSelectPlan?.(plan.id)}
                     disabled={!!subscribingPlan || purchasesDisabled}
-                    className="w-full"
+                    className="h-auto min-h-10 w-full whitespace-normal py-2"
                   >
                     {isSubscribing ? (
                       <UiIcon name="spinner" className="size-4 animate-spin" />
@@ -334,12 +222,12 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
 
   return (
     <div className="@container/pricing min-w-0 space-y-6">
-      {plans.length > 1 && (
+      {visiblePlans.length > 1 && (
         <nav
           aria-label={t.billing.onboarding.choosePlan}
           className="flex flex-wrap gap-2 @min-[34rem]/pricing:hidden"
         >
-          {plans.map((plan) => (
+          {visiblePlans.map((plan) => (
             <a
               key={plan.id}
               href={`#${comparisonId}-${plan.id}`}
@@ -364,12 +252,10 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
           className="flex scroll-mt-6 flex-col gap-4 rounded-2xl bg-card p-5 @min-[34rem]/pricing:flex-row @min-[34rem]/pricing:items-center"
         >
           <div className="flex min-w-0 flex-1 items-center gap-3">
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-              <PlanIcon planId={plan.id} />
-            </div>
+            <FeatureIllustration name={planArt[plan.id]} className="illustration-color h-auto w-14" aria-hidden="true" />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-lg font-semibold tracking-tight text-foreground">
+                <h3 className="text-xl font-medium tracking-tight text-foreground">
                   {plan.name}
                 </h3>
                 <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">

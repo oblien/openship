@@ -160,7 +160,7 @@ describe("SFTP destination control deadlines and temporary uploads", () => {
     const sftp = makeSftp();
     const destination = resolveDestination(row);
     const body = new PassThrough();
-    const pending = destination.withUploadSession!(async put => {
+    const pending = destination.withUploadSession!(async ({ put }) => {
       await put("blocks/complete", Readable.from(["complete"]), {});
       await put("blocks/interrupted", body, {});
     });
@@ -172,6 +172,29 @@ describe("SFTP destination control deadlines and temporary uploads", () => {
     expect(fake.renamed.map(([, path]) => path)).toEqual(["/backups/blocks/complete"]);
     expect(fake.unlinked).toEqual([expect.stringMatching(/\/interrupted\.uploading-/)]);
     expect(fake.clients.every(client => client.ended)).toBe(true);
+  });
+
+  it.each(["disconnect", "timeout"])("releases outstanding verification reads on %s", async reason => {
+    vi.useFakeTimers();
+    const sftp = makeSftp();
+    const read = vi.fn();
+    Object.assign(sftp, {
+      open: (_path: string, _mode: string, done: (error: null, handle: Buffer) => void) => done(null, Buffer.of(1)),
+      read,
+      close: (_handle: Buffer, done: () => void) => done(),
+    });
+    const result = resolveDestination(row).withUploadSession!(session =>
+      session.readBlock("blocks/data", BACKUP_CHUNK_BYTES),
+    );
+    const failed = expect(result).rejects.toThrow(reason === "disconnect" ? /connection closed/ : /timed out/);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(read.mock.calls.length).toBeGreaterThan(1);
+    expect(read.mock.calls.length).toBeLessThanOrEqual(8);
+    if (reason === "disconnect") fake.clients[0]!.emit("close");
+    else await vi.advanceTimersByTimeAsync(600_000);
+    await failed;
+    expect(fake.clients[0]!.ended).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("can write to a destination rooted at the filesystem root", async () => {

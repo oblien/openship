@@ -9,6 +9,8 @@ import { sessionCookieKey } from '../src/lib/crypto';
 import * as imap from '../src/lib/imap';
 import { deleteSession, getSession, saveSession, type SessionContext } from '../src/lib/session';
 import { composeRfc822 } from '../src/lib/smtp';
+import { createGrant, type MailScope } from '../src/mail/grants';
+import { toolCaller } from './fixtures/mail-mcp';
 import { mailboxId } from '../src/mail/identity';
 import { channels, readConfig, sealConfig } from '../src/mail/notifications/channels';
 import { hubspotCallback, hubspotCallbackPath } from '../src/mail/notifications/hubspot-oauth';
@@ -199,6 +201,7 @@ afterEach(async () => {
   mock.restore();
   for (const user of sessions.splice(0)) await deleteSession(user.sessionId);
   db.delete(channels).run();
+  db.delete(schema.mailGrant).run();
   Object.assign(env, original);
 });
 
@@ -292,6 +295,34 @@ it('cannot activate if the owner signs out during the mailbox check', async () =
   ).rejects.toMatchObject({ code: 'CONFLICT' });
   expect(pending()).toBeUndefined();
   expect(row()).toBeUndefined();
+});
+
+it('requires matching read and attachment access to resume or broaden HubSpot sync through MCP', async () => {
+  await enable({ includeAttachments: true });
+  const id = row().id;
+  await caller().manage({ mailboxId: owner, id, change: { action: 'pause' } });
+  const agent = (...scopes: MailScope[]) =>
+    toolCaller(
+      createGrant(session, {
+        name: 'CRM',
+        scopes: ['mail:notifications', ...scopes],
+        expiresInDays: 1,
+      }).token,
+      origin,
+    );
+  const tool = 'mail_manage_notification_channel';
+  const resume = { id, change: { action: 'resume' } };
+  const edit = { id, change: { action: 'edit', preferences: { label: 'New' } } };
+  await expect(agent()(tool, edit)).rejects.toThrow('permission');
+  await expect(agent('mail:read')(tool, resume)).rejects.toThrow('permission');
+  expect(row().credentials).toBeNull();
+  const full = agent('mail:read', 'mail:attachments');
+  await full(tool, edit);
+  await full(tool, resume);
+  expect(row().credentials).not.toBeNull();
+  const { channels: connected } = await full('mail_list_notification_channels');
+  expect(connected[0].preferences.label).toBe('New');
+  expect(connected[0].hubspot.tokens).toBeUndefined();
 });
 
 it('logs only new mail and approved metadata after sign-out, without reading bodies or other recipients', async () => {

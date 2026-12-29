@@ -13,7 +13,8 @@
 
 import { createHash } from "node:crypto";
 import { user } from "../schema/auth";
-import { and, desc, eq, inArray, lte, or, sql } from "drizzle-orm";
+import { project } from "../schema/project";
+import { and, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { generateId } from "@repo/core";
 import type { Database } from "../client";
 import {
@@ -21,6 +22,7 @@ import {
   notificationSubscription,
   notificationDefault,
   notificationDelivery,
+  applicationFailureReminder,
 } from "../schema/notification";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -29,6 +31,7 @@ export type NotificationChannel = typeof notificationChannel.$inferSelect;
 export type NewNotificationChannel = typeof notificationChannel.$inferInsert;
 export type NotificationSubscription = typeof notificationSubscription.$inferSelect;
 export type NotificationDefault = typeof notificationDefault.$inferSelect;
+export type ApplicationFailureReminder = typeof applicationFailureReminder.$inferSelect;
 export type NotificationDelivery = typeof notificationDelivery.$inferSelect;
 export type NewNotificationDelivery = typeof notificationDelivery.$inferInsert;
 
@@ -231,15 +234,21 @@ export function createNotificationSubscriptionRepo(db: Database) {
      */
     async listEnabledForDispatch(
       organizationId: string,
-      category: string,
+      category: string | string[],
     ): Promise<NotificationSubscription[]> {
       return db
-        .select()
+        .select(getTableColumns(notificationSubscription))
         .from(notificationSubscription)
+        .innerJoin(notificationChannel, and(
+          eq(notificationChannel.id, notificationSubscription.channelId),
+          eq(notificationChannel.userId, notificationSubscription.userId),
+          eq(notificationChannel.enabled, true),
+          eq(notificationChannel.verified, true),
+        ))
         .where(
           and(
             eq(notificationSubscription.organizationId, organizationId),
-            eq(notificationSubscription.category, category),
+            Array.isArray(category) ? inArray(notificationSubscription.category, category) : eq(notificationSubscription.category, category),
             eq(notificationSubscription.enabled, true),
           ),
         );
@@ -254,7 +263,7 @@ export function createNotificationSubscriptionRepo(db: Database) {
      */
     async listUserIdsWithSubscription(
       organizationId: string,
-      category: string,
+      category: string | string[],
     ): Promise<string[]> {
       const rows = await db
         .selectDistinct({ userId: notificationSubscription.userId })
@@ -262,7 +271,7 @@ export function createNotificationSubscriptionRepo(db: Database) {
         .where(
           and(
             eq(notificationSubscription.organizationId, organizationId),
-            eq(notificationSubscription.category, category),
+            Array.isArray(category) ? inArray(notificationSubscription.category, category) : eq(notificationSubscription.category, category),
           ),
         );
       return rows.map((r) => r.userId);
@@ -450,14 +459,28 @@ export function createNotificationDeliveryRepo(db: Database) {
       return db.transaction(async tx => {
         const rows = await tx.select().from(notificationDelivery).where(or(
           and(eq(notificationDelivery.status, "queued"), lte(notificationDelivery.nextAttemptAt, new Date())),
-          and(eq(notificationDelivery.status, "sending"), sql`${notificationDelivery.payload}->>'durable' = 'true'`,
+          and(eq(notificationDelivery.status, "sending"),
             sql`(${notificationDelivery.leaseUntil} IS NULL OR ${notificationDelivery.leaseUntil} <= NOW())`),
         ))
           .orderBy(notificationDelivery.createdAt).limit(limit).for("update", { skipLocked: true });
-        if (rows.length) await tx.update(notificationDelivery)
+        // The provider may have accepted an interrupted send. Only durable
+        // notices opt into replay. Surface uncertain outcomes without resending.
+        const interrupted = rows.filter(row => {
+          const durable = (row.payload as { durable?: unknown } | null)?.durable;
+          return row.status === "sending" && durable !== true && durable !== "true";
+        });
+        if (interrupted.length) await tx.update(notificationDelivery)
+          .set({
+            status: "failed",
+            leaseUntil: null,
+            lastError: "Delivery interrupted. Check whether it arrived before retrying.",
+          })
+          .where(inArray(notificationDelivery.id, interrupted.map(row => row.id)));
+        const claimed = rows.filter(row => !interrupted.includes(row));
+        if (claimed.length) await tx.update(notificationDelivery)
           .set({ status: "sending", attempts: sql`${notificationDelivery.attempts} + 1`, leaseUntil: sql`NOW() + INTERVAL '60 seconds'` })
-          .where(inArray(notificationDelivery.id, rows.map(row => row.id)));
-        return rows;
+          .where(inArray(notificationDelivery.id, claimed.map(row => row.id)));
+        return claimed;
       });
     },
 
@@ -534,6 +557,47 @@ export function createNotificationDeliveryRepo(db: Database) {
           ),
         );
       return Number(value ?? 0);
+    },
+
+    /** Read just the failure groups observed in this project during this scan. */
+    async listFailureReminders(organizationId: string, projectId: string, keys: string[], since: Date) {
+      if (!keys.length) return [];
+      const table = applicationFailureReminder;
+      return db.select().from(table).where(and(
+        eq(table.organizationId, organizationId),
+        eq(table.projectId, projectId),
+        inArray(table.failureKey, keys),
+        gt(table.lastEventAt, since),
+      ));
+    },
+
+    async saveFailureReminders(rows: ApplicationFailureReminder[]): Promise<void> {
+      const table = applicationFailureReminder;
+      // A scan can refresh many suppressed groups. Bound the parameter count per statement.
+      for (let i = 0; i < rows.length; i += 500) {
+        await db.insert(table).values(rows.slice(i, i + 500)).onConflictDoUpdate({
+          target: [table.organizationId, table.projectId, table.failureKey],
+          set: {
+            lastEventAt: sql`excluded.last_event_at`,
+            lastNotifiedAt: sql`excluded.last_notified_at`,
+            streak: sql`excluded.streak`,
+          },
+        });
+      }
+    },
+
+    async deleteExpiredFailureReminders(cutoff: Date): Promise<void> {
+      await db.delete(applicationFailureReminder).where(lte(applicationFailureReminder.lastEventAt, cutoff));
+    },
+
+    async deleteRetiredFailureReminders(projectIds: string[]): Promise<void> {
+      if (!projectIds.length) return;
+      // A project can have been re-enabled since the sweep took its snapshot.
+      const retired = db.select({ id: project.id }).from(project).where(and(
+        inArray(project.id, projectIds),
+        or(isNotNull(project.disabledAt), isNull(project.activeDeploymentId), isNotNull(project.deletedAt)),
+      ));
+      await db.delete(applicationFailureReminder).where(inArray(applicationFailureReminder.projectId, retired));
     },
   };
 }

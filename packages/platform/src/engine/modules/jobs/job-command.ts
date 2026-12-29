@@ -279,7 +279,11 @@ export async function startCommandRun(
   if (trigger === "manual") await assertCommandTargetsReady(cfg);
   const single = primaryServerId(cfg);
   const input = { jobId: row.key, kind: "custom", trigger, serverId: single, serverIds: resolveServerIds(cfg) };
-  const receipt = identity ? `jrun_${createHash("sha256").update(`${row.key}:${row.updatedAt.toISOString()}:${identity}`).digest("hex")}` : undefined;
+  // An edit to the job does not create a new scheduled occurrence.
+  const receiptKey = trigger === "once" && row.runAt
+    ? `once:${row.id}:${row.runAt.toISOString()}`
+    : identity && `${row.key}:${row.updatedAt.toISOString()}:${identity}`;
+  const receipt = receiptKey ? `jrun_${createHash("sha256").update(receiptKey).digest("hex")}` : undefined;
   const run = receipt ? await repos.jobRun.startOnce(input, receipt) : await repos.jobRun.start(input);
   if (!run) return receipt!;
   void deferBackgroundWork(() => runLoop(row, run)).catch((err) =>
@@ -297,10 +301,14 @@ export async function runDueOnceJobs(): Promise<{ fired: number }> {
   for (const job of jobs) {
     if (job.scheduleType !== "once" || !job.enabled || !["command", "workflow"].includes(job.actionType)) continue;
     if (!job.runAt || job.runAt.getTime() > now) continue;
-    if (job.actionType === "workflow") await startWorkflowJob(job, "once");
-    else await startCommandRun(job, "once");
-    await repos.job.update(job.key, { enabled: false, runAt: null });
-    fired++;
+    if (job.actionType === "workflow") {
+      await startWorkflowJob(job, "once");
+      await repos.job.update(job.key, { enabled: false, runAt: null });
+      fired++;
+    } else {
+      await startCommandRun(job, "once");
+      if (await repos.job.completeOnceCommand(job.id, job.runAt)) fired++;
+    }
   }
   return { fired };
 }

@@ -64,13 +64,13 @@ describe("#336 env reveal is write-gated; masked reads need only read", () => {
       ),
     ).toBe("deployment:write");
 
-    // Migration container reveal — write-gated, same bar as the service reveal.
+    // A host-wide migration inventory can contain secrets from multiple projects.
     expect(
       tagOf(
         (r) => r.method === "POST" && r.path.endsWith("/migration/reveal-env"),
         "migration reveal-env",
       ),
-    ).toBe("server:write");
+    ).toBe("server:admin");
 
     // Masked reads — only `:read` (proving reveal is the higher bar).
     expect(

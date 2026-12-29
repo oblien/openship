@@ -9,6 +9,7 @@
  */
 
 import { repos } from "@repo/db";
+import { assertBackupCommandAccess } from "./project-source";
 import type { ListBackupRunsInput } from "@repo/contracts";
 import { DEFAULT_RETAIN_COUNT, validatePolicyPayload } from "@repo/core";
 import crypto from "node:crypto";
@@ -22,19 +23,17 @@ import { generateWebhookToken } from "@repo/platform/engine/modules/backups/trig
  * policies via their project, mail-server policies via the server row.
  * Returns null when neither resolves (soft-deleted / detached).
  */
-export async function policyOrganizationId(policy: {
-  projectId: string | null;
-  mailServerId: string | null;
-}): Promise<string | null> {
-  if (policy.projectId) {
-    const project = await repos.project.findById(policy.projectId);
-    return project?.organizationId ?? null;
-  }
-  if (policy.mailServerId) {
-    const server = await repos.server.get(policy.mailServerId);
-    return server?.organizationId ?? null;
-  }
-  return null;
+type PolicySource = { projectId: string | null; mailServerId: string | null };
+
+async function policyOwner(policy: PolicySource) {
+  if (policy.projectId) return repos.project.findById(policy.projectId);
+  if (!policy.mailServerId) return null;
+  const server = await repos.server.get(policy.mailServerId);
+  return server ? { organizationId: server.organizationId, appTemplateId: null } : null;
+}
+
+export async function policyOrganizationId(policy: PolicySource): Promise<string | null> {
+  return (await policyOwner(policy))?.organizationId ?? null;
 }
 
 // ─── Policy CRUD ─────────────────────────────────────────────────────────────
@@ -82,11 +81,13 @@ export async function createPolicy(
     payloadConfig?: Record<string, unknown>;
     preHook?: string | null;
     postHook?: string | null;
+    encryptionAtRest?: boolean;
     enabled?: boolean;
   },
 ) {
   const project = await repos.project.findById(data.projectId);
   assertResourceInOrg(project, "Project", ctx.organizationId, data.projectId);
+  assertBackupCommandAccess(project, data);
   const destination = await repos.backupDestination.findById(data.destinationId);
   assertResourceInOrg(destination, "Destination", ctx.organizationId, data.destinationId);
 
@@ -126,6 +127,7 @@ export async function createPolicy(
     payloadConfig: data.payloadConfig ?? {},
     preHook: data.preHook ?? null,
     postHook: data.postHook ?? null,
+    encryptionAtRest: data.encryptionAtRest ?? false,
     createdBy: ctx.userId,
   });
 
@@ -157,6 +159,7 @@ export interface UpdatePolicyPatch {
   preHook?: string | null;
   postHook?: string | null;
   hookTimeoutSeconds?: number;
+  encryptionAtRest?: boolean;
   enabled?: boolean;
   destinationId?: string;
 }
@@ -168,13 +171,18 @@ export async function updatePolicy(
 ) {
   const policy = await repos.backupPolicy.findById(policyId);
   if (!policy) throw new Error("Policy not found");
-  const orgId = await policyOrganizationId(policy);
-  assertResourceInOrg(
-    orgId ? { organizationId: orgId } : null,
-    "Policy",
-    ctx.organizationId,
-    policyId,
-  );
+  const owner = await policyOwner(policy);
+  assertResourceInOrg(owner, "Policy", ctx.organizationId, policyId);
+
+  // Recheck the effective policy. Leave disabling or deleting old policies possible.
+  if (patch.enabled || patch.preHook !== undefined || patch.postHook !== undefined ||
+      patch.payloadKind !== undefined || patch.payloadConfig !== undefined) {
+    assertBackupCommandAccess(owner, {
+      preHook: patch.preHook === undefined ? policy.preHook : patch.preHook,
+      postHook: patch.postHook === undefined ? policy.postHook : patch.postHook,
+      payloadKind: patch.payloadKind ?? policy.payloadKind,
+    });
+  }
 
   if (patch.destinationId) {
     const destination = await repos.backupDestination.findById(patch.destinationId);
@@ -212,6 +220,7 @@ export async function updatePolicy(
   if (patch.preHook !== undefined) dbPatch.preHook = patch.preHook;
   if (patch.postHook !== undefined) dbPatch.postHook = patch.postHook;
   if (patch.hookTimeoutSeconds !== undefined) dbPatch.hookTimeoutSeconds = patch.hookTimeoutSeconds;
+  if (patch.encryptionAtRest !== undefined) dbPatch.encryptionAtRest = patch.encryptionAtRest;
   if (patch.enabled !== undefined) dbPatch.enabled = patch.enabled;
   if (patch.destinationId !== undefined) dbPatch.destinationId = patch.destinationId;
 

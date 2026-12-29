@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { db, eq, repos, schema } from "@repo/db";
 import { seedOwner, seedServer } from "../../../../test/modules/jobs/_harness";
+import { getSystemInfo } from "@repo/platform/engine/modules/system/system-info";
 import { systemRoutes } from "../system.routes";
 import { handleApiError } from "../../../middleware/error-handler";
 
@@ -74,10 +75,34 @@ describe("whole-instance remote migration guard (#869)", () => {
     ).toEqual([]);
   });
 
+  it("retires hosted tunnels without provisioning or changing instance settings", async () => {
+    const owner = await seedOwner({ instanceAdmin: true });
+    const before = await repos.instanceSettings.get();
+    const response = await request("start-tunnel", owner, "unused");
+    expect(response.status).toBe(410);
+    expect(await response.json()).toMatchObject({ code: "HOSTED_TUNNEL_RETIRED" });
+    expect(await repos.instanceSettings.get()).toEqual(before);
+  });
+
+  it("keeps a previously tunneled instance local and lets the admin switch back", async () => {
+    const owner = await seedOwner({ instanceAdmin: true });
+    await repos.instanceSettings.upsert({
+      teamMode: "tunneled", tunnelId: "1", tunnelSlug: "old", migrationTargetUrl: "https://old.example.test",
+    });
+    expect(await getSystemInfo()).toMatchObject({ teamMode: "tunneled", migrationTargetUrl: null });
+    const response = await request("switch-back", owner, "unused");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ previousMode: "tunneled", syncedFromRemote: false });
+    expect(await repos.instanceSettings.get()).toMatchObject({
+      teamMode: "single_user", tunnelId: null, tunnelSlug: null, migrationTargetUrl: null,
+    });
+    expect(io.ssh).not.toHaveBeenCalled();
+  });
+
   it("retains the instance-admin boundary for an ordinary organization owner", async () => {
     const owner = await seedOwner();
     const serverId = await seedServer(owner.orgId);
-    for (const path of ["preflight", "start"])
+    for (const path of ["preflight", "start", "start-tunnel"])
       expect((await request(path, owner, serverId)).status).toBe(403);
     expect(io.ssh).not.toHaveBeenCalled();
   });

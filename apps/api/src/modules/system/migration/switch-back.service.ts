@@ -13,9 +13,7 @@
  *   against the SaaS — it returns the dump scoped to the operator's
  *   org. Restore locally.
  *
- * Path C (`tunneled`): no data move on the forward path, so switch-back
- *   is a teardown of the Oblien tunnel + bookkeeping flip. abandonRemote
- *   is irrelevant here.
+ * Retired hosted tunnels kept the data local. Only the settings need resetting.
  *
  * `abandonRemote: true` skips the sync on Paths A/B — operator flips
  *   teamMode and keeps whatever's currently in their local DB. Useful
@@ -40,15 +38,13 @@
  * data movement and returns the settings patch + result.
  */
 
-import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import {
   restoreSubgraph,
   type DatabaseDump,
 } from "@repo/db";
 import { cloudClient } from "@repo/platform/engine/lib/cloud/client";
 import { sshManager } from "@repo/platform/engine/lib/ssh-manager";
-import { env } from "@repo/platform/engine/config/env";
-import { stopTunnelAgent, teardownTunnel } from "../../tunneling";
 import { withMigration, type MigrationVariant } from "./with-migration";
 import type { Context } from "hono";
 
@@ -228,34 +224,8 @@ export async function switchBackToSingleUser(
       const previousUrl = ctx.previousSettings?.migrationTargetUrl ?? "";
       const variant = variantFor(previousMode);
 
-      // ── 3a. Tunneled mode (Path C) — no data move on the forward path,
-      //        so switch-back is a teardown of the tunnel + bookkeeping
-      //        flip. Stop the local agent first so in-flight WS frames
-      //        don't get caught on the provider-side delete, then call
-      //        the generic teardown to drop the public URL. The
-      //        bookkeeping clear is handled by the settings patch in
-      //        the finale. abandonRemote is irrelevant here. The
-      //        provider name is hard-coded to "oblien" today because
-      //        team-mode only supports Oblien; when other providers
-      //        land we'll persist the provider name with the tunnel
-      //        record.
+      // Older installations may still have a hosted tunnel record. No data moved.
       if (previousMode === "tunneled") {
-        stopTunnelAgent();
-        const tunnelIdStr = ctx.previousSettings?.tunnelId;
-        if (tunnelIdStr && env.CLOUD_MODE) {
-          try {
-            await teardownTunnel({ provider: "oblien", externalId: tunnelIdStr });
-          } catch (err) {
-            // Don't fail the switch-back if the provider is unreachable —
-            // the record will become orphaned but the operator's local
-            // instance is back to single-user mode, which is the contract.
-            errorDiagnostics.warn("api/modules/system/migration/switch-back.service",
-              "[switch-back] tunnel teardown failed:",
-              err instanceof Error ? err.message : err, err,
-            );
-          }
-        }
-
         return {
           settings: {
             teamMode: "single_user",

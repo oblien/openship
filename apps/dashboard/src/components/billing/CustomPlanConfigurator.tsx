@@ -6,6 +6,7 @@ import { Icon } from "@repo/ui/icons";
 import { interpolate, useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { needsCloudPlan } from "@/lib/billing-presentation";
+import { formatPlanMoney } from "./plan-presentation";
 import { PlanUsageNote } from "./PlanUsageNote";
 import type { ApiPlan, ApiPricingUi } from "./PricingCards";
 import { readServerResources, ServerResourceInputs } from "./ServerResourceInputs";
@@ -40,7 +41,7 @@ export function CustomPlanConfigurator({
   annualSavings?: string;
   onSelect: (quote: BillingCustomQuote) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const copy = t.billing.custom;
   const ranges = {
     ...catalog.resources,
@@ -72,7 +73,7 @@ export function CustomPlanConfigurator({
   );
   const rates = interval === "annual" ? catalog.extraAnnualCents : catalog.extraMonthlyCents;
   const bundle = plans.find((plan) => plan.id === quote?.basePlanTierId);
-  const money = (cents: number) => `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`;
+  const money = (cents: number) => formatPlanMoney(cents, locale);
 
   return (
     <div className="@container/custom-plan space-y-4">

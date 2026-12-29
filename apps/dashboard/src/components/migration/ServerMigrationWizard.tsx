@@ -1,5 +1,6 @@
 "use client";
 
+import { formatBytes } from "@/lib/formatBytes";
 import {
   reportCaughtError as observeCaughtError,
   diagnostics as errorDiagnostics,
@@ -68,6 +69,7 @@ import { useGit } from "@/context/GitContext";
 import { GitProviderSelect } from "@/components/git/GitProviderSelect";
 import { parseGitRepositoryReference } from "@repo/core";
 import { RepositoryList } from "@/app/(dashboard)/library/components/RepositoryList";
+import { MigrationTransferSelect, type MigrationTransferChoice } from "./MigrationTransferSelect";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { RepositoryBranchSelect } from "@/components/github/RepositoryBranchSelect";
 import DropdownMenu from "@/components/ui/DropdownMenu";
@@ -161,15 +163,7 @@ const publishedPhases = new Set<string>();
 
 /** Transfer-mode select values: "" = Settings default (→ direct cross-server),
  *  "stream" = relay via control host. auto/direct/rsync kept for back-compat. */
-type TransferModeSel = "" | "auto" | "stream" | "direct" | "rsync";
 
-/** Human byte size (decimal, matches du/rsync byte counts). */
-function formatBytes(n: number): string {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(2)} GB`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1)} MB`;
-  if (n >= 1e3) return `${(n / 1e3).toFixed(0)} KB`;
-  return `${n} B`;
-}
 
 /** A project-level git repo linked to a migrated project. Records the source so
  *  the project can redeploy / push auto-deploy later — the running image is
@@ -334,7 +328,7 @@ export function ServerMigrationWizard({
   const [error, setError] = useState<string | null>(null);
   const [killOriginals, setKillOriginals] = useState(false);
   // "" = use the user's Settings default (send nothing); else per-run override.
-  const [transferMode, setTransferMode] = useState<TransferModeSel>("");
+  const [transferMode, setTransferMode] = useState<MigrationTransferChoice>("");
   // On-the-wire rsync compression (direct cross-server) — opt-in.
   const [compress, setCompress] = useState(false);
   // User-added extra paths to move (source host path → target host path).
@@ -1050,6 +1044,7 @@ export function ServerMigrationWizard({
               key={`${active.id}:${uid}`}
               service={service}
               sourceServerId={selectedId}
+              flatDocker={!selfHosted || flatDocker}
               isNew={isNew}
               deployAction={action}
               expanded={expandedServices[active.id]?.has(uid) ?? false}
@@ -2808,8 +2803,8 @@ function TransferPlanSummary({
   serviceContainerIds?: string[];
   /** The scan mode the selection came from; the plan must be sized in the same mode. */
   flatDocker?: boolean;
-  transferMode: TransferModeSel;
-  setTransferMode: (v: TransferModeSel) => void;
+  transferMode: MigrationTransferChoice;
+  setTransferMode: (v: MigrationTransferChoice) => void;
   compress: boolean;
   setCompress: (v: boolean) => void;
   customPaths: CustomPath[];
@@ -3103,18 +3098,8 @@ function TransferPlanSummary({
       </div>
 
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-border/50 pt-4">
-        <div className="min-w-0 flex-1 space-y-2">
-          <p className="text-sm font-medium text-muted-foreground">{m.wizard.transfer.label}</p>
-          <CustomSelect
-            variant="filled"
-            triggerClassName="bg-muted/60 hover:bg-muted"
-            value={transferMode}
-            onChange={setTransferMode}
-            options={[
-              { value: "", label: m.wizard.transfer.default },
-              { value: "stream", label: m.wizard.transfer.stream },
-            ]}
-          />
+        <div className="min-w-0 flex-1">
+          <MigrationTransferSelect value={transferMode} onChange={setTransferMode} />
         </div>
         <label className="flex items-center gap-2 text-sm text-foreground cursor-pointer">
           <Checkbox checked={compress} onCheckedChange={setCompress} />

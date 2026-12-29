@@ -1,6 +1,5 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import type { Oblien, DomainRoute, RoutesInput } from "oblien";
-import { OblienError } from "oblien";
+import type { Oblien, DomainRoute, FirewallState, PortRange, RoutesInput } from "oblien";
 import { posix } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { AppError, SYSTEM } from "@repo/core";
@@ -12,6 +11,7 @@ import type {
   ProjectRouteCleanupResult,
 } from "./types";
 import type { CloudAdminProxy } from "./cloud-admin";
+import { createCloudPagePublisher, getCloudPage } from "./cloud-page";
 import { cloudPageHostnames } from "../runtime/cloud/page-hostnames";
 import { CLOUD_DOCKER_ROUTE_ROOT } from "../runtime/cloud/docker-paths";
 import { sq } from "../runtime/git-clone";
@@ -32,13 +32,18 @@ interface PageDomainInfo {
 }
 
 const normalizeHostname = (hostname: string) => hostname.trim().toLowerCase();
-const httpStatus = (error: unknown) => error instanceof AppError
-  ? error.statusCode : (error as { status?: number } | null)?.status;
-// Direct SDK errors preserve the provider status; either Cloud relay transport
-// identifies provider errors by code. Ownership and endpoint 404s stay failures.
-const notFound = (error: unknown) => httpStatus(error) === 404 &&
-  (error instanceof OblienError ||
-    (error as { code?: unknown } | null)?.code === "CLOUD_PROVIDER_ERROR");
+
+function allowsEdge(state: FirewallState, port: number): boolean {
+  const covers = ({ start, end }: PortRange) => start <= port && port <= end;
+  // Even an empty Edge list is authoritative, including a projected legacy policy.
+  if (state.edge_port_ranges !== undefined) return state.edge_port_ranges.some(covers);
+  return (
+    state.private_ports.includes(-2) ||
+    state.private_ports.includes(port) ||
+    !!state.private_port_ranges?.some(covers)
+  );
+}
+
 const disconnected = () =>
   new AppError(
     "This domain has no Cloud route for this project. Retry routing from Domains & Routes, then verify HTTPS.",
@@ -83,10 +88,21 @@ export interface CloudInfraOptions {
 /** Routing and certificates are provider-owned; no host proxy or certbot here. */
 export class CloudInfraProvider implements RoutingProvider, SslProvider {
   readonly certificateManagement = "provider" as const;
-  constructor(
-    private readonly client: Oblien,
-    private readonly options: CloudInfraOptions = {},
-  ) {}
+  private readonly configured: { client: Oblien; options: CloudInfraOptions } | null;
+
+  /** Unbound Cloud can boot before provider setup. No SDK, proxy or server
+   * access is available to that instance until it is configured. */
+  constructor(client: Oblien | null, options: CloudInfraOptions = {}) {
+    this.configured = client ? { client, options } : null;
+  }
+
+  private get access() {
+    if (!this.configured) throw new AppError("Cloud access is not configured", 503, "CLOUD_NOT_CONFIGURED");
+    return this.configured;
+  }
+
+  private get client() { return this.access.client; }
+  private get options() { return this.access.options; }
 
   private get workspaceId() {
     return this.options.scope?.workspaceId ?? this.options.workspaceId;
@@ -160,6 +176,17 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     return this.options.adminProxy?.pages ?? this.client.pages;
   }
 
+  private projectPage(slug: string) {
+    const { workspaceId, routeRoot } = this;
+    const { namespace } = this.options;
+    if (!workspaceId || !routeRoot || !namespace)
+      throw new Error("A managed Page requires an owning project and server");
+    return createCloudPagePublisher(this.pages, {
+      slug, domain: this.publicDomain, namespace,
+      source: { kind: "route", vmId: workspaceId, path: `${routeRoot}/${slug}` },
+    });
+  }
+
   private async pageForDomain(domain: string) {
     if (!this.options.namespace)
       throw new Error("Cloud infrastructure requires an organization-scoped platform");
@@ -170,13 +197,8 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     );
     if (matches.length > 1) throw new Error("Cloud hostname has ambiguous Page ownership");
     if (!matches[0]) return undefined;
-    let page;
-    try {
-      page = (await this.pages.get(matches[0].slug)).page;
-    } catch (error) {
-      if (notFound(error)) return undefined;
-      throw error;
-    }
+    const page = await getCloudPage(this.pages, matches[0].slug);
+    if (!page) return undefined;
     if (
       page.namespace !== this.options.namespace ||
       !cloudPageHostnames(page).includes(normalized)
@@ -196,13 +218,7 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
 
   private async certificatePage(domain: string) {
     const page = await this.pageForDomain(domain);
-    if (
-      !page ||
-      (this.workspaceId &&
-        (page.source_vm_id !== this.workspaceId ||
-          page.exported_path !== `${this.routeRoot}/${page.slug}`))
-    )
-      throw disconnected();
+    if (!page || (this.workspaceId && !this.projectPage(page.slug).owns(page))) throw disconnected();
     return page;
   }
 
@@ -292,19 +308,8 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     const hostnames: string[] = [];
     for (const summary of (await this.pages.list()).pages) {
       if (summary.namespace !== this.options.namespace) continue;
-      let page;
-      try {
-        page = (await this.pages.get(summary.slug)).page;
-      } catch (error) {
-        if (notFound(error)) continue;
-        throw error;
-      }
-      if (
-        page.namespace === this.options.namespace &&
-        page.source_vm_id === this.workspaceId &&
-        page.exported_path === `${this.routeRoot}/${page.slug}`
-      )
-        hostnames.push(...cloudPageHostnames(page));
+      const page = await getCloudPage(this.pages, summary.slug);
+      if (page && this.projectPage(summary.slug).owns(page)) hostnames.push(...cloudPageHostnames(page));
     }
     return [...new Set(hostnames)];
   }
@@ -366,24 +371,11 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
       if (routes.static) throw new Error("Path-only routes cannot have a static fallback");
       routes = { ...routes, spa: false };
     }
-    await this.assertRouteTargets(routes, hostPort, staticRoot ? slug : undefined);
-    const path = `${this.routeRoot}/${slug}`;
-    let page;
-    try {
-      page = (await this.pages.get(slug)).page;
-    } catch (error) {
-      if (!notFound(error)) throw error;
-    }
-    const assertPage = () => {
-      if (
-        page!.source_vm_id !== this.workspaceId ||
-        page!.namespace !== this.options.namespace ||
-        page!.exported_path !== path
-      )
-        throw new Error("Cloud hostname is not owned by this project's route");
-    };
-    if (page) assertPage();
-    const hadPage = Boolean(page);
+    const ports = await this.validatedProxyPorts(routes, hostPort, staticRoot ? slug : undefined);
+    const publisher = this.projectPage(slug);
+    const previous = await publisher.current();
+    const path = publisher.exportPath();
+    const publish = () => publisher.publish({ previous, name: `Route ${hostname}` });
     let staged: { next: string; previous: string } | undefined;
     let published = false;
     try {
@@ -407,48 +399,22 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
         await this.scope.executor.exec(
           `set -eu\n${staticExportCopyCommand(real, next)}\nif [ -e ${sq(path)} ]; then mv ${sq(path)} ${sq(staged.previous)}; fi\nif ! mv ${sq(next)} ${sq(path)}; then if [ -e ${sq(staged.previous)} ]; then mv ${sq(staged.previous)} ${sq(path)}; fi; exit 1; fi`,
         );
-        if (page) {
-          const deployed = await this.pages.deploy(slug, {
-            vm_id: this.scope.workspaceId,
-            path,
-          });
-          if (!deployed.success) throw new Error("Could not publish the static release");
-        }
-      } else if (!page) {
+      } else if (!previous) {
+        // The restricted Pages reader must be able to copy this public file across hosts.
         await this.scope.executor.writeFile(
           `${path}/index.html`,
           "<!doctype html><title>Application starting</title>",
+          { mode: 0o644 },
         );
       }
-      if (!page) {
-        try {
-          await this.pages.create({
-            vm_id: this.scope.workspaceId,
-            path,
-            name: `Route ${hostname}`,
-            slug,
-            domain: this.publicDomain,
-          });
-        } catch (error) {
-          if (httpStatus(error) !== 409) throw error;
-        }
-        page = (await this.pages.get(slug)).page;
-        assertPage();
-      }
+      const page = staticRoot || !previous ? await publish() : previous;
       if (custom) {
         if (page.custom_domain && page.custom_domain !== hostname)
           throw new Error("Cloud route is already bound to a different hostname");
         if (page.custom_domain !== hostname)
           await this.pages.connectDomain(slug, { domain: hostname });
       }
-      const ports = (routes.routes ?? []).flatMap((rule) =>
-        rule.action.kind === "proxy" &&
-        rule.action.vm === this.workspaceId &&
-        rule.action.port
-          ? [rule.action.port]
-          : [],
-      );
-      await this.ensureIngressPorts(ports);
+      await this.ensureEdgePorts(ports);
       if (!(await this.pages.enable(slug)).success)
         throw new Error("Could not enable the managed route");
       await this.writeRoutes(hostname, routes);
@@ -461,13 +427,7 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
           );
           // Pages stores an exported copy. Restoring the host directory alone
           // would leave a failed release live at the edge.
-          if (hadPage && restored.trim() === "restored") {
-            if (
-              !(await this.pages.deploy(slug, { vm_id: this.scope.workspaceId, path }))
-                .success
-            )
-              throw new Error("Could not republish the previous static release");
-          }
+          if (previous && restored.trim() === "restored") await publish();
         } catch (restoreError) {
           observeCaughtError(restoreError, "adapters/infra/cloud");
           throw new AggregateError(
@@ -512,32 +472,20 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     return this.scope.lock.run(async () => {
       if (!(await this.listProjectRouteHostnames()).includes(hostname.trim().toLowerCase()))
         throw new AppError("Domain does not belong to this project", 404, "DOMAIN_NOT_FOUND");
-      await this.assertRouteTargets(input);
-      await this.ensureIngressPorts(
-        (input.routes ?? []).flatMap((route) =>
-          route.action.kind === "proxy" &&
-          route.action.vm === this.workspaceId &&
-          route.action.port
-            ? [route.action.port]
-            : [],
-        ),
-      );
+      const ports = await this.validatedProxyPorts(input);
+      await this.ensureEdgePorts(ports);
       return this.writeRoutes(hostname, input);
     });
   }
 
-  private async assertRouteTargets(
+  private async validatedProxyPorts(
     input: RoutesInput,
     publishedPort?: number,
     staticPage?: string,
   ) {
     if (input.static?.page && input.static.page !== staticPage) {
-      const { page } = await this.pages.get(input.static.page);
-      if (
-        page.namespace !== this.options.namespace ||
-        page.source_vm_id !== this.workspaceId ||
-        page.exported_path !== `${this.routeRoot}/${page.slug}`
-      )
+      const page = await getCloudPage(this.pages, input.static.page);
+      if (!page || !this.projectPage(input.static.page).owns(page))
         throw new AppError(
           "Static route does not belong to this project",
           409,
@@ -545,39 +493,54 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
         );
     }
     const ports = new Set<number>();
-    if (publishedPort !== undefined) ports.add(publishedPort);
-    for (const route of input.routes ?? []) {
+    for (const { action } of input.routes ?? []) {
+      if (action.kind !== "proxy" || action.origin) continue;
       if (
-        route.action.kind === "proxy" &&
-        !route.action.origin &&
-        (route.action.vm !== this.workspaceId ||
-          typeof route.action.port !== "number")
+        action.vm !== this.workspaceId ||
+        typeof action.port !== "number" ||
+        action.port === CLOUD_DOCKER_BRIDGE_PORT
       )
         throw new AppError(
           "Routing target does not belong to this project",
           409,
           "CLOUD_ROUTE_TARGET_INVALID",
         );
-      if (route.action.kind === "proxy" && !route.action.origin) ports.add(route.action.port!);
+      ports.add(action.port);
     }
+    // A redirect may replace the root proxy. Validate the original target without opening it.
+    if (publishedPort !== undefined && !ports.has(publishedPort))
+      await this.scope.resolveUrl(`http://127.0.0.1:${publishedPort}`);
     for (const port of ports) {
       if (!Number.isInteger(port) || port < 1 || port > 65535)
         throw new AppError("Invalid routing port", 409, "CLOUD_ROUTE_TARGET_INVALID");
       await this.scope.resolveUrl(`http://127.0.0.1:${port}`);
     }
+    return ports;
   }
 
-  /** Keep provider-configured and neighboring listeners intact. This operation
-   * only ensures the project's validated route ports can receive edge traffic. */
-  private async ensureIngressPorts(add: number[]) {
-    if (!add.length) return;
-    const workspace = this.client.vm(this.scope.workspaceId);
-    const network = await workspace.network.get();
-    const current = Array.isArray(network.ingress_ports) ? (network.ingress_ports as number[]) : [];
-    const next = [...new Set([...current, ...add])];
-    if (next.length !== current.length || next.some((port) => !current.includes(port))) {
-      const result = await workspace.network.update({ ingress_ports: next });
-      if (!result.success) throw new Error("Could not update the managed server's ingress ports");
+  private async ensureEdgePorts(ports: ReadonlySet<number>) {
+    if (!ports.size) return;
+    const { network } = this.client.vm(this.scope.workspaceId);
+    let state: FirewallState = await network.getFirewall();
+    const combined = state.edge_port_ranges === undefined;
+    // Opening the source gate would also expose unrelated ports on a combined host.
+    if (combined && (state.edge_separated || (await network.get()).public_access !== true))
+      throw new Error("The managed server firewall does not allow Oblien Edge access");
+
+    for (const port of ports) {
+      if (allowsEdge(state, port)) continue;
+      const revision = state.revision;
+      state = await network.addFirewallRule({
+        expected_revision: revision,
+        port,
+        exposure: combined ? ["private", "edge"] : ["edge"],
+      });
+      if (
+        state.revision !== revision + 1 ||
+        (state.edge_port_ranges === undefined) !== combined ||
+        !allowsEdge(state, port)
+      )
+        throw new Error("Could not confirm Edge access to the managed server port");
     }
   }
 
@@ -629,19 +592,15 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
       // files. Inventory by Page hostname also makes their cleanup retryable.
       const page = await this.pageForDomain(domain);
       if (!page) return "absent";
-      if (
-        page.source_vm_id !== this.workspaceId ||
-        page.exported_path !== `${this.routeRoot}/${page.slug}`
-      ) {
+      const publisher = this.projectPage(page.slug);
+      if (!publisher.owns(page)) {
         if (mode === "project-cleanup" && this.isForeignProjectRoute(page)) return "foreign";
         throw new Error("Cloud route is not owned by this project");
       }
       if (page.custom_domain && normalizeHostname(page.custom_domain) === normalizeHostname(domain))
         await this.pageDomain(page.slug, domain);
       opts?.signal?.throwIfAborted();
-      if (!(await this.pages.delete(page.slug)).success)
-        throw new Error("Could not remove the managed route");
-      return "removed";
+      return publisher.remove(page, opts?.signal);
     });
   }
 

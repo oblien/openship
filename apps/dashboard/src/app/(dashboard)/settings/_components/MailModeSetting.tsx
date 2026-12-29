@@ -13,11 +13,7 @@
  * This is the DEFAULT every user gets. Anyone can still choose their own view
  * under Settings → General; that per-user cookie wins over this.
  *
- * Instance-wide state, so the API gates the write with requireInstanceAdmin()
- * (a workspace `owner` role is NOT an instance gate — see
- * apps/api/src/middleware/instance-admin.ts). We hide the card from non-owners
- * for the same reason the other instance cards do: a control that always 403s is
- * worse than no control.
+ * The system API requires instance administration to change the default.
  */
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
@@ -27,51 +23,25 @@ import { useI18n } from "@/components/i18n-provider";
 import { useToast } from "@/context/ToastContext";
 import { usePlatform } from "@/context/PlatformContext";
 import { systemApi } from "@/lib/api/system";
-import { authClient, useSession } from "@/lib/auth-client";
+import { useInstanceAdmin } from "@/context/AuthContext";
 import { readProductViewCookie, type ProductView } from "@/lib/product-view";
 import { ModeChoiceCards, type ModeChoice } from "./ModeChoiceCards";
 import { SettingsSection } from "./SettingsSection";
-
-/** Same narrow cast the other instance cards use to reach the org member list. */
-const orgClient = (authClient as unknown as {
-  organization: {
-    listMembers: () => Promise<{ data?: { members?: Array<{ userId: string; role: string }> } }>;
-  };
-}).organization;
 
 export function MailModeSetting() {
   const { t } = useI18n();
   const { showToast } = useToast();
   const { selfHosted } = usePlatform();
-  const { data: session } = useSession();
+  const isInstanceAdmin = useInstanceAdmin();
   const copy = t.settings.mailMode;
 
-  const [isOwner, setIsOwner] = useState<boolean | null>(null);
   const [mode, setMode] = useState<ProductView>("platform");
   /** True when nothing is stored and the env variable is what turned this on. */
   const [fromEnv, setFromEnv] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
-    orgClient
-      .listMembers()
-      .then((res) => {
-        if (cancelled) return;
-        const me = res.data?.members?.find((m) => m.userId === session?.user?.id);
-        setIsOwner(me?.role === "owner");
-      })
-      .catch((diagnosticFailure) => {
-        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/settings/_components/MailModeSetting");
-        if (!cancelled) setIsOwner(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [session?.user?.id]);
-
-  useEffect(() => {
-    if (isOwner !== true) return;
+    if (!isInstanceAdmin) return;
     let cancelled = false;
     systemApi
       .getSettings()
@@ -86,7 +56,7 @@ export function MailModeSetting() {
     return () => {
       cancelled = true;
     };
-  }, [isOwner]);
+  }, [isInstanceAdmin]);
 
   const choose = useCallback(
     async (next: ProductView) => {
@@ -119,7 +89,7 @@ export function MailModeSetting() {
 
   // Mail is self-hosted only (the whole /api/mail mount is localOnly).
   if (!selfHosted) return null;
-  if (isOwner !== true) return null;
+  if (!isInstanceAdmin) return null;
 
   const choices: Array<ModeChoice<ProductView>> = [
     {

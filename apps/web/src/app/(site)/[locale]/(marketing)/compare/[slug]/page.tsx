@@ -14,6 +14,7 @@ import {
   ComparisonCell,
   ComparisonMark,
 } from "@/components/marketing/comparison-cards";
+import { getCloudPricing } from "@/lib/pricing";
 import { getCopy } from "@/i18n/copy-server";
 import { Link } from "@/i18n/Link";
 import { localizedMetadata } from "@/i18n/metadata";
@@ -68,7 +69,7 @@ export default async function ComparisonPage({ params }: Props) {
   const related = COMPARISONS.filter(
     (other) => other.slug !== item.slug && other.group === item.group,
   ).slice(0, 3);
-  const rows = comparisonRows(item);
+  const rows = comparisonRows(item, !!(await getCloudPricing(locale)).freeTier);
   return (
     <>
       <Navbar />

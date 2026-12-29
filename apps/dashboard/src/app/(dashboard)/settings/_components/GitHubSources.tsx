@@ -2,14 +2,13 @@
 
 import { SkeletonRegion, SkeletonRow } from "@/components/ui/Skeleton";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
-import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useI18n } from "@/components/i18n-provider";
 import { useToast } from "@/context/ToastContext";
-import { authClient, useSession } from "@/lib/auth-client";
+import { useOrganizationRole } from "@/hooks/use-organization-role";
 import {
   getApiErrorMessage,
   githubApi,
@@ -20,14 +19,6 @@ import {
 } from "@/lib/api";
 import { notifyGitHubSourcesChanged } from "@/lib/api/github";
 import { SettingsSection } from "./SettingsSection";
-
-const orgClient = (
-  authClient as unknown as {
-    organization: {
-      listMembers: () => Promise<{ data?: { members?: Array<{ userId: string; role: string }> } }>;
-    };
-  }
-).organization;
 
 const DEFAULT_API = "https://api.github.com";
 const DEFAULT_WEB = "https://github.com";
@@ -42,27 +33,8 @@ function navigateWindow(popup: Window | null, url: string): void {
 }
 
 export function GitHubSources({ collapsible = false }: { collapsible?: boolean } = {}) {
-  const { data: session } = useSession();
   const { t } = useI18n();
-  const [isOwner, setIsOwner] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    orgClient
-      .listMembers()
-      .then((res) => {
-        if (cancelled) return;
-        const me = res.data?.members?.find((member) => member.userId === session?.user?.id);
-        setIsOwner(me?.role === "owner");
-      })
-      .catch((diagnosticFailure) => {
-        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/settings/_components/GitHubSources");
-        if (!cancelled) setIsOwner(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [session?.user?.id, session?.session.activeOrganizationId]);
-
+  const isOwner = useOrganizationRole("owner");
   const pendingExternalFlow = useRef(false);
   const [revision, setRevision] = useState(0);
   // Manifest creation and App installation finish in a separate GitHub window.

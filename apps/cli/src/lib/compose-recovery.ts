@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { atomicWrite, withUpdateLock } from "./update-files";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { COMPOSE_DIR, COMPOSE_ENV_FILE, COMPOSE_FILE, BUILD_FILE, fromOurComposeFile } from "./compose-env";
 import { info } from "./output";
@@ -28,16 +28,6 @@ interface Snapshot {
   build?: string;
   images: Partial<Record<Service, string>>;
   replacing: boolean;
-}
-
-function atomicWrite(path: string, data: string) {
-  const tmp = path + "." + randomUUID();
-  try {
-    writeFileSync(tmp, data, { flag: "wx", mode: 0o600 });
-    renameSync(tmp, path);
-  } finally {
-    rmSync(tmp, { force: true });
-  }
 }
 
 function docker(...args: string[]): string {
@@ -177,21 +167,6 @@ async function restore(snapshot: Snapshot, rollback: Rollback) {
   rmSync(checkpoint);
 }
 
-function acquireLock() {
-  if (existsSync(lock)) {
-    const pid = Number(readFileSync(lock, "utf8"));
-    if (!Number.isSafeInteger(pid) || pid < 1) throw new Error("Invalid update lock. Check " + lock);
-    try {
-      process.kill(pid, 0);
-      throw new Error("An OpenShip update is already running.");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-      rmSync(lock);
-    }
-  }
-  writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
-}
-
 function readCheckpoint(project: string): Snapshot {
   let pending: Snapshot;
   try {
@@ -211,15 +186,6 @@ function readCheckpoint(project: string): Snapshot {
   return pending;
 }
 
-async function withLock<T>(fn: () => T | Promise<T>): Promise<T> {
-  acquireLock();
-  try {
-    return await fn();
-  } finally {
-    rmSync(lock, { force: true });
-  }
-}
-
 async function recoverPending(project: string, rollback: Rollback) {
   if (!existsSync(checkpoint)) return false;
   await restore(readCheckpoint(project), rollback);
@@ -227,7 +193,7 @@ async function recoverPending(project: string, rollback: Rollback) {
 }
 
 export function recoverInterruptedUpdate(project: string, rollback: Rollback) {
-  return withLock(async () => (await recoverPending(project, rollback)) || (await prepare(project)).recovered);
+  return withUpdateLock(lock, async () => (await recoverPending(project, rollback)) || (await prepare(project)).recovered);
 }
 
 /** Keep the previous configuration until the readiness gate has passed.
@@ -237,7 +203,7 @@ export async function withUpdateRecovery<T extends { ok: boolean }>(
   apply: (beforeReplace: () => boolean) => Promise<T>,
   rollback: Rollback,
 ): Promise<T> {
-  return withLock(async () => {
+  return withUpdateLock(lock, async () => {
     await recoverPending(project, rollback);
     const { originals, storageRunning } = await prepare(project);
     if (!originals.length) return await apply(() => storageRunning);

@@ -8,7 +8,7 @@ import {
   validateClusterWorkload,
   type ClusterRuntimePlan,
 } from "@repo/core";
-import type { Database } from "../client";
+import type { Database, DatabaseTransaction } from "../client";
 import {
   clusterRuntime as table,
   clusterStorage,
@@ -22,6 +22,107 @@ import {
 export type ClusterRuntimeRecord = typeof table.$inferSelect;
 const conflict = (message: string) => new AppError(message, 409, "CLUSTER_RUNTIME_CONFLICT");
 const running = ["setting_up", "removing"] as const;
+
+export async function bindClusterProject(
+  tx: DatabaseTransaction,
+  org: string,
+  projectId: string,
+  clusterId: string | null,
+  config: import("@repo/core").ClusterWorkloadConfig | null,
+  expectedUpdatedAt: string,
+  promotion?: { runtimeId: string; serverId: string; previousId: string; deploymentId: string },
+) {
+  if (clusterId) {
+    if (!config) throw conflict("Configure replicas before assigning a cluster.");
+    validateClusterWorkload(config);
+  } else if (config) throw conflict("Cluster configuration requires a cluster target.");
+  if (clusterId) {
+    const [cluster] = await tx
+      .select()
+      .from(computeCluster)
+      .where(and(eq(computeCluster.organizationId, org), eq(computeCluster.id, clusterId)))
+      .for("update");
+    if (!cluster) throw new NotFoundError("Cluster", clusterId);
+    const [runtime] = await tx
+      .select()
+      .from(table)
+      .where(and(eq(table.organizationId, org), eq(table.clusterId, clusterId)))
+      .for("update");
+    if (
+      promotion &&
+      (runtime?.id !== promotion.runtimeId ||
+        runtime.provider !== "swarm" ||
+        runtime.plan.hosts.length !== 1 ||
+        runtime.plan.hosts[0]?.serverId !== promotion.serverId)
+    )
+      throw conflict("The reviewed Swarm manager changed.");
+    if (!runtime || runtime.status !== "ready")
+      throw conflict("Finish setting up this cluster before assigning projects.");
+  }
+  const [current] = await tx
+    .select()
+    .from(project)
+    .where(and(eq(project.organizationId, org), eq(project.id, projectId)))
+    .for("update");
+  if (!current || current.deletionInProgress) throw new NotFoundError("Project", projectId);
+  if (current.updatedAt.toISOString() !== expectedUpdatedAt)
+    throw conflict("Project settings changed. Reload before applying this target.");
+  if (
+    promotion &&
+    (!clusterId ||
+      current.clusterId ||
+      current.serverId !== promotion.serverId ||
+      current.activeDeploymentId !== promotion.previousId ||
+      current.disabledAt)
+  )
+    throw conflict("The reviewed Docker release changed.");
+  if (current.workspaceId)
+    throw conflict("Cloud projects cannot be assigned to self-hosted clusters.");
+  if (current.clusterId !== clusterId) {
+    const [sharedDatabase] = await tx
+      .select({ id: projectConnection.id })
+      .from(projectConnection)
+      .innerJoin(clusterDatabase, eq(projectConnection.sourceDatabaseId, clusterDatabase.id))
+      .where(
+        and(
+          eq(projectConnection.targetProjectId, projectId),
+          clusterId ? ne(clusterDatabase.clusterId, clusterId) : undefined,
+        ),
+      )
+      .limit(1);
+    if (sharedDatabase)
+      throw conflict(
+        "Disconnect shared native databases before moving this application to another destination.",
+      );
+    const [database] = await tx
+      .select({ id: clusterDatabase.id })
+      .from(clusterDatabase)
+      .where(
+        and(
+          eq(clusterDatabase.projectId, projectId),
+          ne(clusterDatabase.status, "deleted"),
+          clusterId ? ne(clusterDatabase.clusterId, clusterId) : undefined,
+        ),
+      )
+      .limit(1);
+    if (database)
+      throw conflict(
+        "This project still owns databases on its current cluster. Remove or migrate them before changing its target.",
+      );
+  }
+  const [updated] = await tx
+    .update(project)
+    .set({
+      clusterId,
+      clusterConfig: config,
+      ...(promotion && { activeDeploymentId: promotion.deploymentId }),
+      ...(clusterId ? { serverId: null, runtimeMode: "docker", buildStrategy: "server" } : {}),
+      updatedAt: new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1)),
+    })
+    .where(eq(project.id, projectId))
+    .returning();
+  return updated!;
+}
 
 export function createClusterRuntimeRepo(db: Database) {
   const owned = (org: string, clusterId: string) =>
@@ -67,82 +168,9 @@ export function createClusterRuntimeRepo(db: Database) {
       config: import("@repo/core").ClusterWorkloadConfig | null,
       expectedUpdatedAt: string,
     ) {
-      if (clusterId) {
-        if (!config) throw conflict("Configure replicas before assigning a cluster.");
-        validateClusterWorkload(config);
-      } else if (config) throw conflict("Cluster configuration requires a cluster target.");
-      return db.transaction(async (tx) => {
-        if (clusterId) {
-          const [cluster] = await tx
-            .select()
-            .from(computeCluster)
-            .where(and(eq(computeCluster.organizationId, org), eq(computeCluster.id, clusterId)))
-            .for("update");
-          if (!cluster) throw new NotFoundError("Cluster", clusterId);
-          const [runtime] = await tx
-            .select()
-            .from(table)
-            .where(owned(org, clusterId))
-            .for("update");
-          if (!runtime || runtime.status !== "ready")
-            throw conflict("Finish setting up this cluster before assigning projects.");
-        }
-        const [current] = await tx
-          .select()
-          .from(project)
-          .where(and(eq(project.organizationId, org), eq(project.id, projectId)))
-          .for("update");
-        if (!current || current.deletionInProgress) throw new NotFoundError("Project", projectId);
-        if (current.updatedAt.toISOString() !== expectedUpdatedAt)
-          throw conflict("Project settings changed. Reload before applying this target.");
-        if (current.workspaceId)
-          throw conflict("Cloud projects cannot be assigned to self-hosted clusters.");
-        if (current.clusterId !== clusterId) {
-          const [sharedDatabase] = await tx
-            .select({ id: projectConnection.id })
-            .from(projectConnection)
-            .innerJoin(clusterDatabase, eq(projectConnection.sourceDatabaseId, clusterDatabase.id))
-            .where(
-              and(
-                eq(projectConnection.targetProjectId, projectId),
-                clusterId ? ne(clusterDatabase.clusterId, clusterId) : undefined,
-              ),
-            )
-            .limit(1);
-          if (sharedDatabase)
-            throw conflict(
-              "Disconnect shared native databases before moving this application to another destination.",
-            );
-          const [database] = await tx
-            .select({ id: clusterDatabase.id })
-            .from(clusterDatabase)
-            .where(
-              and(
-                eq(clusterDatabase.projectId, projectId),
-                ne(clusterDatabase.status, "deleted"),
-                clusterId ? ne(clusterDatabase.clusterId, clusterId) : undefined,
-              ),
-            )
-            .limit(1);
-          if (database)
-            throw conflict(
-              "This project still owns databases on its current cluster. Remove or migrate them before changing its target.",
-            );
-        }
-        const [updated] = await tx
-          .update(project)
-          .set({
-            clusterId,
-            clusterConfig: config,
-            ...(clusterId
-              ? { serverId: null, runtimeMode: "docker", buildStrategy: "server" }
-              : {}),
-            updatedAt: new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1)),
-          })
-          .where(eq(project.id, projectId))
-          .returning();
-        return updated!;
-      });
+      return db.transaction((tx) =>
+        bindClusterProject(tx, org, projectId, clusterId, config, expectedUpdatedAt),
+      );
     },
     async start(
       org: string,
@@ -200,7 +228,10 @@ export function createClusterRuntimeRepo(db: Database) {
         if (!cluster) throw new NotFoundError("Cluster", clusterId);
         const [current] = await tx.select().from(table).where(owned(org, clusterId)).for("update");
         if (!current) throw new NotFoundError("Cluster runtime");
-        if (current.provider !== "k3s") throw conflict("This runtime is externally managed. Disconnect its cluster after removing its projects; OpenShip does not uninstall it.");
+        if (current.provider !== "k3s")
+          throw conflict(
+            "This runtime is externally managed. Disconnect its cluster after removing its projects; OpenShip does not uninstall it.",
+          );
         if (action === "remove" && current.status === "removed")
           return { row: current, started: false };
         if (clusterRuntimeRunning(current.status))

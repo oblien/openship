@@ -72,7 +72,7 @@ export async function resolveExecutionAuthority(value: ExecutionAuthority | null
     }
   }
   const context = await authorization.resolveScope({
-    user: { id: user.id, email: user.email, name: user.name },
+    user,
     sessionId: `delegated:${label}`,
     sessionKind: "native",
     principalKind: value.token?.kind ?? null,

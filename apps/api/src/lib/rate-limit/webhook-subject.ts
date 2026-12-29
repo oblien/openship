@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Context } from "hono";
+import { managedMailNamespacePattern } from "@repo/contracts/managed-mail";
 
 /** Endpoint hints partition quotas; they never authenticate a delivery. The
  * independent per-IP flood ceiling still applies if an attacker rotates them.
@@ -9,6 +10,9 @@ export function webhookSubject(c: Context, clientIp: string): string {
   let identity = "";
   if (/\/incoming\/:id$/.test(route) || /\/chat-apps\/webhooks\/:id$/.test(route)) {
     identity = c.req.param("id") ?? "";
+  } else if (route.endsWith("/mail/marketing-webhook/:namespace")) {
+    const namespace = c.req.param("namespace") ?? "";
+    identity = managedMailNamespacePattern.test(namespace) ? namespace : "";
   } else if (/\/backup$/.test(route)) {
     identity = /^Bearer\s+(.+)$/i.exec(c.req.header("authorization") ?? "")?.[1]?.trim() ?? "";
   } else if (c.req.param("provider") === "github") {

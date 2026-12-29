@@ -89,8 +89,11 @@ class MysqlDumpProducerImpl implements BackupProducer {
     // compressor used to be invisible: the pipeline reported ITS status, not
     // mysqldump's. safeDumpCommand fixes the status; the probe fixes the assumption.
     const codec = await detectDumpCodec(service, executor);
+    // Events stay out of the dump unless requested. Tables and routines still
+    // restore, so a missing schedule is a silent data loss. A client that
+    // cannot read events must fail the backup rather than omit them.
     const cmd = safeDumpCommand(
-      `"$client" --single-transaction --routines --triggers -u ${shellQuote(user)} ${dbArg}`,
+      `"$client" --events --single-transaction --routines --triggers -u ${shellQuote(user)} ${dbArg}`,
       codec,
       clientSetup(service, password, "dump"),
     );

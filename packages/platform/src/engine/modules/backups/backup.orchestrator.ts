@@ -17,6 +17,7 @@
  * surface stays identical.
  */
 
+import { progressWriter } from "./progress";
 import { enrichErrorContext } from "@repo/core/diagnostics/node";
 import { reportError, reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
@@ -35,6 +36,7 @@ import { deferBackgroundWork } from "../../lib/background-work";
 import { assertNativeJobs } from "../../native/execution-policy";
 import { toAdapterRow } from "../backup-destinations/hydrate-server";
 import {
+  BACKUP_ENCRYPTION,
   HashingPassthrough,
   artifactKey,
   buildManifest,
@@ -50,6 +52,7 @@ import {
   type Artifact,
   type BackupExecutor,
   type BackupTrigger,
+  type KeyParts,
   type PayloadKind,
   type RuntimeAdapter,
   type ServiceHandle,
@@ -69,7 +72,7 @@ import { isControlPlaneProject } from "../../lib/resource-access";
 import { withProjectRuntimeLock } from "../../lib/project-runtime-lock";
 import { serviceHandleFor, withContainerEnv } from "./service-handle";
 import { resolveSourceExecutor } from "./source-platform";
-import { projectBackupVolumes, resolveProjectBackupSource } from "./project-source";
+import { assertBackupCommandAccess, projectBackupVolumes, resolveProjectBackupSource } from "./project-source";
 import type { prepareMailBackup } from "../mail/backup-lifecycle";
 import crypto from "node:crypto";
 import { detectDbImage, incrementalBackupStorage, payloadSpec, safeErrorMessage, ValidationError } from "@repo/core";
@@ -120,14 +123,6 @@ export function isBackupCandidateService(
   }
   return false;
 }
-/**
- * Minimum gap between mid-upload progress writes. The stream reports per
- * chunk; a chunk storm must not become a DB-write storm. One write per second
- * per run keeps the SSE counter live and `lastEventAt` current. Artifact
- * boundaries always persist through the `uploading` transition regardless of
- * this window.
- */
-const UPLOAD_PROGRESS_INTERVAL_MS = 1_000;
 /** Short form for the notification payload + destination verify note. */
 const TRUNCATE_ERROR_SUMMARY = 500;
 /** A `PutResult.etag` in this shape is a sha256 we can compare ours against. */
@@ -203,6 +198,7 @@ export class BackupOrchestrator {
     // a destination has a NULL organizationId. Mail-server policies have
     // no project, so they always fall through to the destination's org.
     const policyProject = policy.projectId ? await repos.project.findById(policy.projectId) : null;
+    if (policyProject) assertBackupCommandAccess(policyProject, policy);
     const organizationId = policyProject?.organizationId ?? destination.organizationId ?? null;
     // One call to enqueue is one logical backup attempt. Project-default
     // policies fan out below, so every child needs a durable identity that
@@ -422,9 +418,9 @@ export class BackupOrchestrator {
      */
     const uploadedKeys: string[] = [];
     let destination: ReturnType<typeof resolveDestination> | null = null;
-    /** Serialized because stream callbacks cannot await. */
-    let progressInFlight: Promise<void> | null = null;
-    let pendingProgress: { bytesTransferred: number; currentArtifact: string } | null = null;
+    const progress = progressWriter<{ bytesTransferred: number; currentArtifact: string }>(
+      sample => this.persistUploadProgress(runId, sample.bytesTransferred, sample.currentArtifact),
+    );
     const hookLog: string[] = [];
     let postHookDue = false;
     const finishHook = async () => {
@@ -499,6 +495,7 @@ export class BackupOrchestrator {
           );
         }
 
+        assertBackupCommandAccess(project, policy);
         controlPlane = isControlPlaneProject(project);
         serviceHandle = app?.handle ?? await this.buildServiceHandle(serviceRow!);
 
@@ -578,6 +575,7 @@ export class BackupOrchestrator {
         projectSlug: ctx.projectSlug,
         serviceName: ctx.serviceName,
         runId,
+        encrypted: policy.encryptionAtRest,
       };
       const keyPrefix = runPrefix(baseKey);
       await this.transition(runId, "uploading", {
@@ -617,36 +615,9 @@ export class BackupOrchestrator {
       // artifact's moving count rides on top of the bytes every finished
       // artifact already landed, so the counter never resets per file.
       let finishedArtifactBytes = 0;
-      let lastProgressWriteAt = 0;
-      const flushUploadProgress = () => {
-        if (progressInFlight) return;
-        progressInFlight = (async () => {
-          while (pendingProgress) {
-            const progress = pendingProgress;
-            pendingProgress = null;
-            await this.persistUploadProgress(
-              runId,
-              progress.bytesTransferred,
-              progress.currentArtifact,
-            );
-          }
-        })().finally(() => {
-          progressInFlight = null;
-        });
-      };
-      const reportUploadProgress = (artifactBytes: number, artifactName: string) => {
-        const now = Date.now();
-        if (now - lastProgressWriteAt < UPLOAD_PROGRESS_INTERVAL_MS) return;
-        lastProgressWriteAt = now;
-        pendingProgress = {
-          bytesTransferred: finishedArtifactBytes + artifactBytes,
-          currentArtifact: artifactName,
-        };
-        flushUploadProgress();
-      };
-
       for await (const artifact of producer.produce(serviceHandle, executor, producerOpts)) {
         if (mailCapture) artifact.metadata = { ...artifact.metadata, mail: mailCapture.metadata };
+        if (policy.encryptionAtRest) artifact.metadata = { ...artifact.metadata, encryption: BACKUP_ENCRYPTION };
         const key = artifactKey(baseKey, artifact.name);
         if (artifactNames.has(key) || key === manifestKey(baseKey)) {
           artifact.stream.destroy();
@@ -655,7 +626,7 @@ export class BackupOrchestrator {
         artifactNames.add(key);
         // Register BEFORE put: even a failed upload or digest check can leave an object.
         if (!incremental) uploadedKeys.push(key);
-        const onBytes = (n: number) => reportUploadProgress(n, artifact.name);
+        const onBytes = (n: number) => progress.report({ bytesTransferred: finishedArtifactBytes + n, currentArtifact: artifact.name });
         const recorded = incremental
           ? await uploadIncrementalArtifact(destination, baseKey, artifact, [...previousArtifacts, ...artifactsRecorded], uploadedKeys, onBytes)
           : await this.uploadArtifact(destination, baseKey, artifact, onBytes);
@@ -665,7 +636,7 @@ export class BackupOrchestrator {
         // A throttled write may still be waiting on the database. Settle it
         // before broadcasting the exact artifact boundary, otherwise its older
         // SSE value could arrive afterwards and move the dashboard backward.
-        await progressInFlight;
+        await progress.flush();
         await this.transition(runId, "uploading", {
           artifacts: storableArtifacts(artifactsRecorded),
           bytesTransferred: totalBytes,
@@ -779,7 +750,7 @@ export class BackupOrchestrator {
       // value below is the exact uploaded total, and no in-flight estimate may
       // land after it (the repo would refuse, but the run ends cleaner when the
       // chain is settled — no pending write outlives the run).
-      await progressInFlight;
+      await progress.flush();
       await this.transition(runId, "succeeded", {
         manifestKey: manifestK,
         bytesTransferred: totalBytes,
@@ -809,7 +780,7 @@ export class BackupOrchestrator {
         organizationId: run.organizationId, projectId: run.projectId ?? undefined, handled: true });
       // stamps `bytesTransferred: 0` — an in-flight estimate must not be the
       // last byte count this run records (terminal-guarded in the repo too).
-      await progressInFlight;
+      await progress.flush();
       await finishHook();
       // Both forms are scrubbed independently: a second `.slice` over an
       // already-scrubbed string can split a surrogate pair back open.
@@ -1051,7 +1022,7 @@ export class BackupOrchestrator {
 
   private async uploadArtifact(
     destination: ReturnType<typeof resolveDestination>,
-    baseKey: { projectSlug: string; serviceName: string; runId: string },
+    baseKey: KeyParts,
     artifact: Artifact,
     /** Per-chunk cumulative byte count for THIS artifact (throttled + aggregated
      *  into the run total by the caller). */

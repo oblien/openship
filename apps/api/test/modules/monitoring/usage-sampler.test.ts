@@ -178,6 +178,7 @@ describe("scope", () => {
     expect(h.inserted).toHaveLength(1);
     expect(h.inserted[0]).toMatchObject({
       projectId: "p1",
+      serverId: "s1",
       serviceKey: "__app__",
       cpuPercent: 5,
       memoryMb: 50,

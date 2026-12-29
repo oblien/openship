@@ -92,9 +92,11 @@ export const GitHubConnectInput = Type.Object({
 });
 export const GitHubInstallationSelectionSchema = Type.Object({
   connected: Type.Literal(false), flow: Type.Literal("installations"), state: Type.String(), installUrl: Type.String(),
+  workspaceName: Type.Optional(Type.String()),
   installations: Type.Array(Type.Object({
     id: Type.Integer({ minimum: 1 }), login: Type.String(), avatarUrl: Type.String(),
     type: Type.Union([Type.Literal("User"), Type.Literal("Organization")]), connected: Type.Boolean(),
+    repositorySelection: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("selected")])),
   })),
 });
 export type GitHubInstallationSelection = Static<typeof GitHubInstallationSelectionSchema>;

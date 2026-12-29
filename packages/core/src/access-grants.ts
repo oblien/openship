@@ -35,6 +35,7 @@
 
 import { GIT_PROVIDERS } from "./git-providers";
 import type { Capability } from "./access-capabilities";
+import type { TeamRole } from "./types";
 
 /**
  * "create" is a collection-only capability: it authorizes creating NEW rows of a
@@ -49,6 +50,33 @@ export type Permission = "read" | "write" | "admin" | "create";
  * Route checks still assert a coarse `Permission`.
  */
 export type GrantPermission = Permission | Capability;
+
+type OrganizationPrincipal = {
+  readonly role?: string | null;
+  readonly tokenScope?: { readonly tokenId: string } | null;
+};
+
+/** Organization-wide duties such as managing membership or transferring ownership.
+ * Resource operations always use their own grants. A scoped credential cannot
+ * inherit a role from the account that issued it. */
+export function hasOrganizationRole(
+  principal: OrganizationPrincipal | null | undefined,
+  minimum: TeamRole,
+): boolean {
+  if (!principal || principal.tokenScope) return false;
+  const { role } = principal;
+  switch (minimum) {
+    case "owner": return role === "owner";
+    case "admin": return role === "owner" || role === "admin";
+    case "member": return role === "owner" || role === "admin" || role === "member";
+    default: return false;
+  }
+}
+
+/** Resource lists must apply individual grants before grouping or counting. */
+export function isGrantRestricted(principal: OrganizationPrincipal): boolean {
+  return !!principal.tokenScope || principal.role === "restricted";
+}
 
 /**
  * Every value a grant row's `resource_type` may hold. Wider than the grantable

@@ -14,8 +14,8 @@
 // ── It is also the Node-version gate, and that is why the import is dynamic ──
 //
 // `npm i -g openship` is the ONE install path that runs on the user's own Node.
-// The curl installer resolves this itself (scripts/install.sh: system Node >= 22
-// or it vendors an official Node 22), so it can never land on an old runtime —
+// The curl installer resolves this itself (scripts/install.sh: a compatible system Node
+// or it vendors an official Node 24), so it can never land on an old runtime —
 // but npm/pnpm/yarn/bun installs land on whatever is there, and `engines` is only
 // a WARNING unless the user set engine-strict.
 //
@@ -85,7 +85,7 @@ if (tooOld) {
         `  brings its own Node and doesn't touch the one you have:\n\n` +
         `    ${INSTALLER}\n\n` +
         `  Non-interactive (CI, a service)? Set OPENSHIP_VENDOR_NODE=1 and Openship\n` +
-        `  fetches its own Node ${SUPPORTED} without asking.\n\n` +
+        `  fetches its own Node runtime without asking.\n\n` +
         `If you upgrade Node with a version manager (nvm, fnm, volta), global packages\n` +
         `live per Node version — reinstall the CLI afterwards or the command will go\n` +
         `missing: npm i -g openship\n\n`,

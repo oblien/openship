@@ -49,6 +49,12 @@ function app() {
     );
   }
   root.route("/api/webhooks", routes);
+  root.post(
+    "/api/mail/marketing-webhook/:namespace",
+    rateLimiterFor("webhook-ingress"),
+    rateLimiter,
+    (c) => c.json({ accepted: true }),
+  );
   return root;
 }
 
@@ -84,6 +90,24 @@ describe("webhook quotas behind shared IPs", () => {
         })
       ).status,
     ).toBe(200);
+  });
+
+  it("separates mail namespaces behind the same provider IP without partitioning retries", async () => {
+    const application = app();
+    const prefix = "/api/mail/marketing-webhook/openship-mail-";
+    const first = prefix + "a".repeat(32);
+    const second = prefix + "b".repeat(32);
+    await fill(application, first);
+    const retry = await application.request(first + "?attempt=2", {
+      method: "POST",
+      headers: { "x-webhook-id": "different-delivery" },
+    });
+    expect(retry.status).toBe(429);
+    expect((await application.request(second, { method: "POST" })).status).toBe(200);
+    expect(keys.some((key) => key.includes("openship-mail-"))).toBe(false);
+
+    await fill(application, prefix + "invalid");
+    expect((await application.request(prefix + "other-invalid", { method: "POST" })).status).toBe(429);
   });
 
   it("partitions registered GitHub hooks by stable hook ID, never delivery ID or query string", async () => {
@@ -147,8 +171,14 @@ describe("webhook quotas behind shared IPs", () => {
     for (let i = 0; i < ceiling.limit; i++) {
       await store.checkAndIncrement("webhook-flood:192.0.2.1", ceiling.windowMs, ceiling.limit);
     }
-    for (const path of ["incoming/unseen-one", "incoming/unseen-two", "github", "backup"]) {
-      const response = await application.request(`/api/webhooks/${path}`, {
+    for (const path of [
+      "/api/webhooks/incoming/unseen-one",
+      "/api/webhooks/incoming/unseen-two",
+      "/api/webhooks/github",
+      "/api/webhooks/backup",
+      "/api/mail/marketing-webhook/openship-mail-" + "c".repeat(32),
+    ]) {
+      const response = await application.request(path, {
         method: "POST",
         headers: { "x-github-hook-id": "98765", authorization: "Bearer new-token" },
       });

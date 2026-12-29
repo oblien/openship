@@ -871,13 +871,19 @@ describe("operatorEnvPassthrough (#485)", () => {
 
 describe("composeUp — operator-set variables survive a re-run (#485)", () => {
   it("preserves OPENSHIP_AUTH_MODE and bespoke keys the CLI doesn't manage", async () => {
-    seedEnv({ ...CONFIGURED, OPENSHIP_AUTH_MODE: "local", MY_CUSTOM_FLAG: "42" });
+    seedEnv({
+      ...CONFIGURED,
+      OPENSHIP_AUTH_MODE: "local",
+      MY_CUSTOM_FLAG: "42",
+      OPENSHIP_BUILD_IDLE_TIMEOUT_MS: "1800000",
+    });
     const res = await composeUp({});
     expect(res.ok).toBe(true);
 
     const env = writtenEnv();
     expect(env.OPENSHIP_AUTH_MODE).toBe("local");
     expect(env.MY_CUSTOM_FLAG).toBe("42");
+    expect(env.OPENSHIP_BUILD_IDLE_TIMEOUT_MS).toBe("1800000");
     // ...and the keys the CLI DOES manage are still intact (the existing behavior).
     expect(env.OPENSHIP_PUBLIC_URL).toBe("https://test.com");
     expect(env.POSTGRES_PASSWORD).toBe("pg-secret");

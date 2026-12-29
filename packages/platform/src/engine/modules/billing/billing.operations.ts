@@ -18,6 +18,7 @@ import { providerReports } from "./provider-reports";
 type LinkedBillingOperation = Exclude<keyof typeof BillingOperationSchemas, keyof typeof providerReports>;
 const routes = {
   getManagement: ["GET", "/manage"],
+  startManagementTrial: ["POST", "/manage/trial"],
   purchaseManagement: ["POST", "/manage/checkout"],
   confirmManagementChange: ["POST", "/manage/change"],
   resumeManagementCheckout: ["POST", "/manage/checkout/resume"],

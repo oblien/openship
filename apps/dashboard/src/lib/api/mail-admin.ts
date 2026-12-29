@@ -1,5 +1,5 @@
 import type { Static } from "@sinclair/typebox";
-import type { MailDomainSchema, MailMailboxSchema, MailAliasSchema, MailStatsSchema, MailDnsScanSchema, MailRelaySchema, MailInboundRuleSchema } from "@repo/contracts";
+import type { MailRequestSchemas, MailDomainSchema, MailMailboxSchema, MailAliasSchema, MailStatsSchema, MailDnsScanSchema, MailRelaySchema, MailInboundRuleSchema } from "@repo/contracts";
 /**
  * Mail admin API client - domain / mailbox / alias CRUD against the
  * vmail schema on the provisioned mail server.
@@ -73,22 +73,8 @@ export interface SaveMailBackupPolicyInput {
 
 export type AdminDomain = Static<typeof MailDomainSchema>;
 
-export interface CreateDomainPayload {
-  domain: string;
-  senderId?: string;
-  description?: string;
-  maxMailboxes?: number;
-  maxAliases?: number;
-  defaultQuotaMB?: number;
-}
-
-export interface UpdateDomainPayload {
-  description?: string;
-  maxMailboxes?: number;
-  maxAliases?: number;
-  defaultQuotaMB?: number;
-  active?: boolean;
-}
+export type CreateDomainPayload = Omit<Static<typeof MailRequestSchemas.createDomain>, "createPostmaster">;
+export type UpdateDomainPayload = Static<typeof MailRequestSchemas.updateDomain>;
 
 export interface DomainDependents {
   mailboxes: number;
@@ -109,6 +95,11 @@ export interface AdditionalDomainDnsState {
   records: DnsRecords;
   acknowledgedAt: string | null;
   createdAt: string;
+}
+
+export interface PendingDomainDns {
+  pending: AdditionalDomainDnsState[];
+  relayName?: string;
 }
 
 // ─── Mailboxes ───────────────────────────────────────────────────────────────
@@ -256,7 +247,7 @@ export const mailAdminApi = {
       ),
     /** List every additional-domain that still needs DNS published. */
     pendingDns: (serverId: string) =>
-      api.get<{ pending: AdditionalDomainDnsState[] }>(
+      api.get<PendingDomainDns>(
         endpoints.mail.admin.pendingDomainDns(serverId),
       ),
   },

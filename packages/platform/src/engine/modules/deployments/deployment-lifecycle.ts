@@ -885,16 +885,15 @@ export async function onSuccess(
   const { project, dep, buildSessionId } = ctx;
   result = { ...result, durationMs: await resolveBuildDuration(ctx, result.durationMs) };
 
-  // ORDERING INVARIANT: the workload is already up, so NOTHING between here and
-  // `ctx.settled = "ready"` below may throw. The pipeline's outer catch reads an
-  // unsettled throw as a deploy failure and runs onFailure, which destroys the
-  // build artifact and every service container that had just started. So each
-  // step down to the settlement line is either the outcome write itself
-  // (shed-and-retry, never throws) or explicitly best-effort.
+  // Ordinary releases use best-effort writes until settled. Provider receipts
+  // and runtime handovers commit the release and its target together instead.
   const hostedPublication = managedReleaseTarget((dep.meta as DeploymentMeta | null) ?? {}) ??
     managedReleaseTarget(project) ??
     (result.metaPatch?.awsPublication ? "aws" : result.metaPatch?.cloudflarePublication ? "cloudflare" : undefined);
-  if (!hostedPublication) await repos.deployment
+  const move = (dep.meta as import("./build.service").DeploymentConfigSnapshot | null)?.dockerMigration;
+  if (hostedPublication && move) throw new Error("Conflicting release destinations.");
+  const atomicPublication = !!(hostedPublication || move);
+  if (!atomicPublication) await repos.deployment
     .setContainerId(dep.id, result.containerId, result.url)
     .catch((err) =>
       errorDiagnostics.error("platform/engine/modules/deployments/deployment-lifecycle",
@@ -955,7 +954,13 @@ export async function onSuccess(
       return;
     }
   }
-  const outcome = hostedPublication ? { state: "applied", error: null } : await recordOutcome(
+  if (move) {
+    const { promoteSwarmMigration } = await import("./runtime-release/swarm-migration");
+    await promoteSwarmMigration(ctx, move, {
+      meta: mergedMeta, containerId: result.containerId, url: result.url, version, buildDurationMs: result.durationMs,
+    });
+  }
+  const outcome = atomicPublication ? { state: "applied", error: null } : await recordOutcome(
     dep.id,
     "ready",
     {
@@ -995,7 +1000,7 @@ export async function onSuccess(
   // in this tail may throw: it would skip the terminal SSE event below, and a
   // deploy whose `complete` never arrives sits on "Deploying" forever with
   // nothing ever coming to correct it.
-  if (!hostedPublication) await repos.project
+  if (!atomicPublication) await repos.project
     .setActiveDeployment(project.id, dep.id)
     .catch((err) =>
       errorDiagnostics.error("platform/engine/modules/deployments/deployment-lifecycle",

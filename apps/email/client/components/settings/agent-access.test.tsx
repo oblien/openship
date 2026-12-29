@@ -30,6 +30,16 @@ it("shows unavailable actions in Manage but restricts OAuth consent to requested
   expect(requested.switches[0]).toContain('aria-label="Save drafts"');
 });
 
+it("keeps newsletter writes tied to read access and warns about bulk sends", () => {
+  const requested = ["mail:newsletters", "mail:newsletter-send"];
+  expect(render({ requested, scopes: [] }).switches[1]).toContain(' disabled=""');
+  const scopes: Scope[] = ["mail:newsletters", "mail:newsletter-send"];
+  const { switches, html } = render({ requested, scopes });
+  expect(switches[1]).not.toContain(' disabled=""');
+  expect(html).toContain("entire groups without review");
+  expect(sendingSummary(scopes)).toBe("Can send newsletters without approval");
+});
+
 it("shows the consequences of full access and keeps proposals distinct from direct sends", () => {
   const scopes = permissions.map(({ scope }) => scope);
   const { switches, html } = render({ scopes, requested: scopes });

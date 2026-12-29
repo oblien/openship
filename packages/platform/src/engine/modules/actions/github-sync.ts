@@ -64,6 +64,47 @@ export function assertGitHubWorkflowRun(workflow: ActionWorkflow, run: GitHubWor
     );
 }
 
+function isGitHubNotFound(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const { status, statusCode } = error as { status?: unknown; statusCode?: unknown };
+  return status === 404 || statusCode === 404;
+}
+
+/** A PR head can predate a workflow added on the base branch. Only use
+ * revisions recorded by GitHub for this run. Live refs can move between
+ * attempts, and pull_request_target uses the base workflow. */
+async function fetchGitHubWorkflowSource(
+  ctx: ExecutionContext,
+  workflow: ActionWorkflow,
+  remote: GitHubWorkflowRun,
+): Promise<string> {
+  const target = remote.event === "pull_request_target";
+  const pr = target || remote.event === "pull_request";
+  const base = pr && remote.pull_requests?.length === 1
+    ? remote.pull_requests[0]!.base?.sha
+    : undefined;
+  const revisions = target && base ? [base] : [remote.head_sha, base];
+  for (const branch of new Set(revisions)) {
+    if (!branch) continue;
+    try {
+      return (
+        await getFileContent(ctx, workflow.owner!, workflow.repo!, workflow.path, { branch })
+      ).content;
+    } catch (error) {
+      if (!isGitHubNotFound(error)) throw error;
+      if (!pr)
+        throw new AppError(
+          "GitHub workflow source not found at the run revision",
+          404,
+          "ACTIONS_GITHUB_SOURCE_NOT_FOUND",
+        );
+    }
+  }
+  // Fork and closed PRs can lack base metadata. The jobs API still supplies
+  // the authoritative IDs, labels and results. Never invent dependencies.
+  return "";
+}
+
 /** Project checks and the Actions screen consume the same persisted GitHub
  * response. Webhook payloads only request reconciliation, never grant success. */
 export async function synchronizeGitHubRun(
@@ -85,14 +126,10 @@ export async function synchronizeGitHubRun(
   const newlyLinkedJob = sourceJob && !previous?.configuration.sourceJob;
   if (previous?.settledAt && previous.github?.updatedAt === remote.updated_at && !newlyLinkedJob)
     return previous;
-  const source =
-    previous?.source ??
-    (
-      await getFileContent(ctx, workflow.owner!, workflow.repo!, workflow.path, {
-        branch: remote.head_sha,
-      })
-    ).content;
-  const definition = await parseActionWorkflow(source, workflow.path, "github");
+  const source = previous?.source ?? (await fetchGitHubWorkflowSource(ctx, workflow, remote));
+  const definition = source
+    ? await parseActionWorkflow(source, workflow.path, "github")
+    : { name: workflow.name, triggers: {}, jobs: [] };
   const remoteJobs = await api.jobs(String(remote.id), remote.run_attempt);
   const logical = new Map<string, ActionJobDefinition>();
   for (const job of remoteJobs) {
@@ -336,23 +373,47 @@ export async function synchronizeGitHubWorkflow(ctx: ExecutionContext, workflow:
   const api = new GitHubActionsApi(ctx, workflow.owner!, workflow.repo!);
   const remote = await api.runs(workflow.githubWorkflowId!);
   const seen = new Set<string>();
+  // One unfetchable historical run (e.g. its workflow file or commit is
+  // gone) must not abort syncing every remaining run for 30 days.
+  const syncRun = async (run: GitHubWorkflowRun) => {
+    seen.add(`${run.id}:${run.run_attempt}`);
+    try {
+      await synchronizeGitHubRun(ctx, workflow, run, api);
+    } catch (error) {
+      if (!(error instanceof AppError && error.code === "ACTIONS_GITHUB_SOURCE_NOT_FOUND"))
+        throw error;
+      diagnostics.warn(
+        "actions/github-sync",
+        "Skipping GitHub run whose workflow source could not be fetched",
+        error,
+        { workflowId: workflow.id, runId: String(run.id) },
+      );
+    }
+  };
   for (const run of remote) {
     if (run.status === "completed" && Date.parse(run.updated_at) < Date.now() - 30 * 86_400_000)
       continue;
-    await synchronizeGitHubRun(ctx, workflow, run, api);
-    seen.add(`${run.id}:${run.run_attempt}`);
+    await syncRun(run);
   }
   for (const pending of await repos.actions.pendingGitHubRuns(
     workflow.organizationId,
     workflow.id,
   )) {
     if (!pending.github || seen.has(`${pending.github.id}:${pending.attempt}`)) continue;
-    await synchronizeGitHubRun(
-      ctx,
-      workflow,
-      await api.attempt(pending.github.id, pending.attempt),
-      api,
-    );
+    let run: GitHubWorkflowRun;
+    try {
+      run = await api.attempt(pending.github.id, pending.attempt);
+    } catch (error) {
+      if (!isGitHubNotFound(error)) throw error;
+      diagnostics.warn(
+        "actions/github-sync",
+        "Skipping pending GitHub run that could not be fetched",
+        error,
+        { workflowId: workflow.id, runId: pending.github.id },
+      );
+      continue;
+    }
+    await syncRun(run);
   }
 }
 

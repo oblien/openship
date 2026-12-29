@@ -9,6 +9,7 @@
 import { PRICING } from "@repo/core";
 import type { BaseImageReceipt, BuildStrategy, ProxySettings, BuildStep, LogEntry } from "@repo/core";
 import type { Readable, Writable, Duplex } from "node:stream";
+import type { TarTransferOptions } from "./archive";
 import type { RouteProtection } from "./infra/route-protection";
 export type { BuildStrategy } from "@repo/core";
 
@@ -110,6 +111,8 @@ export interface BuildConfig {
   commitSha?: string;
   /** Absolute path to a local project directory (used instead of repoUrl for local projects) */
   localPath?: string;
+  /** Set by the platform only for a project-authorized host checkout. */
+  trustedGitRoot?: string;
   /** Inline catalog source, written inside a Cloud Docker workspace without
    * reading a path on the API host. Paths are relative to the shared build root. */
   inlineSourceFiles?: Array<{ path: string; content: string }>;
@@ -958,13 +961,7 @@ export interface CommandExecutor extends ExecOnly {
     localPath: string,
     remotePath: string,
     onLog?: (log: LogEntry) => void,
-    options?: {
-      excludes?: string[];
-      includes?: string[];
-      /** Paths added on top of the git-truth list to ship gitignored build
-       *  output (e.g. `.next`). See `TarTransferOptions.alsoInclude`. */
-      alsoInclude?: string[];
-    },
+    options?: TarTransferOptions,
   ): Promise<void>;
 
   /** Clean up connections / resources. */

@@ -6,6 +6,25 @@ export interface ContextUser {
   readonly id: string;
   readonly email: string;
   readonly name: string | null;
+  /** Only an explicit assertion from a trusted identity adapter counts. */
+  readonly emailVerified?: boolean;
+}
+
+export type AuthenticatedUser = {
+  id: string;
+  email?: string | null;
+  name?: string | null;
+  emailVerified?: boolean;
+};
+
+/** Keep authentication fields out of operation inputs and strip unrelated account data. */
+export function contextUser(user: AuthenticatedUser): ContextUser {
+  return Object.freeze({
+    id: user.id,
+    email: user.email ?? "",
+    name: user.name ?? null,
+    emailVerified: user.emailVerified === true,
+  });
 }
 
 export interface CredentialRestrictions {
@@ -50,11 +69,7 @@ export interface ExecutionContext {
 export function freezeContext(ctx: ExecutionContext): ExecutionContext {
   return Object.freeze({
     userId: ctx.userId,
-    user: Object.freeze({
-      id: ctx.user?.id ?? ctx.userId,
-      email: ctx.user?.email ?? "",
-      name: ctx.user?.name ?? null,
-    }),
+    user: contextUser(ctx.user ?? { id: ctx.userId }),
     organizationId: ctx.organizationId,
     role: ctx.role,
     membershipId: ctx.membershipId,

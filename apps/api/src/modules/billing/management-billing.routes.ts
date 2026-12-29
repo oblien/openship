@@ -27,6 +27,22 @@ r.get(
   },
 );
 r.post(
+  "/manage/trial",
+  {
+    tag: "billing:admin",
+    authorizationHandledByOperation: true,
+    auditHandledByOperation: true,
+    rateLimit: "billing-portal",
+    mcpExcluded: "Starting the one-time Manage trial requires the workspace owner.",
+  },
+  async (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json({
+      data: await operationData(c, getPlatformKernel().billing.startManagementTrial(operationContext(c))),
+    });
+  },
+);
+r.post(
   "/manage/checkout",
   {
     tag: "billing:admin",

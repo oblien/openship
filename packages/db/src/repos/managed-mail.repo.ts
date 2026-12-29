@@ -67,7 +67,7 @@ export function createManagedMailRepo(db: Database) {
       data: Partial<
         Pick<
           typeof accounts.$inferInsert,
-          "change" | "checkout" | "sendingBaseline" | "namespaceReady" | "sendingEnabled"
+          "change" | "checkout" | "sendingBaseline" | "namespaceReady" | "sendingEnabled" | "newsletterSetup"
         >
       >,
     ) {

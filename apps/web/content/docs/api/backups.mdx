@@ -60,6 +60,7 @@ curl -X POST "$OPENSHIP_URL/api/projects/proj_123/backup-policies" \
     payloadConfig: { type: 'object', description: 'Free-form payload options for the chosen payloadKind.', default: '{}' },
     preHook: { type: 'string', description: 'Shell command run before the backup.', default: 'null' },
     postHook: { type: 'string', description: 'Shell command run after the backup.', default: 'null' },
+    encryptionAtRest: { type: 'boolean', description: 'Encrypt backups before upload. Save run metadata, including the original organizationId and object keys, off the server. OpenShip Cloud manages the secret for Cloud backups. Self-hosted operators must keep the original BETTER_AUTH_SECRET separately and never share it.', default: 'false' },
     enabled: { type: 'boolean', description: 'Whether the policy is active.', default: 'true' },
   }}
 />
@@ -87,6 +88,7 @@ PATCH /api/backup-policies/:policyId
     preHook: { type: 'string | null', description: 'Command run before the backup.' },
     postHook: { type: 'string | null', description: 'Command run after the backup.' },
     hookTimeoutSeconds: { type: 'number', description: 'Timeout applied to pre/post hooks.' },
+    encryptionAtRest: { type: 'boolean', description: 'Encrypt new backups before upload. Save run metadata, including the original organizationId and object keys, off the server. OpenShip Cloud manages the secret for Cloud backups. Self-hosted operators must keep the original BETTER_AUTH_SECRET separately and never share it.' },
     enabled: { type: 'boolean', description: 'Enable or disable the policy.' },
     destinationId: { type: 'string', description: 'Repoint the policy at a different destination in your org.' },
   }}
@@ -167,7 +169,15 @@ POST /api/backup-runs/:runId/restore/prepare
   }}
 />
 
-The response is `{ data: { restoreId, confirmationToken } }`. Pass both to apply:
+The response is `{ data: { restoreId, confirmationToken } }`. Wait for `prepared` and review
+`restore.meta.integrity` in the stream snapshot before applying. The CLI shows this result
+when you run `openship backup run restore <runId> --follow`.
+
+- `sha256` means every artifact matched its recorded SHA-256 digest.
+- `size-only` means at least one artifact lacked a usable digest. Only its size was checked.
+- `deferred` means the backup policy disabled checksum verification during preparation.
+
+To proceed, pass the restore ID and confirmation token to apply:
 
 ```
 POST /api/backup-restores/:restoreId/apply
@@ -184,10 +194,22 @@ Cancel a staged or in-flight restore with `POST /api/backup-restores/:restoreId/
 
 ## Live progress (SSE)
 
-Both runs and restores expose a Server-Sent Events channel that emits a `snapshot` event with the current
-row immediately, then live `transition` / `progress` events, and a final `complete` event. Terminal
-statuses are `succeeded`, `failed`, `cancelled`, and `server_error`; the stream closes once one is reached
-(or right away if the row is already terminal).
+Both streams send an initial `snapshot` containing the current `run` or `restore`, then send updated
+snapshots as the saved state changes. Intermediate changes can be combined. Restore streams can also
+send transient `warning` events. On reconnect, read the latest snapshot for the verification result.
+
+During a restore, `GET /api/backup-restores/:restoreId` and stream snapshots can include
+`progress` with `phase`, `bytesProcessed`, `totalBytes`, `percent`, and an optional `etaSeconds`.
+The `preparing` counter covers only artifacts read for checksum verification. The `applying`
+counter starts over and covers all input bytes. ETA estimates the remaining read time from
+recent samples. It disappears when data stops moving or the input has been read. Even at
+100%, database replay and service startup may still be running. Wait for `succeeded`.
+
+At `prepared`, `bytesRestored` can already equal the total artifact size even though replacement
+hasn't started. Don't use it as a percentage of data written to the target.
+
+The stream sends `complete` and closes when the status reaches `succeeded`, `failed`, `cancelled`,
+or `server_error`, including when the initial snapshot is already terminal.
 
 ```
 GET /api/backup-runs/:runId/stream

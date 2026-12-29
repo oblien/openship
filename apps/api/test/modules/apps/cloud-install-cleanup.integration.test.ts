@@ -9,8 +9,7 @@ vi.mock("@repo/platform/engine/config/env", async (original) => {
       ...config.env,
       CLOUD_MODE: true,
       OBLIEN_API_URL: "https://provider.openship.test",
-      OBLIEN_CLIENT_ID: "test-control-plane",
-      OBLIEN_CLIENT_SECRET: "test-control-plane-secret",
+      OBLIEN_TOKEN: "test-control-plane",
     },
   };
 });

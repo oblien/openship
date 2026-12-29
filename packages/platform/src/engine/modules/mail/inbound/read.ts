@@ -20,6 +20,7 @@
  * paths with the raw host executor is the GH-562 bug class.
  */
 
+import { randomUUID } from "node:crypto";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { safeErrorMessage, shellQuote } from "@repo/core";
 import { repos, type MailInboundRule } from "@repo/db";
@@ -40,6 +41,8 @@ const HEADER_BYTES = 8192;
  * keeps it from becoming one alert per message.
  */
 const MAX_PER_TICK = 40;
+const MAILDIR_CHARS = "A-Za-z0-9._,:=-";
+const MAILDIR_FILENAME = new RegExp(`^[${MAILDIR_CHARS}]+$`);
 
 /**
  * Above this many messages in one tick for one rule, send ONE digest instead of N alerts.
@@ -69,35 +72,60 @@ export async function readCollectorFolder(
   folder: string,
   limit = MAX_PER_TICK,
 ): Promise<InboundMessage[]> {
-  // `|| true` so an empty or absent folder is an empty read, not a thrown command: a
-  // domain armed a moment ago has no `new/` until the first delivery creates it.
+  const { messages, failures } = await readCollectorBatch(serverId, folder, limit);
+  if (failures) throw new Error(collectorReadError(failures));
+  return messages;
+}
+
+function collectorReadError(failures: number): string {
+  return `Collector read failed for ${failures} message(s)`;
+}
+
+async function readCollectorBatch(serverId: string, folder: string, limit = MAX_PER_TICK) {
+  // Use a fresh delimiter so message content cannot be mistaken for a status record.
+  const marker = `__OPENSHIP_MSG_${randomUUID()}__`;
   const script =
     `set -e; d=${shellQuote(`${folder}/new`)}; [ -d "$d" ] || exit 0; ` +
-    `for f in $(ls -1 "$d" 2>/dev/null | head -n ${limit}); do ` +
-    `echo "__OPENSHIP_MSG__ $f"; head -c ${HEADER_BYTES} "$d/$f" 2>/dev/null || true; ` +
-    `echo; done`;
+    `[ -r "$d" ] && [ -x "$d" ] || exit 1; n=0; ` +
+    `for path in "$d"/*; do ` +
+    `[ "$n" -lt ${Math.max(0, Math.trunc(limit))} ] || break; ` +
+    `[ -f "$path" ] && [ ! -L "$path" ] || continue; ` +
+    `f=\${path##*/}; case "$f" in *[!${MAILDIR_CHARS}]*) continue ;; esac; ` +
+    `n=$((n+1)); ` +
+    `printf '%s %s\\n' '${marker} START' "$f"; ` +
+    `if head -c ${HEADER_BYTES} "$path" 2>/dev/null; then ` +
+    `printf '\\n%s\\n' '${marker} OK'; else printf '\\n%s\\n' '${marker} FAILED'; fi; done`;
 
-  const { output } = await runMailCommand(
-    serverId,
-    (flavor) => mailEngineCommand(flavor, `sh -c ${shellQuote(script)}`),
-    { timeout: 30_000 },
-  );
-
-  const out: InboundMessage[] = [];
-  for (const chunk of output.split("__OPENSHIP_MSG__ ").slice(1)) {
-    const nl = chunk.indexOf("\n");
-    if (nl < 0) continue;
-    const file = chunk.slice(0, nl).trim();
-    if (!file) continue;
-    out.push({ file, headers: parseHeaderBlock(chunk.slice(nl + 1)) });
+  let output: string;
+  try {
+    ({ output } = await runMailCommand(
+      serverId,
+      (flavor) => mailEngineCommand(flavor, `sh -c ${shellQuote(script)}`),
+      { timeout: 30_000 },
+    ));
+  } catch {
+    // Executor errors can include command output, including captured mail.
+    throw new Error("Collector read command failed");
   }
-  return out;
+
+  const messages: InboundMessage[] = [];
+  let failures = 0;
+  for (const chunk of output.split(new RegExp(`(?:^|\\n)${marker} START `)).slice(1)) {
+    const nl = chunk.indexOf("\n");
+    const end = chunk.lastIndexOf(`\n${marker} OK`);
+    if (nl < 0 || end <= nl || chunk.slice(end).trimEnd() !== `\n${marker} OK`) {
+      failures++;
+      continue;
+    }
+    messages.push({ file: chunk.slice(0, nl), headers: parseHeaderBlock(chunk.slice(nl + 1, end)) });
+  }
+  return { messages, failures };
 }
 
 /**
  * Delete handled messages. Batched into one exec, and never a wildcard.
  *
- * Filenames come from `ls` of a directory we own, but they are still interpolated into a
+ * Filenames come from a directory we own, but they are still interpolated into a
  * shell command on a root, host-networked container — so every one is individually
  * shell-quoted, and anything that does not look like a maildir filename is skipped rather
  * than quoted-and-hoped.
@@ -107,7 +135,7 @@ export async function deleteMessages(
   folder: string,
   files: readonly string[],
 ): Promise<void> {
-  const safe = files.filter((f) => /^[A-Za-z0-9._,:=-]+$/.test(f));
+  const safe = files.filter((f) => MAILDIR_FILENAME.test(f));
   if (safe.length === 0) return;
   const args = safe.map((f) => shellQuote(`${folder}/new/${f}`)).join(" ");
   await runMailCommand(serverId, (flavor) => mailEngineCommand(flavor, `rm -f ${args}`), {
@@ -161,7 +189,8 @@ export async function runInboundForServer(opts: {
       if (!state.token || !state.maildirPath) continue;
 
       const folder = collectorFolderPath(state.maildirPath, state.token);
-      const messages = await readCollectorFolder(serverId, folder);
+      const { messages, failures } = await readCollectorBatch(serverId, folder);
+      if (failures) errors.push(`${domain}: ${collectorReadError(failures)}`);
       read += messages.length;
       if (messages.length === 0) continue;
 

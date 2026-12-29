@@ -1,4 +1,6 @@
 "use client";
+
+import { hasOrganizationRole } from "@repo/core";
 import { useCallback, useState } from "react";
 import type { IngressConnection } from "@repo/contracts";
 import { Icon } from "@repo/ui/icons";
@@ -39,7 +41,7 @@ function ServerIngressContent({ serverId }: { serverId: string }) {
       return result.data?.role ?? "";
     }, []),
   );
-  const admin = ["admin", "owner"].includes(role.data ?? "");
+  const admin = hasOrganizationRole({ role: role.data }, "admin");
   const [open, setOpen] = useState(false),
     [confirm, setConfirm] = useState(false),
     [preferences, setPreferences] = useState(false);

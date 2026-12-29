@@ -1,10 +1,11 @@
+import { isGrantRestricted } from "@repo/core";
 import { repos, type Project } from "@repo/db";
 import type { ExecutionContext } from "../../context";
 import { authorization } from "./authorization";
 
 /** Apply before grouping, paging or counting projects for a restricted principal. */
 export function projectReadFilter(ctx: ExecutionContext) {
-  if (!ctx.tokenScope && ctx.role !== "restricted") return undefined;
+  if (!isGrantRestricted(ctx)) return undefined;
   const scope = { ...ctx, scopeMode: "fixed" as const };
   return (id: string) => authorization.checkPermissionOnResource(scope, {
     resourceType: "project", resourceId: id, action: "read",
@@ -18,6 +19,12 @@ export async function readableProjects<T extends { id: string }>(ctx: ExecutionC
   const visible: T[] = [];
   for (const row of rows) if (await canRead(row.id)) visible.push(row);
   return visible;
+}
+
+/** Use the same project scope for live server readings and their stored history. */
+export async function readableServerProjects(ctx: ExecutionContext, serverId: string) {
+  const projects = await repos.project.listActiveByServer(ctx.organizationId, serverId);
+  return (await readableProjects(ctx, projects)).map(({ id, name }) => ({ id, name }));
 }
 
 /** Enumerate a tenant's projects without the old 1,000-row ceiling, filtering before aggregation. */

@@ -5,6 +5,36 @@ import type { CommandExecutor } from "../src/types";
 import { CloudInfraProvider, type CloudProjectRoutingScope } from "../src/infra/cloud";
 import { cloudDockerProjectPaths } from "../src/runtime/cloud/docker-paths";
 
+/** Model a previous deploy that allowed the app privately while Edge still only has HTTPS. */
+export function managedRouteNetwork() {
+  type Rule = Parameters<Oblien["vms"]["network"]["addFirewallRule"]>[1];
+  let firewall = {
+    version: 1,
+    revision: 1,
+    private_ports: [443, 3000],
+    public_tcp_ports: [],
+    edge_separated: true,
+    edge_port_ranges: [{ start: 443, end: 443 }],
+  };
+  return {
+    get: vi.fn(async () => ({ public_access: true, ingress_ports: firewall.private_ports })),
+    getFirewall: vi.fn(async () => firewall),
+    addFirewallRule: vi.fn(async (rule: Rule) => {
+      if (rule.expected_revision !== firewall.revision) throw new Error("stale revision");
+      if (!rule.exposure?.includes("edge")) throw new Error("expected an Edge rule");
+      firewall = {
+        ...firewall,
+        revision: firewall.revision + 1,
+        edge_port_ranges: [
+          ...firewall.edge_port_ranges,
+          { start: rule.port, end: rule.end ?? rule.port },
+        ],
+      };
+      return firewall;
+    }),
+  };
+}
+
 /** Provider state for managed-route tests. All requests remain in memory. */
 export function managedRoutingFixture(): {
   namespace: string; workspaceId: string; projectId: string;
@@ -13,7 +43,7 @@ export function managedRoutingFixture(): {
   pages: Record<"list" | "get" | "create" | "deploy" | "enable" | "disable" | "delete" | "connectDomain" | "getDomain" | "renewSSL", Mock>;
   executor: Record<"exec" | "writeFile" | "rm", Mock>;
   scope: CloudProjectRoutingScope;
-  workspace: { network: Record<"get" | "update", Mock> };
+  workspace: { network: Record<"get" | "getFirewall" | "addFirewallRule", Mock> };
   routes: { set: Mock }; domain: { routes: Mock };
   client: Oblien; infra: CloudInfraProvider;
 } {
@@ -45,7 +75,7 @@ export function managedRoutingFixture(): {
     resolveTarget: vi.fn(async (_id, port) => { if (port !== 3000) throw new Error("unowned port"); return port; }),
     resolveUrl: vi.fn(async url => { if (url !== "http://127.0.0.1:3000") throw new Error("unowned or invalid upstream"); return 3000; }),
   };
-  const workspace = { network: { get: vi.fn(async () => ({ ingress_ports: [443] })), update: vi.fn(async () => ({ success: true })) } };
+  const workspace = { network: managedRouteNetwork() };
   const routes = { set: vi.fn(async () => ({ success: true })) };
   const domain = { routes: vi.fn(async () => ({ data: [...records.values()].flatMap(page => [
     { hostname: `${page.slug}.${page.domain}`, namespace: page.namespace, owner_type: "page", owner_id: page.id, is_custom: false },

@@ -21,7 +21,12 @@ See [Cloud compatibility](/docs/api/sdk/compatibility#cloud).
 verified access, connected-server count and saved subscription. These operations
 have no Cloud Space selector: one management subscription belongs to the organization.
 
-Use `purchaseManagement({ servers: 2, idempotencyKey })` to start a checkout or
+When `trial.status` is `eligible`, the verified workspace owner can call
+`billing.startManagementTrial()` once. It takes no arguments and returns
+the updated management state. An active or expired trial includes `trial.endsAt`
+in UTC. Retrying while active keeps the same deadline.
+
+Use `purchaseManagement({ servers: 3, idempotencyKey })` to start a checkout or
 review an allowance change. Reuse the key after an uncertain response. The server
 calculates prices and Cloud inclusion; callers cannot supply offers or namespaces.
 For a returned quote, call `confirmManagementChange({ quoteId })` after review.
@@ -488,7 +493,8 @@ An administrator can import a report with `{ credentialId, month }` for an opted
 
 | Operation | SDK | REST API |
 | --- | --- | --- |
-| Read hosted management pricing, paid access and the connected-server allowance. | `billing.getManagement()` | `GET /api/billing/manage`<br />`billing:read` |
+| Read hosted management pricing, trial eligibility, access and the connected-server allowance. | `billing.getManagement()` | `GET /api/billing/manage`<br />`billing:read` |
+| Start a one-month Manage Basic trial as the verified workspace owner. No card required. | `billing.startManagementTrial()` | `POST /api/billing/manage/trial`<br />`billing:admin` |
 | Create or recover a Manage checkout, or quote an allowance change, using an idempotency key. | `billing.purchaseManagement(input)` | `POST /api/billing/manage/checkout`<br />`billing:admin` |
 | Confirm the reviewed allowance quote; paid upgrades activate only after settlement. | `billing.confirmManagementChange(input)` | `POST /api/billing/manage/change`<br />`billing:admin` |
 | Resume the saved Manage checkout without creating another payment. | `billing.resumeManagementCheckout()` | `POST /api/billing/manage/checkout/resume`<br />`billing:admin` |

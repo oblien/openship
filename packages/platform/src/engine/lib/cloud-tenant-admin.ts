@@ -21,10 +21,14 @@ export function createTenantCloudAdmin(organizationId: string, namespace: string
     if (workspace.namespace !== namespace) throw deny();
     return workspace;
   };
+  // This relay manages VM exports. Uploaded Pages in the same namespace
+  // belong to the project's deployment and teardown paths.
+  const ownsExport = (page: { namespace?: string | null; uploadId?: string | null }) =>
+    page.namespace === namespace && page.uploadId == null;
   const requirePage = async (slug: string) => {
     validateId(slug);
     const result = await admin.pages.get(slug);
-    if (result.page.namespace !== namespace) throw deny();
+    if (!ownsExport(result.page)) throw deny();
     return result;
   };
   const domainRoutes = async () => {
@@ -36,22 +40,24 @@ export function createTenantCloudAdmin(organizationId: string, namespace: string
       const result = await admin.pages.list();
       const owned = [];
       for (const summary of result.pages) {
-        if (summary.namespace != null && summary.namespace !== namespace) continue;
-        // Some provider endpoints return summaries. Resolve omitted namespace
-        // fields server-side before returning any metadata to the customer.
-        const page = summary.namespace == null ? (await admin.pages.get(summary.slug)).page : summary;
-        if (page.namespace === namespace) owned.push(page);
+        if (summary.uploadId != null || (summary.namespace != null && summary.namespace !== namespace)) continue;
+        // Resolve summaries that omit the owner or source before returning them.
+        const page = summary.namespace == null || !summary.source_vm_id ? (await admin.pages.get(summary.slug)).page : summary;
+        if (ownsExport(page)) owned.push(summary.namespace == null ? page : summary);
       }
       return { ...result, pages: owned };
     },
     get: requirePage,
     create: async (input) => {
+      // This relay authorizes VM exports only. Uploads require a verified release receipt.
+      if (!input.vm_id || input.uploadId !== undefined) throw deny();
       if (input.slug) validateId(input.slug);
       await requireWorkspace(input.vm_id);
       await assertCloudCanSpend(organizationId, workspaceId);
       return admin.pages.create({ ...input, namespace });
     },
     deploy: async (slug, input) => {
+      if (!input.vm_id || input.uploadId !== undefined) throw deny();
       const { page } = await requirePage(slug);
       await requireWorkspace(input.vm_id);
       if (page.source_vm_id === input.vm_id) await assertCloudCanDeploy(organizationId, workspaceId, input.vm_id);
@@ -81,8 +87,9 @@ export function createTenantCloudAdmin(organizationId: string, namespace: string
     },
     setRoutes: async (hostname, input) => {
       const normalized = hostname.trim().toLowerCase();
-      const owned = (await domainRoutes()).data.some((route) => route.hostname.toLowerCase() === normalized);
-      if (!owned) throw deny();
+      const owner = (await domainRoutes()).data.find((route) => route.hostname.toLowerCase() === normalized);
+      if (!owner) throw deny();
+      if (owner.owner_type === "page" && !owner.is_custom) await requirePage(owner.slug);
       if (input.static) await requirePage(input.static.page);
       const workspaces = new Set<string>();
       for (const rule of input.routes ?? []) {

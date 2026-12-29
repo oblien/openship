@@ -19,7 +19,7 @@ import { createDirectChatTransport, directConnectionId } from "./transport/direc
 import type { ChatTransport, HostEvent } from "./transport/types";
 import { AppError } from "@repo/core";
 import { createChatCommands } from "./chat-apps-commands";
-import { enabled, fail, fingerprint, nonce, owned, session } from "./chat-apps-common";
+import { canManageChatApps, enabled, fail, fingerprint, nonce, owned, session } from "./chat-apps-common";
 import { unlinkIdentity } from "./chat-apps-access";
 import { createChatAssistant } from "./chat-assistant";
 import { assistant, type createAssistantRuntime } from "../assistant/assistant.service";
@@ -239,13 +239,12 @@ export function createChatApps(
     async status(ctx: RequestContext): Promise<ChatAppsStatus> {
       // Read-only metadata uses the route's ordinary settings:read authorization.
       // All credential/consent/mutation methods retain their session-only gate.
-      const canManage = ctx.role === "owner" || ctx.role === "admin";
       return {
         organizationId: ctx.organizationId,
         connections: await Promise.all(
           (await repos.chatApps.list(ctx.organizationId)).map((c) => view(c, ctx.userId)),
         ),
-        canManage,
+        canManage: canManageChatApps(ctx),
       };
     },
     async create(ctx: RequestContext, origin: string, input: ChatAppCreate) {

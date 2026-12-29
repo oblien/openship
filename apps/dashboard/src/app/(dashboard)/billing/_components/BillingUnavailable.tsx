@@ -28,7 +28,7 @@ export function UnavailablePanel({
   title: string;
   description: string;
   icon?: IconName;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <section className="rounded-2xl bg-card p-5">
@@ -41,7 +41,7 @@ export function UnavailablePanel({
           <p className="mt-1 max-w-xl text-sm text-muted-foreground">{description}</p>
         </div>
       </div>
-      <div className="mt-5 flex flex-wrap items-center gap-2">{children}</div>
+      {children && <div className="mt-5 flex flex-wrap items-center gap-2">{children}</div>}
     </section>
   );
 }
@@ -123,7 +123,7 @@ export function BillingUnavailable({ reason }: { reason: BillingUnavailableReaso
         <Button asChild>
           <Link href="/login">{t.billing.unavailable.signInRequired.signIn}</Link>
         </Button>
-      ) : (
+      ) : reason !== "billing-forbidden" && (
         <Button variant="secondary" onClick={handleRetry}>
           {t.billing.unavailable.unreachable.tryAgain}
         </Button>

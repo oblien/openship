@@ -37,6 +37,8 @@ export type PolicyId =
   | "webhook-ingress"
   | "webhook-flood"
   | "billing-portal"
+  | "static-ticket"
+  | "static-publish"
   | "mail-test-send"
   | "support-contact"
   | "support-reply"
@@ -204,6 +206,20 @@ export const POLICIES: Record<PolicyId, RateLimitPolicy> = {
     windowMs: MINUTE_MS,
     subject: "org",
     description: "Stripe portal / checkout creation — per-org.",
+  },
+  "static-ticket": {
+    id: "static-ticket",
+    limit: 15,
+    windowMs: 60 * MINUTE_MS,
+    subject: "org",
+    description: "Bound pending Pages uploads independently of completed publications.",
+  },
+  "static-publish": {
+    id: "static-publish",
+    limit: 10,
+    windowMs: 60 * MINUTE_MS,
+    subject: "org",
+    description: "Free static publications and replacements across all Cloud spaces in the account.",
   },
   "mail-test-send": {
     id: "mail-test-send",

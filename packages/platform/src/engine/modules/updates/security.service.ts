@@ -20,7 +20,11 @@ import {
 import type { ApplySecurityInput, ProjectSecurityResult } from "@repo/contracts";
 import { repos, db, tryAcquireAdvisoryLock } from "@repo/db";
 import type { ExecutionContext } from "../../../context";
-import { assertNotControlPlane, assertResourceInOrg } from "../../lib/resource-access";
+import {
+  assertNotControlPlane,
+  assertResourceInOrg,
+  isControlPlaneProject,
+} from "../../lib/resource-access";
 import { withProjectStateLock } from "../../lib/project-runtime-lock";
 import { authorization } from "../../lib/authorization";
 import { buildBackgroundContext } from "../../lib/background-context";
@@ -416,7 +420,10 @@ async function scanSecurityAdvisoriesWork(
       await mark(project.organizationId);
       const status = await projectSecurityStatus(ctx, project.id, feed);
       if (!(await repos.securityAdvisory.checksEnabled(project.organizationId))) continue;
-      if (status.unknownServices.length) organizations.set(project.organizationId, true);
+      // The overview never lists the control plane, so its unchecked services
+      // must not leave the workspace scan partial with no project to explain it.
+      if (status.unknownServices.length && !isControlPlaneProject(project))
+        organizations.set(project.organizationId, true);
       for (const finding of status.findings) {
         const save = await notification.prepare({
           organizationId: project.organizationId,

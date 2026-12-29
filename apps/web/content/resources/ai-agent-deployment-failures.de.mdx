@@ -1,0 +1,30 @@
+---
+title: "Vom fehlgeschlagenen Deployment zum Pull-Request-Entwurf"
+description: "Richte einen OpenShip-Agenten ein, der den Build-Fehler untersucht, Belege zeigt und auf GitHub eine Änderung zur Prüfung vorschlägt."
+date: "2026-12-18"
+category: "Guide"
+imageAlt: "Ein Pull-Request-Entwurf korrigiert den Import von Cart im Checkout"
+author: "OpenShip Team"
+---
+
+Der Shop-Build scheitert mit `Cannot find module './Cart'`. Kunden nutzen noch die letzte Version. Ein Neustart könnte den Betrieb unterbrechen und der Import bliebe beim nächsten Build fehlerhaft.
+
+## Beginne mit dem Build-Log
+
+Erstelle unter **AI Agents → Automations** den Auslöser **Deployment failed** für die Staging-App. Wähle einen [Agenten mit Lesezugriff](/blog/mcp-agent-permissions), erlaube ihm, die relevanten Quellpfade zu lesen, und wähle **Investigate & notify**. Gib ihm eine konkrete Aufgabe.
+
+> Finde den ersten Fehler im fehlgeschlagenen Build. Zitiere die relevante Logzeile, nenne den Commit und vergleiche den Import mit den Dateien dieses Commits. Falls die Ursache unklar bleibt, erkläre, was fehlt.
+
+Aktiviere den Ablauf für den nächsten Fehler. Hier importiert `src/checkout.tsx` aus `./Cart`, die Datei liegt inzwischen unter `src/ui/Cart.tsx`. Eine Änderung in einer Zeile reicht aus.
+
+## Prüfe den Vorschlag
+
+Wähle für künftige Fehler **Ask before fixing** und erlaube **Open a pull request**. Verbinde das GitHub-Repository der App und erteile Schreibrechte nur für Pfade, die der Agent ändern darf. Prüfe den Ablauf nach geänderten Rechten und aktiviere ihn erneut.
+
+Prüfe Basis-Commit und Diff im Chat oder unter **Run history**. Hier sollte sich nur der Import auf `./ui/Cart` ändern. Hat sich die Basis geändert, untersuche den neueren Commit.
+
+## Teste die Korrektur auf Staging
+
+Mit deiner Zustimmung entstehen ein Branch und ein Pull-Request-Entwurf. Führe den Build aus, teste den Checkout und prüfe den Diff vor dem Merge. Kontrolliere nach dem [Staging-Deployment](/blog/deploy-with-ai-agent), ob der neue Commit läuft.
+
+Für eine laufende App, die nicht mehr antwortet, nutze eine [eigene Automatisierung zur Dienstüberwachung](/docs/dashboard/assistant#automations).

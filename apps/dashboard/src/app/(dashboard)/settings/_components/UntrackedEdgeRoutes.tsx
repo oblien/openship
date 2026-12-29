@@ -1,6 +1,5 @@
 "use client";
 
-import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 /**
@@ -26,48 +25,21 @@ import { useCallback, useEffect, useState } from "react";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { useToast } from "@/context/ToastContext";
 import { ApiError, getApiErrorMessage, systemApi, type EdgeOrphanScan, type UntrackedEdgeSite } from "@/lib/api";
-import { authClient, useSession } from "@/lib/auth-client";
+import { useInstanceAdmin } from "@/context/AuthContext";
 import { SettingsSection } from "./SettingsSection";
-
-/** Same narrow cast DataTransferTab uses to reach the org plugin's member list. */
-const orgClient = (authClient as unknown as {
-  organization: {
-    listMembers: () => Promise<{ data?: { members?: Array<{ userId: string; role: string }> } }>;
-  };
-}).organization;
 
 export function UntrackedEdgeRoutes() {
   const { t } = useI18n();
   const { showToast } = useToast();
-  const { data: session } = useSession();
+  const isInstanceAdmin = useInstanceAdmin();
   const copy = t.settings.edgeOrphans;
 
-  const [isOwner, setIsOwner] = useState<boolean | null>(null);
   const [scan, setScan] = useState<EdgeOrphanScan | null>(null);
-  /** The scan spans every org, so the API gates it on the INSTANCE admin role, which
-   *  an org owner need not have. Hide rather than explain — same rule as non-owners. */
+  // The API can deny access after a session was issued.
   const [forbidden, setForbidden] = useState(false);
   const [loading, setLoading] = useState(false);
   const [confirming, setConfirming] = useState<UntrackedEdgeSite | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    orgClient
-      .listMembers()
-      .then((res) => {
-        if (cancelled) return;
-        const me = res.data?.members?.find((m) => m.userId === session?.user?.id);
-        setIsOwner(me?.role === "owner");
-      })
-      .catch((diagnosticFailure) => {
-        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/settings/_components/UntrackedEdgeRoutes");
-        if (!cancelled) setIsOwner(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [session?.user?.id]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -92,8 +64,8 @@ export function UntrackedEdgeRoutes() {
 
   // Owner-only, so don't spend an edge read until we know.
   useEffect(() => {
-    if (isOwner === true) void refresh();
-  }, [isOwner, refresh]);
+    if (isInstanceAdmin) void refresh();
+  }, [isInstanceAdmin, refresh]);
 
   const remove = async (site: UntrackedEdgeSite) => {
     setRemoving(site.hostname);
@@ -113,8 +85,7 @@ export function UntrackedEdgeRoutes() {
     }
   };
 
-  // Same rule as DataTransferTab: non-owners see nothing rather than a denied card.
-  if (isOwner !== true || forbidden) return null;
+  if (!isInstanceAdmin || forbidden) return null;
   // Nothing to report and nothing to explain — don't take up space on the tab.
   if (scan?.scanned && scan.orphans.length === 0 && !loading) return null;
 

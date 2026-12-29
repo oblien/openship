@@ -22,6 +22,7 @@ import {
   resolveExecutionAuthority,
 } from "@repo/platform/engine/lib/execution-authority";
 import { checkPermissionOnResource } from "@repo/platform/engine/lib/authorization";
+import { deploymentPermission } from "@repo/platform";
 import { createExecutionToken } from "@repo/platform/engine/modules/tokens/token.service";
 import { ownedAgent, validateAgentGrants } from "./agent-access";
 import { encrypt, decrypt } from "@repo/platform/engine/lib/encryption";
@@ -195,12 +196,7 @@ export function createAssistantAutomations(
       !project ||
       !(await checkPermissionOnResource(
         { ...ctx, scopeMode: "fixed" },
-        {
-          resourceType: "project",
-          resourceId: projectId,
-          action: write ? "write" : "read",
-          ...(write ? { capability: "deployments:trigger" as const } : {}),
-        },
+        write ? deploymentPermission(projectId) : { resourceType: "project", resourceId: projectId, action: "read" },
       ))
     )
       throw fail("This app is not available with your current access.", 403);

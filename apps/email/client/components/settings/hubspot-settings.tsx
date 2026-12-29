@@ -78,11 +78,18 @@ export function HubSpotChoices({ options, update }: { options: Options; update: 
         </p>
         {group(fields)}
         {options.includeBody && (
-          <p className="text-xs text-muted-foreground">Plain text only, including any quoted conversation.</p>
+          <p className="text-xs text-muted-foreground">
+            Only the first 32,000 characters of plain text sync, including quoted replies.
+          </p>
         )}
         {options.includeAttachments && (
           <p className="text-xs text-muted-foreground">
-            Up to 10 private files per email, 2 MB each and 5 MB total. Inline images are skipped.
+            Up to 10 private files per email, 2 MiB each and 5 MiB total. Inline images are skipped.
+          </p>
+        )}
+        {(options.includeBody || options.includeAttachments) && (
+          <p className="text-xs text-muted-foreground">
+            For messages over 8 MiB including encoding, HubSpot receives neither text nor attachments.
           </p>
         )}
       </div>

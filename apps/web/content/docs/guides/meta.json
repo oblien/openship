@@ -6,6 +6,7 @@
     "---Deploy code---",
     "deploy-from-github",
     "deploy-local-folder",
+    "free-static-hosting",
     "deploy-template-or-url",
     "deploy-button",
     "compose-multi-service",

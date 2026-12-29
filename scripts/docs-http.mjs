@@ -113,19 +113,30 @@ function bind(pattern, resolved, bindings) {
   }
 }
 
-// Only the path manifest may contribute imported values. Read its literal
-// declarations without loading contracts, provider SDKs or server configuration.
-const contractPaths = new Map();
-const manifest = new URL("../packages/contracts/src/provider-paths.ts", import.meta.url);
-const pathSource = ts.createSourceFile(manifest.pathname, readFileSync(manifest, "utf8"), ts.ScriptTarget.Latest);
-for (const statement of pathSource.statements) {
-  if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const) ||
-      !statement.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
-  for (const declaration of statement.declarationList.declarations) {
-    if (ts.isIdentifier(declaration.name))
-      contractPaths.set(declaration.name.text, value(declaration.initializer, contractPaths));
+// Resolve only the allowlisted manifests. Follow local constants without
+// executing application code or exposing private bindings to route modules.
+function pathManifest(path) {
+  const manifest = new URL(path, import.meta.url);
+  const source = ts.createSourceFile(manifest.pathname, readFileSync(manifest, "utf8"), ts.ScriptTarget.Latest);
+  const locals = new Map();
+  const paths = new Map();
+  for (const statement of source.statements) {
+    if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+    const exported = statement.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+    for (const { name, initializer } of statement.declarationList.declarations) {
+      if (!ts.isIdentifier(name)) continue;
+      const resolved = value(initializer, locals);
+      locals.set(name.text, resolved);
+      if (exported) paths.set(name.text, resolved);
+    }
   }
+  return paths;
 }
+
+const pathManifests = new Map([
+  ["@repo/contracts", pathManifest("../packages/contracts/src/provider-paths.ts")],
+  ["@repo/core", pathManifest("../packages/core/src/upload-policy.ts")],
+]);
 
 export function moduleHttpSurface(file, text, mounts = new Map()) {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
@@ -268,13 +279,14 @@ export function moduleHttpSurface(file, text, mounts = new Map()) {
   }
   const bindings = new Map();
   for (const statement of source.statements) {
-    if (!ts.isImportDeclaration(statement) || statement.moduleSpecifier.text !== "@repo/contracts" ||
-        statement.importClause?.isTypeOnly) continue;
+    if (!ts.isImportDeclaration(statement) || statement.importClause?.isTypeOnly) continue;
+    const paths = pathManifests.get(statement.moduleSpecifier.text);
+    if (!paths) continue;
     const imports = statement.importClause?.namedBindings;
     if (!imports || !ts.isNamedImports(imports)) continue;
     for (const item of imports.elements) {
       const name = (item.propertyName ?? item.name).text;
-      if (!item.isTypeOnly && contractPaths.has(name)) bindings.set(item.name.text, contractPaths.get(name));
+      if (!item.isTypeOnly && paths.has(name)) bindings.set(item.name.text, paths.get(name));
     }
   }
   visit(source, bindings);

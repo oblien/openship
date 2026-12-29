@@ -23,6 +23,8 @@ const change = (): DeploymentRoleChanges => ({
   expectedProjectUpdatedAt: stamp,
   roles: [{ name: "queue", kind: "worker", command: "exec worker", replicas: 3 }],
 });
+const admit = () => repo.create({ ...deploy, queuedBuild: { roleChanges: change() } });
+
 beforeAll(async () => {
   await migrate(db, { migrationsFolder: fileURLToPath(new URL("../../drizzle", import.meta.url)) });
   await client.exec("SET session_replication_role = replica");
@@ -49,7 +51,7 @@ beforeEach(async () => {
 });
 describe("atomic runtime role configuration admission", () => {
   it("commits desired roles, the immutable deployment and its queue entry together", async () => {
-    const dep = await repo.create(deploy, undefined, undefined, change());
+    const dep = await admit();
     expect(dep?.trigger).toBe("configuration");
     expect((await db.select().from(schema.project))[0].roles).toEqual(change().roles);
     expect(await repo.findBuildSessionByDeploymentId(dep!.id)).toMatchObject({ status: "queued" });
@@ -59,7 +61,7 @@ describe("atomic runtime role configuration admission", () => {
       .update(schema.project)
       .set({ updatedAt: new Date(stamp.getTime() + 1) })
       .where(eq(schema.project.id, "project"));
-    await expect(repo.create(deploy, undefined, undefined, change())).rejects.toMatchObject({
+    await expect(admit()).rejects.toMatchObject({
       code: "ROLE_CONFIGURATION_CHANGED",
     });
     expect((await db.select().from(schema.deployment)).map((row) => row.id)).toEqual(["active"]);
@@ -68,7 +70,7 @@ describe("atomic runtime role configuration admission", () => {
   });
   it("does not overwrite desired roles when another deployment already owns admission", async () => {
     await repo.create(deploy);
-    expect(await repo.create(deploy, undefined, undefined, change())).toBeUndefined();
+    expect(await admit()).toBeUndefined();
     expect((await db.select().from(schema.project))[0].roles).toBeNull();
   });
 });

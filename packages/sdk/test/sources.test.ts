@@ -26,7 +26,7 @@ function server(scanOverrides: Record<string, unknown> = {}) {
     commands.push({ path, body: JSON.parse(String(init?.body ?? "{}")) });
     if (path === "/api/projects/folder/session") return Response.json({
       sessionId: "session/opaque", expiresAt: Date.now() + 60_000,
-      upload: { url: "https://storage.test/source-upload", absoluteUrl: "https://storage.test/source-upload", method: "POST", headers: { Authorization: "upload-credential" }, requiresAuth: false, withCredentials: false },
+      upload: { url: "https://storage.test/source-upload", absoluteUrl: "https://storage.test/source-upload", method: "POST", headers: { Authorization: "upload-credential", ...(scanOverrides.artifact ? { "Content-Type": "application/zip" } : {}) }, requiresAuth: false, withCredentials: false },
     });
     if (path === "/api/projects/folder/scan/session%2Fopaque") return Response.json({
       success: true, name: "detected", stack: "node", startCommand: "node index.js", port: 3000,
@@ -41,11 +41,42 @@ function server(scanOverrides: Record<string, unknown> = {}) {
   });
   return {
     client: new OpenshipClient({ baseUrl: "https://ship.test", token: "api-credential", fetch: fetcher }),
-    fetcher, commands, tar: () => gunzipSync(archive!).toString(),
+    fetcher, commands, bytes: () => archive, tar: () => gunzipSync(archive!).toString(),
   };
 }
 
 describe("SDK source deployments", () => {
+  it.each(["application/gzip", "application/zip"])("streams the exact %s size through the authenticated relay", async type => {
+    const sessionId = "abcdefghijklmnopqrstuv_-";
+    const url = `projects/folder/upload/${sessionId}`;
+    const absoluteUrl = `https://ship.test/api/${url}`;
+    const fetcher = vi.fn(async (request: string, init?: RequestInit) => {
+      if (request.endsWith("/folder/session")) return Response.json({
+        sessionId, expiresAt: Date.now() + 60_000,
+        upload: { url, absoluteUrl, method: "POST", requiresAuth: true, withCredentials: true,
+          headers: { "x-upload-ticket": "once", "Content-Type": type } },
+      });
+      expect(request).toBe(absoluteUrl);
+      const headers = new Headers(init?.headers);
+      expect(headers.get("authorization")).toBe("Bearer api-credential");
+      expect(headers.get("x-upload-ticket")).toBe("once");
+      expect(headers.get("content-type")).toBe(type);
+      const bytes = await new Response(init?.body).arrayBuffer();
+      expect(bytes.byteLength).toBeGreaterThan(0);
+      expect(headers.get("content-length")).toBe(String(bytes.byteLength));
+      return new Response(null, { status: 204 });
+    });
+    const ship = new OpenshipClient({ baseUrl: "https://ship.test", token: "api-credential", fetch: fetcher });
+    if (type === "application/zip") {
+      const path = join(await directory(), "Demo.zip");
+      await writeFile(path, Buffer.from([80, 75, 0, 255]));
+      await ship.sources.stage({ source: { type: "artifact", path } });
+    } else {
+      await ship.sources.stage({ source: { type: "files", files: { "index.html": "hello" } } });
+    }
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it("preserves the scanned PHP version through project creation", async () => {
     const s = server({ runtimeImage: "custom/runtime:83", runtimeVersion: "8.3", stack: "laravel", projectType: "app", packageManager: "composer", installCommand: "composer install", buildImage: "php:8.3-cli-bookworm", services: [] });
     await s.client.deploy({ source: { type: "files", files: { "composer.json": "{}" } } });
@@ -197,5 +228,36 @@ describe("SDK source deployments", () => {
       services: [{ name: "web", ports: "3000" }],
     }));
     await expect(ship.sources.scan("session")).rejects.toThrow("Invalid source scan response");
+  });
+  it("streams an unchanged publish ZIP and creates a Docker web deployment", async () => {
+    const path = join(await directory(), "Demo.zip");
+    const bytes = Buffer.from([80, 75, 0, 255]);
+    await writeFile(path, bytes);
+    const artifact = { kind: "dotnet", entry: "Demo.dll", runtime: "ASP.NET Core 8.0", digest: "digest" };
+    const s = server({ artifact, stack: "docker", projectType: "docker", runtimeMode: "docker",
+      startCommand: "", services: [], packageManager: "dotnet", port: 8080 });
+    const result = await s.client.deploy({ source: { type: "artifact", path, entry: "Demo.dll" } });
+    expect(s.bytes()).toEqual(bytes);
+    expect(s.commands[0]?.body).toMatchObject({ artifact: true });
+    expect(s.commands.find(command => command.path === "/api/projects/ensure")?.body)
+      .toMatchObject({ hasServer: true, port: 8080, framework: "docker", projectType: "docker" });
+    expect(s.commands[1]?.body).toEqual({ entry: "Demo.dll" });
+    expect(result.artifact).toEqual(artifact);
+  });
+
+  it("never sends the ZIP to an older server that only accepts source folders", async () => {
+    const path = join(await directory(), "Demo.zip");
+    await writeFile(path, "application");
+    const s = server();
+    await expect(s.client.deploy({ source: { type: "artifact", path } })).rejects.toThrow(/does not support artifact uploads/);
+    expect(s.fetcher).toHaveBeenCalledTimes(1);
+    expect(s.bytes()).toBeUndefined();
+  });
+
+  it("refuses multi-service options before opening an artifact upload", async () => {
+    const s = server();
+    await expect(s.client.deploy({ source: { type: "artifact", path: "Demo.zip" }, serviceIds: ["svc"] }))
+      .rejects.toThrow(/single application/);
+    expect(s.fetcher).not.toHaveBeenCalled();
   });
 });

@@ -4,6 +4,7 @@ export * from "./docker-swarm";
 export * from "./actions";
 export * from "./action-capabilities";
 export * from "./stacks";
+export * from "./static-site";
 export * from "./package-manager-version";
 export * from "./runtime-image";
 export * from "./stack-roles";
@@ -113,6 +114,7 @@ export * from "./analytics-domain";
 export * from "./deployment-events";
 export * from "./deployment-resource-issue";
 export * from "./operation-limits";
+export * from "./upload-policy";
 export type { ExecutionAuthority } from "./execution-authority";
 export * from "./sse";
 export * from "./infrastructure";
@@ -163,7 +165,7 @@ export * from "./git-providers";
 export * from "./server-purchase";
 
 export * from "./providers/accounts";
-export { AWS_ADMINISTRATOR_POLICY_ARN, AWS_IAM_ROLE_ARN } from "./providers/aws/account";
+export { AWS_ADMINISTRATOR_POLICY_ARN, AWS_IAM_ROLE_ARN, AWS_LAMBDA_CONNECTOR_ARN } from "./providers/aws/account";
 export { isGoogleProjectId, isGoogleServiceAccountKey } from "./providers/gcp/account";
 export { isAzureAccountId, isAzureResourceGroupName } from "./providers/azure/account";
 export {

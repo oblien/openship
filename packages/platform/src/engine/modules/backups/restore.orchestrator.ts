@@ -37,6 +37,7 @@ import { promisify } from "node:util";
 import { repos, type BackupRestore, type BackupRun, type BackupRestoreStatus } from "@repo/db";
 import { liveContainerForService } from "../services/service-container";
 import {
+  BACKUP_ENCRYPTION,
   HashingPassthrough,
   headBackupArtifact,
   openBackupArtifact,
@@ -53,9 +54,10 @@ import {
   type ServiceHandle,
 } from "@repo/adapters";
 import { staticReleaseDir, usableRef } from "../deployments/rollback/restore-plan";
+import { restoreProgress } from "./progress";
 import { serviceHandleFor, withContainerEnv } from "./service-handle";
 import { resolveSourceExecutor } from "./source-platform";
-import { resolveProjectBackupSource } from "./project-source";
+import { assertBackupCommandAccess, resolveProjectBackupSource } from "./project-source";
 import {
   disposeRuntime,
   resolveDeploymentPlatform,
@@ -537,7 +539,8 @@ export class RestoreOrchestrator {
     patch: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
     const row = await repos.backupRestore.findById(restoreId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/backups/restore.orchestrator"); return undefined; });
-    return { ...(row ? this.metaOf(row) : {}), ...patch };
+    const { _byteProgress, ...meta } = row ? this.metaOf(row) : {};
+    return { ...meta, ...patch };
   }
 
   /**
@@ -612,7 +615,10 @@ export class RestoreOrchestrator {
       const verification = await this.verifyArtifacts(
         destination,
         artifacts,
-        config?.verifyOnPrepare !== false,
+        // Authenticate the entire encrypted stream before stopping a service,
+        // including when ordinary digest verification has been deferred.
+        config?.verifyOnPrepare !== false ||
+          artifacts.some((artifact) => artifact.metadata?.encryption === BACKUP_ENCRYPTION),
         restoreId,
       );
 
@@ -885,6 +891,10 @@ export class RestoreOrchestrator {
     let verifiedBytes = 0;
     let hashed = 0;
     const sizeOnly: string[] = [];
+    const progress = restoreProgress("preparing",
+      artifacts.reduce((sum, a) => verify && normalizeDigest(a.sha256) ? sum + a.sizeBytes : sum, 0),
+      sample => repos.backupRestore.recordProgress(restoreId, sample),
+    );
 
     for (const artifact of artifacts) {
       // Presence + size first: it's one cheap round trip, and a pruned artifact
@@ -909,7 +919,7 @@ export class RestoreOrchestrator {
         continue;
       }
 
-      const hasher = new HashingPassthrough();
+      const hasher = new HashingPassthrough({ onBytes: n => progress(verifiedBytes + n) });
       await pipelineP(await openBackupArtifact(destination, artifact), hasher, discardingSink());
       const { sha256, bytesWritten } = hasher.summary();
       if (sha256 !== expected) {
@@ -1155,6 +1165,10 @@ export class RestoreOrchestrator {
       let wroteInto: string | null = null;
       try {
         let bytesRestored = 0;
+        const progress = restoreProgress("applying",
+          artifacts.reduce((sum, a) => sum + a.sizeBytes, 0),
+          sample => repos.backupRestore.recordProgress(restoreId, sample),
+        );
         for (const [index, recorded] of artifacts.entries()) {
           // Checkpoint 3 — between producers. Honored, and it carries whatever
           // the previous artifact already wrote, so a multi-volume restore
@@ -1162,10 +1176,15 @@ export class RestoreOrchestrator {
           if (index > 0) await this.throwIfCancelRequested(restoreId, wroteInto);
 
           const producer = resolveProducer(recorded.payloadKind);
+          // Volume receivers opt in only when they can hold the destination until
+          // beforeReplace finishes. Other receivers still verify after the write.
+          const staged =
+            producer.stagesRestore === true ||
+            (producer.kind === "volume" && executor.defersDestinationWrite === true);
           const expected = normalizeDigest(recorded.sha256);
           // Reuse the download hash for both staged and streaming restores.
           // The object may have changed since prepare.
-          const hasher = new HashingPassthrough();
+          const hasher = new HashingPassthrough({ onBytes: n => progress(bytesRestored + n) });
           let download: Promise<void> | undefined;
           const targetLabel = this.artifactTargetLabel(recorded, serviceHandle);
           const beginWrite = async () => {
@@ -1208,12 +1227,12 @@ export class RestoreOrchestrator {
                     observeCaughtError(diagnosticFailure, "platform/engine/modules/backups/restore.orchestrator");
                   });
                   // A streaming helper may clear its target before reading the first byte.
-                  if (!producer.stagesRestore) await beginWrite();
+                  if (!staged) await beginWrite();
                   return hasher;
                 },
               },
               {
-                beforeReplace: producer.stagesRestore ? beforeReplace : undefined,
+                beforeReplace: staged ? beforeReplace : undefined,
                 clearTarget: recorded.payloadKind === "path"
                   ? typeof recorded.metadata.path === "string" && replacePaths.includes(normalizeBackupPath(recorded.metadata.path))
                   : clearsTarget(recorded.payloadKind, null),
@@ -1240,7 +1259,7 @@ export class RestoreOrchestrator {
           }
           // Null when the producer didn't drain the stream (a pg_restore that
           // stops early, say) — unverifiable, not a mismatch.
-          const actual = producer.stagesRestore ? null : digestIfComplete(hasher);
+          const actual = staged ? null : digestIfComplete(hasher);
           if (expected && actual && actual !== expected) {
             throw new PartialWriteError(
               `Artifact ${recorded.key} was corrupt in transit during apply: expected ` +
@@ -1624,6 +1643,7 @@ export class RestoreOrchestrator {
     if (!app && !serviceRow) throw new Error("Target service disappeared");
     const project = app?.project ?? await repos.project.findById(serviceRow!.projectId);
     if (!project) throw new Error("Project disappeared");
+    for (const artifact of recordedArtifacts(sourceRun)) assertBackupCommandAccess(project, artifact);
     // Resolved through the SAME rule the backup used (source-platform.ts): a
     // container-backed service whose adopt deployment says `runtimeMode: "bare"`
     // must restore through Docker, exactly as it was captured through Docker. If

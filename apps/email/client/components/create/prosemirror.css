@@ -3,15 +3,13 @@
   font-weight: 400;
 }
 
-/* Add placeholder styles */
-/* .ProseMirror p.is-editor-empty:first-child::before {
-  color: #616161;
-  opacity: 0.5;
-  content: 'Start your asd here';
+.newsletter-message .ProseMirror p.is-editor-empty:first-child::before {
+  color: #888;
+  content: attr(data-placeholder);
   float: left;
   height: 0;
   pointer-events: none;
-} */
+}
 
 /* Custom image styles */
 

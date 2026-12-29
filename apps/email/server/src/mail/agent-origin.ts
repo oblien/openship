@@ -20,11 +20,16 @@ export function safeUrl(value: string) {
 }
 
 // The public URL can be HTTPS even when the trusted webmail edge terminates TLS.
+export function webmailOrigin(value: string | undefined) {
+  if (!value || !safeUrl(value)) return;
+  const url = new URL(value);
+  if (url.pathname === "/" && !url.search) return url;
+}
+
 export function mailIssuer(c: Context) {
   const host = new URL(c.req.url).host;
   for (const value of env.MAIL_PUBLIC_URL ? [env.MAIL_PUBLIC_URL] : env.TRUSTED_ORIGINS) {
-    if (!safeUrl(value)) continue;
-    const url = new URL(value);
-    if (url.host === host && url.pathname === "/" && !url.search) return url.origin;
+    const url = webmailOrigin(value);
+    if (url && url.host === host) return url.origin;
   }
 }

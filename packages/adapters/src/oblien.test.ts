@@ -2,8 +2,55 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Oblien, cloudWorkspaceCreationFailure } from "./oblien";
 afterEach(() => vi.unstubAllGlobals());
 describe("Oblien SDK transport", () => {
+  it("uses the native upload and Pages methods with the configured v2 mount and namespace token", async () => {
+    const api = "https://cloud.example.org/v2";
+    const client = new Oblien({ baseUrl: api, token: "namespace-token" });
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ success: true }));
+    vi.stubGlobal("fetch", fetcher);
+    const namespace = "os-w-test";
+    const uploadId = "00000000-0000-4000-8000-000000000000";
+    const request = { namespace, purpose: "pages" as const, filename: "site.zip", size: 2048, sha256: "a".repeat(64) };
+    const create = { namespace, domain: "opsh.io", name: "Site", slug: "app", uploadId };
+    await client.uploads.create(request);
+    await client.uploads.get(uploadId);
+    await client.pages.create(create);
+    await client.pages.deploy("app", { uploadId });
+    expect(fetcher.mock.calls.map(([url, options]) => [
+      String(url), options?.method, new Headers(options?.headers).get("Authorization"), options?.body && JSON.parse(String(options.body)),
+    ])).toEqual([
+      [api + "/uploads", "POST", "Bearer namespace-token", request],
+      [api + "/uploads/" + uploadId, "GET", "Bearer namespace-token", undefined],
+      [api + "/pages", "POST", "Bearer namespace-token", create],
+      [api + "/pages/app/deploy", "POST", "Bearer namespace-token", { uploadId }],
+    ]);
+  });
+
+  it("sends the Pages policy and reads publishing usage through the namespace SDK", async () => {
+    const client = new Oblien({ token: "fixture" });
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ success: true }));
+    vi.stubGlobal("fetch", fetcher);
+    const limits = {
+      max_pages: 1, pages_max_storage_bytes: 25_000_000, pages_max_upload_bytes: 27_097_152,
+      pages_monthly_deployments: 100, uploads_max_pending: 2, uploads_monthly_bytes: 1_000_000_000,
+    };
+    await client.namespaces.ensure({ slug: "os-w-test", resource_limits: { max_vms: 0, ...limits } });
+    await client.namespaces.update("ns-1", { resource_limits: { max_pages: null } });
+    await client.namespaces.publishingUsage("os-w-test");
+    expect(fetcher.mock.calls.map(([url, init]) => [
+      new URL(String(url)).pathname, init?.method, init?.body && JSON.parse(String(init.body)),
+    ])).toEqual([
+      ["/v2/namespaces/ensure", "POST", { slug: "os-w-test", resource_limits: { max_vms: 0, ...limits } }],
+      ["/v2/namespaces/ns-1", "PUT", { resource_limits: { max_pages: null } }],
+      ["/v2/namespaces/os-w-test/publishing-usage", "GET", undefined],
+    ]);
+  });
+
   it("retries one throttled mail send with exactly the same request and key", async () => {
-    const message = { from: "hello@example.org", to: ["user@example.org"], subject: "Test", text: "Message" };
+    const message = {
+      from: "hello@example.org", to: ["user@example.org"], subject: "Test", text: "Message",
+      category: "marketing" as const, unsubscribeUrl: "https://example.org/u?t=a%2Bb",
+      listId: "news.example.org", metadata: { campaign: "release-7" },
+    };
     const original = JSON.stringify(message);
     const fetcher = vi.fn<typeof fetch>()
       .mockImplementationOnce(async () => {
@@ -12,7 +59,7 @@ describe("Oblien SDK transport", () => {
       })
       .mockResolvedValueOnce(Response.json({ success: true, data: { id: "receipt1" } }));
     vi.stubGlobal("fetch", fetcher);
-    const client = new Oblien({ clientId: "test", clientSecret: "fixture" });
+    const client = new Oblien({ token: "fixture" });
     await expect(client.mail.messages.send("tenant-a", message, { idempotencyKey: "same-message" }))
       .resolves.toMatchObject({ id: "receipt1" });
     expect(fetcher.mock.calls[1]![1]?.body).toBe(original);
@@ -55,6 +102,7 @@ describe("Oblien SDK transport", () => {
     ["transport loss", () => Promise.reject(new Error("connection lost"))],
     ["provider failure", () => Response.json({ code: "rate_limit" }, { status: 503, headers: { "Retry-After": "0" } })],
     ["quota refusal", () => Response.json({ code: "mail_quota_exhausted" }, { status: 429, headers: { "Retry-After": "0" } })],
+    ["full marketing queue", () => Response.json({ code: "mail_marketing_queue_full" }, { status: 429, headers: { "Retry-After": "1" } })],
     ["missing delay", () => Response.json({ code: "rate_limit" }, { status: 429 })],
     ["gateway HTML", () => new Response("<html>Unavailable</html>", { status: 429, headers: { "Retry-After": "0" } })],
   ] as const)("does not replay a keyed mail submission on %s", async (_reason, respond) => {
@@ -65,6 +113,43 @@ describe("Oblien SDK transport", () => {
       from: "hello@example.org", to: ["user@example.org"], subject: "Test", text: "Message",
     }, { idempotencyKey: "same-message" })).rejects.toThrow();
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    ["mail_throttled", 2, undefined, 2],
+    ["mail_throttled", 1, "7", 7],
+    ["mail_marketing_queue_full", 12, undefined, 12],
+    ["mail_marketing_queue_full", 12, "9", 9],
+    ["mail_throttled", -5, undefined, undefined],
+    ["mail_throttled", 2.5, undefined, undefined],
+    ["mail_throttled", "1", undefined, undefined],
+    ["mail_throttled", 86_401, undefined, undefined],
+  ] as const)("keeps only a valid retry delay for %s (%s, %s)", async (code, retryAfter, header, expected) => {
+    const fetcher = vi.fn(async () => Response.json({
+      code, details: { retryAfter, scope: "private" },
+    }, { status: 429, headers: header ? { "Retry-After": header } : undefined }));
+    vi.stubGlobal("fetch", fetcher);
+    const error = await new Oblien({ token: "test" }).mail.messages.send("tenant-a", {
+      from: "news@example.org", to: ["user@example.org"], subject: "Test", text: "Message",
+    }, { idempotencyKey: "same-message" }).catch(error => error);
+    expect(error.code).toBe(code);
+    expect(error.details).toEqual(expected ? { retryAfterSeconds: expected } : undefined);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    [429, "mail_quota_exhausted", "2026-12-01T00:00:00.000Z", true],
+    [429, "mail_quota_exhausted", "2026-02-30T00:00:00.000Z", false],
+    [429, "mail_quota_exhausted", "private", false],
+    [429, "mail_throttled", "2026-12-01T00:00:00.000Z", false],
+    [403, "mail_quota_exhausted", "2026-12-01T00:00:00.000Z", false],
+  ] as const)("filters the mail reset timestamp on %i %s (%s)", async (status, code, resetAt, keep) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      code, details: { resetAt, scope: "private" },
+    }, { status })));
+    const error = await new Oblien({ token: "test" }).mail.messages.send("tenant-a", {
+      from: "news@example.org", to: ["user@example.org"], subject: "Test", text: "Message",
+    }, { idempotencyKey: "same-message" }).catch(error => error);
+    expect(error.details).toEqual(keep ? { resetAt } : undefined);
+    expect(error.message).not.toContain("private");
   });
   it("stops during backoff when the caller aborts", async () => {
     const controller = new AbortController();
@@ -139,7 +224,7 @@ describe("Oblien SDK transport", () => {
   it("keeps official request formatting and never follows authenticated redirects", async () => {
     const fetcher = vi.fn(async () => Response.json({ success: true, vm: { id: "ws-a", namespace: "tenant-a" } }));
     vi.stubGlobal("fetch", fetcher);
-    const client = new Oblien({ clientId: "test-owner", clientSecret: "test-secret" });
+    const client = new Oblien({ token: "test-owner" });
     await client.vms.create({ namespace: "tenant-a", cpus: 2, wait_ready: false });
     const [url, init] = fetcher.mock.calls[0]! as unknown as [URL, RequestInit];
     expect(url.pathname).toBe("/v2/vms"); expect(init.redirect).toBe("error"); expect(init.signal).toBeInstanceOf(AbortSignal);
@@ -148,11 +233,11 @@ describe("Oblien SDK transport", () => {
   it("tracks token refresh and authentication restore without mixing scopes", async () => {
     const headers: Headers[] = [];
     vi.stubGlobal("fetch", vi.fn(async (_url, init) => { headers.push(new Headers(init.headers)); return Response.json({ success: true, vms: [] }); }));
-    const client = new Oblien({ clientId: "test-owner", clientSecret: "test-secret" });
+    const client = new Oblien({ token: "test-owner" });
     await client.vms.list(); client.setToken("namespace-token"); await client.vms.list(); client._http.restoreAuth(); await client.vms.list();
-    expect(headers[0]!.get("X-Client-ID")).toBe("test-owner");
+    expect(headers[0]!.get("Authorization")).toBe("Bearer test-owner");
     expect(headers[1]!.get("Authorization")).toBe("Bearer namespace-token"); expect(headers[1]!.has("X-Client-Secret")).toBe(false);
-    expect(headers[2]!.get("X-Client-ID")).toBe("test-owner"); expect(headers[2]!.has("Authorization")).toBe(false);
+    expect(headers[2]!.get("Authorization")).toBe("Bearer test-owner"); expect(headers[2]!.has("X-Client-ID")).toBe(false);
   });
   it("does not expose provider error details or tokens", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "scope_denied", message: "private-secret", details: { token: "private-secret" } }, { status: 403 })));

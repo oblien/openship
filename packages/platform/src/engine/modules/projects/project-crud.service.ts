@@ -13,6 +13,7 @@ import {
 import { managedReleaseUrls } from "../../lib/managed-release-urls";
 import { isCustomerServer } from "../billing/management.service";
 import { attachedProviderAccount } from "../system/server-view";
+import { serverWritePermission } from "../../../authorization";
 /**
  * Project CRUD service - create, read, update, list, ensure.
  */
@@ -26,6 +27,8 @@ import {
   type NewProject,
   type Project,
   type Server,
+  type Service,
+  type ServiceDeployment,
 } from "@repo/db";
 import {
   DEFAULT_GIT_PROVIDER,
@@ -49,6 +52,7 @@ import {
   isReleaseProvider,
   releaseArtifactKind,
   renderReleaseImage,
+  RELEASE_VERSION_PATTERN,
   validateReleaseRepository,
   validateReleaseVersionUrl,
   isBehind,
@@ -84,6 +88,7 @@ import { assertResourceInOrg } from "../../lib/resource-access";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 import { getGitProvider, hasProjectRepository, gitRepository, projectGitProvider, projectRepository } from "../git/provider";
 import type { GitWebhookStrategy } from "../git/capabilities";
+import { compareForRouting, planCommitChanges } from "../deployments/smart-route";
 import { resolveProjectChangeImpact } from "../git/project-change-impact";
 import { findSharedWebhookId } from "./project-git-webhook";
 import {
@@ -107,10 +112,11 @@ import {
 } from "../deployments/compose/project-services";
 import { isMaterializedAppRow } from "../services/materialized-app-row";
 import { assertFreeEndpointsAllowed, composeEndpointChanges } from "../../lib/free-domain-guard";
-import { currentPlanTier, planProjectLimit, PlanUpgradeRequiredError } from "../../lib/plan-guard";
+import { assertCloudProjectQuota, type ProjectPlacement } from "../../lib/plan-guard";
 import { assertValidCustomDomains, customHostnamesOf } from "../../lib/custom-domain-guard";
 import { hasMaskedValue, unmaskBuildArgs, unmaskEnv } from "../../lib/secret-env";
-import { getFolderSession } from "./folder/session-store";
+import { assertArtifactProject, assertArtifactTarget, projectUploadSession, selectedArtifact } from "../deployments/uploaded-source";
+import type { FolderSession } from "./folder/session-store";
 import type {
   TCreateProjectBody,
   TCreateProjectEnvironmentBody,
@@ -122,7 +128,7 @@ import { UpdateProjectBody } from "@repo/contracts";
 import { canProxyProjectWebhooks, ensureProjectWebhook } from "./project-webhook-route";
 import { readDeployMeta, resolveProjectDeployTarget } from "./project-deploy-target";
 import { assertDestinationRoutingCapabilities, assertProjectRoutingCapabilities } from "./project-routing-capabilities";
-import { withLiveProjectRuntimeMutation, withProjectRuntimeLock } from "../../lib/project-runtime-lock";
+import { staticUploadProjectError, withLiveProjectRuntimeMutation, withProjectRuntimeLock } from "../../lib/project-runtime-lock";
 import { requireOrgServer } from "../../lib/server-target";
 import { resolveCloudProjectServer, requireCloudWorkspace } from "../../lib/cloud-workspace-scope";
 export { resolveProjectDeployTarget } from "./project-deploy-target";
@@ -564,6 +570,10 @@ function normalizeReleaseSource(input: ReleaseSource): ReleaseSource {
     pinnedVersion: optionalString("pinnedVersion"),
   };
 
+  if (strings.pinnedVersion && !RELEASE_VERSION_PATTERN.test(strings.pinnedVersion)) {
+    throw new ValidationError("Invalid pinned release version.");
+  }
+
   // Persist an explicit allow-list, not the request object. Apart from keeping
   // imported/runtime JSON honest, this prevents a future caller from smuggling
   // an unrelated field into releaseSource and accidentally turning it into a
@@ -989,8 +999,8 @@ async function persistMonorepoApps(projectId: string, data: TCreateProjectBody):
  */
 async function persistComposeServices(
   project: Project,
-  organizationId: string,
   data: EnsureProjectBody,
+  session?: FolderSession,
 ): Promise<void> {
   if (!data.services?.length) return;
   const projectId = project.id;
@@ -1014,8 +1024,7 @@ async function persistComposeServices(
       realEnvByName.set(row.name, (row.environment as Record<string, string> | null) ?? {});
       if (row.buildArgs) realArgsByName.set(row.name, row.buildArgs);
     }
-    const session = data.uploadSessionId ? getFolderSession(data.uploadSessionId) : undefined;
-    if (session && session.orgId === organizationId) {
+    if (session && (!session.projectId || session.projectId === projectId)) {
       for (const svc of session.services ?? []) {
         if (svc.name && svc.environment) realEnvByName.set(svc.name, svc.environment);
         if (svc.name && svc.buildArgs) realArgsByName.set(svc.name, svc.buildArgs);
@@ -1167,13 +1176,9 @@ async function createProductionProject(
   // Workspace ownership is always derived from the selected server.
   data = { ...data, workspaceId: undefined };
   if ((!hosting && env.CLOUD_MODE && !await isCustomerServer(organizationId, selectedServer?.id)) || selectedServer?.workspaceId) {
-    const { workspace, server } = await resolveCloudProjectServer(organizationId, data.serverId);
+    const { workspace, server } = await resolveCloudProjectServer(organizationId, data.serverId, ctx);
     if (workspace) {
-      if (!ctx) throw new AppError("Workspace placement requires an authenticated execution context", 403, "CLOUD_WORKSPACE_ACCESS_REQUIRED");
-      const { authorization } = await import("../../lib/authorization");
-      await authorization.authorize(ctx, { resourceType: "server", resourceId: server!.id, action: "write" });
-      if (workspace.deletionInProgress) throw new AppError("Cloud workspace is unavailable for this project", 409, "CLOUD_WORKSPACE_UNAVAILABLE");
-      data = { ...data, workspaceId: workspace.id, serverId: server!.id };
+      data = { ...data, workspaceId: workspace.id, serverId: server.id };
     }
   }
 
@@ -1670,28 +1675,11 @@ async function findProjectByAppSlug(
 
 // ─── Ensure project (create or return existing) ─────────────────────────────
 
-/**
- * Enforce the project cap before creating one.
- *
- * On Openship Cloud the cap comes from the org's PLAN (`limits.maxProjects` in
- * the pricing catalog). It used to be a single env value,
- * `CLOUD_MAX_PROJECTS_PER_USER` (default 2), applied to every cloud org
- * regardless of tier — so a customer paying $99 was capped at two projects
- * exactly like a free one, and no amount of upgrading changed it. A customer
- * without a paid plan has zero project slots; an unlimited paid plan stays uncapped.
- *
- * Self-hosted is not metered — it uses the high SYSTEM.PROJECTS.MAX_PER_USER
- * safety cap. Called from BOTH createProject and ensureProject so the
- * folder-upload/ensure path can't bypass it.
- *
- * Refuses with the plan-shaped 402 on cloud (so the dashboard can offer an
- * upgrade) and keeps the plain 400 for the self-hosted safety cap, which is not
- * something you can buy your way past.
- *
- * Exported for the project CLONE: a duplicate is a new project and must count like one, or
- * "duplicate" becomes the way around the cap.
- */
-export async function assertProjectQuota(organizationId: string, workspaceId?: string | null, serverId?: string | null): Promise<void> {
+/** All project creators count groups under the same lock, including prebuilt uploads. */
+export async function assertProjectQuota(
+  organizationId: string, workspaceId?: string | null, serverId?: string | null,
+  placement: ProjectPlacement = "compute",
+): Promise<void> {
   if (!env.CLOUD_MODE || await isCustomerServer(organizationId, serverId)) {
     const { total } = await repos.projectGroup.listByOrganization(organizationId, {
       page: 1,
@@ -1703,19 +1691,7 @@ export async function assertProjectQuota(organizationId: string, workspaceId?: s
     return;
   }
 
-  const planCap = await planProjectLimit(organizationId, workspaceId);
-  if (planCap === null) return; // Team/Enterprise publish an unlimited project allowance.
-  const cap = planCap;
-  const total = await repos.project.countGroupsForOrganization(organizationId, workspaceId);
-  if (total >= cap) {
-    throw new PlanUpgradeRequiredError(
-      cap === 0 ? "Choose a Cloud plan to create projects."
-        : `Your plan includes ${cap} projects and you're using ${total}. Upgrade to add more.`,
-      "project-limit",
-      await currentPlanTier(organizationId, workspaceId),
-      workspaceId,
-    );
-  }
+  await assertCloudProjectQuota(organizationId, workspaceId, placement);
 }
 
 /** Reserve the project-group row under one organization lock. Every new group,
@@ -1724,6 +1700,33 @@ export async function withProjectCreationLock<T>(organizationId: string, create:
   if (!env.CLOUD_MODE) return create();
   const { createProvisionLock } = await import("../../lib/provision-lock");
   return createProvisionLock(`cloud:project-quota:${organizationId}`).run(create);
+}
+
+/** Validate the selected upload before either project write path can save
+ * settings, create service rows or restore masked Compose values. */
+function prepareProjectUpload(
+  data: EnsureProjectBody,
+  organizationId: string,
+  ctx: RequestContext | undefined,
+  project: Project | null,
+) {
+  const upload = projectUploadSession(
+    data.uploadSessionId, ctx?.organizationId === organizationId ? ctx : undefined,
+    project, data.serverId ?? project?.serverId ?? undefined,
+  );
+  if (upload && env.CLOUD_MODE) data = { ...data, serverId: upload.serverId };
+  if (upload?.artifactUpload) {
+    selectedArtifact(upload);
+    assertArtifactTarget();
+    if (project) assertArtifactProject(project);
+    if (data.gitProvider !== "upload" || data.framework !== "docker" || data.localPath ||
+        data.gitRepo || data.gitOwner || data.composePath || data.releaseSource ||
+        (data.projectType && data.projectType !== "docker") ||
+        data.services?.length || data.monorepoApps?.length || managedDestination(data) ||
+        (upload.serverId && upload.serverId !== (data.serverId ?? project?.serverId)))
+      throw new ConflictError("Choose a single Docker upload project on the selected server.");
+  }
+  return { data, upload };
 }
 
 export async function ensureProject(data: EnsureProjectBody, organizationId: string, ctx?: RequestContext, options?: { mustCreate: true }) {
@@ -1746,6 +1749,9 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
   if (project && project.organizationId !== organizationId) {
     throw new NotFoundError("Project", data.projectId ?? desiredSlug);
   }
+  if (project?.staticPublisherKey) throw staticUploadProjectError();
+  const source = prepareProjectUpload(data, organizationId, ctx, project);
+  data = source.data;
   if (project?.providerImport)
     throw new ConflictError(
       "This project is linked to a provider. Choose a different project name.",
@@ -2009,7 +2015,7 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
 
   // Compose services, for BOTH branches (createProductionProject handles the
   // monorepo shape internally; this one shape is persisted in one place).
-  await persistComposeServices(project, organizationId, data);
+  await persistComposeServices(project, data, source.upload);
 
   return { success: true, project_id: project.id, created };
 }
@@ -2085,11 +2091,12 @@ export async function createProject(data: EnsureProjectBody, organizationId: str
 
   // installationId is resolved server-side inside createProductionProject, which
   // both creating entry points share — see the comment there.
-  const p = await createProductionProject(data, slug, organizationId, access, ctx);
+  const source = prepareProjectUpload(data, organizationId, ctx, null);
+  const p = await createProductionProject(source.data, slug, organizationId, access, ctx);
   // Keep create and ensure on the same compose persistence helper. Most create
   // callers carry no services and this is a no-op; scanner-backed local imports
   // carry the canonical unmasked rows and must materialize them immediately.
-  await persistComposeServices(p, organizationId, data);
+  await persistComposeServices(p, source.data, source.upload);
 
   return enrichProject(p);
 }
@@ -2162,6 +2169,8 @@ async function updateProjectUnlocked(
   assertResourceInOrg(p, "Project", organizationId, projectId);
 
   if (p.providerImport) throw new ConflictError("Linked projects are read-only.");
+  if (p.staticPublisherKey && Object.keys(data).some(key => key !== "name" && key !== "iconUrl"))
+    throw staticUploadProjectError();
   // Shared route validation covers custom hostnames and scoped free-domain
   // allowances before any accompanying project fields are written.
   await assertProjectRoutingCapabilities(p, data.routingConfig);
@@ -2434,6 +2443,7 @@ export async function createProjectEnvironment(
   const { userId, organizationId } = ctx;
   const base = await repos.project.findById(projectId);
   assertResourceInOrg(base, "Project", organizationId, projectId);
+  if (base.staticPublisherKey) throw staticUploadProjectError();
   if (base.providerImport) throw new ConflictError("Linked projects are read-only.");
   const placement = await authorizeHostingPlacement(
     ctx,
@@ -2445,7 +2455,7 @@ export async function createProjectEnvironment(
     const { authorization } = await import("../../lib/authorization");
     const { requireWorkspaceServer } = await import("../../lib/cloud-workspace-scope");
     const server = await requireWorkspaceServer(organizationId, base.workspaceId);
-    await authorization.authorize(ctx, { resourceType: "server", resourceId: server.id, action: "write" });
+    await authorization.authorize(ctx, serverWritePermission(server.id));
   }
 
   const environmentSlug = normalizeEnvironmentSlug(
@@ -2717,9 +2727,58 @@ export function unresolvedUpstreamDrift(p: Project): UpstreamDrift {
   return { supported: true, mode, digestByRef: {} };
 }
 
+/** One project's local half of drift, when a feed has already loaded it. */
+export interface DriftRows {
+  services: Service[];
+  active: Deployment | undefined;
+  serviceDeployments: ServiceDeployment[];
+  inFlight: Deployment[];
+}
+
+/**
+ * Load the local half for a whole feed with one query per table. Read per
+ * project, it cost up to six queries each, on every dashboard page and twice
+ * over: once for Updates and once for the issue counts.
+ */
+export async function loadDriftRows(projects: Project[]): Promise<Map<string, DriftRows>> {
+  const imageProjects = projects.filter((p) => driftMode(p) === "image");
+  const [inFlight, active, services] = await Promise.all([
+    repos.deployment.listInFlightByProjects(projects.map((p) => p.id)),
+    repos.deployment.findManyById(projects.flatMap((p) => p.activeDeploymentId ?? [])),
+    repos.service.listByProjects(imageProjects.map((p) => p.id)),
+  ]);
+  const deployed = (p: Project) => activeDeploymentForProject(p, active.get(p.activeDeploymentId ?? ""));
+  // Only load service rows after validating the parent deployment's ownership.
+  const serviceDeployments = await repos.serviceDeployment.listByDeployments(
+    imageProjects.flatMap((p) => deployed(p)?.id ?? []),
+  );
+  return new Map(
+    projects.map((p) => {
+      const deployment = deployed(p);
+      return [
+        p.id,
+        {
+          services: services.get(p.id) ?? [],
+          active: deployment,
+          serviceDeployments: (deployment && serviceDeployments.get(deployment.id)) ?? [],
+          inFlight: inFlight.get(p.id) ?? [],
+        },
+      ];
+    }),
+  );
+}
+
 /** Image services whose upstream digest is worth resolving (image-only, enabled). */
-async function imageServicesOf(p: Project) {
-  const services = await repos.service.listByProject(p.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-crud.service"); return []; });
+async function imageServicesOf(p: Project, rows?: DriftRows) {
+  const services = rows
+    ? rows.services
+    : await repos.service.listByProject(p.id).catch((diagnosticFailure) => {
+        observeCaughtError(
+          diagnosticFailure,
+          "platform/engine/modules/projects/project-crud.service",
+        );
+        return [];
+      });
   return services.filter((s) => s.image && !s.build && (s.enabled ?? true));
 }
 
@@ -2744,7 +2803,11 @@ export function hasDeployedSide(p: Project): boolean {
  * source edit remembering to clear a row, the row simply stops matching and the
  * reader re-polls. Cheap (local fields; one indexed service read for image apps).
  */
-export async function upstreamMatchesSource(p: Project, u: UpstreamDrift): Promise<boolean> {
+export async function upstreamMatchesSource(
+  p: Project,
+  u: UpstreamDrift,
+  rows?: DriftRows,
+): Promise<boolean> {
   if (!u.supported || u.mode !== driftMode(p)) return false;
   if (u.mode === "commit") return u.key === commitSourceKey(p);
   if (u.mode === "release") return u.key === releaseSourceKey(p);
@@ -2752,7 +2815,7 @@ export async function upstreamMatchesSource(p: Project, u: UpstreamDrift): Promi
   // empty map asserts no version for ANY ref; reuse that unknown answer only
   // for the short failed-poll backoff, rather than retrying on every page load.
   if (Object.keys(u.digestByRef).length === 0) return true;
-  const services = await imageServicesOf(p);
+  const services = await imageServicesOf(p, rows);
   if (services.length === 0) return false;
   // Every current ref must have been polled — a service added or retagged since
   // has no digest here, and guessing from a sibling's is how a retag reads as
@@ -2842,34 +2905,35 @@ type DeployedDrift =
 export async function resolveDeployedDrift(
   p: Project,
   mode: "commit" | "release" | "image",
+  rows?: DriftRows,
 ): Promise<DeployedDrift> {
-  if (mode === "commit") {
-    let deployedSha: string | null = null;
-    if (p.activeDeploymentId) {
-      const dep = await findActiveDeployment(p).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-crud.service"); return null; });
-      deployedSha = dep?.commitSha ?? null;
-    }
-    return { mode: "commit", deployedSha };
-  }
+  if (mode !== "image") {
+    // A self-update without a release source tracks the running API version.
+    const self = p.appTemplateId === "openship";
+    if (mode === "release" && self && !isReleaseProvider(p.gitProvider))
+      return { mode, currentVersion: readApiVersion() };
 
-  if (mode === "release") {
-    // The self-app without a releaseSource tracks the running API's own
-    // version — it never ships a releaseVersion through the pipeline.
-    if (!isReleaseProvider(p.gitProvider) && p.appTemplateId === "openship") {
-      return { mode: "release", currentVersion: readApiVersion() };
-    }
-    let currentVersion: string | null = null;
-    if (p.activeDeploymentId) {
-      const dep = await findActiveDeployment(p).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-crud.service"); return null; });
-      currentVersion = dep?.releaseVersion ?? null;
-    }
-    if (!currentVersion && p.appTemplateId === "openship") currentVersion = readApiVersion();
-    return { mode: "release", currentVersion };
+    const active = rows
+      ? rows.active
+      : await findActiveDeployment(p).catch((error) => {
+          observeCaughtError(error, "platform/engine/modules/projects/project-crud.service");
+          return undefined;
+        });
+    if (mode === "commit") return { mode, deployedSha: active?.commitSha ?? null };
+    return { mode, currentVersion: active?.releaseVersion || (self ? readApiVersion() : null) };
   }
 
   const deployedByService = new Map<string, { ref?: string; digest?: string }>();
   if (p.activeDeploymentId) {
-    const sds = await listActiveServiceDeployments(p).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-crud.service"); return []; });
+    const sds = rows
+      ? rows.serviceDeployments
+      : await listActiveServiceDeployments(p).catch((diagnosticFailure) => {
+          observeCaughtError(
+            diagnosticFailure,
+            "platform/engine/modules/projects/project-crud.service",
+          );
+          return [];
+        });
     for (const sd of sds) {
       deployedByService.set(sd.serviceId, {
         digest: sd.imageDigest ?? undefined,
@@ -2891,6 +2955,8 @@ export async function evaluateDrift(
   p: Project,
   upstream: UpstreamDrift,
   ctx?: RequestContext | null,
+  includeChanges = false,
+  rows?: DriftRows,
 ) {
   if (!upstream.supported) return { supported: false as const };
   // A cached upstream describes the source it was polled from. If the project has
@@ -2899,8 +2965,8 @@ export async function evaluateDrift(
   if (upstream.mode !== driftMode(p)) return { supported: false as const };
 
   const [deployed, inFlight] = await Promise.all([
-    resolveDeployedDrift(p, upstream.mode),
-    repos.deployment.listInFlightByProject(p.id),
+    resolveDeployedDrift(p, upstream.mode, rows),
+    rows ? rows.inFlight : repos.deployment.listInFlightByProject(p.id),
   ]);
   // Use the deployment admission query, including a worker still finishing after
   // cancellation/cutover. A terminal-looking row alone cannot re-enable Update.
@@ -2915,10 +2981,26 @@ export async function evaluateDrift(
     // drift — otherwise a project deployed at `1eeaf76` is told a new commit
     // `1eeaf76` is available, forever. See compareCommitSha.
     let behind = compareCommitSha(latestSha, deployedSha) === "different";
-    if (behind && ctx) {
-      const compare = await projectRepository(ctx, p).compare(deployedSha!, latestSha!);
-      if (compare && !compare.truncated) {
-        behind = (await resolveProjectChangeImpact(ctx, p, compare.files, latestSha)).affected;
+    let changes;
+    if (behind && ctx && deployedSha && latestSha) {
+      const repository = projectRepository(ctx, p);
+      const files = await compareForRouting(repository, deployedSha, latestSha);
+      if (files) {
+        // The feed only needs drift. Plan builds for the project view, using
+        // this same authorized diff without returning paths or source content.
+        const plan = includeChanges && !active
+          ? await planCommitChanges(ctx, p, repository, deployedSha, latestSha, files)
+          : undefined;
+        behind = (plan?.impact ?? await resolveProjectChangeImpact(ctx, p, files, latestSha)).affected;
+        if (behind && plan) {
+          const { route } = plan;
+          changes = {
+            fileCount: files.length,
+            scope: route.mode,
+            builds: route.mode === "services" ? route.builds : [],
+            updateRevision: route.mode === "services" ? route.revision : undefined,
+          };
+        }
       }
     }
     const latestInProgress = Boolean(
@@ -2934,6 +3016,7 @@ export async function evaluateDrift(
       latestSha,
       latestMessage: latestSha ? upstream.latestMessage : null,
       deployedSha,
+      ...(changes && { changes }),
     };
   }
 
@@ -2959,7 +3042,7 @@ export async function evaluateDrift(
   if (upstream.mode === "image" && deployed.mode === "image") {
     // The live service list, not the polled one: a service added, removed or
     // retagged since the poll must be reflected now, not at the next scan.
-    const imageServices = await imageServicesOf(p);
+    const imageServices = await imageServicesOf(p, rows);
     if (imageServices.length === 0) return { supported: false as const };
 
     const services = imageServices.map((svc) => {
@@ -3131,6 +3214,7 @@ export async function updateOptions(
   assertResourceInOrg(p, "Project", organizationId, projectId);
 
   if (p.providerImport) throw new ConflictError("Linked projects are read-only.");
+  if (p.staticPublisherKey) throw staticUploadProjectError();
   const update: Record<string, unknown> = {};
   if (options.awsBuildSize !== undefined || options.awsBuildCache !== undefined || options.awsPageCache !== undefined) {
     if (!p.awsRelease) throw new ValidationError("Choose an AWS destination.");

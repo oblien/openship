@@ -2,7 +2,7 @@
  * Shared deployment verification policy for single apps and Compose services.
  * Container deployments always get a startup watch (Cloud, self-hosted, and
  * remote alike — a restart loop is a failed deploy on every target). TCP/HTTP
- * probes remain opt-in, with their own warning/failure policy.
+ * probes are optional unless the deployment requires an HTTP response.
  */
 
 import type { RuntimeAdapter } from "@repo/adapters";
@@ -13,6 +13,8 @@ export interface ResolvedReadinessGate {
   /** TCP/HTTP readiness probe against the app's port. */
   probe: {
     enabled: boolean;
+    /** A mandatory probe must reach the actual candidate. */
+    required?: boolean;
     /** Require an HTTP GET here to answer <500; undefined ⇒ bare TCP accept. */
     path?: string;
     /** Explicit override; undefined ⇒ probe whatever port the deploy published. */
@@ -48,15 +50,19 @@ export function resolveReadinessGate(
     runtime: Pick<RuntimeAdapter, "supports">;
     cloudHosted: boolean;
     staticFiles?: boolean;
+    /** A Docker port proxy can accept TCP while the candidate app is crashing. */
+    requireHttp?: boolean;
   },
 ): ResolvedReadinessGate {
-  const probeEnabled = config?.enabled === true;
+  const requireHttp = target?.requireHttp === true;
+  const probeEnabled = requireHttp || config?.enabled === true;
+  const probe = requireHttp && !config?.enabled ? undefined : config;
   // The same capability drives single apps and Compose. Cloud also requires
   // the watch when a particular workspace cannot provide an inspection.
   const required = !!target && !target.staticFiles &&
     (target.cloudHosted || target.runtime.supports("stabilityProbe"));
   const stabilizationEnabled = !target?.staticFiles && (required || config?.stabilization === true);
-  const onFailure = config?.onFailure === "fail" ? "fail" : "warn";
+  const onFailure = requireHttp || config?.onFailure === "fail" ? "fail" : "warn";
   const requestedWindow = secondsToMs(
     config?.stabilizationSeconds,
     SYSTEM.DEPLOYMENTS.STABILIZE_WINDOW_MS,
@@ -64,9 +70,10 @@ export function resolveReadinessGate(
   return {
     probe: {
       enabled: probeEnabled,
-      path: config?.path?.trim() || undefined,
-      port: typeof config?.port === "number" && config.port > 0 ? config.port : undefined,
-      timeoutMs: secondsToMs(config?.timeoutSeconds, SYSTEM.DEPLOYMENTS.READINESS_TIMEOUT_MS),
+      ...(requireHttp && { required: true }),
+      path: probe?.path?.trim() || (requireHttp ? "/" : undefined),
+      port: typeof probe?.port === "number" && probe.port > 0 ? probe.port : undefined,
+      timeoutMs: secondsToMs(probe?.timeoutSeconds, SYSTEM.DEPLOYMENTS.READINESS_TIMEOUT_MS),
       intervalMs: SYSTEM.DEPLOYMENTS.READINESS_INTERVAL_MS,
     },
     stabilization: {
@@ -77,9 +84,7 @@ export function resolveReadinessGate(
         : requestedWindow,
       onFailure: required ? "fail" : onFailure,
     },
-    // "warn" unless the project explicitly asked for a veto. Defaulting to "fail"
-    // here would quietly restore the old behaviour for anyone who enabled a probe
-    // just to get the log line.
+    // Optional probes retain their configured warning/failure policy.
     onFailure,
     active: probeEnabled || stabilizationEnabled,
   };

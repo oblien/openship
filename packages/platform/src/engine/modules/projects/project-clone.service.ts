@@ -68,6 +68,7 @@ const PROJECT_FIELDS_NOT_CLONED = [
   "slug",
   // Where it runs. The whole point of the copy.
   "serverId",
+  "staticPublisherKey",
   // Deployment state belongs to deploys that happened, and none have.
   "activeDeploymentId",
   "buildCacheReceipts",

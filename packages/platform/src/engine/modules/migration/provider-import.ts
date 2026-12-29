@@ -529,7 +529,11 @@ async function refreshSnapshot(
   legacy: boolean,
 ) {
   const { snapshot, record } = await inspectLinked(ctx, previous, scope, legacy);
-  if (previous.change?.status === "accepted") snapshot.change = previous.change;
+  // A Worker can report a script etag even when its deployment history is
+  // unavailable. Keep the retry guard until we can see the live deployment.
+  const missingWorkerDeployment = snapshot.kind === "worker" && !snapshot.releases[0]?.id;
+  if (previous.change && (previous.change.status === "accepted" || missingWorkerDeployment))
+    snapshot.change = previous.change;
   await repos.project.refreshProviderImport(
     ctx.organizationId,
     input.projectId,

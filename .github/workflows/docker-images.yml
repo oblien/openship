@@ -123,7 +123,7 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.platform }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.platform }}
 
-      - name: Verify packaged managed-image resolution
+      - name: Verify packaged API runtime and managed-image resolution
         if: steps.resume.outputs.reused != 'true' && matrix.image == 'api'
         env:
           API_IMAGE: ghcr.io/${{ github.repository_owner }}/openship-api@${{ steps.build.outputs.digest }}
@@ -132,10 +132,14 @@ jobs:
             --import tsx --input-type=module -e '
               import assert from "node:assert/strict";
               import { readFileSync } from "node:fs";
+              import { encapsulate, decapsulate } from "node:crypto";
               import { buildKitBuildSpec, pinnedBuildKitImage } from "/app/packages/platform/src/engine/lib/buildkit-image.ts";
               import { edgeBuildSpec } from "/app/packages/platform/src/engine/lib/edge-image.ts";
               import { mailBuildSpec } from "/app/packages/platform/src/engine/lib/mail-image.ts";
               const version = JSON.parse(readFileSync("/app/apps/api/package.json", "utf8")).version;
+              // The built-in SSH client needs both Node KEM APIs for ML-KEM.
+              assert.equal(typeof encapsulate, "function");
+              assert.equal(typeof decapsulate, "function");
               assert.equal(buildKitBuildSpec(), undefined);
               assert.equal(edgeBuildSpec(), undefined);
               assert.equal(mailBuildSpec(), undefined);
@@ -275,7 +279,7 @@ jobs:
         if: matrix.baseline == 'previous'
         uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version-file: '.nvmrc'
 
       - name: Build the candidate CLI entrypoint
         if: matrix.baseline == 'previous'

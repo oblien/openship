@@ -47,6 +47,20 @@ it("submits mail to the OpenShip endpoint with a bearer key and no workspace con
   expect(await client.mail.send(input)).toEqual(receipt);
 });
 
+it("preserves list settings and private metadata through the same mail SDK operation", async () => {
+  const input = {
+    from: "release@team.test", to: ["reader@example.test"], subject: "Release notes", text: "Release 7",
+    category: "marketing" as const, listId: "news.team.test",
+    unsubscribeUrl: "https://team.test/unsubscribe?t=signed%2Btoken", metadata: { campaign: "release-7" },
+    idempotencyKey: "release-7-reader-1",
+  };
+  const receipt = { id: "m_2", state: "queued", reason: null, category: "marketing", metadata: input.metadata };
+  const { ship, calls } = fixture(() => Response.json(receipt, { status: 202 }));
+  await expect(ship.mail.send(input)).resolves.toEqual(receipt);
+  expect(calls).toHaveLength(1);
+  expect(JSON.parse(String(calls[0].request.body))).toEqual(input);
+});
+
 describe("mail administration uses the existing authenticated controller", () => {
   it("previews a selected mail DNS connection and submits only its reviewed plan", async () => {
     const { ship, calls } = fixture(url => Response.json({ data: url.pathname.endsWith("/plan")

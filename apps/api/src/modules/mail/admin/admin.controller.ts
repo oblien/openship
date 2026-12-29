@@ -52,7 +52,7 @@ import {
   AliasConflictsWithMailboxError,
   AliasExistsError,
   AliasNotFoundError,
-} from "./aliases.service";
+} from "@repo/platform/engine/modules/mail/admin/aliases.service";
 import { getMailServerStats } from "./stats.service";
 import { workerTenant } from "../account-path";
 import { scanDns } from "./dns-scan.service";
@@ -148,17 +148,10 @@ export async function createDomainHandler(c: Context) {
   if (!(await isServerInOrg(ctx, serverId))) {
     return c.json({ error: "Server not found" }, 404);
   }
-  const body = await c.req.json();
   const namespace = workerTenant(c);
+  const input = parseInput(MailRequestSchemas.createDomain, await c.req.json());
   try {
-    const { row, dnsWarning } = await createDomain(serverId, {
-      createPostmaster: body.createPostmaster !== false,
-      domain: String(body.domain ?? ""),
-      description: body.description ? String(body.description) : undefined,
-      maxMailboxes: body.maxMailboxes != null ? Number(body.maxMailboxes) : undefined,
-      maxAliases: body.maxAliases != null ? Number(body.maxAliases) : undefined,
-      defaultQuotaMB: body.defaultQuotaMB != null ? Number(body.defaultQuotaMB) : undefined,
-    }, namespace);
+    const { row, dnsWarning } = await createDomain(serverId, input, namespace);
     const warning = namespace && dnsWarning
       ? "The domain was added, but the mail server could not finish DNS setup."
       : dnsWarning;
@@ -253,7 +246,7 @@ export async function getDomainDnsHandler(c: Context) {
     if (!state) {
       return c.json({ error: "No DNS state for this domain" }, 404);
     }
-    return c.json({ domain: domain.toLowerCase(), records: state.records, createdAt: state.createdAt, acknowledgedAt: state.acknowledgedAt });
+    return c.json(state);
   } catch (err) {
     observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
@@ -301,13 +294,8 @@ export async function pendingDomainDnsHandler(c: Context) {
   }
   try {
     const tenant = workerTenant(c);
-    const owned = tenant ? new Set((await listDomains(serverId, tenant)).map(row => row.domain)) : null;
-    const pending = (await listPendingDomainDns(serverId)).filter(row => !owned || owned.has(row.domain));
-    // Flatten { domain, state } → { domain, ...state } so the shape matches
-    // the dashboard's `AdditionalDomainDnsState` type.
-    return c.json({
-      pending: pending.map(({ domain, state }) => ({ domain, records: state.records, createdAt: state.createdAt, acknowledgedAt: state.acknowledgedAt })),
-    });
+    const owned = tenant ? new Set((await listDomains(serverId, tenant)).map(row => row.domain)) : undefined;
+    return c.json(await listPendingDomainDns(serverId, owned));
   } catch (err) {
     observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);

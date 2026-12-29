@@ -60,7 +60,7 @@ export default function HomeContent() {
       <figure className="mail-window">
         <PixelatedLeft aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-full hidden h-full w-auto opacity-50 mix-blend-screen lg:block" />
         <PixelatedRight aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-full hidden h-full w-auto opacity-50 mix-blend-screen lg:block" />
-        <picture className="mail-inbox-preview">
+        <picture className="mail-preview">
           <source media="(max-width: 639px)" srcSet="/screenshots/mail-inbox-mobile.webp" width={780} height={1040} />
           <img src="/screenshots/mail-inbox.webp" width={2464} height={1360} fetchPriority="high"
             alt={copy("OpenShip Mail showing a team inbox.")} />
@@ -70,6 +70,26 @@ export default function HomeContent() {
       <MailHosting />
       <MailAssistantPreview />
       <MailAgents />
+
+      <section id="newsletters" aria-labelledby="newsletters-title" className="mail-wide-section mail-split">
+        <div className="mail-split-copy">
+          <h2 id="newsletters-title" className="mail-heading mail-delivery-title">
+            {copy("Send newsletters from your inbox.")}
+          </h2>
+          <p>{copy("Choose a subscriber group and send an update now or schedule it for later. Track each campaign in the queue.")}</p>
+          <Link className="mail-primary-link" href="/docs/guides/email-webmail/newsletters">
+            {copy("Read the guide")} <Icon name="arrow-right" size={16} aria-hidden="true" />
+          </Link>
+        </div>
+        <a href="/screenshots/mail-newsletters.webp" className="block cursor-zoom-in rounded-xl">
+          <picture className="mail-preview">
+            <source media="(max-width: 639px)" srcSet="/screenshots/mail-newsletters-mobile.webp" width={780} height={1540} />
+            <img src="/screenshots/mail-newsletters.webp" width={2464} height={1460} loading="lazy" decoding="async"
+              alt={copy("OpenShip Mail showing two newsletters sending, one scheduled and two completed.")} />
+          </picture>
+        </a>
+      </section>
+
       <MailNotifications />
       <MailAdministration />
       <PublicMailPlans compare />

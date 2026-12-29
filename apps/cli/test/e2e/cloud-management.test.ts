@@ -80,6 +80,25 @@ describe("Cloud server and billing commands", () => {
     expect(JSON.parse(connected.out).id).toBe("customer-owned");
   });
 
+  it("requires confirmation to start the Manage trial and never opens checkout", async () => {
+    fetchStub = stubFetch(() => ({
+      json: { data: {
+        pricing: PRICING.management, purchasesAvailable: true, active: true,
+        cloudIncluded: false, serverLimit: 3, connectedServers: 0,
+        trial: { status: "active", endsAt: "2027-01-23T12:00:00Z" },
+        pendingCheckout: false, subscription: null, change: null,
+      } },
+    }));
+    const refused = await runCommand(billingCommand, ["manage", "start-trial"]);
+    expect(refused.code).toBe(1);
+    expect(fetchStub.calls).toHaveLength(0);
+    const result = await runCommand(billingCommand, ["manage", "start-trial", "--yes"]);
+    expect(result.code, result.err).toBe(0);
+    expect(JSON.parse(result.out).trial.status).toBe("active");
+    expect(fetchStub.calls).toHaveLength(1);
+    expect(fetchStub.calls[0].url).toBe("https://cloud.example.test/api/billing/manage/trial");
+  });
+
   it("reviews Manage quotes before applying and requires explicit cancellation consent", async () => {
     fetchStub = stubFetch((req) => ({
       json: {

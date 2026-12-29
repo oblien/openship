@@ -79,6 +79,7 @@ import {
 } from "@repo/core";
 import { registerProducer } from "../registry";
 import { sourceArchiveName } from "../common/source-names";
+import { clearRestoreDirectory } from "../common/command-restore";
 import { yieldArtifact } from "../common/artifact-stream";
 import {
   codecSuffix,
@@ -174,12 +175,13 @@ function replacementCommand(path: string, codec: DumpCodec, artifact: ArtifactRe
       { left: "folder archive read", right: "folder archive validation" },
     ),
     'test -s "$stage/entries" || { echo "Empty folder archive" >&2; exit 91; }',
+    // Excluding every file still leaves a tar whose listing is only "." or "./".
+    // That archive is readable. Clearing before extract would delete the live
+    // folder and then write nothing back. Refuse first. An empty subdirectory
+    // or a dotfile is a real member and must still replace.
+    `LC_ALL=C grep -Eqv '^([.]/+)*[.]?$' "$stage/entries" || { echo "openship: folder archive lists only the directory root. Refusing to clear the live folder; your data is untouched." >&2; exit 91; }`,
     `mkdir -p ${q} || exit 91`,
-    // Check the directory itself too: find can succeed even when a child
-    // removal fails. Extracting over leftovers would silently merge two states.
-    `find ${q} -mindepth 1 -maxdepth 1 -exec rm -rf {} + &&`,
-    `remaining=$(find ${q}/. -mindepth 1 -maxdepth 1 -print -quit) &&`,
-    '[ -z "$remaining" ] || { echo "Could not clear the restore folder. Extraction stopped." >&2; exit 91; }',
+    clearRestoreDirectory(path),
     `( ${safeRestoreCommand(codec, `tar -x -C ${q}`)[2]} ) < "$stage/archive"`,
   );
   return ["sh", "-c", lines.join("\n")];
@@ -242,9 +244,11 @@ class PathArchiveProducerImpl implements BackupProducer {
           // CONTENTS at relative paths, so it can be extracted into a different
           // location — which is what makes an artifact captured from /data/app
           // restorable after the app moved to /srv/app.
-          `tar -c -C ${shellQuote(path)} ${
-            (opts.exclude ?? []).map((p) => `--exclude=${shellQuote(p)}`).join(" ")
-          } .`.replace(/\s+/g, " "),
+          [
+            `tar -c -C ${shellQuote(path)}`,
+            ...(opts.exclude ?? []).map((p) => `--exclude=${shellQuote(p)}`),
+            ".",
+          ].join(" "),
           codec,
           guardSourcePath(path, service.name),
         ),

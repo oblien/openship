@@ -80,7 +80,8 @@ export async function getSystemInfo(): Promise<SystemInfo> {
     const { repos } = await import("@repo/db");
     const settings = await repos.instanceSettings.get();
     teamMode = settings?.teamMode ?? "single_user";
-    migrationTargetUrl = settings?.migrationTargetUrl ?? null;
+    // A retired hosted tunnel left all data here. Never launch its former public URL.
+    migrationTargetUrl = teamMode === "tunneled" ? null : settings?.migrationTargetUrl ?? null;
     migrationInProgress = settings?.migrationInProgress ?? false;
   } catch (diagnosticFailure) {
     observeCaughtError(diagnosticFailure, "platform/engine/modules/system/system-info");

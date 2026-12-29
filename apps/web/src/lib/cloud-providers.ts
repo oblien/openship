@@ -1,22 +1,25 @@
 import { CLOUD_ACCOUNTS, type CloudAccountProvider } from "@repo/core";
-import type { Copy } from "@/i18n/copy";
+
+export const CLOUD_INTRO =
+  "Connect your repository and choose where your app runs. Turn on Auto Deploy to ship changes with a Git push, without building a separate pipeline for every cloud.";
 
 export const CLOUD_TITLE = "Cloud providers and deployment options";
 
 export type Service = { name: string; detail: string; icon: string };
 type DeploymentExample = {
+  headline: string;
   summary: string;
   setup: string;
-  feature: string;
+  highlights: { title: string; description: string; feature: string }[];
   guide: string;
   title: string;
   description: string;
   options: string;
   runtime: Service;
-  resources: [Service, Service, Service];
+  resources: Service[];
 };
 
-export const CLOUD_SETUP_GUIDE = "/docs/guides/cloud-account-destinations";
+const CLOUD_SETUP_GUIDE = "/docs/guides/cloud-account-destinations";
 
 const featuredClouds = [
   "aws",
@@ -28,11 +31,31 @@ type FeaturedCloud = (typeof featuredClouds)[number];
 
 const profiles: Record<FeaturedCloud, DeploymentExample> = {
   aws: {
+    headline: "Deploy Docker Compose to AWS",
     summary:
-      "Choose EC2 for a full server, ECS Fargate for a Compose stack, Lambda for a Node.js app, or S3 and CloudFront for a static site.",
+      "Push your Compose file to Git. OpenShip turns it into services, workers and scheduled jobs on ECS Fargate.",
     setup:
-      "Connect a deployment role, choose a region and review the plan. For Fargate, check the estimated monthly cost of services and storage before deploying.",
-    feature: "managed-cloud-deployments",
+      "Connect an AWS role, pick a region and review the resources and estimated monthly cost before you deploy.",
+    highlights: [
+      {
+        title: "Keep your Compose file",
+        description:
+          "Run your API and workers on Fargate with RDS, ElastiCache and EFS. Skip the work of writing ECS task definitions by hand.",
+        feature: "managed-cloud-deployments",
+      },
+      {
+        title: "Choose how each app runs",
+        description:
+          "Use EC2 for a full server, Lambda for a Node.js app or S3 and CloudFront for a static build.",
+        feature: "deploy-anywhere",
+      },
+      {
+        title: "Bring a live app",
+        description:
+          "Link an existing ECS service or Lambda function without changing DNS. Review its dependencies before making changes.",
+        feature: "cloud-imports",
+      },
+    ],
     guide: `${CLOUD_SETUP_GUIDE}#amazon-web-services`,
     title: "Launch on AWS from one file.",
     description:
@@ -50,19 +73,39 @@ const profiles: Record<FeaturedCloud, DeploymentExample> = {
     ],
   },
   cloudflare: {
+    headline: "Deploy Cloudflare Workers from Git",
     summary:
-      "Publish a static site or a Worker with its assets. On self-hosted OpenShip, deploy from Git using your Wrangler configuration.",
+      "Use your existing Wrangler configuration with self-hosted OpenShip. Build and publish a Worker and its assets straight from your repository.",
     setup:
-      "Start with read-only discovery or grant access to publish Workers. Review bindings, queues and schedules before replacing a live version.",
-    feature: "cloud-imports",
+      "Choose a Cloudflare account and environment. Review the proposed changes, then publish without running Wrangler by hand.",
+    highlights: [
+      {
+        title: "See what will change",
+        description:
+          "Check bindings, queues and schedules before publishing. When connecting an existing Worker, compare the live code first.",
+        feature: "managed-cloud-deployments",
+      },
+      {
+        title: "Ship code and assets together",
+        description:
+          "Publish a static build or bundle assets with a Worker. Use D1 for data, Workers KV for sessions and R2 for files.",
+        feature: "static-sites-workers",
+      },
+      {
+        title: "Start with a live Worker",
+        description:
+          "Link a Worker or Pages project without moving traffic. Start with read-only access and grant publishing access when you need it.",
+        feature: "cloud-imports",
+      },
+    ],
     guide: `${CLOUD_SETUP_GUIDE}#cloudflare-workers-and-static-sites`,
     title: "Take your site worldwide.",
     description:
-      "Publish your site or Worker from Git with self-hosted OpenShip. Review what will change before you go live.",
+      "Publish your site or Worker from Git with self-hosted OpenShip. Auto-configure Cloudflare DNS for apps on your own servers, too.",
     options: "Store data in D1, sessions in Workers KV and files in R2.",
     runtime: {
       name: "Cloudflare Workers",
-      detail: "storefront.example.com",
+      detail: "storefront",
       icon: "/provider-logos/cloudflare-workers.svg",
     },
     resources: [
@@ -72,11 +115,31 @@ const profiles: Record<FeaturedCloud, DeploymentExample> = {
     ],
   },
   azure: {
+    headline: "Deploy to Azure from Git",
     summary:
-      "Connect an Azure subscription and choose a resource group. Deploy your app to a new or existing Linux VM in that group.",
+      "Connect your Azure subscription and deploy to a Linux VM. OpenShip handles the Docker build, routing and HTTPS for your app.",
     setup:
-      "Use Azure DNS for your domain and review costs by resource group. Your app can connect to Azure SQL, Managed Redis and Blob Storage.",
-    feature: "domains-ssl",
+      "Choose your resource group and reuse a VM or create one. Review the estimated cost before provisioning a new machine.",
+    highlights: [
+      {
+        title: "Deploy on every push",
+        description:
+          "Choose a branch and enable Auto Deploy. OpenShip builds your app and checks that it starts before routing traffic.",
+        feature: "push-to-deploy",
+      },
+      {
+        title: "Connect your domain",
+        description:
+          "With Azure DNS access, publish records from OpenShip and manage your app’s HTTPS certificate in the same dashboard.",
+        feature: "domains-ssl",
+      },
+      {
+        title: "Reuse your Azure services",
+        description:
+          "Keep Azure SQL, Managed Redis and Blob Storage in your stack. Review spending by resource group with billing access.",
+        feature: "cloud-accounts",
+      },
+    ],
     guide: `${CLOUD_SETUP_GUIDE}#microsoft-azure`,
     title: "Bring your app to Azure.",
     description:
@@ -84,9 +147,9 @@ const profiles: Record<FeaturedCloud, DeploymentExample> = {
     options:
       "Your app can use Azure SQL, Managed Redis and Blob Storage alongside an existing API on App Service.",
     runtime: {
-      name: "Azure App Service",
+      name: "Azure VM",
       detail: "westeurope",
-      icon: "/provider-logos/azure-app-service.svg",
+      icon: "/provider-logos/azure-virtual-machine.svg",
     },
     resources: [
       { name: "Azure SQL", detail: "orders", icon: "/provider-logos/azure-sql.svg" },
@@ -95,11 +158,31 @@ const profiles: Record<FeaturedCloud, DeploymentExample> = {
     ],
   },
   gcp: {
+    headline: "Deploy to Google Cloud from Git",
     summary:
-      "Run containers on Compute Engine. Select a Linux VM in your project or create one by choosing a zone, machine type and disk size.",
+      "Choose a Compute Engine VM and push your code. OpenShip builds and runs your containers without a manual SSH session for every release.",
     setup:
-      "Deploy from Git or a container image. Your app can use Cloud SQL and Cloud Storage alongside existing services on Cloud Run.",
-    feature: "server-management",
+      "Pick an existing VM or create one in your project. OpenShip can provision the disk, network and public IP together.",
+    highlights: [
+      {
+        title: "Size the VM for your app",
+        description:
+          "Compare machine types in your region and choose a disk size. Run your web app and background jobs on the same machine.",
+        feature: "server-management",
+      },
+      {
+        title: "Keep your data in place",
+        description:
+          "Connect your app to Cloud SQL and Cloud Storage. Your existing Cloud Run services can keep running alongside it.",
+        feature: "managed-databases",
+      },
+      {
+        title: "Trace a release to a commit",
+        description:
+          "Follow a push from build output to container logs. Check CPU and memory use before deciding to resize the VM.",
+        feature: "logs-monitoring",
+      },
+    ],
     guide: `${CLOUD_SETUP_GUIDE}#google-cloud`,
     title: "Run apps and jobs.",
     description:
@@ -107,9 +190,9 @@ const profiles: Record<FeaturedCloud, DeploymentExample> = {
     options:
       "Use Cloud SQL and Cloud Storage with your Cloud Run services, and analyze data in BigQuery.",
     runtime: {
-      name: "Cloud Run",
+      name: "Compute Engine",
       detail: "us-central1",
-      icon: "/provider-logos/gcp-cloud-run.svg",
+      icon: "/provider-logos/gcp.png",
     },
     resources: [
       { name: "Cloud SQL", detail: "PostgreSQL", icon: "/provider-logos/gcp-cloud-sql.svg" },
@@ -127,6 +210,13 @@ export type DeploymentDestination = DeploymentExample & {
   logo: string;
 };
 
+const composeStack: Service[] = [
+  { name: "Next.js", detail: "web", icon: "/app-logos/nextdotjs.svg" },
+  { name: "Node.js", detail: "worker", icon: "/app-logos/nodejs.svg" },
+  { name: "PostgreSQL", detail: "db", icon: "/app-logos/postgresql.svg" },
+  { name: "Redis", detail: "cache", icon: "/app-logos/redis.png" },
+];
+
 export const DEPLOYMENT_DESTINATIONS: DeploymentDestination[] = [
   ...featuredClouds.map((id) => {
     const account = CLOUD_ACCOUNTS[id];
@@ -143,32 +233,80 @@ export const DEPLOYMENT_DESTINATIONS: DeploymentDestination[] = [
     name: "Your servers",
     shortName: "VPS",
     logo: "/provider-logos/servers.svg",
-    summary: "Connect a VPS, a dedicated server or a machine in your homelab over SSH.",
+    headline: "Deploy Docker apps to your VPS",
+    summary:
+      "Connect your server over SSH once. OpenShip sets up Docker and lets you deploy from Git without logging back in for every update.",
     setup:
-      "OpenShip checks what’s installed and sets up Docker if needed. Choose the server when you deploy from Git.",
-    feature: "server-management",
+      "Use a VPS, dedicated server or homelab. Self-host OpenShip for free and keep paying your existing hosting provider.",
+    highlights: [
+      {
+        title: "Run your whole stack",
+        description:
+          "Deploy a Next.js app, a Node.js worker, PostgreSQL and Redis from one Compose file. Inspect the logs for each service separately.",
+        feature: "compose-multi-service",
+      },
+      {
+        title: "Push a fix or roll back",
+        description:
+          "Enable Auto Deploy on your main branch. If a change goes wrong, select a previous release from the dashboard.",
+        feature: "instant-rollbacks",
+      },
+      {
+        title: "Protect your data",
+        description:
+          "Schedule backups for databases and volumes, choose where to store them and review what a restore will replace.",
+        feature: "backups-restore",
+      },
+    ],
     guide: "/docs/guides/custom-servers",
-    title: "Deploy to your own VPS.",
+    title: "Run Docker on your VPS.",
     description:
-      "Connect your server over SSH and deploy your app, PostgreSQL and Redis together with Docker Compose.",
+      "Connect over SSH and deploy a Next.js app, a Node.js worker, PostgreSQL and Redis with one Docker Compose file.",
     options: "Connect a domain, inspect logs by service and roll back to a previous release.",
     runtime: { name: "Linux VPS", detail: "storefront-prod", icon: "/provider-logos/servers.svg" },
-    resources: [
-      { name: "Node.js", detail: "web", icon: "/app-logos/nodejs.svg" },
-      { name: "PostgreSQL", detail: "db", icon: "/app-logos/postgresql.svg" },
-      { name: "Redis", detail: "cache", icon: "/app-logos/redis.png" },
-    ],
+    resources: composeStack,
   },
 ];
 
-export function deploymentDestinations(copy: Copy) {
-  return DEPLOYMENT_DESTINATIONS.map((destination) => ({
-    ...destination,
-    name: destination.id === "servers" ? copy(destination.name) : destination.name,
-    title: copy(destination.title),
-    description: copy(destination.description),
-    options: copy(destination.options),
-    summary: copy(destination.summary),
-    setup: copy(destination.setup),
-  }));
+export function providerSlug(id: DeploymentDestination["id"]) {
+  return id === "gcp" ? "google-cloud" : id;
 }
+
+export function providerPath(id: DeploymentDestination["id"]) {
+  return `/cloud-providers/${providerSlug(id)}`;
+}
+
+export function getProvider(slug: string) {
+  return DEPLOYMENT_DESTINATIONS.find(({ id }) => providerSlug(id) === slug);
+}
+
+// A VPS is the machine hosting the stack. Only its four application services
+// belong in the directory, while the homepage diagram also shows the host.
+export function exampleStack({ id, runtime, resources }: DeploymentDestination) {
+  return id === "servers" ? resources : [runtime, ...resources];
+}
+
+// Managed hosting already has a dedicated page with live pricing and checkout.
+export const PROVIDER_DIRECTORY = [
+  ...DEPLOYMENT_DESTINATIONS.map((provider) => ({
+    id: provider.id,
+    name: provider.name,
+    shortName: provider.shortName,
+    logo: provider.logo,
+    summary: provider.summary,
+    guide: provider.guide,
+    href: providerPath(provider.id),
+    stack: exampleStack(provider),
+  })),
+  {
+    id: "openship-cloud",
+    name: "OpenShip Cloud",
+    shortName: "OpenShip Cloud",
+    logo: "/apple-touch-icon.png",
+    summary:
+      "Deploy from Git without setting up a server. OpenShip manages the infrastructure and your apps, workers and databases share one Cloud plan.",
+    href: "/deployments",
+    guide: "/docs/cloud/hosting-options",
+    stack: composeStack,
+  },
+];

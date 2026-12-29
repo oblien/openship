@@ -1,6 +1,6 @@
 /**
  * Download + verify + extract the arch-independent CLI payload for `openship
- * update` (tarball installs), and repoint ~/.openship/cli/current at it. The
+ * update` (tarball installs) without changing the active version. The
  * payload (dist/ + node_modules/ + package.json) is built once by
  * build/stage-cli-payload.ts and published as openship-cli-<tag>.tar.gz; the
  * launcher runs cli/current/dist/index.js under Node.
@@ -9,29 +9,23 @@
  * marker, but installs under ~/.openship/cli/<tag>/ (a live run target, not the
  * cache) so the current symlink can be repointed atomically on update.
  */
-import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
+  renameSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 
 import { downloadToFile, parseSha256 } from "./cache";
-import { assetUrl, expectedSha256, fetchSidecar, resolveLatestTag } from "./github-releases";
+import { assetUrl, expectedSha256, fetchSidecar } from "./github-releases";
 import { OS_DIR } from "./paths";
 
-const CLI_DIR = join(OS_DIR, "cli");
-const CLI_CURRENT = join(CLI_DIR, "current");
-
-/** How many installed payloads to keep (current + one rollback) — the rest are
- *  pruned after a successful repoint. The in-use dir is always among the newest. */
-const KEEP = 2;
+export const CLI_DIR = join(OS_DIR, "cli");
 
 export interface CliPayload {
   tag: string;
@@ -45,104 +39,60 @@ function assetName(tag: string): string {
   return `openship-cli-${tag}.tar.gz`;
 }
 
-function repoint(link: string, targetTag: string): void {
-  try {
-    if (lstatSync(link)) rmSync(link, { recursive: true, force: true });
-  } catch (diagnosticFailure) {
-    observeCaughtError(diagnosticFailure, "cli/lib/cli-payload");
-    /* no existing link */
-  }
-  // Relative target so the symlink survives a moved/renamed home.
-  symlinkSync(targetTag, link, process.platform === "win32" ? "junction" : undefined);
-}
-
-/** Delete all but the newest KEEP tag dirs; never touch the current target. */
-function prune(activeTag: string): void {
-  let entries: string[];
-  try {
-    entries = readdirSync(CLI_DIR);
-  } catch (diagnosticFailure) {
-    observeCaughtError(diagnosticFailure, "cli/lib/cli-payload");
-    return;
-  }
-  const tags = entries.filter((e) => e !== "current" && existsSync(join(CLI_DIR, e, ".extracted")));
-  // Keep the newest KEEP by mtime; the active tag is always retained.
-  const ranked = tags
-    .map((t) => ({ t, m: safeMtime(join(CLI_DIR, t)) }))
-    .sort((a, b) => b.m - a.m)
-    .map((x) => x.t);
-  const keep = new Set([activeTag, ...ranked.slice(0, KEEP)]);
-  for (const t of tags) {
-    if (!keep.has(t)) rmSync(join(CLI_DIR, t), { recursive: true, force: true });
-  }
-}
-
-function safeMtime(p: string): number {
-  try {
-    return lstatSync(p).mtimeMs;
-  } catch (diagnosticFailure) {
-    observeCaughtError(diagnosticFailure, "cli/lib/cli-payload");
-    return 0;
+/** The previous target is a better rollback candidate than an arbitrary recent download. */
+export function prunePayloads(active: string, previous?: string): void {
+  if (!previous || previous === active) return;
+  for (const entry of readdirSync(CLI_DIR, { withFileTypes: true })) {
+    const dir = join(CLI_DIR, entry.name);
+    if (entry.isDirectory() && /^v\d/.test(entry.name) && entry.name !== active
+      && entry.name !== previous && existsSync(join(dir, ".extracted"))) {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 }
 
 /**
- * Ensure the payload for `tag` is installed (download + verify + extract when
- * missing) and repoint cli/current at it. Fail-closed: a missing sidecar or a
- * checksum mismatch aborts and leaves the previous install intact.
- *
+ * Validate extracted contents before admitting the payload to the version cache.
  * OPENSHIP_CLI_ASSET_URL overrides the download source (its `.sha256` sidecar is
  * fetched alongside) so a staged tarball installs without a published release.
  */
 export async function ensureCliPayload(
-  tag?: string,
-  onProgress?: (received: number, total: number) => void,
+  resolved: string,
+  verify: (entry: string) => void,
 ): Promise<CliPayload> {
-  const resolved = tag ?? (await resolveLatestTag());
+  if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(resolved)) throw new Error("Invalid CLI release tag");
   const dir = join(CLI_DIR, resolved);
   const entry = join(dir, "dist", "index.js");
   const marker = join(dir, ".extracted");
 
   if (existsSync(marker) && existsSync(entry)) {
-    repoint(CLI_CURRENT, resolved);
-    prune(resolved);
+    verify(entry);
     return { tag: resolved, dir, entry };
   }
 
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(CLI_DIR, { recursive: true });
+  const stage = mkdtempSync(join(CLI_DIR, ".payload-"));
+  try {
+    const name = assetName(resolved);
+    const override = process.env.OPENSHIP_CLI_ASSET_URL?.trim();
+    const url = override || assetUrl(resolved, name);
+    const tarball = join(stage, name);
+    const { sha256 } = await downloadToFile(url, tarball);
+    const expected = override
+      ? parseSha256((await fetchSidecar(`${url}.sha256`)) ?? "")
+      : await expectedSha256(resolved, name);
+    if (!expected) throw new Error(`No .sha256 sidecar for ${name}; refusing to install an unverified CLI payload.`);
+    if (expected !== sha256) throw new Error(`CLI payload checksum mismatch (expected ${expected}, got ${sha256}).`);
 
-  const name = assetName(resolved);
-  const override = process.env.OPENSHIP_CLI_ASSET_URL?.trim();
-  const url = override || assetUrl(resolved, name);
-  const tarball = join(dir, name);
-  const { sha256 } = await downloadToFile(url, tarball, onProgress);
-
-  const expected = override
-    ? parseSha256((await fetchSidecar(`${url}.sha256`)) ?? "")
-    : await expectedSha256(resolved, name);
-  if (!expected) {
-    rmSync(dir, { recursive: true, force: true });
-    throw new Error(`No .sha256 sidecar for ${name}; refusing to install an unverified CLI payload.`);
+    const untar = spawnSync("tar", ["-xzf", tarball, "-C", stage], { stdio: "inherit" });
+    if (untar.status !== 0) throw new Error("Failed to extract the CLI payload (is `tar` available?).");
+    rmSync(tarball);
+    if (!existsSync(join(stage, "dist", "index.js"))) throw new Error("CLI payload is missing dist/index.js.");
+    verify(join(stage, "dist", "index.js"));
+    writeFileSync(join(stage, ".extracted"), resolved + "\n");
+    renameSync(stage, dir);
+    return { tag: resolved, dir, entry };
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
   }
-  if (expected !== sha256) {
-    rmSync(dir, { recursive: true, force: true });
-    throw new Error(`CLI payload checksum mismatch (expected ${expected}, got ${sha256}).`);
-  }
-
-  const untar = spawnSync("tar", ["-xzf", tarball, "-C", dir], { stdio: "inherit" });
-  if (untar.status !== 0) {
-    rmSync(dir, { recursive: true, force: true });
-    throw new Error("Failed to extract the CLI payload (is `tar` available?).");
-  }
-  rmSync(tarball, { force: true });
-
-  if (!existsSync(entry)) {
-    rmSync(dir, { recursive: true, force: true });
-    throw new Error(`CLI payload extracted but ${entry} is missing (unexpected layout).`);
-  }
-  writeFileSync(marker, `${resolved}\n`);
-  repoint(CLI_CURRENT, resolved);
-  prune(resolved);
-  return { tag: resolved, dir, entry };
 }

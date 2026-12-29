@@ -49,6 +49,7 @@ const app = new Hono()
 
 const installation = {
   id: 42,
+  repository_selection: "all",
   account: { login: "Acme", id: 700, avatar_url: "", type: "Organization" },
   app_id: 9,
   target_type: "Organization",
@@ -165,6 +166,7 @@ describe("Cloud GitHub installation through HTTP, shared engine, and database", 
     const selected = {
       ...installation,
       id: 43,
+      repository_selection: "selected",
       account: { ...installation.account, login: "SecondAccount", id: 701 },
     };
     github.fetch.mockResolvedValue({
@@ -190,6 +192,8 @@ describe("Cloud GitHub installation through HTTP, shared engine, and database", 
     const html = await page.text();
     expect(html).toContain("Acme");
     expect(html).toContain("SecondAccount");
+    expect(html).toContain("All repositories");
+    expect(html).toContain("Selected repositories");
     expect(html).not.toContain("UnrelatedApp");
     expect(html).toContain("Team &lt;script&gt;alert(1)&lt;/script&gt;");
     expect(html).not.toContain("<script>alert(1)</script>");
@@ -294,7 +298,8 @@ describe("Cloud GitHub installation through HTTP, shared engine, and database", 
       });
       expect(await client.github.connect()).toEqual({ connected: true });
       expect(await client.github.connect({ source: "oauth" })).toMatchObject({
-        flow: "installations", installations: [{ id: 42, connected: true }],
+        flow: "installations", workspaceName: expect.any(String),
+        installations: [{ id: 42, connected: true, repositorySelection: "all" }],
       });
       expect(await client.github.pollConnect({ state: c.state })).toEqual({ status: "complete" });
     }

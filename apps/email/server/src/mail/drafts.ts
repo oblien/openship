@@ -1,9 +1,10 @@
+import { maxMailLength } from "../lib/compose-content";
 import { z } from "zod";
 import { senderDisplayNameSchema } from "../lib/schemas";
 import { withImap } from "../lib/imap";
 import { getThread, resolveMessageUids, type GetThreadOptions } from "../lib/imap-driver";
 import { mailboxAuth, type MailboxCredentials } from "./identity";
-import { mailboxFromAddress, mailHeader, mailAttachment } from "./messages";
+import { mailboxFromAddress, mailHeader, mailAttachments } from "./messages";
 import { composeRfc822, decodeAttachments } from "../lib/smtp";
 
 const DRAFTS = "Drafts";
@@ -28,14 +29,14 @@ export const draftInput = z.object({
   cc: z.union([mailHeader, z.array(mailHeader).max(100)]).optional(),
   bcc: z.union([mailHeader, z.array(mailHeader).max(100)]).optional(),
   subject: mailHeader.optional(),
-  body: z.string().max(256_000).optional(),
-  message: z.string().max(256_000).optional(),
+  body: z.string().max(maxMailLength).optional(),
+  message: z.string().max(maxMailLength).optional(),
   threadId: z.string().nullable().optional(),
   fromEmail: mailHeader.nullable().optional(),
   fromName: senderDisplayNameSchema.optional(),
   inReplyTo: mailHeader.optional(),
   references: z.array(mailHeader).max(100).optional(),
-  attachments: z.array(mailAttachment).max(100).optional(),
+  attachments: mailAttachments.optional(),
 });
 
 export async function listDrafts(
