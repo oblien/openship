@@ -58,7 +58,7 @@
     ],
     "title": "Set up Mailquilt"
   },
-  "description": "Open-source email platform for newsletters, automations, and transactional email on your own sending provider, with a private PostgreSQL 18 database.",
+  "description": "Open-source email platform for campaigns, visual automations, and transactional email on your own sending provider, with live DKIM/DMARC gates and a private PostgreSQL 18 database.",
   "endpoints": [
     {
       "defaultMode": "domain",
@@ -85,18 +85,23 @@
     "kind": "schema"
   },
   "marketplace": {
+    "articleFile": "articles/mailquilt.md",
     "features": [
       {
-        "description": "Write newsletters, run event-driven automations, and send transactional messages from one self-hosted instance.",
+        "description": "Write newsletters in the visual or Markdown studio, run DAG automations, and send transactional email via API, SDK, or SMTP relay.",
         "title": "Campaigns, automations, and transactional email"
       },
       {
-        "description": "Connect Amazon SES, Lettermint, Mailgun, Postmark, SendGrid, or SMTP with zero per-subscriber fees.",
+        "description": "Live DKIM and DMARC send gates, 2.0% bounce and 0.08% complaint auto-pause, per-provider diagnostics, and Verified Human CTR.",
+        "title": "Deliverability guardrails built in"
+      },
+      {
+        "description": "Connect Amazon SES, Lettermint, Mailgun, Postmark, SendGrid, or SMTP at wholesale rates with unlimited subscribers.",
         "title": "Bring your own sending provider"
       },
       {
-        "description": "Dedicated PostgreSQL 18 with automatic boot migrations and persistent local disk image storage, plus optional S3/R2.",
-        "title": "Private PostgreSQL 18 and local uploads"
+        "description": "Single container backed by private PostgreSQL 18 with automatic boot migrations, persistent image storage, and optional S3 or R2.",
+        "title": "Docker and PostgreSQL 18 only"
       }
     ]
   },
