@@ -37,7 +37,7 @@
     {
       "name": "authentik-worker",
       "restart": "unless-stopped",
-      "image": "ghcr.io/goauthentik/server:2026.8.3",
+      "image": "ghcr.io/goauthentik/server:2026.11.1",
       "environment": {
         "AUTHENTIK_POSTGRESQL__HOST": "authentik-db",
         "AUTHENTIK_POSTGRESQL__NAME": "authentik",
@@ -72,7 +72,7 @@
     {
       "name": "authentik",
       "restart": "unless-stopped",
-      "image": "ghcr.io/goauthentik/server:2026.8.3",
+      "image": "ghcr.io/goauthentik/server:2026.11.1",
       "environment": {
         "AUTHENTIK_POSTGRESQL__HOST": "authentik-db",
         "AUTHENTIK_POSTGRESQL__NAME": "authentik",
