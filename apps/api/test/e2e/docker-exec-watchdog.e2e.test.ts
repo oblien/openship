@@ -1,8 +1,11 @@
 /** Real shell cancellation: BusyBox startup races and PostgreSQL timer adoption. */
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { beforeAll, expect, it } from "vitest";
-import { buildInContainerExecCmd } from "../../../../packages/adapters/src/runtime/docker";
+import { beforeAll, expect, it, vi } from "vitest";
+import {
+  buildInContainerExecCmd,
+  DockerRuntime,
+} from "../../../../packages/adapters/src/runtime/docker";
 import { describeDockerE2E, dockerSocketPath, requireDocker } from "../helpers/docker-e2e";
 
 const execFileAsync = promisify(execFile);
@@ -18,12 +21,93 @@ function docker(args: string[], timeout = 30_000) {
 
 describeDockerE2E.each([
   { name: "BusyBox ash", image: "busybox:1.37", postgres: false },
-  { name: "Debian dash with PostgreSQL as PID 1", image: POSTGRES, postgres: true },
+  { name: "Debian dash (PostgreSQL image)", image: POSTGRES, postgres: true },
 ])("container exec watchdog: $name", ({ image, postgres }) => {
   beforeAll(async () => {
     await requireDocker();
     await docker(["pull", image], 120_000);
   }, 150_000);
+
+  it.each(["timeout", "sleep"])(
+    "expires a detached service terminal using %s and preserves the other session",
+    async (timer) => {
+      const runtime = await DockerRuntime.create({ dockerSocketPath });
+      const container = await runtime.docker.createContainer({
+        Image: image,
+        Entrypoint: ["/bin/sleep"],
+        Cmd: ["60"],
+        NetworkDisabled: true,
+        Labels: { "openship.test": "service-terminal-expiry" },
+        HostConfig: { NetworkMode: "none", ReadonlyRootfs: timer === "timeout", CapDrop: ["ALL"] },
+      });
+      try {
+        await container.start();
+        if (timer === "sleep") {
+          // Model a minimal image with only sh and sleep. Dash ignores TMOUT
+          // entirely and ash only consults it while waiting at a prompt.
+          // Start a profile job to catch assumptions about shell job numbers.
+          await docker([
+            "exec",
+            container.id,
+            "/bin/sh",
+            "-ec",
+            "mkdir /minimal; ln -s /bin/sleep /minimal/sleep; " +
+              "echo 'export PATH=/minimal; sleep 1 >/dev/null 2>&1 &' > /etc/profile",
+          ]);
+        }
+        const before = await container.inspect();
+        const other = await runtime.openServiceShell(container.id, { hardCapMs: 30_000 });
+        // A background shell with SIGINT ignored looks interactive until
+        // the first time the user tries to interrupt a foreground task.
+        let response = "";
+        other.stdout.on("data", (chunk) => {
+          response += chunk.toString();
+        });
+        const isTaskRunning = async () => {
+          const { Processes } = await container.top({ ps_args: "-eo pid,args" });
+          return Processes.some(([, command]: string[]) => command === "sleep 25");
+        };
+        other.stdin.write("sleep 25\r");
+        await vi.waitFor(async () => expect(await isTaskRunning()).toBe(true), { timeout: 3000 });
+        other.stdin.write("\x03");
+        await vi.waitFor(async () => expect(await isTaskRunning()).toBe(false), { timeout: 3000 });
+        other.stdin.write("printf '%s%s\\n' interrupt -ok\r");
+        await vi.waitFor(() => expect(response).toContain("interrupt-ok"), { timeout: 2500 });
+        const remaining = (await container.inspect()).ExecIDs;
+        expect(remaining).toHaveLength(1);
+        const shell = await runtime.openServiceShell(container.id, { hardCapMs: 4_000 });
+        let output = "";
+        shell.stdout.on("data", (chunk) => {
+          output += chunk.toString();
+        });
+        const work = postgres ? "" : "; sleep 30";
+        shell.stdin.write("printf '%s%s\\n' still -interactive" + work + "\r");
+        await vi.waitFor(() => expect(output).toContain("still-interactive"), { timeout: 2500 });
+        expect((await container.inspect()).ExecIDs).toHaveLength(2);
+        shell.close();
+        await vi.waitFor(
+          async () => expect((await container.inspect()).ExecIDs).toEqual(remaining),
+          { interval: 200, timeout: 8500 },
+        );
+        const after = await container.inspect();
+        expect(after.State.Running).toBe(true);
+        expect(after.State.StartedAt).toBe(before.State.StartedAt);
+        expect(after.RestartCount).toBe(before.RestartCount);
+        other.stdin.write("exit\r");
+        await vi.waitFor(
+          async () => {
+            expect((await container.inspect()).ExecIDs ?? []).toHaveLength(0);
+            // No foreground job or timer should outlive its terminal.
+            expect((await container.top()).Processes).toHaveLength(1);
+          },
+          { interval: 150, timeout: 4000 },
+        );
+      } finally {
+        await container.remove({ force: true, v: true });
+        await runtime.dispose();
+      }
+    },
+  );
 
   it("returns promptly, reaps timers and still enforces command deadlines", async () => {
     const { stdout: created } = await docker([

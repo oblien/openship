@@ -449,6 +449,44 @@ const DEFAULT_IN_CONTAINER_EXEC_TIMEOUT_MS = 120_000;
 /** Exit status of a process killed by SIGTERM — what the watchdog below produces. */
 const SIGTERM_EXIT_CODE = 143;
 
+/** Wait for our child ($__osc) and cancel and reap its timer on early exit.
+ * Keep timer descriptors off the exec stream so they cannot hold it open. */
+function waitForExecChild(kind: "command" | "terminal"): string {
+  const terminal = kind === "terminal";
+  return [
+    "{",
+    "  __oss=; __os_cancelled=0",
+    // Record early cancellation so a signal before sleep's PID assignment is safe.
+    // On BusyBox, TERM can leave wait blocked until the deadline even
+    // after the command exits. Cancel our own sleep with KILL instead.
+    '  trap \'__os_cancelled=1; if [ -n "$__oss" ]; then kill -KILL "$__oss" 2>/dev/null; fi\' TERM',
+    terminal ? '  sleep "$1" &' : '  sleep "$2" &',
+    "  __oss=$!",
+    '  if [ "$__os_cancelled" = 1 ]; then kill -KILL "$__oss" 2>/dev/null; fi',
+    "  __os_result=0",
+    '  wait "$__oss" 2>/dev/null || __os_result=$?',
+    '  if [ "$__os_cancelled" = 0 ]; then',
+    // End the exec leader first so the kernel hangs up its foreground job,
+    // then stop our shell even if it ignores HUP. A broken sleep must close
+    // a managed terminal. One-shot commands still tolerate missing sleep.
+    terminal
+      ? '    kill -KILL "$$" "$__osc" 2>/dev/null'
+      : '    if [ "$__os_result" = 0 ]; then kill -TERM "$__ost" 2>/dev/null || kill -TERM "$__osc" 2>/dev/null; fi',
+    "  fi",
+    // A signal can interrupt wait before sleep exits; reap it before this shell exits.
+    '  wait "$__oss" 2>/dev/null',
+    "} >/dev/null 2>&1 &",
+    "__osw=$!",
+    terminal ? "fg %1 >/dev/null 2>&1" : "wait $__osc 2>/dev/null",
+    "__osr=$?",
+    "kill -TERM $__osw 2>/dev/null",
+    // Reap the terminated watchdog before exiting. PostgreSQL as PID 1 adopts
+    // an unreaped child and treats its SIGTERM exit as a crashed server process.
+    "wait $__osw 2>/dev/null",
+    "exit $__osr",
+  ].join("\n");
+}
+
 /**
  * Watchdog wrapper so the CONTAINER enforces the deadline, not just our end of
  * the socket.
@@ -493,48 +531,42 @@ const IN_CONTAINER_EXEC_WATCHDOG = [
   // wrapper and the exec itself.
   "  __ost=$__osc",
   "fi",
-  "{",
-  "  __oss=; __os_cancelled=0",
-  // Record early cancellation so a signal before sleep's PID assignment is safe.
-  // Only the owned timer gets KILL: rapid cancellation with TERM is unreliable on
-  // BusyBox, leaving wait blocked until the deadline after the command has exited.
-  '  trap \'__os_cancelled=1; if [ -n "$__oss" ]; then kill -KILL "$__oss" 2>/dev/null; fi\' TERM',
-  '  sleep "$2" &',
-  "  __oss=$!",
-  '  if [ "$__os_cancelled" = 1 ]; then kill -KILL "$__oss" 2>/dev/null; fi',
-  '  if wait "$__oss" 2>/dev/null; then',
-  '    if [ "$__os_cancelled" = 0 ]; then kill -TERM "$__ost" 2>/dev/null || kill -TERM "$__osc" 2>/dev/null; fi',
-  "  fi",
-  // A signal can interrupt wait before sleep exits; reap it before this shell exits.
-  '  wait "$__oss" 2>/dev/null',
-  "} >/dev/null 2>&1 &",
-  "__osw=$!",
-  "wait $__osc 2>/dev/null",
-  "__osr=$?",
-  "kill -TERM $__osw 2>/dev/null",
-  // Reap the terminated watchdog before exiting. PostgreSQL as PID 1 adopts
-  // an unreaped child and treats its SIGTERM exit as a crashed server process.
-  "wait $__osw 2>/dev/null",
-  "exit $__osr",
+  waitForExecChild("command"),
+].join("\n");
+
+// Start a fresh job table after the login profile, which can spawn its own
+// jobs. The first job is then always our shell. Bringing it to the foreground
+// keeps Ctrl+C working without detaching the shell from its controlling TTY.
+const SERVICE_TERMINAL_WATCHDOG = [
+  'case $- in *m*) ;; *) echo "Managed service terminal requires shell job control" >&2; exit 125 ;; esac',
+  '"$2" &',
+  "__osc=$!",
+  waitForExecChild("terminal"),
 ].join("\n");
 
 /** Docker can keep a TTY exec alive after the controller and its timers vanish.
  * Keep the deadline inside this exec. No host PID lookup or container signal.
- * Minimal images without timeout still get a prompt timeout in bash and ash. */
+ * Minimal images can use the same timer as one-shot execs. The shell
+ * must keep its controlling TTY, so never use setsid for this child. */
 export function serviceShellCommand(hardCapMs?: number): string[] {
   const shell = "$(command -v bash || echo /bin/sh)";
   if (hardCapMs === undefined) return ["/bin/sh", "-lc", "exec " + shell];
   if (!Number.isSafeInteger(hardCapMs) || hardCapMs <= 0)
     throw new Error("Invalid service terminal lifetime");
   return [
-    "/bin/sh", "-lc",
+    "/bin/sh",
+    "-lc",
     [
       "shell=" + shell,
-      'if command -v timeout >/dev/null 2>&1; then exec timeout -s HUP "$1" "$shell"; fi',
-      'export TMOUT="${TMOUT:-$1}"',
-      'exec "$shell"',
+      'if command -v timeout >/dev/null 2>&1; then exec timeout -s HUP -k 1 "$1" "$shell"; fi',
+      "if ! command -v sleep >/dev/null 2>&1; then",
+      '  echo "Managed service terminals require timeout or sleep in the container" >&2',
+      "  exit 125",
+      "fi",
+      `exec /bin/sh -mc ${sq(SERVICE_TERMINAL_WATCHDOG)} "$0" "$1" "$shell"`,
     ].join("\n"),
-    "openship-service-terminal", String(Math.ceil(hardCapMs / 1000)),
+    "openship-service-terminal",
+    String(Math.ceil(hardCapMs / 1000)),
   ];
 }
 
