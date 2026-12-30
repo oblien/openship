@@ -1274,23 +1274,22 @@ export async function executeCleanup(
   // deployment and hands it over for destruction here, so this is the first point
   // at which the transports are finished with. See `disposeManifestRuntimes`.
   try {
-    // A bad historical Pages reference must fail before we remove live containers.
+    // Verify managed build and release directories before removing any containers.
+    // Each workspace needs at most two parent probes, even with a long deployment history.
+    const verifiedParents = new Map<CloudDockerRuntime, Set<string>>();
     for (const resource of manifest.resources) {
-      if (resource.type !== "artifact" || !(resource.runtime instanceof CloudDockerRuntime))
-        continue;
+      const { runtime, type, ref, label } = resource;
+      if (type !== "artifact" || !(runtime instanceof CloudDockerRuntime)) continue;
+      const parents = verifiedParents.get(runtime) ?? new Set<string>();
       try {
-        resource.runtime.assertStaticArtifact(manifest.projectId, resource.ref);
+        await runtime.assertStaticArtifact(manifest.projectId, ref, parents);
+        verifiedParents.set(runtime, parents);
       } catch (error) {
         observeCaughtError(error, "platform/engine/modules/projects/project-cleanup.service");
-        result.failed.push({
-          type: resource.type,
-          ref: resource.ref,
-          label: resource.label,
-          error: safeErrorMessage(error),
-        });
+        result.failed.push({ type, ref, label, error: safeErrorMessage(error) });
+        return result;
       }
     }
-    if (result.failed.length) return result;
 
     // Preserve teardown dependencies explicitly. Sorting a flat array is not an
     // ordering guarantee when one batch starts containers, volumes and networks

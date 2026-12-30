@@ -245,21 +245,23 @@ describe("Cloud Docker project teardown", () => {
     h.resolveCloudPlatform.mockResolvedValue({ platform: { runtime: cloudDocker, routing } });
   });
   function failedStaticBuild(path: string) {
-    // Keep the real Cloud Docker path guard. Mock only workspace I/O.
+    // Keep the real Cloud Docker path guard. Only the known container is a test double.
     const executor = {
       exec: vi.fn(async (command: string) =>
         command.startsWith("readlink ") ? path.slice(0, path.lastIndexOf("/")) : "",
       ),
       exists: vi.fn(async () => false),
     };
-    const runtime = Object.assign(Object.create(cloudDocker), {
-      executor,
-      destroy: CloudDockerRuntime.prototype.destroy,
+    const runtime = Object.assign(Object.create(cloudDocker), { executor });
+    const destroy = vi.fn(async (ref: string) => {
+      if (ref === "web-container") return;
+      await CloudDockerRuntime.prototype.destroy.call(runtime, ref);
     });
+    runtime.destroy = destroy;
     h.resolveCloudPlatform.mockResolvedValue({ platform: { runtime, routing } });
     Object.assign(h.deployments[0]!, { status: "failed", containerId: null, imageRef: path });
     h.serviceRows = {};
-    return executor;
+    return { ...executor, destroy };
   }
   it("finishes managed Pages teardown when a failed build's directory is already gone", async () => {
     const path = cloudDocker.staticBuildPath("build_1");
@@ -293,29 +295,80 @@ describe("Cloud Docker project teardown", () => {
       const result = await executeCleanup(manifest);
       expect(result.failed).toEqual([expect.objectContaining({ type: "artifact", ref: path })]);
       expect(result.succeeded).toBe(0);
+      expect(executor.destroy).not.toHaveBeenCalled();
       expect(executor.exec).not.toHaveBeenCalled();
       expect(h.removeRoute).not.toHaveBeenCalled();
       expect(cleanupProject).not.toHaveBeenCalled();
     },
   );
-  it("refuses a redirected build directory before attempting file removal", async () => {
+  it("rejects a redirected build directory before removing running containers", async () => {
     const path = cloudDocker.staticBuildPath("build_1");
     const executor = failedStaticBuild(path);
+    h.deployments[0]!.containerId = "web-container";
     executor.exec.mockResolvedValue("/somewhere/else");
     const manifest = await collectProjectManifest(ownedProject as never);
     const result = await executeCleanup(manifest);
     expect(result.failed[0]?.error).toMatch(/resolves outside/);
+    expect(executor.destroy).not.toHaveBeenCalled();
     expect(executor.exec.mock.calls.every(([cmd]) => cmd.startsWith("readlink "))).toBe(true);
     expect(h.removeRoute).not.toHaveBeenCalled();
   });
-  it("preserves routes and storage if an owned build still exists after cleanup", async () => {
+  it("keeps running containers when the workspace cannot verify the static directory", async () => {
     const executor = failedStaticBuild(cloudDocker.staticBuildPath("build_1"));
+    h.deployments[0]!.containerId = "web-container";
+    executor.exec.mockRejectedValue(new Error("workspace unavailable"));
+    const result = await executeCleanup(await collectProjectManifest(ownedProject as never));
+    expect(result.failed[0]?.error).toMatch(/workspace unavailable/);
+    expect(executor.destroy).not.toHaveBeenCalled();
+    expect(h.removeRoute).not.toHaveBeenCalled();
+    expect(cleanupProject).not.toHaveBeenCalled();
+  });
+  it("checks a shared parent once before container removal and again before each delete", async () => {
+    const path = cloudDocker.staticBuildPath("build_1");
+    const second = cloudDocker.staticBuildPath("build_2");
+    const executor = failedStaticBuild(path);
+    h.deployments[0]!.containerId = "web-container";
+    h.serviceRows.dep_1 = [serviceRow({ imageRef: second })];
+    const result = await executeCleanup(await collectProjectManifest(ownedProject as never));
+    expect(result.failed).toEqual([]);
+    const probes = executor.exec.mock.invocationCallOrder.filter((_, i) =>
+      executor.exec.mock.calls[i]![0].startsWith("readlink "),
+    );
+    const removed = executor.destroy.mock.invocationCallOrder[0]!;
+    expect(probes.filter((order) => order < removed)).toHaveLength(1);
+    expect(probes.filter((order) => order > removed)).toHaveLength(2);
+    expect(executor.exists).toHaveBeenCalledWith(path);
+    expect(executor.exists).toHaveBeenCalledWith(second);
+  });
+  it("refuses a directory redirected after the preflight check", async () => {
+    const path = cloudDocker.staticBuildPath("build_1");
+    const executor = failedStaticBuild(path);
+    executor.exec
+      .mockResolvedValueOnce(path.slice(0, path.lastIndexOf("/")))
+      .mockResolvedValue("/somewhere/else");
+    const result = await executeCleanup(await collectProjectManifest(ownedProject as never));
+    expect(result.failed[0]?.error).toMatch(/resolves outside/);
+    expect(executor.exec.mock.calls.every(([cmd]) => cmd.startsWith("readlink "))).toBe(true);
+    expect(h.removeRoute).not.toHaveBeenCalled();
+    expect(cleanupProject).not.toHaveBeenCalled();
+  });
+  it("can finish a retry after file removal failed following container removal", async () => {
+    const executor = failedStaticBuild(cloudDocker.staticBuildPath("build_1"));
+    h.deployments[0]!.containerId = "web-container";
     executor.exists.mockResolvedValue(true);
     const manifest = await collectProjectManifest(ownedProject as never);
     const result = await executeCleanup(manifest);
     expect(result.failed[0]?.error).toMatch(/still present/);
+    expect(executor.destroy).toHaveBeenCalledExactlyOnceWith("web-container");
     expect(h.removeRoute).not.toHaveBeenCalled();
     expect(cleanupProject).not.toHaveBeenCalled();
+
+    // A retry collects a fresh manifest from the same historical deployment.
+    executor.exists.mockResolvedValue(false);
+    const retry = await executeCleanup(await collectProjectManifest(ownedProject as never));
+    expect(retry.failed).toEqual([]);
+    expect(h.removeRoute).toHaveBeenCalledTimes(2);
+    expect(cleanupProject).toHaveBeenCalledOnce();
   });
   it("removes only the project's containers, routes and storage while retaining its subscribed VM", async () => {
     h.localRuntime = docker;
