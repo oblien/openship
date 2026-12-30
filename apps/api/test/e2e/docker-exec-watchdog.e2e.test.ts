@@ -28,9 +28,9 @@ describeDockerE2E.each([
     await docker(["pull", image], 120_000);
   }, 150_000);
 
-  it.each(["timeout", "sleep"])(
-    "expires a detached service terminal using %s and preserves the other session",
-    async (timer) => {
+  it.each(["standard", "minimal"])(
+    "expires a detached service terminal in a %s image and preserves the other session",
+    async (variant) => {
       const runtime = await DockerRuntime.create({ dockerSocketPath });
       const container = await runtime.docker.createContainer({
         Image: image,
@@ -38,11 +38,15 @@ describeDockerE2E.each([
         Cmd: ["60"],
         NetworkDisabled: true,
         Labels: { "openship.test": "service-terminal-expiry" },
-        HostConfig: { NetworkMode: "none", ReadonlyRootfs: timer === "timeout", CapDrop: ["ALL"] },
+        HostConfig: {
+          NetworkMode: "none",
+          ReadonlyRootfs: variant === "standard",
+          CapDrop: ["ALL"],
+        },
       });
       try {
         await container.start();
-        if (timer === "sleep") {
+        if (variant === "minimal") {
           // Model a minimal image with only sh and sleep. Dash ignores TMOUT
           // entirely and ash only consults it while waiting at a prompt.
           // Start a profile job to catch assumptions about shell job numbers.
@@ -109,7 +113,7 @@ describeDockerE2E.each([
     },
   );
 
-  it("returns promptly, reaps timers and still enforces command deadlines", async () => {
+  async function withWorkload(run: (container: string) => Promise<void>) {
     const { stdout: created } = await docker([
       "create",
       "--network",
@@ -143,6 +147,62 @@ describeDockerE2E.each([
         ]);
       }
 
+      await run(container);
+    } finally {
+      // Removing our container also stops an exec if a regression hit the CLI timeout.
+      await docker(["rm", "--force", container]);
+    }
+  }
+
+  if (postgres) {
+    it("expires simultaneous terminals without triggering PostgreSQL crash recovery", async () => {
+      await withWorkload(async (id) => {
+        const runtime = await DockerRuntime.create({ dockerSocketPath });
+        try {
+          const container = runtime.docker.getContainer(id);
+          const commands = [
+            ":",
+            "sleep 30",
+            "sleep 30 | cat",
+            "sh -c 'sleep 30; echo done'",
+            `sh -c 'trap "" INT; sleep 30; echo done'`,
+          ];
+          await Promise.all(
+            commands.map(async (command) => {
+              const shell = await runtime.openServiceShell(id, { hardCapMs: 4000 });
+              let output = "";
+              shell.stdout.on("data", (chunk) => {
+                output += chunk.toString();
+              });
+              shell.stdin.write("printf '%s%s\\n' term -ready; " + command + "\r");
+              await vi.waitFor(() => expect(output).toContain("term-ready"), { timeout: 2500 });
+              shell.close();
+            }),
+          );
+          await vi.waitFor(
+            async () => {
+              expect((await container.inspect()).ExecIDs ?? []).toHaveLength(0);
+              const { Processes } = await container.top({ ps_args: "-eo pid,comm" });
+              expect(Processes.every(([, name]: string[]) => name === "postgres")).toBe(true);
+            },
+            { timeout: 11000, interval: 200 },
+          );
+          // pg_isready alone can succeed again after PostgreSQL has dropped
+          // every connection and restarted its workers under the same PID 1.
+          await docker(["exec", id, "pg_isready", "-U", "postgres"]);
+          const logs = await container.logs({ stdout: true, stderr: true });
+          expect(logs.toString()).not.toMatch(
+            /reinitializing|terminating any other active server processes/,
+          );
+        } finally {
+          await runtime.dispose();
+        }
+      });
+    }, 45000);
+  }
+
+  it("returns promptly, reaps timers and still enforces command deadlines", async () => {
+    await withWorkload(async (container) => {
       // A timer must be running before these successful commands return.
       for (let i = 0; i < 3; i++) {
         await docker(["exec", container, ...buildInContainerExecCmd("sleep 0.1", 30_000)], 5_000);
@@ -185,9 +245,6 @@ describeDockerE2E.each([
       const { stdout: processes } = await docker(["top", container, "-eo", "pid,ppid,stat,comm"]);
       expect(processes.split("\n").filter((line) => /\bsleep\s*$/.test(line))).toEqual([]);
       if (postgres) await docker(["exec", container, "pg_isready", "-U", "postgres"]);
-    } finally {
-      // Removing our container also stops an exec if a regression hit the CLI timeout.
-      await docker(["rm", "--force", container]);
-    }
+    });
   }, 90_000);
 });

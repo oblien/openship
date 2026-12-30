@@ -9,10 +9,13 @@ tag or a warm image cache. Wait for the worker publication job to verify both
 architectures. If the manifest is unavailable, keep the current API serving traffic
 and rerun the check after publication. Keep build protection enabled.
 
-Managed service terminals apply `TERMINAL_HARD_CAP_MS` inside the Docker
-exec, even if the API exits or the shell is busy. Images without `timeout`
-use `sleep` and shell job control. If the image supports neither method, the
-managed terminal exits with an error. Unmanaged terminals have no new requirements.
+Managed service terminals start a timer inside the Docker exec. At
+`TERMINAL_HARD_CAP_MS` the timer interrupts the active command even if the
+API has exited. A busy shell gets up to two additional seconds to collect
+its children before closing. This avoids handing terminated jobs to a
+database running as PID 1. The timer requires `sleep`, shell job control
+and Linux procfs inside the container. If these are unavailable, the managed
+terminal exits with an error. Unmanaged terminals have no new requirements.
 Workspace recovery still requires the controller lock and confirmation from
 Docker that the execs have exited. A timeout alone never releases a server claim.
 
