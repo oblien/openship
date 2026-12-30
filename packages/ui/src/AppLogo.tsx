@@ -64,6 +64,7 @@ const BRAND_LOGO: Record<
   appwrite: { slug: "appwrite" },
   alertmanager: { slug: "prometheus" },
   listmonk: { src: "/app-logos/listmonk.png" },
+  mailquilt: { src: "/app-logos/mailquilt.svg", fill: true },
   prometheus: { slug: "prometheus" },
   "otel-collector": { slug: "opentelemetry" },
   // simpleicons has no Loki mark, so the official logo is vendored.

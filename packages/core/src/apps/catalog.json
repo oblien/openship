@@ -11088,6 +11088,417 @@
         ],
         "article": "## Calendars and contacts for your mailboxes\n\nRadicale adds CalDAV calendars and CardDAV address books alongside OpenShip Mail. It is an optional app: install it on the mail server or another server, then manage its deployments, settings, and storage under Apps.\n\nIt uses Radicale's built-in IMAP authentication. Users sign in with their **full mailbox email address and mailbox password**, including mailboxes on additional domains hosted by that IMAP server. There is no second account database or administrator password to synchronize. Each mailbox can access only its own collections.\n\n## Install\n\n1. Set up Mail and create your mailboxes first. Copy the hostname from **Mail → Overview**, for example `mail.example.com`.\n2. Install Radicale and enter that hostname as **IMAP hostname**. The app must be able to reach it on port **993**, and the mail server must present a valid, trusted TLS certificate for that hostname. Authentication fails if the certificate is invalid or the server is unreachable.\n3. Give Radicale its own HTTPS hostname, such as `dav.example.com`, using the standard app domain settings. Wait for the domain and certificate to be ready before connecting clients. Keep the existing mail, MX, and webmail DNS records unchanged.\n4. Open the HTTPS address and sign in with a mailbox account. Use Radicale's collection manager to create a calendar and an address book, or import existing `.ics` and `.vcf` files.\n\nThe app can also use an existing external IMAPS server. That server must allow password authentication; OAuth-only mail providers are not supported by this template. When hosting the app in Cloud, the IMAPS hostname must be reachable from Cloud.\n\n## Connect native clients\n\nAdd a **CalDAV account** for calendars and a **CardDAV account** for contacts. Enter the Radicale server hostname, enable SSL/TLS, use port **443**, and supply your full mailbox email address and password. In DAVx⁵, use “Login with URL and user name” and enter the full HTTPS URL. For clients that require a collection URL, copy it from Radicale's collection manager.\n\nRadicale serves `/.well-known/caldav` and `/.well-known/carddav` on its own hostname. OpenShip's standard HTTPS routing passes these requests and DAV methods to the app. Entering the DAV hostname lets compatible clients discover the collections without a custom path.\n\nFor clients that discover a server from the **email domain alone**, publish these optional DNS records for each mailbox domain (replace the target with your DAV hostname):\n\n```text\n_caldavs._tcp.example.com.  SRV  0 1 443 dav.example.com.\n_carddavs._tcp.example.com. SRV  0 1 443 dav.example.com.\n_caldavs._tcp.example.com.  TXT  \"path=/\"\n_carddavs._tcp.example.com. TXT  \"path=/\"\n```\n\nDNS discovery support varies by client. The explicit HTTPS server address works without these records. If a client instead checks the mailbox domain's website for well-known URLs, configure redirects for those two paths on that website to the DAV HTTPS address; installing this app does not change another site's routes.\n\n## Passwords and stored data\n\nSuccessful logins are not cached. Changing a mailbox password or disabling its IMAP access applies to the next DAV request. Update the password in your calendar and contacts clients when it changes in Mail.\n\nCollections live in the app's persistent `radicale_data` volume under `/var/lib/radicale/collections`, and survive deployments and container replacement. Include that volume in your backup plan. Removing a mailbox does not erase its stored collections; deleting and recreating the same mailbox address gives it access to those collections again. Renaming an address does not move its collections. Export or remove the old collections before reassigning an address.\n\nThe included web page manages collections and imports/exports. Calendar and contacts views inside OpenShip Webmail are a separate feature; this app does not add JMAP or change email delivery.\n\nSee the [Radicale documentation](https://radicale.org/v3.html) for client setup and collection management."
       }
+    },
+    {
+      "$schema": "https://openship.io/app.schema.json",
+      "available": true,
+      "category": "mail",
+      "configFields": [
+        {
+          "generate": "secret",
+          "help": "Auto-generated 64-character hex password for Mailquilt's dedicated PostgreSQL 18 database.",
+          "key": "POSTGRES_PASSWORD",
+          "label": "Database password",
+          "secret": true,
+          "service": "mailquilt-db"
+        },
+        {
+          "generate": "secret",
+          "help": "Auto-generated secret used by Better Auth to sign sessions and encrypt 2FA secrets. Keep it stable across redeploys.",
+          "key": "AUTH_SECRET",
+          "label": "Auth secret",
+          "secret": true,
+          "service": "mailquilt"
+        },
+        {
+          "generate": "secret",
+          "help": "Auto-generated 32-byte hex key converted on boot into ENCRYPTION_KEYS=1:<base64> to seal Provider credentials and signed email links. Back it up before connecting providers.",
+          "key": "ENCRYPTION_KEY_HEX",
+          "label": "Encryption key (hex)",
+          "secret": true,
+          "service": "mailquilt"
+        }
+      ],
+      "connection": {
+        "description": "Open your HTTPS Mailquilt URL to complete first-run setup and create the instance admin account. Back up ENCRYPTION_KEY_HEX alongside PostgreSQL backups.",
+        "firstLogin": {
+          "note": "Browsers drop Mailquilt's Secure sign-in cookie over plain HTTP off localhost — always route Mailquilt behind an HTTPS domain before running first-run setup. Registration locks as soon as the instance admin is created."
+        },
+        "guide": {
+          "defaultMode": "public",
+          "intro": "Mailquilt runs as a single Bun 1.5 container backed by a private PostgreSQL 18 database and persistent local disk image storage.",
+          "useHint": "Open the HTTPS dashboard to create the instance admin account, then connect your sending provider (Amazon SES, Lettermint, Mailgun, Postmark, SendGrid, or SMTP)."
+        },
+        "outputs": [
+          {
+            "envKey": "MAILQUILT_URL",
+            "help": "Open over HTTPS to create the instance admin account on first visit.",
+            "id": "url",
+            "kind": "url",
+            "label": "Dashboard",
+            "recommended": true,
+            "source": "publicUrl:mailquilt"
+          },
+          {
+            "help": "Auto-generated 32-byte key (derived into ENCRYPTION_KEYS=1:<base64> on boot). Save in your password manager.",
+            "id": "encryption_key_hex",
+            "label": "Encryption key (hex)",
+            "secret": true,
+            "source": "env:mailquilt:ENCRYPTION_KEY_HEX"
+          }
+        ],
+        "title": "Set up Mailquilt"
+      },
+      "description": "Open-source email platform for newsletters, automations, and transactional email on your own sending provider, with a private PostgreSQL 18 database.",
+      "endpoints": [
+        {
+          "defaultMode": "domain",
+          "kind": "http",
+          "label": "Mailquilt",
+          "port": 3000,
+          "service": "mailquilt"
+        },
+        {
+          "allowedModes": [
+            "internal"
+          ],
+          "defaultMode": "internal",
+          "kind": "tcp",
+          "label": "Database",
+          "port": 5432,
+          "scope": "internal",
+          "service": "mailquilt-db"
+        }
+      ],
+      "framework": "docker-compose",
+      "id": "mailquilt",
+      "kind": "template",
+      "logo": "mailquilt",
+      "management": {
+        "kind": "schema"
+      },
+      "marketplace": {
+        "features": [
+          {
+            "description": "Write newsletters, run event-driven automations, and send transactional messages from one self-hosted instance.",
+            "title": "Campaigns, automations, and transactional email"
+          },
+          {
+            "description": "Connect Amazon SES, Lettermint, Mailgun, Postmark, SendGrid, or SMTP with zero per-subscriber fees.",
+            "title": "Bring your own sending provider"
+          },
+          {
+            "description": "Dedicated PostgreSQL 18 with automatic boot migrations and persistent local disk image storage, plus optional S3/R2.",
+            "title": "Private PostgreSQL 18 and local uploads"
+          }
+        ]
+      },
+      "minEngine": "0.9.0",
+      "minResources": {
+        "cpuCores": 1,
+        "memoryMb": 1024
+      },
+      "name": "Mailquilt",
+      "repository": "https://github.com/mailquilt/mailquilt",
+      "services": [
+        {
+          "commandArgv": [
+            "postgres",
+            "-c",
+            "max_connections=200",
+            "-c",
+            "work_mem=16MB"
+          ],
+          "environment": {
+            "POSTGRES_DB": "mailquilt",
+            "POSTGRES_USER": "mailquilt"
+          },
+          "healthcheck": {
+            "interval": "5s",
+            "retries": 10,
+            "startPeriod": "10s",
+            "test": [
+              "CMD-SHELL",
+              "pg_isready -U mailquilt -d mailquilt"
+            ],
+            "timeout": "5s"
+          },
+          "image": "postgres:18.7-alpine@sha256:ff64c9e3bdf8e2120107d3559de8db314e8305f7e38c5105903c6295876738ff",
+          "name": "mailquilt-db",
+          "restart": "unless-stopped",
+          "secretEnv": [
+            "POSTGRES_PASSWORD"
+          ],
+          "volumes": [
+            "mailquilt_postgres:/var/lib/postgresql"
+          ]
+        },
+        {
+          "commandArgv": [
+            "sh",
+            "-c",
+            "set -eu; if [ -z \"${ENCRYPTION_KEYS:-}\" ]; then ENCRYPTION_KEYS=\"1:$(bun -e 'const h=process.env.ENCRYPTION_KEY_HEX??\"\";if(!/^[0-9a-f]{64}$/i.test(h)){process.stderr.write(\"ENCRYPTION_KEY_HEX must be 64 hex characters\\n\");process.exit(1);}process.stdout.write(Buffer.from(h,\"hex\").toString(\"base64\"));')\"; export ENCRYPTION_KEYS; fi; exec bun apps/server/dist/main.mjs"
+          ],
+          "dependsOn": [
+            "mailquilt-db"
+          ],
+          "environment": {
+            "APP_URL": "{{publicUrl:mailquilt}}",
+            "CLIENT_IP_HEADER": "X-Real-IP",
+            "DATABASE_URL": "postgres://mailquilt:{{config:POSTGRES_PASSWORD}}@mailquilt-db:5432/mailquilt"
+          },
+          "exposed": true,
+          "exposedPort": 3000,
+          "healthcheck": {
+            "interval": "10s",
+            "retries": 10,
+            "startPeriod": "30s",
+            "test": [
+              "CMD-SHELL",
+              "wget -qO /dev/null http://127.0.0.1:3000/health || exit 1"
+            ],
+            "timeout": "5s"
+          },
+          "image": "ghcr.io/mailquilt/mailquilt:0.11.0",
+          "name": "mailquilt",
+          "ports": [
+            "8227:3000"
+          ],
+          "restart": "unless-stopped",
+          "routes": [
+            {
+              "port": 3000
+            }
+          ],
+          "secretEnv": [
+            "DATABASE_URL",
+            "AUTH_SECRET",
+            "ENCRYPTION_KEY_HEX",
+            "ENCRYPTION_KEYS",
+            "S3_ACCESS_KEY_ID",
+            "S3_SECRET_ACCESS_KEY",
+            "GOOGLE_CLIENT_SECRET",
+            "GITHUB_CLIENT_SECRET",
+            "TURNSTILE_SECRET_KEY"
+          ],
+          "stopGracePeriod": "90s",
+          "volumes": [
+            "mailquilt_storage:/var/lib/mailquilt/storage"
+          ]
+        }
+      ],
+      "settings": [
+        {
+          "description": "Reverse-proxy IP forwarding, DNS verification resolvers, retention, and optional key rotation.",
+          "fields": [
+            {
+              "default": "X-Real-IP",
+              "help": "Reverse-proxy header carrying the real visitor IP. Openship's edge sends X-Real-IP; switch to CF-Connecting-IP if Cloudflare proxies in front.",
+              "key": "CLIENT_IP_HEADER",
+              "label": "Client IP header",
+              "requiresRedeploy": true,
+              "service": "mailquilt",
+              "type": "text"
+            },
+            {
+              "advanced": true,
+              "default": "false",
+              "falseValue": "false",
+              "help": "Block SMTP and IMAP connections to RFC 1918 private networks and loopback addresses.",
+              "key": "BLOCK_PRIVATE_NETWORKS",
+              "label": "Block private networks",
+              "requiresRedeploy": true,
+              "service": "mailquilt",
+              "trueValue": "true",
+              "type": "boolean"
+            },
+            {
+              "advanced": true,
+              "help": "Comma-separated DNS resolvers for Sending Domain checks (for example 1.1.1.1,8.8.8.8).",
+              "key": "DNS_SERVERS",
+              "label": "DNS resolvers",
+              "placeholder": "1.1.1.1,8.8.8.8",
+              "requiresRedeploy": true,
+              "service": "mailquilt",
+              "type": "text"
+            },
+            {
+              "advanced": true,
+              "default": "13",
+              "help": "Months of raw delivery events to retain (1-1200 or forever; defaults to 13).",
+              "key": "EVENT_RETENTION_MONTHS",
+              "label": "Event retention (months)",
+              "placeholder": "13",
+              "requiresRedeploy": true,
+              "service": "mailquilt",
+              "type": "text"
+            },
+            {
+              "advanced": true,
+              "fullWidth": true,
+              "help": "Optional override for key rotation (format: 2:<new-32-byte-base64>,1:<old-32-byte-base64>). Leave blank to derive version 1 from ENCRYPTION_KEY_HEX.",
+              "key": "ENCRYPTION_KEYS",
+              "label": "Encryption keys override",
+              "requiresRedeploy": true,
+              "secret": true,
+              "service": "mailquilt",
+              "type": "password"
+            }
+          ],
+          "id": "network",
+          "label": "Networking & Security"
+        },
+        {
+          "description": "Uploaded images use the persistent /var/lib/mailquilt/storage volume by default. Fill all S3 fields to store images on AWS S3, Cloudflare R2, or MinIO instead.",
+          "fields": [
+            {
+              "advanced": true,
+              "help": "S3-compatible endpoint URL (for example https://<account>.r2.cloudflarestorage.com).",
+              "key": "S3_ENDPOINT",
+              "label": "S3 endpoint",
+              "requiresRedeploy": true,
+              "service": "mailquilt",
+              "type": "text"
+            },
+            {
+              "advanced": true,
+              "help": "Bucket name for uploaded email images.",
+              "key": "S3_BUCKET",
+              "label": "S3 bucket",
+              "requiresRedeploy": true,
+              "service": "mailquilt",
+              "type": "text"
+            },
+            {
+              "advanced": true,
+              "help": "Signing region (defaults to us-east-1; use auto for Cloudflare R2).",
+              "key": "S3_REGION",
+              "label": "S3 region",
+              "placeholder": "auto",
+              "requiresRedeploy": true,
+              "service": "mailquilt",
+              "type": "text"
+            },
+            {
+              "advanced": true,
+              "key": "S3_ACCESS_KEY_ID",
+              "label": "S3 access key ID",
+              "requiresRedeploy": true,
+              "secret": true,
+              "service": "mailquilt",
+              "type": "password"
+            },
+            {
+              "advanced": true,
+              "key": "S3_SECRET_ACCESS_KEY",
+              "label": "S3 secret access key",
+              "requiresRedeploy": true,
+              "secret": true,
+              "service": "mailquilt",
+              "type": "password"
+            }
+          ],
+          "id": "storage",
+          "label": "S3 / R2 Image Storage (Optional)"
+        },
+        {
+          "description": "Optional social sign-in providers and Cloudflare Turnstile keys for public signup forms.",
+          "fields": [
+            {
+              "advanced": true,
+              "key": "GOOGLE_CLIENT_ID",
+              "label": "Google OAuth client ID",
+              "requiresRedeploy": true,
+              "service": "mailquilt",
+              "type": "text"
+            },
+            {
+              "advanced": true,
+              "key": "GOOGLE_CLIENT_SECRET",
+              "label": "Google OAuth client secret",
+              "requiresRedeploy": true,
+              "secret": true,
+              "service": "mailquilt",
+              "type": "password"
+            },
+            {
+              "advanced": true,
+              "key": "GITHUB_CLIENT_ID",
+              "label": "GitHub OAuth client ID",
+              "requiresRedeploy": true,
+              "service": "mailquilt",
+              "type": "text"
+            },
+            {
+              "advanced": true,
+              "key": "GITHUB_CLIENT_SECRET",
+              "label": "GitHub OAuth client secret",
+              "requiresRedeploy": true,
+              "secret": true,
+              "service": "mailquilt",
+              "type": "password"
+            },
+            {
+              "advanced": true,
+              "key": "TURNSTILE_SITE_KEY",
+              "label": "Cloudflare Turnstile site key",
+              "requiresRedeploy": true,
+              "service": "mailquilt",
+              "type": "text"
+            },
+            {
+              "advanced": true,
+              "key": "TURNSTILE_SECRET_KEY",
+              "label": "Cloudflare Turnstile secret key",
+              "requiresRedeploy": true,
+              "secret": true,
+              "service": "mailquilt",
+              "type": "password"
+            }
+          ],
+          "id": "auth",
+          "label": "OAuth & Anti-Bot (Optional)"
+        },
+        {
+          "description": "Control outbound update notifications and anonymous instance telemetry.",
+          "fields": [
+            {
+              "default": "false",
+              "falseValue": "false",
+              "help": "Disable the daily GitHub release version check.",
+              "key": "DISABLE_UPDATE_CHECK",
+              "label": "Disable update check",
+              "requiresRedeploy": true,
+              "service": "mailquilt",
+              "trueValue": "true",
+              "type": "boolean"
+            },
+            {
+              "default": "false",
+              "falseValue": "false",
+              "help": "Disable anonymous server-side usage telemetry.",
+              "key": "DISABLE_TELEMETRY",
+              "label": "Disable telemetry",
+              "requiresRedeploy": true,
+              "service": "mailquilt",
+              "trueValue": "true",
+              "type": "boolean"
+            }
+          ],
+          "id": "privacy",
+          "label": "Updates & Telemetry"
+        }
+      ],
+      "tags": [
+        "email",
+        "newsletter",
+        "marketing",
+        "transactional",
+        "automations",
+        "smtp",
+        "ses"
+      ],
+      "verified": true
     }
   ]
 }
