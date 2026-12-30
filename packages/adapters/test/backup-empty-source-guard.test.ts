@@ -19,6 +19,7 @@ import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { DockerRuntime } from "../src/runtime/docker";
+import { FILTERED_IMAGE, filteredArchiveCommand } from "../src/backup/common/filtered-archive";
 import { DockerBackupExecutor } from "../src/backup/executors/docker";
 import { VolumeCopyProducer } from "../src/backup/producers/volume";
 import type { ServiceHandle } from "../src/backup/types";
@@ -156,6 +157,63 @@ describe.skipIf(!dockerAvailable && !dockerRequired)("Docker capture source exis
       } finally {
         await rm(dir, { recursive: true, force: true });
       }
+    },
+    120_000,
+  );
+
+  it.each([
+    { depth: 520, nofile: 1024 },
+    { depth: 1000, nofile: 4096 },
+  ])(
+    "captures sibling subtrees at depth $depth under a $nofile descriptor limit",
+    async ({ depth, nofile }) => {
+      await runtime.pullImage(FILTERED_IMAGE);
+      // Use a container-local tree to avoid the host's path length limit.
+      // Two subtrees force a return to the parent regardless of readdir order.
+      const setup = String.raw`
+import os, sys
+from pathlib import Path
+os.chdir('/mnt')
+for level in range(int(sys.argv[1])):
+    os.mkdir('d')
+    os.chdir('d')
+    if level == 40:
+        os.mkdir('side')
+        Path('side/keep').write_text('sibling\n')
+Path('keep').write_text('leaf\n')
+Path('omit.tmp').write_text('excluded\n')
+os.execvp(sys.argv[2], sys.argv[2:])
+`;
+      const capture = spawnSync("docker", [
+        "run",
+        "--rm",
+        "--network=none",
+        "--tmpfs=/mnt",
+        `--ulimit=nofile=${nofile}:${nofile}`,
+        FILTERED_IMAGE,
+        "python3",
+        "-I",
+        "-S",
+        "-c",
+        setup,
+        String(depth),
+        ...filteredArchiveCommand(".", ["*.tmp"], "gzip"),
+      ]);
+      expect(capture.status, capture.stderr.toString()).toBe(0);
+      const listing = spawnSync("tar", ["-tzf", "-"], {
+        input: capture.stdout,
+        maxBuffer: 4 * 1024 * 1024,
+        encoding: "utf8",
+      });
+      expect(listing.status, listing.stderr).toBe(0);
+      const files = listing.stdout.split("\n").filter((name) => name && !name.endsWith("/"));
+      expect(files.sort()).toEqual([
+        `./${"d/".repeat(depth)}keep`,
+        `./${"d/".repeat(41)}side/keep`,
+      ]);
+      const restored = spawnSync("tar", ["-xzOf", "-"], { input: capture.stdout });
+      expect(restored.status, restored.stderr.toString()).toBe(0);
+      expect(restored.stdout.toString().trim().split("\n").sort()).toEqual(["leaf", "sibling"]);
     },
     120_000,
   );

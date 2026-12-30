@@ -15,6 +15,7 @@ root, codec, *patterns = sys.argv[1:]
 patterns = [os.fsencode(p) for p in patterns]
 fnmatch = ctypes.CDLL(None).fnmatch
 FNM_PATHNAME, FNM_LEADING_DIR = 1, 8
+MAX_OPEN_SCANS = 16
 
 def excluded(path):
     name = os.fsencode(path)
@@ -25,7 +26,7 @@ def excluded(path):
             return False
         name = name.split(b'/', 1)[1]
 
-def visit(archive, name, path, parent=None):
+def add_entry(archive, name, path):
     if excluded(path):
         return
     entry = os.lstat(name)
@@ -45,23 +46,55 @@ def visit(archive, name, path, parent=None):
         archive.addfile(info)
     # A write-only stream needs no member index, only the hard-link map.
     archive.members.clear()
-    if info.isdir():
-        # Descend relative to the open directory, never through a symlink.
-        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            os.fchdir(fd)
-            with os.scandir() as children:
-                for child in children:
-                    visit(archive, child.name, path + '/' + child.name, fd)
-        finally:
-            os.close(fd)
-            if parent is not None:
-                os.fchdir(parent)
+    return entry if info.isdir() else None
+
+def enter(name, expected, path):
+    # Open one component at a time. On ascent a concurrent move can change
+    # what '..' means, so verify the parent before reading any siblings.
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if not os.path.samestat(expected, os.fstat(fd)):
+            raise ValueError('Directory changed during backup: ' + path)
+        os.fchdir(fd)
+    finally:
+        os.close(fd)
+
+def child_names(depth):
+    # Stream wide directories in ordinary trees. At greater depths keep only
+    # entry names, leaving descriptors free for reading the payload.
+    if depth >= MAX_OPEN_SCANS:
+        yield from os.listdir()
+        return
+    with os.scandir() as children:
+        for child in children:
+            yield child.name
+
+def walk(archive, root):
+    directory = add_entry(archive, root, root)
+    if directory is None:
+        return
+    enter(root, directory, root)
+    path = root
+    stack = [(directory, child_names(0))]
+    while stack:
+        name = next(stack[-1][1], None)
+        if name is None:
+            stack.pop()
+            if stack:
+                path = path.rsplit('/', 1)[0]
+                enter('..', stack[-1][0], path)
+            continue
+        child = path + '/' + name
+        directory = add_entry(archive, name, child)
+        if directory is not None:
+            enter(name, directory, child)
+            stack.append((directory, child_names(len(stack))))
+            path = child
 
 os.chdir('/mnt')
 mode = {'none': 'w|', 'gzip': 'w|gz', 'zstd': 'w|zst'}[codec]
 with tarfile.open(fileobj=sys.stdout.buffer, mode=mode, format=tarfile.GNU_FORMAT) as archive:
-    visit(archive, root, root)
+    walk(archive, root)
 `;
 
 export function filteredArchiveCommand(
