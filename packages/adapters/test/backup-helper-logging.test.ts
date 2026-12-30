@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { installVolumeArchive } from "../src/backup/common/volume-archive";
 import type { ServiceHandle } from "../src/backup/types";
 import { FakeAttachStream, harness } from "./helpers/docker-helper-harness";
 
@@ -12,13 +13,19 @@ import { FakeAttachStream, harness } from "./helpers/docker-helper-harness";
  *
  * Exercise the executor's actual helper configuration for each codec.
  */
+vi.mock("../src/backup/common/volume-archive", () => ({
+  installVolumeArchive: vi.fn(async () => {}),
+}));
 const attach = vi.hoisted(() => ({ stream: null as FakeAttachStream | null }));
 vi.mock("../src/runtime/docker-exec-stream", async (original) => ({
   ...(await original<typeof import("../src/runtime/docker-exec-stream")>()),
   startAttachStream: async () => attach.stream!,
 }));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.restoreAllMocks();
+});
 
 const service: ServiceHandle = {
   id: "svc_1",
@@ -47,6 +54,7 @@ describe("backup helper container", () => {
         stdout.resume();
         attach.stream.finish();
         await awaitExit;
+        expect(installVolumeArchive).toHaveBeenCalledTimes(exclude ? 1 : 0);
         expect(h.created.at(-1)).toMatchObject({
           Image: h.created[0].Image,
           NetworkDisabled: compression !== "zstd",
@@ -60,4 +68,15 @@ describe("backup helper container", () => {
       expect(h.removals).toHaveLength(2);
     },
   );
+
+  it("removes the helper without starting it if reader installation failed", async () => {
+    const h = harness({ wait: 0 });
+    const executor = await h.executor();
+    vi.mocked(installVolumeArchive).mockRejectedValueOnce(new Error("reader unavailable"));
+    await expect(executor.streamPath(service, "pgdata-0", { exclude: ["cache"] })).rejects.toThrow(
+      "reader unavailable",
+    );
+    expect(h.started()).toBe(false);
+    expect(h.removals).toHaveLength(1);
+  });
 });

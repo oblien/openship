@@ -1,12 +1,9 @@
 /**
  * DockerBackupExecutor — backup primitives for Docker-managed services.
  *
- * Strategy: helper container with `--volumes-from <target> -v <volume>:/mnt`
- * runs tar inside the same volume namespace as the target service.
- * Stdout of the helper container is a tar.gz stream that the orchestrator
- * pipes to the destination — bytes never land on the API host.
- *
- * All volume captures and restores use the same Alpine helper.
+ * Capture mounts one verified source read-only in an Alpine helper and
+ * streams the resulting archive to the destination. Filtered captures
+ * ship a reader that checks names before opening any volume entries.
  */
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
@@ -24,7 +21,7 @@ import {
 import { ensureScopedVolumeName } from "../../runtime/volume-namespace";
 import { resolveCloudProjectVolumeName } from "../../runtime/cloud/docker-volume";
 import { clearRestoreDirectory } from "../common/command-restore";
-import { SELECT_VOLUME_MEMBERS } from "../common/volume-archive";
+import { installVolumeArchive } from "../common/volume-archive";
 import { safeDumpCommand, safePipelineFragment, safeRestoreCommand, type DumpCodec } from "../common/dump-pipeline";
 import { DEFAULT_CONTAINER_LOG_CONFIG } from "../../container-logging";
 import { matchBackupSource, requireCaptureSource } from "../common/source-match";
@@ -215,26 +212,26 @@ function destroyQuietly(stream: { destroy?: (err?: Error) => void } | undefined)
   }
 }
 
-/** Use the same tar writer and checked compression pipeline for every volume. */
+/** Pass policy patterns as arguments. Both writers share the checked pipeline. */
 export function volumeArchiveCommand(
   root: "." | "file",
   exclude: string[] | undefined,
   compression: DumpCodec,
 ): string[] {
-  const filtered = !!exclude?.length;
-  const zstd = compression === "zstd";
-  const prelude = [
-    zstd && `${INSTALL_ZSTD} || exit 1`,
-    filtered && SELECT_VOLUME_MEMBERS,
-  ]
-    .filter(Boolean)
-    .join("\n");
-  const command = safeDumpCommand(
-    `tar -c${compression === "gzip" ? "z" : ""} -C /mnt ${filtered ? '--no-recursion "$@" && check_directories' : root}`,
-    zstd ? "zstd" : "none",
+  const prelude = compression === "zstd" ? `${INSTALL_ZSTD} || exit 1` : undefined;
+  if (exclude?.length) {
+    return [
+      ...safeDumpCommand('/tmp/volume-archive "$@"', compression, prelude),
+      "volume-backup",
+      root,
+      ...exclude,
+    ];
+  }
+  return safeDumpCommand(
+    `tar -c${compression === "gzip" ? "z" : ""} -C /mnt ${root}`,
+    compression === "zstd" ? "zstd" : "none",
     prelude,
   );
-  return filtered ? [...command, "volume-backup", root, ...exclude] : command;
 }
 
 /** Read the path type returned by Docker's HEAD /containers/:id/archive endpoint. */
@@ -623,6 +620,13 @@ export class DockerBackupExecutor implements BackupExecutor {
         NetworkDisabled: compression !== "zstd",
       },
       async (helper) => {
+        if (opts?.exclude?.length) {
+          await withTimeout(
+            installVolumeArchive(helper, this.dockerode.getImage(HELPER_IMAGE)),
+            opts.idleTimeoutMs ?? DEFAULT_HELPER_IDLE_MS,
+            "Timed out installing the volume backup helper",
+          );
+        }
         // Raw socket, not `helper.attach()`, for the reason execStream documents at
         // length: dockerode's non-hijack attach yields an `http.IncomingMessage`, and
         // under Bun pausing one does not stop the daemon — it buffers the whole

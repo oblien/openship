@@ -56,6 +56,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stageActionRunnerAssets } from "../../../packages/actions-runner/assets.mjs";
+import { stageVolumeArchiveAssets } from "../../../packages/adapters/volume-archive/build.mjs";
 
 const API_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = resolve(API_DIR, "../..");
@@ -552,8 +553,9 @@ async function main(): Promise<void> {
   });
 
   await copyReleaseTransferScripts(DIST);
-  await step("staging Actions runners", async () => {
+  await step("staging Actions runners and volume backup helpers", async () => {
     stageActionRunnerAssets(join(DIST, "packages/actions-runner/dist"));
+    stageVolumeArchiveAssets(join(DIST, "packages/adapters/volume-archive/dist"));
   });
 
   // 4. Copy each workspace package source + (for db) drizzle/. We

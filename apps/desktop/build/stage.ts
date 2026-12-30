@@ -41,6 +41,7 @@ import { fileURLToPath } from "node:url";
 import { stageCloudflared } from "../scripts/fetch-cloudflared.mjs";
 import { jsoncParserPlugin } from "../../../packages/platform/node-bundle.mjs";
 import { stageActionRunnerAssets } from "../../../packages/actions-runner/assets.mjs";
+import { stageVolumeArchiveAssets } from "../../../packages/adapters/volume-archive/build.mjs";
 
 const DESKTOP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = join(DESKTOP_DIR, "..", "..");
@@ -95,8 +96,9 @@ async function main(): Promise<void> {
     stageCloudflared(join(DESKTOP_DIR, "assets/cloudflared"), join(RESOURCES, "cloudflared"), process.env.FORGE_PLATFORM || process.platform, TARGET_ARCH);
   });
 
-  await step("staging Actions runners for connected Linux and macOS servers", () => {
+  await step("staging Actions runners and volume backup helpers", () => {
     stageActionRunnerAssets(join(RESOURCES, "server/assets/actions-runner"));
+    stageVolumeArchiveAssets(join(RESOURCES, "server/assets/volume-archive"));
   });
 
   // 1. API → one Node-runnable bundle (NOT a bun --compile binary — see the

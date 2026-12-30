@@ -1,5 +1,5 @@
 /** Verified empty sources are valid; missing sources must never be created by capture. */
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   link,
   mkdir,
@@ -14,8 +14,10 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
+import { volumeArchiveAsset } from "../src/backup/common/volume-archive";
 import { DockerRuntime } from "../src/runtime/docker";
 import { DockerBackupExecutor, volumeArchiveCommand } from "../src/backup/executors/docker";
 import { VolumeCopyProducer } from "../src/backup/producers/volume";
@@ -41,6 +43,7 @@ describe.skipIf(!dockerAvailable && !dockerRequired)("Docker capture source exis
   let executor: DockerBackupExecutor;
   let root: string;
   let containerId: string;
+  let reader: Buffer;
   const prefix = `openship-empty-${randomUUID()}`;
   const volumes = ["empty", "populated", "unavailable"].map((name) => `${prefix}-${name}`);
 
@@ -49,6 +52,9 @@ describe.skipIf(!dockerAvailable && !dockerRequired)("Docker capture source exis
     runtime = await DockerRuntime.create({ transport: "socket" });
     executor = new DockerBackupExecutor(runtime);
     await runtime.pullImage(SERVICE.image);
+    execFileSync("node", [fileURLToPath(new URL("../volume-archive/build.mjs", import.meta.url))]);
+    const { Architecture } = await runtime.docker.getImage(SERVICE.image).inspect();
+    reader = await readFile(volumeArchiveAsset(Architecture));
     root = await mkdtemp(join(tmpdir(), "openship-empty-source-"));
     for (const name of volumes.slice(0, 2)) await runtime.docker.createVolume({ Name: name });
     await runtime.docker.createVolume({
@@ -118,62 +124,81 @@ describe.skipIf(!dockerAvailable && !dockerRequired)("Docker capture source exis
     expect(restored.stdout.toString()).toBe("important-data\n");
   });
 
-  it.each(["excluded", "included", "directory swap"])(
-    "handles a live change during filtered capture (%s)",
-    (change) => {
-      // Hold tar inside Alpine on a pipe smaller than the first file. This
-      // tests the gap between listing and reading without relying on host
-      // bind-mount cache timing, Docker socket buffers or sleeps.
-      const capture = spawnSync("docker", [
+  function captureFixture(setup: string, args: string[], options: string[] = []) {
+    return spawnSync(
+      "docker",
+      [
         "run",
         "--rm",
+        "-i",
         "--network=none",
+        "--read-only",
         "--tmpfs=/mnt",
+        "--tmpfs=/tmp:exec,size=4m",
+        ...options,
         SERVICE.image,
         "sh",
         "-ec",
-        `cd /mnt
-         change=$1
+        `tar -xzf - -C /tmp
+         cd /mnt
+         ${setup}`,
+        "setup",
+        ...args,
+      ],
+      { input: reader, maxBuffer: 8 * 1024 * 1024, timeout: 30_000 },
+    );
+  }
+
+  it.each(["excluded", "included", "directory swap", "open directory swap", "file swap"])(
+    "handles a live change during filtered capture (%s)",
+    (change) => {
+      // Block the writer on a pipe smaller than the first file. Save the
+      // actual bytes, since an uploader can see them before the exit code.
+      const capture = captureFixture(
+        `change=$1
          shift
-         dd if=/dev/zero of=a bs=1M count=2 2>/dev/null
-         touch archive.sqlite3-wal
          mkdir db cache
+         large=a
+         if [ "$change" = "open directory swap" ]; then large=db/a; fi
+         dd if=/dev/zero of="$large" bs=1M count=2 2>/dev/null
+         touch archive.sqlite3-wal
          echo keep > db/data
-         echo skip > cache/data
+         echo EXCLUDED_CONTENT > cache/data
          mkfifo /tmp/stream
          "$@" >/tmp/stream &
          pid=$!
          {
-             dd bs=512 count=4 of=/dev/null 2>/dev/null
-             if [ "$change" = "directory swap" ]; then
-                 mv db moved
-                 ln -s cache db
-             else
-                 rm archive.sqlite3-wal
-             fi
-             cat >/dev/null
+             dd bs=512 count=4 2>/dev/null
+             case "$change" in
+                 *"directory swap") mv db moved; ln -s cache db ;;
+                 "file swap") mv cache/data archive.sqlite3-wal ;;
+                 *) rm archive.sqlite3-wal ;;
+             esac
+             cat
          } </tmp/stream
          wait "$pid"`,
-        "setup",
-        change,
-        ...volumeArchiveCommand(
-          ".",
-          change === "excluded" ? ["./archive.sqlite3*"] : ["cache"],
-          "none",
-        ),
-      ]);
+        [
+          change,
+          ...volumeArchiveCommand(
+            ".",
+            change === "excluded" ? ["cache", "./archive.sqlite3*"] : ["cache"],
+            "none",
+          ),
+        ],
+      );
+      expect(capture.stdout.length).toBeGreaterThan(2 * 1024 * 1024);
+      expect(capture.stdout.includes("EXCLUDED_CONTENT")).toBe(false);
       if (change === "excluded") {
         expect(capture.status, capture.stderr.toString()).toBe(0);
+        expect(capture.stdout.includes("keep")).toBe(true);
       } else {
         expect(capture.status).toBe(1);
         expect(capture.stderr.toString()).toContain(
-          change === "directory swap"
-            ? "Directory changed during backup: ./db"
-            : "archive.sqlite3-wal",
+          change.endsWith("directory swap") ? "./db" : "archive.sqlite3-wal",
         );
       }
     },
-    30_000,
+    35_000,
   );
 
   it.each([
@@ -181,29 +206,21 @@ describe.skipIf(!dockerAvailable && !dockerRequired)("Docker capture source exis
     { depth: 1000, nofile: 4096 },
   ])(
     "captures sibling subtrees at depth $depth under a $nofile descriptor limit",
-    async ({ depth, nofile }) => {
-      // Build inside the disposable helper to avoid host path length limits.
-      const capture = spawnSync("docker", [
-        "run",
-        "--rm",
-        "--network=none",
-        "--tmpfs=/mnt",
-        `--ulimit=nofile=${nofile}:${nofile}`,
-        SERVICE.image,
-        "sh",
-        "-ec",
-        `cd /mnt
-         mkdir -p "$1" "$2"
+    ({ depth, nofile }) => {
+      const capture = captureFixture(
+        `mkdir -p "$1" "$2"
          echo sibling > "$2/keep"
          echo leaf > "$1/keep"
          echo excluded > "$1/omit.tmp"
          shift 2
          exec "$@"`,
-        "setup",
-        "d/".repeat(depth),
-        "d/".repeat(41) + "side",
-        ...volumeArchiveCommand(".", ["*.tmp"], "gzip"),
-      ]);
+        [
+          "d/".repeat(depth),
+          "d/".repeat(41) + "side",
+          ...volumeArchiveCommand(".", ["*.tmp"], "gzip"),
+        ],
+        [`--ulimit=nofile=${nofile}:${nofile}`],
+      );
       expect(capture.status, capture.stderr.toString()).toBe(0);
       const listing = spawnSync("tar", ["-tzf", "-"], {
         input: capture.stdout,
@@ -223,26 +240,55 @@ describe.skipIf(!dockerAvailable && !dockerRequired)("Docker capture source exis
     120_000,
   );
 
-  it("fails before streaming if the temporary file list runs out of space", () => {
-    const capture = spawnSync("docker", [
-      "run",
-      "--rm",
-      "--network=none",
-      "--tmpfs=/mnt",
-      "--tmpfs=/tmp:size=4096",
-      SERVICE.image,
-      "sh",
-      "-ec",
-      `cd /mnt
-       for n in $(seq 1 1024); do : > "important-file-$n"; done
+  it("streams a wide directory with no temporary space for path lists", () => {
+    const capture = captureFixture(
+      `for n in $(seq 1 1024); do : > "important-file-$n"; done
+       dd if=/dev/zero of=/tmp/fill bs=64k 2>/dev/null || true
        exec "$@"`,
-      "setup",
-      ...volumeArchiveCommand(".", ["*.tmp"], "none"),
+      volumeArchiveCommand(".", ["*.tmp"], "none"),
+    );
+    expect(capture.status, capture.stderr.toString()).toBe(0);
+    const listing = spawnSync("tar", ["-tf", "-"], { input: capture.stdout, encoding: "utf8" });
+    expect(listing.status, listing.stderr).toBe(0);
+    expect(listing.stdout.trim().split("\n")).toHaveLength(1025);
+  }, 35_000);
+
+  it("matches BusyBox path scope and character classes for a static tree", () => {
+    const setup = `mkdir -p cache nested/cache nested/db
+       touch ./archive.sqlite3-shm nested/archive.sqlite3-shm nested/db/a1 nested/db/ab cache/x nested/cache/y file
+       exec "$@"`;
+    const patterns = ["./archive.sqlite3*", "./cache", "db/[!z][[:digit:]]"];
+    const native = captureFixture(setup, [
+      "tar",
+      "-c",
+      ...patterns.map((p) => "--exclude=" + p),
+      ".",
     ]);
-    expect(capture.status, capture.stderr.toString()).toBe(1);
-    expect(capture.stderr.toString()).toContain("Cannot write backup file list");
-    expect(capture.stdout).toHaveLength(0);
-  }, 30_000);
+    const filtered = captureFixture(setup, volumeArchiveCommand(".", patterns, "none"));
+    function members(bytes: Buffer) {
+      const result = spawnSync("tar", ["-tf", "-"], { input: bytes, encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout.trim().split("\n").sort();
+    }
+    expect(native.status, native.stderr.toString()).toBe(0);
+    expect(filtered.status, filtered.stderr.toString()).toBe(0);
+    expect(members(filtered.stdout)).toEqual(members(native.stdout));
+  }, 35_000);
+
+  it.each(["file", "*.tmp"])(
+    "applies %s to the single-file bind root",
+    (pattern) => {
+      const capture = captureFixture(
+        'echo keep > file; exec "$@"',
+        volumeArchiveCommand("file", [pattern], "none"),
+      );
+      expect(capture.status, capture.stderr.toString()).toBe(0);
+      const restored = spawnSync("tar", ["-xOf", "-"], { input: capture.stdout, encoding: "utf8" });
+      expect(restored.status, restored.stderr).toBe(0);
+      expect(restored.stdout.trim()).toBe(pattern === "file" ? "" : "keep");
+    },
+    35_000,
+  );
 
   it("preserves tar glob scope, hidden files and links with gzip exclusions", async () => {
     const dir = await mkdtemp(join(root, "files-"));

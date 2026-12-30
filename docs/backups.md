@@ -210,12 +210,19 @@ fails. This prevents concurrent writes but does not flush application buffers. P
 a logical database dump for a live database. Bare processes
 reject quiescing because they cannot provide that guarantee.
 
-Docker volume backups filter excluded names before reading file metadata. An
-excluded SQLite journal disappearing won't interrupt capture. The Alpine helper
-stores the list of selected paths in temporary space before streaming file
-contents through tar. Very large trees can take longer to start streaming.
-Exclusions do not create a consistent snapshot or isolate sensitive data from
-a live writer. Back up the database separately before excluding its files.
+Docker volume backups with exclusions check names before looking up file
+metadata. An excluded SQLite journal can disappear during capture. The reader
+processes names in batches and opens included files relative to their open
+parent directory. It rejects a replacement before reading from it. A live
+capture still allows in-place writes. Back up the database separately before
+excluding its files.
+
+OpenShip ships the filtered reader for Linux amd64 and arm64 and copies it
+into the disposable Alpine container for each filtered capture. No extra
+image is required. When running directly from a source checkout, build the
+reader with `node packages/adapters/volume-archive/build.mjs` using Go and tar.
+The first filtered incremental run after this change can reuse fewer blocks
+because the tar headers and entry order can change.
 
 Capture commands must exit successfully. A successful compressor cannot hide a failed
 dump or tar command. Empty captures, incomplete uploads and mismatched checksums fail

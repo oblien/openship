@@ -1,72 +1,39 @@
-// BusyBox tar stats every child before applying --exclude (#2268). Let Alpine's
-// shell expand names first, prune matches, then give tar an explicit list.
-// Compare components from the leaf up so '*' cannot cross '/' and a leading
-// './' stays anchored. Policy values come from argv, never from shell source.
-export const SELECT_VOLUME_MEMBERS = `
-set -e
-cd /mnt
-excluded() {
-    local path="$1" name pattern part
-    shift
-    for pattern do
-        name=$path
-        while :; do
-            part=\${pattern##*/}
-            case "\${name##*/}" in $part) ;; *) break ;; esac
-            case "$pattern" in */*) ;; *) return 0 ;; esac
-            case "$name" in */*) ;; *) break ;; esac
-            pattern=\${pattern%/*}
-            name=\${name%/*}
-        done
-    done
-    return 1
+import type Dockerode from "dockerode";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+// Resolve only shipped assets. The API can be running on a different CPU
+// or OS from the Docker daemon that selected the Alpine image.
+export function volumeArchiveAsset(arch: string): string {
+  if (arch !== "amd64" && arch !== "arm64")
+    throw new Error(`Unsupported Docker backup helper architecture: ${arch}`);
+  const name = `${arch}.tar.gz`;
+  // Source distributions keep assets in the adapter package. The public
+  // native SDK shares the adjacent CLI server's copy.
+  const candidates = [join(here, "assets/volume-archive", name)];
+  if (basename(here) === "native")
+    candidates.push(join(here, "../server/assets/volume-archive", name));
+  if (basename(here) === "common")
+    candidates.push(join(here, "../../../volume-archive/dist", name));
+  const asset = candidates.find((path) => existsSync(path));
+  if (!asset) {
+    throw new Error(
+      `Missing volume backup helper for Linux ${arch}. Rebuild OpenShip or run node packages/adapters/volume-archive/build.mjs from source.`,
+    );
+  }
+  return asset;
 }
-# A list entry can have a parent which is replaced with a symlink while
-# the archive streams. Reject such a capture even when tar returns success.
-check_directories() {
-    local dir
-    while IFS= read -r -d '' dir; do
-        if [ -L "$dir" ] || [ ! -d "$dir" ]; then
-            echo "Directory changed during backup: $dir" >&2
-            return 1
-        fi
-    done </tmp/directories
+
+/** Install only in the disposable helper's writable layer, before starting it. */
+export async function installVolumeArchive(
+  helper: Dockerode.Container,
+  image: Dockerode.Image,
+): Promise<void> {
+  const { Architecture } = await image.inspect();
+  const archive = await readFile(volumeArchiveAsset(Architecture));
+  await helper.putArchive(archive, { path: "/tmp" });
 }
-list_error() { echo "Cannot write backup file list" >&2; exit 1; }
-visit() {
-    local path="$1" child
-    shift
-    # BusyBox -T is line-delimited. Send names containing newlines as separate
-    # arguments after -- instead of splitting them into unrelated paths.
-    case "$path" in
-        *'\n'*) printf '%s\\0' "$path" >&3 ;;
-        *) printf '%s\\n' "$path" ;;
-    esac || list_error
-    if [ ! -L "$path" ] && [ -d "$path" ]; then
-        printf '%s\\0' "$path" >&5 || list_error
-        if [ ! -r "$path" ] || [ ! -x "$path" ]; then
-            echo "Cannot read directory: $path" >&2
-            exit 1
-        fi
-        for child in "$path"/* "$path"/.[!.]* "$path"/..?*; do
-            excluded "$child" "$@" && continue
-            # An unmatched glob expands to its own spelling in ash.
-            case "$child" in
-                "$path/*"|"$path/.[!.]*"|"$path/..?*")
-                    [ -e "$child" ] || [ -L "$child" ] || continue ;;
-            esac
-            visit "$child" "$@"
-        done
-    fi
-}
-if excluded "$@"; then
-    # BusyBox rejects an empty -T list. Let tar emit the empty archive.
-    : >/tmp/directories
-    set -- --exclude='*' "$1"
-else
-    visit "$@" >/tmp/members 3>/tmp/multiline 5>/tmp/directories
-    check_directories
-    set -- -T /tmp/members --
-    while IFS= read -r -d '' path; do set -- "$@" "$path"; done </tmp/multiline
-fi
-`;
