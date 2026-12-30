@@ -194,6 +194,8 @@ import { githubTarballUrl, downloadTarballOnRemote } from "./source-tarball";
 import { exactCommitFetchArgs, GIT_SUBMODULE_UPDATE_ARGS } from "./git-clone";
 import { scopeVolumeBinds, isHostPathSource } from "./volume-namespace";
 import { resolveImageVolumeBinds } from "./docker-image-volumes";
+import { buildInContainerExecCmd, serviceShellCommand } from "./docker-exec-watchdog";
+export { buildInContainerExecCmd } from "./docker-exec-watchdog";
 import {
   createDockerBuildContext,
   missingContextDockerfileMessage,
@@ -446,83 +448,8 @@ function releaseDockerBuild(sessionId: string, abort: AbortController): void {
  *  then never ends, which would otherwise hang a deploy forever. */
 const DEFAULT_IN_CONTAINER_EXEC_TIMEOUT_MS = 120_000;
 
-/** Exit status of a process killed by SIGTERM — what the watchdog below produces. */
+/** Exit status of a process killed by the one-shot watchdog's SIGTERM. */
 const SIGTERM_EXIT_CODE = 143;
-
-/**
- * Watchdog wrapper so the CONTAINER enforces the deadline, not just our end of
- * the socket.
- *
- * There is no Docker API to kill a running exec (moby#9098): destroying the local
- * stream leaves the process running inside the container, so a prepare step that
- * retries 5× used to leave 5 live `sh` processes behind. Here the wrapper shell
- * arms a `sleep`+`kill` against its own child and reports the child's status, so
- * a timeout ends the remote process too.
- *
- * Three details are load-bearing:
- *  - the command is a POSITIONAL ARGUMENT (`$1`), never spliced into this script,
- *    so `sh -c <command>` semantics stay byte-identical to the unwrapped call and
- *    there is no new quoting surface;
- *  - the watchdog's fds go to /dev/null. A backgrounded `sleep` holding a copy of
- *    the exec's stdout pipe keeps that pipe from reaching EOF, which would make
- *    every fast command block for the whole timeout instead of returning at once;
- *  - `setsid` gives the command its own PROCESS GROUP so the deadline can signal
- *    the whole tree. `$!` only ever names the intermediate `sh`, and TERMing that
- *    alone reparents the actual command to PID 1 — still running, still holding
- *    the exec's stdout, which is the exact orphan this wrapper exists to prevent.
- *    Alpine's busybox `ash` hid the bug by exec-optimizing the inner shell away;
- *    on any Debian/Ubuntu-based image (dash AND bash 5) it leaked every time.
- *    `set -m` is not an alternative: dash and busybox refuse monitor mode with
- *    "can't access tty", and bash makes it work but prints job-status noise onto
- *    the command's stderr.
- *
- * Only a successful timer wait can trigger a timeout. If `sleep` is missing,
- * the command still runs. Probe `setsid` so images without it retain the
- * single-child timeout behavior.
- */
-const IN_CONTAINER_EXEC_WATCHDOG = [
-  "if command -v setsid >/dev/null 2>&1; then",
-  '  setsid sh -c "$1" &',
-  "  __osc=$!",
-  // New session ⇒ pgid == pid, so the negative pid addresses the whole tree.
-  "  __ost=-$__osc",
-  "else",
-  '  sh -c "$1" &',
-  "  __osc=$!",
-  // No group of its own here: a negative pid would hit OUR group, i.e. this
-  // wrapper and the exec itself.
-  "  __ost=$__osc",
-  "fi",
-  "{",
-  "  __oss=; __os_cancelled=0",
-  // Record early cancellation so a signal before sleep's PID assignment is safe.
-  // Only the owned timer gets KILL: rapid cancellation with TERM is unreliable on
-  // BusyBox, leaving wait blocked until the deadline after the command has exited.
-  '  trap \'__os_cancelled=1; if [ -n "$__oss" ]; then kill -KILL "$__oss" 2>/dev/null; fi\' TERM',
-  '  sleep "$2" &',
-  "  __oss=$!",
-  '  if [ "$__os_cancelled" = 1 ]; then kill -KILL "$__oss" 2>/dev/null; fi',
-  '  if wait "$__oss" 2>/dev/null; then',
-  '    if [ "$__os_cancelled" = 0 ]; then kill -TERM "$__ost" 2>/dev/null || kill -TERM "$__osc" 2>/dev/null; fi',
-  "  fi",
-  // A signal can interrupt wait before sleep exits; reap it before this shell exits.
-  '  wait "$__oss" 2>/dev/null',
-  "} >/dev/null 2>&1 &",
-  "__osw=$!",
-  "wait $__osc 2>/dev/null",
-  "__osr=$?",
-  "kill -TERM $__osw 2>/dev/null",
-  // Reap the terminated watchdog before exiting. PostgreSQL as PID 1 adopts
-  // an unreaped child and treats its SIGTERM exit as a crashed server process.
-  "wait $__osw 2>/dev/null",
-  "exit $__osr",
-].join("\n");
-
-/** argv for a one-shot in-container exec that kills itself after `timeoutMs`. */
-export function buildInContainerExecCmd(command: string, timeoutMs: number): string[] {
-  const seconds = Math.max(1, Math.ceil(timeoutMs / 1000));
-  return ["sh", "-c", IN_CONTAINER_EXEC_WATCHDOG, "openship-exec", command, String(seconds)];
-}
 
 /** Just the `inspect()` surface the exit-code poll needs, so both a dockerode
  *  `Exec` handle and `docker.getExec(id)` satisfy it. */
@@ -6031,10 +5958,6 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     const rows = clampShellWindow(opts?.rows, 24, 1, 500);
     const term = opts?.term || "xterm-256color";
 
-    // Probe shell availability: prefer bash, fall back to sh. Both
-    // are safe to invoke as `cmd -c env-prefix exec target-shell` so
-    // the chosen shell ends up as PID 1 of the exec (clean exit
-    // semantics — closing stdin from the WS terminates the shell).
     const inspect = await container.inspect().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/runtime/docker"); return null; });
     if (!inspect?.State.Running) {
       throw new Error(
@@ -6047,7 +5970,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
       AttachStdout: true,
       AttachStderr: true,
       Tty: true,
-      Cmd: ["/bin/sh", "-lc", "exec $(command -v bash || echo /bin/sh)"],
+      Cmd: serviceShellCommand(opts?.hardCapMs),
       Env: [`TERM=${term}`],
     });
 

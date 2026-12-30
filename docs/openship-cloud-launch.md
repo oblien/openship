@@ -25,6 +25,18 @@ resource limits or remove the owner credential from the Cloud control plane.
    To revoke service access, revoke the key at Oblien. Removing a slug from
    the selection deliberately restores owner issuance for that namespace.
 
+## Managed service terminals
+
+Managed service terminals start a timer inside the Docker exec. At
+`TERMINAL_HARD_CAP_MS` the timer interrupts the active command even if the
+API has exited. A busy shell gets up to two additional seconds to collect
+its children before closing. This avoids handing terminated jobs to a
+database running as PID 1. The timer requires `sleep`, shell job control
+and Linux procfs inside the container. If these are unavailable, the managed
+terminal exits with an error. Unmanaged terminals have no new requirements.
+Workspace recovery still requires the controller lock and confirmation from
+Docker that the execs have exited. A timeout alone never releases a server claim.
+
 ## Free static hosting
 
 A verified member with permission to deploy can publish a prebuilt folder from
