@@ -9,6 +9,8 @@ COPY packages/actions-runner/ ./
 COPY --from=node-build /usr/local/bin/node /usr/local/bin/node
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     node build.mjs
+COPY packages/adapters/volume-archive/ /volume-archive/
+RUN --mount=type=cache,target=/root/.cache/go-build node /volume-archive/build.mjs
 
 # ─── Dependencies ───────────────────────────────────────
 # Keep the dependency installer on .bun-version.
@@ -31,6 +33,7 @@ COPY packages/ ./packages/
 COPY apps/api/ ./apps/api/
 COPY apps/email/engine/ ./apps/email/engine/
 COPY --from=actions-runner /runner/dist ./packages/actions-runner/dist
+COPY --from=actions-runner /volume-archive/dist ./packages/adapters/volume-archive/dist
 RUN cd apps/api && bun run build
 
 # ─── Production stage ──────────────────────────────────
