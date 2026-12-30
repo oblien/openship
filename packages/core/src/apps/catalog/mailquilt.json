@@ -58,7 +58,7 @@
     ],
     "title": "Set up Mailquilt"
   },
-  "description": "Open-source email platform for campaigns, visual automations, and transactional email on your own sending provider, with live DKIM/DMARC gates and a private PostgreSQL 18 database.",
+  "description": "Open-source email platform for campaigns, automations, and transactional email on your own provider, with live DKIM/DMARC gates and PostgreSQL 18.",
   "endpoints": [
     {
       "defaultMode": "domain",
@@ -392,8 +392,8 @@
     "email",
     "newsletter",
     "marketing",
+    "automation",
     "transactional",
-    "automations",
     "smtp",
     "ses"
   ],
