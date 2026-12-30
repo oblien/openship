@@ -11259,7 +11259,7 @@
             ],
             "timeout": "5s"
           },
-          "image": "ghcr.io/mailquilt/mailquilt:0.11.0",
+          "image": "ghcr.io/mailquilt/mailquilt:latest",
           "name": "mailquilt",
           "ports": [
             "8227:3000"
