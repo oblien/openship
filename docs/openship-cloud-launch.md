@@ -1,5 +1,17 @@
 # Openship Cloud release gate
 
+## Verify the protected builder before rollout
+
+Run `bun run --cwd apps/api cloud:check` from the candidate checkout with
+the Cloud environment configured. The **Protected BuildKit manifest** check
+looks up the published worker anonymously, bypassing the development tag
+and local caches. For a pinned image, the registry must return the exact
+digest, including when the reference also contains a tag.
+
+Keep the current API live until the check passes and the publication job
+has verified the worker policy on both architectures. If the worker is
+missing, publish it and repeat the check with build protection enabled.
+
 ## Optional workload delegation
 
 OpenShip Cloud can use its own Oblien service account to issue short-lived
