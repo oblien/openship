@@ -469,6 +469,34 @@ export class CloudDockerRuntime extends DockerRuntime {
     return result;
   }
 
+  /** Only a single build or release in this project's static tree can be reclaimed. */
+  assertStaticArtifact(projectId: string, ref: string): void {
+    this.assertProject(projectId);
+    const root = this.projectPaths.bare;
+    const parent = posix.dirname(ref);
+    const leaf = posix.basename(ref);
+    if (
+      (parent !== `${root}/.builds` && parent !== `${root}/releases`) ||
+      !/^[a-zA-Z0-9_-]+$/.test(leaf) ||
+      ref !== `${parent}/${leaf}`
+    )
+      throw new Error("Static artifact must belong to this project's build or release directory");
+  }
+
+  async destroyStaticArtifact(ref: string): Promise<void> {
+    this.assertStaticArtifact(this.projectId, ref);
+    // Missing files are normal after a failed deployment. Refuse redirected parents.
+    const parent = posix.dirname(ref);
+    if ((await this.executor.exec(`readlink -m -- ${sq(parent)}`)).trim() !== parent)
+      throw new Error("Static artifact directory resolves outside its expected location");
+    const files = this.staticServeRuntime();
+    try {
+      await files.destroy(ref);
+    } finally {
+      await files.dispose();
+    }
+  }
+
   staticServeRuntime(): BareRuntime {
     return new BareRuntime({
       projectId: this.projectId,

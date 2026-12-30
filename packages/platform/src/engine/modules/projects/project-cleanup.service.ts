@@ -1274,6 +1274,24 @@ export async function executeCleanup(
   // deployment and hands it over for destruction here, so this is the first point
   // at which the transports are finished with. See `disposeManifestRuntimes`.
   try {
+    // A bad historical Pages reference must fail before we remove live containers.
+    for (const resource of manifest.resources) {
+      if (resource.type !== "artifact" || !(resource.runtime instanceof CloudDockerRuntime))
+        continue;
+      try {
+        resource.runtime.assertStaticArtifact(manifest.projectId, resource.ref);
+      } catch (error) {
+        observeCaughtError(error, "platform/engine/modules/projects/project-cleanup.service");
+        result.failed.push({
+          type: resource.type,
+          ref: resource.ref,
+          label: resource.label,
+          error: safeErrorMessage(error),
+        });
+      }
+    }
+    if (result.failed.length) return result;
+
     // Preserve teardown dependencies explicitly. Sorting a flat array is not an
     // ordering guarantee when one batch starts containers, volumes and networks
     // together. Concurrency exists only inside a phase; a failed phase blocks all
@@ -1434,6 +1452,10 @@ async function destroyResourceOnce(
     }
     case "artifact": {
       if (!resource.runtime) return;
+      if (resource.runtime instanceof CloudDockerRuntime) {
+        await resource.runtime.destroyStaticArtifact(resource.ref);
+        return;
+      }
       await resource.runtime.destroy(resource.ref);
       return;
     }
