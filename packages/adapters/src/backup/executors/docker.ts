@@ -6,8 +6,7 @@
  * Stdout of the helper container is a tar.gz stream that the orchestrator
  * pipes to the destination — bytes never land on the API host.
  *
- * Ordinary captures and restores use alpine:3. Captures with exclusions
- * need a walker that filters directory entries before looking up metadata.
+ * All volume captures and restores use the same Alpine helper.
  */
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
@@ -25,8 +24,8 @@ import {
 import { ensureScopedVolumeName } from "../../runtime/volume-namespace";
 import { resolveCloudProjectVolumeName } from "../../runtime/cloud/docker-volume";
 import { clearRestoreDirectory } from "../common/command-restore";
-import { FILTERED_IMAGE, filteredArchiveCommand } from "../common/filtered-archive";
-import { safeDumpCommand, safePipelineFragment, safeRestoreCommand, type DumpCodec } from "../common/dump-pipeline";
+import { volumeArchiveCommand } from "../common/volume-archive";
+import { safePipelineFragment, safeRestoreCommand, type DumpCodec } from "../common/dump-pipeline";
 import { DEFAULT_CONTAINER_LOG_CONFIG } from "../../container-logging";
 import { matchBackupSource, requireCaptureSource } from "../common/source-match";
 import { registerExecutor } from "../registry";
@@ -215,21 +214,6 @@ function destroyQuietly(stream: { destroy?: (err?: Error) => void } | undefined)
   }
 }
 
-/** Compression options exposed by the busybox+zstd alpine image. */
-function compressionFlag(compression: "zstd" | "gzip" | "none" | undefined): string {
-  switch (compression) {
-    case "gzip":
-      return "z";
-    case "zstd":
-      // busybox tar doesn't speak zstd directly; we pipe through `zstd -c`
-      // — handled separately in the command builder below.
-      return "";
-    case "none":
-    default:
-      return "";
-  }
-}
-
 /** Read the path type returned by Docker's HEAD /containers/:id/archive endpoint. */
 function archivePathIsDirectory(response: ArchiveInfoResponse, path: string): boolean {
   const rawHeader = response.headers?.["x-docker-container-path-stat"];
@@ -293,14 +277,14 @@ export class DockerBackupExecutor implements BackupExecutor {
     return this.runtime.docker;
   }
 
-  async pauseForBackup(service: ServiceHandle, exclude?: string[]): Promise<() => Promise<void>> {
+  async pauseForBackup(service: ServiceHandle): Promise<() => Promise<void>> {
     const { containerId } = service;
     if (!containerId) {
       throw new Error(`Cannot quiesce service "${service.name}": no running container to freeze.`);
     }
     await this.runtime.assertBackupAccess(service.projectId, { containerId });
     // Pull before pausing so a cold cache or failed pull does not extend downtime.
-    await this.ensureImage(exclude?.length ? FILTERED_IMAGE : HELPER_IMAGE);
+    await this.ensureImage(HELPER_IMAGE);
     const container = this.dockerode.getContainer(containerId);
     // Docker rejects pause on an already-paused container. Never take ownership
     // of that pause or silently fall back to a live capture.
@@ -575,14 +559,9 @@ export class DockerBackupExecutor implements BackupExecutor {
 
     const compression = opts?.compression ?? "zstd";
     const isFile = source.type === "bind" && source.isDirectory === false;
-    const root = isFile ? "file" : ".";
-    const filtered = opts?.exclude?.length
-      ? filteredArchiveCommand(root, opts.exclude, compression)
-      : undefined;
-    const image = filtered ? FILTERED_IMAGE : HELPER_IMAGE;
-    if (!opts?.quiesce) await this.ensureImage(image);
-    // A cold pull can outlive the source inventory. Check ownership before mounting.
-    if (filtered) {
+    if (!opts?.quiesce) {
+      await this.ensureImage(HELPER_IMAGE);
+      // A cold pull can outlive the source inventory. Check ownership before mounting.
       await this.runtime.assertBackupAccess(service.projectId, { sources: [source.source] });
     }
     const mount = await this.readOnlyMount(source, isFile ? "/mnt/file" : "/mnt");
@@ -607,25 +586,18 @@ export class DockerBackupExecutor implements BackupExecutor {
 
     // A single-stream caller may own its own pause. Multi-volume backups
     // acquire it once in the producer and do not ask each stream to pause.
-    const resume = opts?.quiesce ? await this.pauseForBackup(service, opts.exclude) : undefined;
+    const resume = opts?.quiesce ? await this.pauseForBackup(service) : undefined;
 
     const handed = await this.handOffHelper(
       {
-        Image: image,
-        // Only BusyBox needs an external compressor. Preserve both exit codes
-        // so a successful zstd process cannot hide a truncated tar stream.
-        Cmd:
-          filtered ??
-          safeDumpCommand(
-            `tar -c${compressionFlag(compression)} -C /mnt ${root}`,
-            compression === "zstd" ? "zstd" : "none",
-            compression === "zstd" ? "apk add --no-cache zstd >/dev/null 2>&1" : undefined,
-          ),
+        Image: HELPER_IMAGE,
+        Cmd: volumeArchiveCommand(isFile ? "file" : ".", opts?.exclude, compression),
         HostConfig: hostConfig,
         AttachStdout: true,
         AttachStderr: true,
         Tty: false,
-        NetworkDisabled: !!filtered || compression !== "zstd",
+        // Only zstd needs apk. gzip and uncompressed captures stay offline.
+        NetworkDisabled: compression !== "zstd",
       },
       async (helper) => {
         // Raw socket, not `helper.attach()`, for the reason execStream documents at
@@ -681,8 +653,7 @@ export class DockerBackupExecutor implements BackupExecutor {
     }
 
     const compression = opts?.compression ?? "zstd";
-    const helperImage = compression === "zstd" ? "alpine:3" : HELPER_IMAGE;
-    await this.ensureImage(helperImage);
+    await this.ensureImage(HELPER_IMAGE);
 
     const isFile = opts?.sourceIsFile ?? (source.type === "bind" && source.isDirectory === false);
 
@@ -708,7 +679,7 @@ export class DockerBackupExecutor implements BackupExecutor {
 
     return this.withHelper(
       {
-        Image: helperImage,
+        Image: HELPER_IMAGE,
         Cmd: [
           "sh",
           "-ec",
@@ -879,7 +850,7 @@ export class DockerBackupExecutor implements BackupExecutor {
             // file first, through the destination daemon, so its mount type is exact.
             await this.withHelper(
               {
-                Image: helperImage,
+                Image: HELPER_IMAGE,
                 NetworkDisabled: true,
                 HostConfig: {
                   Binds: [`${posix.dirname(source.source)}:/destination`],
@@ -901,7 +872,7 @@ export class DockerBackupExecutor implements BackupExecutor {
           // archive is inherited read-only from the stopped staging helper.
           await this.withHelper(
             {
-              Image: helperImage,
+              Image: HELPER_IMAGE,
               NetworkDisabled: true,
               HostConfig: {
                 Binds: [`${source.source}:/mnt${isFile ? "/file" : ""}`],

@@ -232,7 +232,7 @@ export interface BackupExecutor {
 
   /** Pause the service for the entire volume selection. Only a successful
    *  acquisition returns a release function, owned by the producer. */
-  pauseForBackup?(service: ServiceHandle, exclude?: string[]): Promise<() => Promise<void>>;
+  pauseForBackup?(service: ServiceHandle): Promise<() => Promise<void>>;
 
   /** Run a shell command inside the service. The stdout stream is
    *  returned immediately; `awaitExit` resolves with the exit code +

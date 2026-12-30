@@ -4,14 +4,12 @@ import {
   link,
   mkdir,
   mkdtemp,
-  opendir,
   readdir,
   readFile,
   readlink,
   rm,
   stat,
   symlink,
-  truncate,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,12 +17,12 @@ import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { DockerRuntime } from "../src/runtime/docker";
-import { FILTERED_IMAGE, filteredArchiveCommand } from "../src/backup/common/filtered-archive";
+import { volumeArchiveCommand } from "../src/backup/common/volume-archive";
 import { DockerBackupExecutor } from "../src/backup/executors/docker";
 import { VolumeCopyProducer } from "../src/backup/producers/volume";
 import type { ServiceHandle } from "../src/backup/types";
 
-const SERVICE: ServiceHandle = {
+const SERVICE = {
   id: "svc_1",
   projectId: "prj_1",
   name: "optional-storage",
@@ -34,7 +32,7 @@ const SERVICE: ServiceHandle = {
   containerId: null,
   projectSlug: "backup-empty-regression",
   namespaceVolumes: false,
-};
+} satisfies ServiceHandle;
 
 const dockerAvailable = spawnSync("docker", ["info"], { stdio: "ignore" }).status === 0;
 const dockerRequired = process.env.RUN_DOCKER_E2E === "1";
@@ -51,7 +49,7 @@ describe.skipIf(!dockerAvailable && !dockerRequired)("Docker capture source exis
     if (!dockerAvailable) throw new Error("RUN_DOCKER_E2E=1 requires Docker");
     runtime = await DockerRuntime.create({ transport: "socket" });
     executor = new DockerBackupExecutor(runtime);
-    await runtime.pullImage("alpine:3");
+    await runtime.pullImage(SERVICE.image);
     root = await mkdtemp(join(tmpdir(), "openship-empty-source-"));
     for (const name of volumes.slice(0, 2)) await runtime.docker.createVolume({ Name: name });
     await runtime.docker.createVolume({
@@ -60,7 +58,7 @@ describe.skipIf(!dockerAvailable && !dockerRequired)("Docker capture source exis
       DriverOpts: { type: "none", o: "bind", device: join(root, "missing-storage") },
     });
     const helper = await runtime.docker.createContainer({
-      Image: "alpine:3",
+      Image: SERVICE.image,
       Cmd: ["sh", "-c", "echo important-data > /data/keep.txt"],
       HostConfig: { Binds: [`${volumes[1]}:/data`] },
     });
@@ -71,7 +69,7 @@ describe.skipIf(!dockerAvailable && !dockerRequired)("Docker capture source exis
       await helper.remove({ force: true });
     }
     const service = await runtime.docker.createContainer({
-      Image: "alpine:3",
+      Image: SERVICE.image,
       Cmd: ["sleep", "300"],
       HostConfig: {
         Binds: [`${volumes[0]}:/optional`, `${root}:/empty-bind`, `${volumes[1]}:/data`],
@@ -121,44 +119,62 @@ describe.skipIf(!dockerAvailable && !dockerRequired)("Docker capture source exis
     expect(restored.stdout.toString()).toBe("important-data\n");
   });
 
-  it.each([true, false])(
-    "handles a disappearing sibling (excluded: %s)",
-    async (excluded) => {
-      // Both names fit in one readdir buffer. Backpressure on the first file holds
-      // the walker between listing the second name and looking it up (#2268).
-      const dir = await mkdtemp(join(root, "race-"));
-      try {
-        for (const name of ["a.sqlite3-wal", "b.sqlite3-wal"]) await writeFile(join(dir, name), "");
-        const names: string[] = [];
-        for await (const entry of await opendir(dir)) names.push(entry.name);
-        const [first, second] = names;
-        await truncate(join(dir, first), 16 * 1024 * 1024);
-        const pattern = excluded
-          ? `./${basename(dir)}/${second.split("-")[0]}*`
-          : "./other.sqlite3*";
-        const { stdout, awaitExit } = await executor.streamPath({ ...SERVICE, containerId }, root, {
-          compression: "none",
-          exclude: [pattern],
-        });
-        let bytes = 0;
-        for await (const chunk of stdout) {
-          // Wait for file data, not just the directory headers.
-          if (bytes < 65536 && bytes + chunk.length >= 65536) await rm(join(dir, second));
-          bytes += chunk.length;
-        }
-        const exit = await awaitExit;
-        if (excluded) {
-          expect(exit.code, exit.stderr).toBe(0);
-          expect(bytes).toBeGreaterThan(16 * 1024 * 1024);
-        } else {
-          expect(exit.code).not.toBe(0);
-          expect(exit.stderr).toContain(second);
-        }
-      } finally {
-        await rm(dir, { recursive: true, force: true });
+  it.each(["excluded", "included", "directory swap"])(
+    "handles a live change during filtered capture (%s)",
+    (change) => {
+      // Hold tar inside Alpine on a pipe smaller than the first file. This
+      // tests the gap between listing and reading without relying on host
+      // bind-mount cache timing, Docker socket buffers or sleeps.
+      const capture = spawnSync("docker", [
+        "run",
+        "--rm",
+        "--network=none",
+        "--tmpfs=/mnt",
+        SERVICE.image,
+        "sh",
+        "-ec",
+        `cd /mnt
+         change=$1
+         shift
+         dd if=/dev/zero of=a bs=1M count=2 2>/dev/null
+         touch archive.sqlite3-wal
+         mkdir db cache
+         echo keep > db/data
+         echo skip > cache/data
+         mkfifo /tmp/stream
+         "$@" >/tmp/stream &
+         pid=$!
+         {
+             dd bs=512 count=4 of=/dev/null 2>/dev/null
+             if [ "$change" = "directory swap" ]; then
+                 mv db moved
+                 ln -s cache db
+             else
+                 rm archive.sqlite3-wal
+             fi
+             cat >/dev/null
+         } </tmp/stream
+         wait "$pid"`,
+        "setup",
+        change,
+        ...volumeArchiveCommand(
+          ".",
+          change === "excluded" ? ["./archive.sqlite3*"] : ["cache"],
+          "none",
+        ),
+      ]);
+      if (change === "excluded") {
+        expect(capture.status, capture.stderr.toString()).toBe(0);
+      } else {
+        expect(capture.status).toBe(1);
+        expect(capture.stderr.toString()).toContain(
+          change === "directory swap"
+            ? "Directory changed during backup: ./db"
+            : "archive.sqlite3-wal",
+        );
       }
     },
-    120_000,
+    30_000,
   );
 
   it.each([
@@ -167,37 +183,27 @@ describe.skipIf(!dockerAvailable && !dockerRequired)("Docker capture source exis
   ])(
     "captures sibling subtrees at depth $depth under a $nofile descriptor limit",
     async ({ depth, nofile }) => {
-      await runtime.pullImage(FILTERED_IMAGE);
-      // Use a container-local tree to avoid the host's path length limit.
-      // Two subtrees force a return to the parent regardless of readdir order.
-      const setup = String.raw`
-import os, sys
-from pathlib import Path
-os.chdir('/mnt')
-for level in range(int(sys.argv[1])):
-    os.mkdir('d')
-    os.chdir('d')
-    if level == 40:
-        os.mkdir('side')
-        Path('side/keep').write_text('sibling\n')
-Path('keep').write_text('leaf\n')
-Path('omit.tmp').write_text('excluded\n')
-os.execvp(sys.argv[2], sys.argv[2:])
-`;
+      // Build inside the disposable helper to avoid host path length limits.
       const capture = spawnSync("docker", [
         "run",
         "--rm",
         "--network=none",
         "--tmpfs=/mnt",
         `--ulimit=nofile=${nofile}:${nofile}`,
-        FILTERED_IMAGE,
-        "python3",
-        "-I",
-        "-S",
-        "-c",
-        setup,
-        String(depth),
-        ...filteredArchiveCommand(".", ["*.tmp"], "gzip"),
+        SERVICE.image,
+        "sh",
+        "-ec",
+        `cd /mnt
+         mkdir -p "$1" "$2"
+         echo sibling > "$2/keep"
+         echo leaf > "$1/keep"
+         echo excluded > "$1/omit.tmp"
+         shift 2
+         exec "$@"`,
+        "setup",
+        "d/".repeat(depth),
+        "d/".repeat(41) + "side",
+        ...volumeArchiveCommand(".", ["*.tmp"], "gzip"),
       ]);
       expect(capture.status, capture.stderr.toString()).toBe(0);
       const listing = spawnSync("tar", ["-tzf", "-"], {
@@ -218,8 +224,33 @@ os.execvp(sys.argv[2], sys.argv[2:])
     120_000,
   );
 
+  it("fails before streaming if the temporary file list runs out of space", () => {
+    const capture = spawnSync("docker", [
+      "run",
+      "--rm",
+      "--network=none",
+      "--tmpfs=/mnt",
+      "--tmpfs=/tmp:size=4096",
+      SERVICE.image,
+      "sh",
+      "-ec",
+      `cd /mnt
+       for n in $(seq 1 1024); do : > "important-file-$n"; done
+       exec "$@"`,
+      "setup",
+      ...volumeArchiveCommand(".", ["*.tmp"], "none"),
+    ]);
+    expect(capture.status, capture.stderr.toString()).toBe(1);
+    expect(capture.stderr.toString()).toContain("Cannot write backup file list");
+    expect(capture.stdout).toHaveLength(0);
+  }, 30_000);
+
   it("preserves tar glob scope, hidden files and links with gzip exclusions", async () => {
     const dir = await mkdtemp(join(root, "files-"));
+    const literal = "--two\nlines $(echo hi) '";
+    const omit = "$(echo hidden)";
+    await writeFile(join(dir, literal), "literal");
+    await writeFile(join(dir, omit), "skip");
     await mkdir(join(dir, "cache"));
     await writeFile(join(dir, "cache", "secret"), "skip");
     await writeFile(join(dir, "omit.tmp"), "skip");
@@ -229,7 +260,7 @@ os.execvp(sys.argv[2], sys.argv[2:])
     await symlink("cache", join(dir, "shortcut"));
     const { stdout, awaitExit } = await executor.streamPath({ ...SERVICE, containerId }, root, {
       compression: "gzip",
-      exclude: ["./archive.sqlite3*", "*.tmp", "cache"],
+      exclude: ["./archive.sqlite3*", "*.tmp", "cache", omit],
     });
     const bytes = await collect(stdout);
     const exit = await awaitExit;
@@ -240,7 +271,13 @@ os.execvp(sys.argv[2], sys.argv[2:])
       expect(restored.status, restored.stderr.toString()).toBe(0);
       const sub = join(dst, basename(dir));
       expect(await readdir(dst)).toEqual([basename(dir)]);
-      expect((await readdir(sub)).sort()).toEqual([".hidden", "archive.sqlite3-shm", "shortcut"]);
+      expect((await readdir(sub)).sort()).toEqual([
+        literal,
+        ".hidden",
+        "archive.sqlite3-shm",
+        "shortcut",
+      ]);
+      expect(await readFile(join(sub, literal), "utf8")).toBe("literal");
       expect(await readFile(join(sub, ".hidden"), "utf8")).toBe("nested");
       expect((await stat(join(sub, ".hidden"))).nlink).toBe(2);
       expect(await readlink(join(sub, "shortcut"))).toBe("cache");

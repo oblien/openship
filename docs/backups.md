@@ -210,13 +210,12 @@ fails. This prevents concurrent writes but does not flush application buffers. P
 a logical database dump for a live database. Bare processes
 reject quiescing because they cannot provide that guarantee.
 
-Docker volume backups with exclusion patterns skip matching names before reading
-file metadata. An excluded SQLite journal disappearing won't interrupt capture.
-These backups use a pinned Python Alpine helper with networking disabled. On
-an offline host, preload the image before the first run:
-`docker pull python@sha256:9d944bbbe74e157fd2489f44c5217fdf29c5edde90a11f1a99626570ae0ce193`.
-Exclusions do not create a consistent database snapshot. Back up the database
-separately before excluding its files.
+Docker volume backups filter excluded names before reading file metadata. An
+excluded SQLite journal disappearing won't interrupt capture. The Alpine helper
+stores the list of selected paths in temporary space before streaming file
+contents through tar. Very large trees can take longer to start streaming.
+Exclusions do not create a consistent snapshot or isolate sensitive data from
+a live writer. Back up the database separately before excluding its files.
 
 Capture commands must exit successfully. A successful compressor cannot hide a failed
 dump or tar command. Empty captures, incomplete uploads and mismatched checksums fail

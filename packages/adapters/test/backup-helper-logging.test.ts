@@ -36,19 +36,28 @@ describe("backup helper container", () => {
   it.each(["none", "gzip", "zstd"] as const)(
     "keeps %s capture read-only with logging disabled and cleanup owned by the executor",
     async (compression) => {
-      attach.stream = new FakeAttachStream();
       const h = harness({ wait: 0 }, () => ({}));
       const executor = await h.executor();
-      const { stdout, awaitExit } = await executor.streamPath(service, "pgdata-0", { compression });
-      stdout.resume();
-      attach.stream.finish();
-      await awaitExit;
-      expect(h.created.at(-1)?.HostConfig).toMatchObject({
-        Mounts: [{ Type: "volume", Source: "pgdata", Target: "/mnt", ReadOnly: true }],
-        AutoRemove: false,
-        LogConfig: { Type: "none", Config: {} },
-      });
-      expect(h.removals).toHaveLength(1);
+      for (const exclude of [undefined, ["./archive.sqlite3*"]]) {
+        attach.stream = new FakeAttachStream();
+        const { stdout, awaitExit } = await executor.streamPath(service, "pgdata-0", {
+          compression,
+          exclude,
+        });
+        stdout.resume();
+        attach.stream.finish();
+        await awaitExit;
+        expect(h.created.at(-1)).toMatchObject({
+          Image: h.created[0].Image,
+          NetworkDisabled: compression !== "zstd",
+          HostConfig: {
+            Mounts: [{ Type: "volume", Source: "pgdata", Target: "/mnt", ReadOnly: true }],
+            AutoRemove: false,
+            LogConfig: { Type: "none", Config: {} },
+          },
+        });
+      }
+      expect(h.removals).toHaveLength(2);
     },
   );
 });
