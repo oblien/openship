@@ -24,8 +24,8 @@ import {
 import { ensureScopedVolumeName } from "../../runtime/volume-namespace";
 import { resolveCloudProjectVolumeName } from "../../runtime/cloud/docker-volume";
 import { clearRestoreDirectory } from "../common/command-restore";
-import { volumeArchiveCommand } from "../common/volume-archive";
-import { safePipelineFragment, safeRestoreCommand, type DumpCodec } from "../common/dump-pipeline";
+import { SELECT_VOLUME_MEMBERS } from "../common/volume-archive";
+import { safeDumpCommand, safePipelineFragment, safeRestoreCommand, type DumpCodec } from "../common/dump-pipeline";
 import { DEFAULT_CONTAINER_LOG_CONFIG } from "../../container-logging";
 import { matchBackupSource, requireCaptureSource } from "../common/source-match";
 import { registerExecutor } from "../registry";
@@ -42,6 +42,7 @@ import { watchArtifactConsumer } from "../common/artifact-stream";
 import { CAPTURE_IDLE_TIMEOUT_MS, CAPTURE_TIMEOUT_MS } from "../common/command-stream";
 
 const HELPER_IMAGE = "alpine:3";
+const INSTALL_ZSTD = "apk add --no-cache zstd >/dev/null";
 const BIND_PROBE_TARGET = "/__openship_bind_source";
 
 /** Docker's archive stat header encodes Go's os.FileMode; its top bit is ModeDir. */
@@ -212,6 +213,28 @@ function destroyQuietly(stream: { destroy?: (err?: Error) => void } | undefined)
     observeCaughtError(diagnosticFailure, "adapters/backup/executors/docker");
     // best-effort teardown
   }
+}
+
+/** Use the same tar writer and checked compression pipeline for every volume. */
+export function volumeArchiveCommand(
+  root: "." | "file",
+  exclude: string[] | undefined,
+  compression: DumpCodec,
+): string[] {
+  const filtered = !!exclude?.length;
+  const zstd = compression === "zstd";
+  const prelude = [
+    zstd && `${INSTALL_ZSTD} || exit 1`,
+    filtered && SELECT_VOLUME_MEMBERS,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const command = safeDumpCommand(
+    `tar -c${compression === "gzip" ? "z" : ""} -C /mnt ${filtered ? '--no-recursion "$@" && check_directories' : root}`,
+    zstd ? "zstd" : "none",
+    prelude,
+  );
+  return filtered ? [...command, "volume-backup", root, ...exclude] : command;
 }
 
 /** Read the path type returned by Docker's HEAD /containers/:id/archive endpoint. */
@@ -662,7 +685,7 @@ export class DockerBackupExecutor implements BackupExecutor {
     // on the API host. withHelper removes it on success, failure and cancellation.
     const restoreCodec: DumpCodec = compression === "none" ? "none" : compression;
     const prelude = [
-      compression === "zstd" ? "apk add --no-cache zstd >/dev/null 2>&1 || true" : null,
+      compression === "zstd" ? `${INSTALL_ZSTD} 2>&1 || true` : null,
       compression === "zstd"
         ? 'command -v zstd >/dev/null 2>&1 || { echo "openship: zstd is not available in the ' +
           "restore helper and could not be installed (the host may have no egress). " +

@@ -17,8 +17,7 @@ import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { DockerRuntime } from "../src/runtime/docker";
-import { volumeArchiveCommand } from "../src/backup/common/volume-archive";
-import { DockerBackupExecutor } from "../src/backup/executors/docker";
+import { DockerBackupExecutor, volumeArchiveCommand } from "../src/backup/executors/docker";
 import { VolumeCopyProducer } from "../src/backup/producers/volume";
 import type { ServiceHandle } from "../src/backup/types";
 

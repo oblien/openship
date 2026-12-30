@@ -1,11 +1,8 @@
-import type { PayloadCompression } from "@repo/core";
-import { safeDumpCommand } from "./dump-pipeline";
-
 // BusyBox tar stats every child before applying --exclude (#2268). Let Alpine's
 // shell expand names first, prune matches, then give tar an explicit list.
 // Compare components from the leaf up so '*' cannot cross '/' and a leading
 // './' stays anchored. Policy values come from argv, never from shell source.
-const selectMembers = `
+export const SELECT_VOLUME_MEMBERS = `
 set -e
 cd /mnt
 excluded() {
@@ -73,25 +70,3 @@ else
     while IFS= read -r -d '' path; do set -- "$@" "$path"; done </tmp/multiline
 fi
 `;
-
-/** Use the same tar writer and checked compression pipeline for every volume. */
-export function volumeArchiveCommand(
-  root: "." | "file",
-  exclude: string[] | undefined,
-  compression: PayloadCompression,
-): string[] {
-  const filtered = !!exclude?.length;
-  const zstd = compression === "zstd";
-  const prelude = [
-    zstd && "apk add --no-cache zstd >/dev/null || exit 1",
-    filtered && selectMembers,
-  ]
-    .filter(Boolean)
-    .join("\n");
-  const command = safeDumpCommand(
-    `tar -c${compression === "gzip" ? "z" : ""} -C /mnt ${filtered ? '--no-recursion "$@" && check_directories' : root}`,
-    zstd ? "zstd" : "none",
-    prelude,
-  );
-  return filtered ? [...command, "volume-backup", root, ...exclude] : command;
-}
