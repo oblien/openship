@@ -6,10 +6,8 @@
  * Stdout of the helper container is a tar.gz stream that the orchestrator
  * pipes to the destination — bytes never land on the API host.
  *
- * The helper image is `alpine:3` (already present on most Docker hosts;
- * pulled once if missing). It carries busybox tar + the script we exec
- * directly (no `--volumes-from` mounting trickery beyond what dockerode
- * already exposes through HostConfig).
+ * Ordinary captures and restores use alpine:3. Captures with exclusions
+ * need a walker that filters directory entries before looking up metadata.
  */
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
@@ -27,6 +25,7 @@ import {
 import { ensureScopedVolumeName } from "../../runtime/volume-namespace";
 import { resolveCloudProjectVolumeName } from "../../runtime/cloud/docker-volume";
 import { clearRestoreDirectory } from "../common/command-restore";
+import { FILTERED_IMAGE, filteredArchiveCommand } from "../common/filtered-archive";
 import { safeDumpCommand, safePipelineFragment, safeRestoreCommand, type DumpCodec } from "../common/dump-pipeline";
 import { DEFAULT_CONTAINER_LOG_CONFIG } from "../../container-logging";
 import { matchBackupSource, requireCaptureSource } from "../common/source-match";
@@ -294,14 +293,14 @@ export class DockerBackupExecutor implements BackupExecutor {
     return this.runtime.docker;
   }
 
-  async pauseForBackup(service: ServiceHandle): Promise<() => Promise<void>> {
+  async pauseForBackup(service: ServiceHandle, exclude?: string[]): Promise<() => Promise<void>> {
     const { containerId } = service;
     if (!containerId) {
       throw new Error(`Cannot quiesce service "${service.name}": no running container to freeze.`);
     }
     await this.runtime.assertBackupAccess(service.projectId, { containerId });
     // Pull before pausing so a cold cache or failed pull does not extend downtime.
-    await this.ensureImage(HELPER_IMAGE);
+    await this.ensureImage(exclude?.length ? FILTERED_IMAGE : HELPER_IMAGE);
     const container = this.dockerode.getContainer(containerId);
     // Docker rejects pause on an already-paused container. Never take ownership
     // of that pause or silently fall back to a live capture.
@@ -574,19 +573,19 @@ export class DockerBackupExecutor implements BackupExecutor {
       throw new Error(`Backup source "${sourceId}" is tmpfs — not backupable`);
     }
 
-    // Build the helper container command. Tar reads from /mnt and writes
-    // to stdout. zstd compression is piped externally because busybox
-    // doesn't link it.
     const compression = opts?.compression ?? "zstd";
-    // shellEscape each pattern — these flow from user-facing fields,
-    // an unescaped `; rm -rf /` would inject. tar's glob handling is
-    // unchanged because the shell strips the quotes before exec.
-    const excludeArgs = (opts?.exclude ?? []).flatMap((p) => ["--exclude", shellQuote(p)]);
-    const tarFlags = compressionFlag(compression);
     const isFile = source.type === "bind" && source.isDirectory === false;
+    const root = isFile ? "file" : ".";
+    const filtered = opts?.exclude?.length
+      ? filteredArchiveCommand(root, opts.exclude, compression)
+      : undefined;
+    const image = filtered ? FILTERED_IMAGE : HELPER_IMAGE;
+    if (!opts?.quiesce) await this.ensureImage(image);
+    // A cold pull can outlive the source inventory. Check ownership before mounting.
+    if (filtered) {
+      await this.runtime.assertBackupAccess(service.projectId, { sources: [source.source] });
+    }
     const mount = await this.readOnlyMount(source, isFile ? "/mnt/file" : "/mnt");
-    const tarCmd = `tar -c${tarFlags} -C /mnt ${excludeArgs.join(" ")} ${isFile ? "file" : "."}`;
-    if (!opts?.quiesce) await this.ensureImage(HELPER_IMAGE);
 
     const hostConfig: Dockerode.HostConfig = {
       Mounts: [mount],
@@ -608,41 +607,25 @@ export class DockerBackupExecutor implements BackupExecutor {
 
     // A single-stream caller may own its own pause. Multi-volume backups
     // acquire it once in the producer and do not ask each stream to pause.
-    const resume = opts?.quiesce ? await this.pauseForBackup(service) : undefined;
+    const resume = opts?.quiesce ? await this.pauseForBackup(service, opts.exclude) : undefined;
 
     const handed = await this.handOffHelper(
       {
-        Image: HELPER_IMAGE,
-        // Built by the SAME helper the DB producers use, for the same reason: a shell
-        // pipeline exits with its LAST command's status, so `tar -c … | zstd` reported
-        // ZSTD's success and a tar that failed mid-archive — a permissions error, a
-        // vanishing file, ENOSPC in the pipe — came back as exit 0 over a truncated
-        // archive that the run then recorded as a complete backup. Closing that for
-        // `pg_dump | zstd` and leaving it here would have been the same bug with a
-        // different payload, and the volume producer is the DEFAULT one.
-        //
-        // gzip and none need no pipeline at all (busybox tar compresses in-process via
-        // `tarFlags`), so those pass `"none"` and keep tar's own status directly.
-        Cmd: safeDumpCommand(
-          tarCmd,
-          compression === "zstd" ? "zstd" : "none",
-          [
-            // Bind Mounts reject missing host paths instead of creating them.
-            // Named volumes were inspected above. Existing empty sources are valid;
-            // tar still fails if the source cannot be read or storage cannot mount.
-            // zstd is not in alpine:3, so the helper installs it.
-            compression === "zstd" ? "apk add --no-cache zstd >/dev/null 2>&1" : null,
-          ]
-            .filter(Boolean)
-            .join("\n"),
-        ),
+        Image: image,
+        // Only BusyBox needs an external compressor. Preserve both exit codes
+        // so a successful zstd process cannot hide a truncated tar stream.
+        Cmd:
+          filtered ??
+          safeDumpCommand(
+            `tar -c${compressionFlag(compression)} -C /mnt ${root}`,
+            compression === "zstd" ? "zstd" : "none",
+            compression === "zstd" ? "apk add --no-cache zstd >/dev/null 2>&1" : undefined,
+          ),
         HostConfig: hostConfig,
         AttachStdout: true,
         AttachStderr: true,
         Tty: false,
-        // zstd isn't in alpine:3 and is apk-installed at runtime, which needs
-        // egress; gzip/none use busybox built-ins and stay network-isolated.
-        NetworkDisabled: compression !== "zstd",
+        NetworkDisabled: !!filtered || compression !== "zstd",
       },
       async (helper) => {
         // Raw socket, not `helper.attach()`, for the reason execStream documents at

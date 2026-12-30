@@ -96,7 +96,7 @@ class VolumeCopyProducerImpl implements BackupProducer {
       if (!executor.pauseForBackup) {
         throw new Error("Quiesced volume backups require a Docker runtime that can pause the service.");
       }
-      resume = await executor.pauseForBackup(service);
+      resume = await executor.pauseForBackup(service, opts.exclude);
     }
     try {
       for (const source of selected) {
