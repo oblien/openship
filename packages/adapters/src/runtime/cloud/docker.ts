@@ -8,6 +8,7 @@ import { DockerRuntime } from "../docker";
 import { isExactContainerId } from "../docker-container-removal";
 import { imageVolumeName } from "../docker-image-volumes";
 import { BareRuntime } from "../bare";
+import { removeManagedArtifact } from "../managed-artifact";
 import { CloudServerConnection } from "./server-connection";
 import { CloudProcessSupervisor } from "./process-supervisor";
 import { managedProjectRoutingScope, type ManagedContainerRouteTargets } from "./routing-scope";
@@ -456,17 +457,43 @@ export class CloudDockerRuntime extends DockerRuntime {
       throw new Error("Static build output must belong to this project's build session");
     const result = await super.buildStaticToHost(config, hostOutDir, logger);
     if (result.status !== "deploying") {
-      const files = this.staticServeRuntime();
       try {
-        await files.destroy(hostOutDir);
+        await this.destroyStaticArtifact(hostOutDir);
       } catch (error) {
         observeCaughtError(error, "adapters/runtime/cloud/docker");
         logger?.log(`Static build cleanup deferred: ${safeErrorMessage(error)}\n`, "warn");
-      } finally {
-        await files.dispose();
       }
     }
     return result;
+  }
+
+  /** Check every leaf. Only preflight may reuse a parent check within one workspace. */
+  async assertStaticArtifact(
+    projectId: string,
+    ref: string,
+    verifiedParents?: Set<string>,
+  ): Promise<void> {
+    this.assertProject(projectId);
+    const root = this.projectPaths.bare;
+    const parent = posix.dirname(ref);
+    const leaf = posix.basename(ref);
+    if (
+      (parent !== `${root}/.builds` && parent !== `${root}/releases`) ||
+      !/^[a-zA-Z0-9_-]+$/.test(leaf) ||
+      ref !== `${parent}/${leaf}`
+    )
+      throw new Error("Static artifact must belong to this project's build or release directory");
+    if (verifiedParents?.has(parent)) return;
+    // Missing output is normal after a failed deployment. Refuse redirected parents.
+    if ((await this.executor.exec(`readlink -m -- ${sq(parent)}`)).trim() !== parent)
+      throw new Error("Static artifact directory resolves outside its expected location");
+    verifiedParents?.add(parent);
+  }
+
+  async destroyStaticArtifact(ref: string): Promise<void> {
+    // The workspace can change between preflight and the artifact phase.
+    await this.assertStaticArtifact(this.projectId, ref);
+    await removeManagedArtifact(this.executor, ref, this.projectPaths.bare);
   }
 
   staticServeRuntime(): BareRuntime {
