@@ -28,6 +28,7 @@
   "scripts": {
     "build": "tsup src/index.ts --format esm --dts --clean",
     "dev": "tsup src/index.ts --format esm --dts --watch",
+    "embed:watchdog": "bun scripts/embed-watchdog.ts",
     "embed:lua": "bun scripts/embed-lua.ts",
     "embed:catalog": "bun scripts/embed-catalog.ts",
     "edge:conf": "bun scripts/generate-edge-conf.ts",

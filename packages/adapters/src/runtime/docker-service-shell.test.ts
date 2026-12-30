@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { serviceShellCommand } from "./docker-exec-watchdog";
+import { buildInContainerExecCmd, serviceShellCommand } from "./docker-exec-watchdog";
 
 describe("Docker service shell lifetime", () => {
   it("preserves the original shell for unmanaged sessions", () => {
@@ -11,10 +12,20 @@ describe("Docker service shell lifetime", () => {
     ]);
   });
 
+  it("ships the same script for both modes (refresh with bun run embed:watchdog)", () => {
+    const source = readFileSync(
+      new URL("./docker-exec-watchdog.sh", import.meta.url),
+      "utf8",
+    ).replaceAll("\r\n", "\n");
+    expect(serviceShellCommand(1000)[4]).toBe(source);
+    expect(buildInContainerExecCmd("true", 1000)[2]).toBe(source);
+  });
+
   it("rounds up to whole seconds and passes the deadline outside shell source", () => {
     const command = serviceShellCommand(60_001);
-    expect(command.slice(3)).toEqual(["openship-service-terminal", "61"]);
-    expect(command[2]).not.toContain("60001");
+    expect(command[3]).toBe("openship-service-terminal");
+    expect(command.at(-1)).toBe("61");
+    expect(command.slice(0, -1)).toEqual(serviceShellCommand(1000).slice(0, -1));
   });
 
   it("refuses an unbounded managed session if sleep is missing", () => {

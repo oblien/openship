@@ -195,7 +195,7 @@ import { exactCommitFetchArgs, GIT_SUBMODULE_UPDATE_ARGS } from "./git-clone";
 import { scopeVolumeBinds, isHostPathSource } from "./volume-namespace";
 import { resolveImageVolumeBinds } from "./docker-image-volumes";
 import { buildInContainerExecCmd, serviceShellCommand } from "./docker-exec-watchdog";
-export { buildInContainerExecCmd, serviceShellCommand } from "./docker-exec-watchdog";
+export { buildInContainerExecCmd } from "./docker-exec-watchdog";
 import {
   createDockerBuildContext,
   missingContextDockerfileMessage,
@@ -448,7 +448,7 @@ function releaseDockerBuild(sessionId: string, abort: AbortController): void {
  *  then never ends, which would otherwise hang a deploy forever. */
 const DEFAULT_IN_CONTAINER_EXEC_TIMEOUT_MS = 120_000;
 
-/** Exit status of a process killed by SIGTERM — what the watchdog below produces. */
+/** Exit status of a process killed by the one-shot watchdog's SIGTERM. */
 const SIGTERM_EXIT_CODE = 143;
 
 /** Just the `inspect()` surface the exit-code poll needs, so both a dockerode

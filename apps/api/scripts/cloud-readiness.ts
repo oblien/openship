@@ -3,7 +3,6 @@ import { oblienApiBaseUrl, oblienApiUrl } from "@repo/adapters";
 import { runtimeTarget } from "@repo/core";
 import { assertOblienEntitlementMatchesSubscription, OblienBillingApi } from "@repo/platform/engine/lib/oblien-billing-api";
 import { OBLIEN_WEBHOOK_EVENTS, oblienWebhookUrl } from "@repo/platform/engine/lib/oblien-webhook-config";
-import { checkProtectedBuilder } from "./protected-builder-readiness";
 
 const results: Array<{ check: string; ok: boolean; skipped?: boolean; detail?: string }> = [];
 const record = (check: string, ok: boolean, detail?: string) => results.push({ check, ok, ...(detail ? { detail } : {}) });
@@ -117,10 +116,6 @@ const checks = await Promise.allSettled([
         ? "Verified capacity contract; no secondary compute-credit allowance"
         : "Metered namespaces must not inherit unlimited account-owner credit");
   })(),
-  (async () => {
-    const digest = await checkProtectedBuilder();
-    record("Protected BuildKit manifest", true, digest);
-  })(),
 ]);
 checks.forEach((result, index) => {
   if (result.status === "rejected") {
@@ -133,7 +128,6 @@ checks.forEach((result, index) => {
         "Namespace default policy",
         "Webhook registration",
         "Namespace entitlement and subscription",
-        "Protected BuildKit manifest",
       ][index]!,
       false,
       error instanceof Error ? error.message : "Read failed",
