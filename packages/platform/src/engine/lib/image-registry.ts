@@ -47,22 +47,14 @@ export function parseImageRef(image: string): ParsedRef | null {
   const trimmed = image.trim();
   if (!trimmed) return null;
 
-  // Split off a digest or tag from the end. A "@" always separates a digest.
-  let remainder = trimmed;
-  let ref = "latest";
-  const atIdx = remainder.indexOf("@");
-  if (atIdx >= 0) {
-    ref = remainder.slice(atIdx + 1);
-    remainder = remainder.slice(0, atIdx);
-  } else {
-    // A colon AFTER the last slash is a tag (a colon before is a registry port).
-    const lastColon = remainder.lastIndexOf(":");
-    const lastSlash = remainder.lastIndexOf("/");
-    if (lastColon > lastSlash) {
-      ref = remainder.slice(lastColon + 1);
-      remainder = remainder.slice(0, lastColon);
-    }
-  }
+  // For name:tag@digest Docker requests the digest from the untagged
+  // repository. A colon before the last slash belongs to the registry port.
+  const atIdx = trimmed.indexOf("@");
+  const name = atIdx < 0 ? trimmed : trimmed.slice(0, atIdx);
+  const colon = name.lastIndexOf(":");
+  const hasTag = colon > name.lastIndexOf("/");
+  const remainder = hasTag ? name.slice(0, colon) : name;
+  const ref = atIdx >= 0 ? trimmed.slice(atIdx + 1) : hasTag ? name.slice(colon + 1) : "latest";
 
   const firstSlash = remainder.indexOf("/");
   const firstSegment = firstSlash >= 0 ? remainder.slice(0, firstSlash) : "";
