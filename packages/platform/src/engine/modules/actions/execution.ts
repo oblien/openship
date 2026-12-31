@@ -6,12 +6,11 @@ import { calledSecrets } from "./reusable";
 import { actionOidcService } from "./oidc";
 import { decrypt } from "../../lib/encryption";
 import { requireGitCapability } from "../git/provider";
-import { actionRepository, authorizeActionRun } from "./access";
+import { actionRepository, authorizeActionExecution } from "./access";
 import { ActionController, type ActionControllerPorts } from "./controller";
 
 import { actionRuntimeEnvironment, authorizeActionStorage } from "./storage";
 import { completeActionRun } from "./notifications";
-import { refreshActionRunAdmission } from "./run-access";
 
 export { actionWorkerAssets } from "./worker-execution";
 import { openActionWorker, removeActionWorker } from "./worker-execution";
@@ -20,9 +19,7 @@ export const actionControllerPorts: ActionControllerPorts = {
   repo: repos.actions,
   async authorize(run) {
     const ctx = await resolveExecutionAuthority(run.authority, `actions:${run.id}`);
-    await authorizeActionRun(ctx, run, true);
-    const workflow = await repos.actions.workflow(run.organizationId, run.workflowId);
-    if (workflow?.accessPolicy) await refreshActionRunAdmission(ctx, workflow, run);
+    await authorizeActionExecution(ctx, run);
     if (run.configuration.storageDestinationId)
       await authorizeActionStorage(ctx, run.configuration.storageDestinationId, true);
   },
