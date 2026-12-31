@@ -1,6 +1,6 @@
 import { Value } from "@sinclair/typebox/value";
 import { GitHubCollectionSchemas } from "@repo/contracts";
-import { AppError, GITHUB_PROVIDER } from "@repo/core";
+import { AppError, GITHUB_PROVIDER, parseGitHubId } from "@repo/core";
 import type { GitProvider } from "../types";
 
 // Share lazy module initialization across concurrent reads. Only the transport
@@ -9,9 +9,9 @@ let service: Promise<typeof import("../../github/github.service")> | undefined;
 const githubService = () => (service ??= import("../../github/github.service"));
 
 function webhookId(value: string): number {
-  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value)))
-    throw new AppError("Invalid GitHub webhook ID", 400, "GIT_WEBHOOK_ID_INVALID");
-  return Number(value);
+  const id = parseGitHubId(value);
+  if (id === null) throw new AppError("Invalid GitHub webhook ID", 400, "GIT_WEBHOOK_ID_INVALID");
+  return id;
 }
 
 /** GitHub wire formats and App/PAT/CLI authentication stay on this side of the boundary. */

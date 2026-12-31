@@ -17,6 +17,7 @@ import { GitHubActionsApi, type GitHubWorkflowRun, type GitHubWorkflowJob } from
 import { parseActionWorkflow } from "./workflow";
 import { completeActionRun } from "./notifications";
 import { githubActionActor, refreshActionRunAdmission } from "./run-access";
+import { startLeaseRenewal } from "./queue";
 
 export function githubActionStatus(status: string, conclusion: string | null): ActionStatus {
   if (status !== "completed") {
@@ -193,6 +194,7 @@ export async function synchronizeGitHubRun(
       controller: "github",
       github: {
         id: String(remote.id),
+        repositoryId: String(remote.repository.id),
         workflowId: String(remote.workflow_id),
         url: remote.html_url,
         status: remote.status,
@@ -431,31 +433,23 @@ export async function reconcileGitHubWorkflows(signal?: AbortSignal, requestedOn
       requestedOnly,
     );
     if (!workflow) continue;
-    let lost = false;
-    const timer = setInterval(() => {
-      void repos.actions
-        .renewGitHubSync(workflow.organizationId, workflow.id, owner)
-        .then((renewed) => {
-          if (!renewed) lost = true;
-        })
-        .catch((error) => {
-          lost = true;
-          diagnostics.warn(
-            "actions/github-sync",
-            "GitHub synchronization lease could not be renewed",
-            error,
-            { workflowId: workflow.id },
-          );
-        });
-    }, 30_000);
-    timer.unref?.();
+    const lease = startLeaseRenewal(
+      () => repos.actions.renewGitHubSync(workflow.organizationId, workflow.id, owner),
+      (error) =>
+        diagnostics.warn(
+          "actions/github-sync",
+          "GitHub synchronization lease could not be renewed",
+          error,
+          { workflowId: workflow.id },
+        ),
+    );
     try {
       const ctx = await resolveExecutionAuthority(
         workflow.authority,
         `github-actions:${workflow.id}`,
       );
       await synchronizeGitHubWorkflow(ctx, workflow);
-      if (!lost)
+      if (!lease.lost)
         await repos.actions.finishGitHubSync(
           workflow.organizationId,
           workflow.id,
@@ -463,7 +457,7 @@ export async function reconcileGitHubWorkflows(signal?: AbortSignal, requestedOn
           null,
         );
     } catch (error) {
-      if (!lost)
+      if (!lease.lost)
         await repos.actions.finishGitHubSync(
           workflow.organizationId,
           workflow.id,
@@ -478,7 +472,7 @@ export async function reconcileGitHubWorkflows(signal?: AbortSignal, requestedOn
         { workflowId: workflow.id },
       );
     } finally {
-      clearInterval(timer);
+      await lease.stop();
     }
   }
 }

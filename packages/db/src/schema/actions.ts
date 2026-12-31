@@ -403,7 +403,8 @@ export const actionRunnerSession = pgTable(
     workflowId: text("workflow_id").notNull(),
     runnerId: text("runner_id").notNull(),
     demandJobId: text("demand_job_id").notNull(),
-    /** The actual GitHub assignment, durably authorized before Worker starts. */
+    /** The actual GitHub assignment, durably authorized before Worker starts.
+     * An admission ID without a job records a refused assignment from another run. */
     admittedJobId: text("admitted_job_id"),
     admissionId: text("admission_id"),
     repoOwner: text("repo_owner").notNull(),
@@ -446,7 +447,9 @@ export const actionRunnerSession = pgTable(
     uniqueIndex("action_runner_session_name_unique").on(t.runnerName),
     uniqueIndex("action_runner_session_demand_unique")
       .on(t.organizationId, t.demandJobId)
-      .where(sql`${t.cleanedAt} IS NULL`),
+      .where(
+        sql`${t.cleanedAt} IS NULL AND (${t.admissionId} IS NULL OR ${t.admittedJobId} = ${t.demandJobId})`,
+      ),
     index("action_runner_session_pending_idx").on(t.cleanedAt, t.leaseUntil),
   ],
 );

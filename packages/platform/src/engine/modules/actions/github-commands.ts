@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { AppError, ValidationError, generateId, safeErrorMessage } from "@repo/core";
+import { AppError, ValidationError, generateId, httpErrorStatus, safeErrorMessage } from "@repo/core";
 import { repos, type ActionRun, type ActionWorkflow } from "@repo/db";
 import type { ExecutionContext } from "../../../context";
 import type { ActionTrigger } from "./action.service";
@@ -42,12 +42,7 @@ async function submitCommand(
     } catch (error) {
       // A timeout/5xx may have committed at GitHub. The original request stays
       // visible in history and must not be submitted a second time by a retry.
-      const status = Number(
-        (error as { statusCode?: number; status?: number })?.statusCode ??
-          (error as { status?: number })?.status ??
-          0,
-      );
-      const rejected = [400, 401, 403, 404, 409, 422].includes(status);
+      const rejected = [400, 401, 403, 404, 409, 422].includes(httpErrorStatus(error));
       await repos.actions.finishGitHubCommand(ctx.organizationId, receipt.command.id, {
         state: rejected ? "rejected" : "uncertain",
         remoteRunId: remoteId,

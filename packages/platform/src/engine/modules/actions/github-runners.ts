@@ -4,28 +4,47 @@ import {
   AppError,
   ACTIONS_WORKER_READY_TIMEOUT_MS,
   ACTIONS_MAX_JOB_SECONDS,
+  ACTIONS_PROTOCOL_VERSION,
+  ActionGitHubAdmissionRequestSchema,
   actionRunnerMismatch,
-  actionContainerPlatform,
+  actionRunnerRegistration,
   generateId,
+  httpErrorStatus,
+  requestsOpenshipRunner,
   safeErrorMessage,
   type ActionWorkerRequest,
   type ActionGitHubAdmissionRequest,
 } from "@repo/core";
-import { repos, type ActionRunnerSession, type ActionRunner, type ActionWorkflow } from "@repo/db";
+import {
+  repos,
+  type ActionRunnerSession,
+  type ActionRun,
+  type ActionRunner,
+  type ActionWorkflow,
+} from "@repo/db";
 import { diagnostics, errorReporter } from "@repo/core/diagnostics";
 import { encrypt, decrypt } from "../../lib/encryption";
 import { resolveExecutionAuthority } from "../../lib/execution-authority";
+import { isTransientGitHubFailure } from "../github/github.error";
 import { authorizeActionWorkflow } from "./access";
 import { GitHubActionsApi } from "./github-api";
 import { openActionWorker, removeActionWorker } from "./worker-execution";
 import { refreshActionRunAdmission } from "./run-access";
-import { requestsOpenshipRunner } from "./github-runner-labels";
 import { synchronizeGitHubRun } from "./github-sync";
-
-export { requestsOpenshipRunner } from "./github-runner-labels";
+import { startLeaseRenewal } from "./queue";
 
 const owner = `github-runners-${randomUUID()}`;
 const idleMs = 10 * 60_000;
+
+async function runForJob(org: string, jobId: string) {
+  const job = await repos.actions.job(org, jobId);
+  return job && repos.actions.run(org, job.runId);
+}
+
+function activeAdmission(run: ActionRun | undefined) {
+  if (!run || run.cancelRequestedAt || run.finishedAt) return;
+  return run.admission?.state === "allowed" ? run.admission : undefined;
+}
 
 async function reserveDemand(signal?: AbortSignal) {
   for (const { job, run, workflow } of await repos.actions.queuedGitHubJobs()) {
@@ -37,13 +56,7 @@ async function reserveDemand(signal?: AbortSignal) {
         `github-runner-demand:${job.id}`,
       );
       await authorizeActionWorkflow(ctx, workflow, true);
-      const admitted = await refreshActionRunAdmission(ctx, workflow, run);
-      if (
-        admitted?.admission?.state !== "allowed" ||
-        admitted.cancelRequestedAt ||
-        admitted.finishedAt
-      )
-        continue;
+      if (!activeAdmission(await refreshActionRunAdmission(ctx, workflow, run))) continue;
       for (const runnerId of workflow.runnerIds) {
         const runner = await repos.actions.runner(workflow.organizationId, runnerId);
         if (
@@ -88,28 +101,11 @@ function requestFor(
   session: ActionRunnerSession,
   runner: ActionRunner,
   directory: string,
+  target: ReturnType<typeof actionRunnerRegistration>,
   artifact: { download_url: string; sha256_checksum: string },
   token: string,
 ): ActionWorkerRequest {
-  const capabilities = runner.capabilities!;
-  const platform = actionContainerPlatform(capabilities, runner.config, session.spec);
-  const architecture = platform
-    ? platform === "linux/arm64"
-      ? "arm64"
-      : "x64"
-    : capabilities.architecture;
-  const os = runner.config.mode === "container" ? "linux" : capabilities.os;
-  const labels = [
-    ...new Set([
-      "self-hosted",
-      "openship",
-      os,
-      architecture,
-      ...runner.config.labels
-        .map((value) => value.toLowerCase())
-        .filter((label) => !["arm64", "x64", "linux", "macos", "windows"].includes(label)),
-    ]),
-  ];
+  const { labels, containerPlatform } = target;
   if (session.spec.labels.some((label) => !labels.includes(label.toLowerCase())))
     throw new AppError(
       "The GitHub runner labels changed before registration",
@@ -117,7 +113,7 @@ function requestFor(
       "ACTIONS_RUNNER_UNSUPPORTED",
     );
   return {
-    version: 1,
+    version: ACTIONS_PROTOCOL_VERSION,
     id: session.id,
     directory,
     job: "",
@@ -138,7 +134,7 @@ function requestFor(
     timeoutSeconds: ACTIONS_MAX_JOB_SECONDS,
     containerCpu: runner.config.cpu,
     containerMemoryMb: runner.config.memoryMb,
-    containerPlatform: platform,
+    containerPlatform,
     dockerSocket: runner.config.allowDockerSocket,
     github: {
       repository: `${session.repoOwner}/${session.repoName}`,
@@ -161,23 +157,32 @@ async function admitAssignment(
   request: ActionGitHubAdmissionRequest,
 ) {
   if (
-    !/^[a-f0-9]{64}$/.test(request.id) ||
+    !ActionGitHubAdmissionRequestSchema.safeParse(request).success ||
     request.repository.toLowerCase() !== `${session.repoOwner}/${session.repoName}`
   )
-    return false;
-  if (session.admissionId) {
-    if (session.admissionId !== request.id || !session.admittedJobId) return false;
-    const job = await repos.actions.job(session.organizationId, session.admittedJobId);
-    const run = job && (await repos.actions.run(session.organizationId, job.runId));
-    if (!run?.admission) return false;
-    return repos.actions.admitRunnerSession(
+    throw new AppError("Invalid GitHub runner assignment", 409, "ACTIONS_GITHUB_IDENTITY_MISMATCH");
+  const admit = (jobId: string, key: string) =>
+    repos.actions.admitRunnerSession(
       session.organizationId,
       session.id,
       owner,
-      job!.id,
+      jobId,
       request.id,
-      run.admission.key,
+      key,
     );
+
+  if (session.admissionId) {
+    if (session.admissionId !== request.id || !session.admittedJobId) return false;
+    const saved = await runForJob(session.organizationId, session.admittedJobId);
+    const admission = activeAdmission(saved);
+    if (!admission || saved?.github?.id !== request.runId || saved.attempt !== request.attempt)
+      return false;
+    // Recheck GitHub for sessions mirrored before the repository ID was recorded.
+    if (saved.github.repositoryId !== undefined)
+      return (
+        saved.github.repositoryId === request.repositoryId &&
+        admit(session.admittedJobId, admission.key)
+      );
   }
   const original = await repos.actions.workflow(session.organizationId, session.workflowId);
   if (!original) return false;
@@ -189,11 +194,16 @@ async function admitAssignment(
   const api = new GitHubActionsApi(sourceContext, session.repoOwner, session.repoName);
   const remote = await api.run(request.runId);
   if (
+    String(remote.id) !== request.runId ||
     String(remote.repository.id) !== request.repositoryId ||
-    remote.run_attempt !== request.attempt ||
-    remote.status === "completed"
+    remote.run_attempt !== request.attempt
   )
-    return false;
+    throw new AppError(
+      "GitHub returned a different assignment",
+      502,
+      "ACTIONS_GITHUB_IDENTITY_MISMATCH",
+    );
+  if (remote.status === "completed") return false;
   const workflow = (await repos.actions.listWorkflows(session.organizationId)).find(
     (row) =>
       row.controller === "github" &&
@@ -210,7 +220,8 @@ async function admitAssignment(
     remote,
     new GitHubActionsApi(ctx, session.repoOwner, session.repoName),
   );
-  if (run.admission?.state !== "allowed" || run.cancelRequestedAt || run.finishedAt) return false;
+  const admission = activeAdmission(run);
+  if (!admission) return false;
   const matches = (await repos.actions.jobs(session.organizationId, run.id)).filter(
     (job) =>
       job.github?.runnerName === session.runnerName &&
@@ -220,15 +231,42 @@ async function admitAssignment(
   // GitHub can publish the authenticated assignment before REST reports its
   // runner ID. Keep the worker closed and retry; its bounded deadline owns exit.
   if (!matches.length) return null;
-  if (matches.length !== 1) return false;
-  return repos.actions.admitRunnerSession(
-    session.organizationId,
-    session.id,
-    owner,
-    matches[0]!.id,
-    request.id,
-    run.admission.key,
-  );
+  return matches.length === 1 && admit(matches[0]!.id, admission.key);
+}
+
+/** The caller saves a refusal before delivery. While the supervisor is still
+ * waiting for the decision, a recorded failure is final even if GitHub recovers. */
+async function decideAssignment(
+  session: ActionRunnerSession,
+  request: ActionGitHubAdmissionRequest,
+) {
+  if (session.error !== null) return { allow: false };
+  let error =
+    "GitHub assigned a run that is not approved for this destination. It was blocked before workflow code executed.";
+  try {
+    const allowed = await admitAssignment(session, request);
+    if (allowed === null) return null;
+    if (allowed) return { allow: true };
+  } catch (cause) {
+    if (observationUnavailable(cause)) throw cause;
+    error = safeErrorMessage(cause);
+    diagnostics.warn(
+      "actions/github-runners",
+      "GitHub runner assignment could not be verified",
+      cause,
+      { sessionId: session.id },
+    );
+    if (cause instanceof AppError && cause.code === "ACTIONS_GITHUB_IDENTITY_MISMATCH")
+      return { allow: false, refusal: { error } };
+  }
+  // Keep a failed original demand blocked until an explicit rerun. Only a
+  // different run may free it for another potentially billable registration.
+  if (!session.admissionId) {
+    const run = await runForJob(session.organizationId, session.demandJobId);
+    if (run?.github && run.github.id !== request.runId)
+      return { allow: false, refusal: { admissionId: request.id, error } };
+  }
+  return { allow: false, refusal: { error } };
 }
 
 type RunnerRegistrations = Map<string, Promise<Awaited<ReturnType<GitHubActionsApi["runners"]>>>>;
@@ -236,44 +274,14 @@ type RunnerRegistrations = Map<string, Promise<Awaited<ReturnType<GitHubActionsA
 /** An unavailable observation is not evidence that the destination worker died.
  * Retry the same session; never replay its workflow or release its capacity. */
 function observationUnavailable(error: unknown): boolean {
-  for (let cause = error, depth = 0; cause && typeof cause === "object" && depth < 4; depth++) {
-    const value = cause as {
-      status?: number;
-      statusCode?: number;
-      code?: string;
-      name?: string;
-      credentialRejected?: boolean;
-      cause?: unknown;
-    };
+  return isTransientGitHubFailure(error, (cause) => {
     if (
-      ["ACTIONS_WORKER_IDENTITY_MISMATCH", "ACTIONS_GITHUB_IDENTITY_MISMATCH"].includes(
-        value.code ?? "",
-      )
+      cause.code === "ACTIONS_WORKER_IDENTITY_MISMATCH" ||
+      cause.code === "ACTIONS_GITHUB_IDENTITY_MISMATCH"
     )
       return false;
-    const status = Number(value.status ?? value.statusCode);
-    if (
-      status === 408 ||
-      status === 429 ||
-      (status >= 500 && status < 600) ||
-      (status === 403 && value.credentialRejected === false) ||
-      ["AbortError", "TimeoutError"].includes(value.name ?? "") ||
-      [
-        "ECONNRESET",
-        "ECONNREFUSED",
-        "ETIMEDOUT",
-        "EHOSTUNREACH",
-        "ENETUNREACH",
-        "EAI_AGAIN",
-        "UND_ERR_CONNECT_TIMEOUT",
-        "UND_ERR_SOCKET",
-      ].includes(value.code ?? "") ||
-      isRetryableRemoteConnectionError(cause)
-    )
-      return true;
-    cause = value.cause;
-  }
-  return false;
+    if (isRetryableRemoteConnectionError(cause)) return true;
+  });
 }
 
 async function removeRegistration(api: GitHubActionsApi, id: string) {
@@ -281,10 +289,7 @@ async function removeRegistration(api: GitHubActionsApi, id: string) {
     await api.removeRunner(id);
     return true;
   } catch (error) {
-    const status = Number(
-      (error as { status?: number; statusCode?: number })?.status ??
-        (error as { statusCode?: number })?.statusCode,
-    );
+    const status = httpErrorStatus(error);
     if (status === 404) return true;
     // GitHub can still be publishing the job result after the supervised
     // process exits. Keep cleanup pending without replacing its actual result.
@@ -305,26 +310,23 @@ async function reconcileSession(
   );
   if (!session) return;
   const org = session.organizationId;
-  let lost = false;
-  const timer = setInterval(() => {
-    void repos.actions
-      .claimRunnerSession(org, candidate.id, owner)
-      .then((row) => {
-        if (!row) lost = true;
-      })
-      .catch((error) => {
-        lost = true;
-        diagnostics.warn("actions/github-runners", "Runner session lease renewal failed", error, {
-          sessionId: candidate.id,
-        });
-      });
-  }, 30_000);
-  timer.unref?.();
+  const reportDemandError = async (row: ActionRunnerSession, error: string) => {
+    if (!row.admissionId || row.admittedJobId === row.demandJobId)
+      await repos.actions.workflowError(org, row.workflowId, error);
+  };
+  const lease = startLeaseRenewal(
+    () => repos.actions.claimRunnerSession(org, candidate.id, owner),
+    (error) =>
+      diagnostics.warn("actions/github-runners", "Runner session lease renewal failed", error, {
+        sessionId: candidate.id,
+      }),
+  );
   const update = async (patch: Parameters<typeof repos.actions.updateRunnerSession>[3]) => {
-    if (lost) throw new Error("GitHub runner session lease was lost");
-    const row = await repos.actions.updateRunnerSession(org, candidate.id, owner, patch);
+    const row = lease.lost
+      ? undefined
+      : await repos.actions.updateRunnerSession(org, candidate.id, owner, patch);
     if (!row) {
-      lost = true;
+      lease.invalidate();
       throw new Error("GitHub runner session lease was lost");
     }
     session = row;
@@ -354,15 +356,8 @@ async function reconcileSession(
     if (!runner.enabled || !workflow.enabled || session.cancelRequestedAt)
       await update({ state: "stopping" });
     if (!session.workerStartedAt && session.state !== "stopping") {
-      const job = await repos.actions.job(org, session.demandJobId);
-      const run = job ? await repos.actions.run(org, job.runId) : undefined;
-      const admitted = run ? await refreshActionRunAdmission(ctx, workflow, run) : undefined;
-      if (
-        !admitted ||
-        admitted.finishedAt ||
-        admitted.cancelRequestedAt ||
-        admitted.admission?.state !== "allowed"
-      )
+      const run = await runForJob(org, session.demandJobId);
+      if (!run || !activeAdmission(await refreshActionRunAdmission(ctx, workflow, run)))
         await update({
           state: "stopping",
           error: "Runner access changed before provisioning. Review this run before retrying.",
@@ -437,7 +432,7 @@ async function reconcileSession(
         state: "stopping",
         error: session.error ?? "GitHub runner exceeded its maximum lifetime.",
       });
-    if (signal?.aborted || lost) return;
+    if (signal?.aborted || lease.lost) return;
     // Cleanup is a durable phase. Once the supervisor has exited, a retry must
     // not try to open a VM whose asynchronous deletion is already in progress.
     if (session.state === "stopping" && (session.finishedAt || !session.workerStartedAt)) {
@@ -456,34 +451,25 @@ async function reconcileSession(
         snapshot.state === "running" &&
         session.state !== "stopping"
       ) {
-        const allowed = await admitAssignment(session, snapshot.githubAdmission);
-        if (signal?.aborted || lost) return;
-        if (allowed === null) return;
-        await worker.admitGitHub(binary, directory, snapshot.githubAdmission.id, allowed);
-        if (!allowed)
-          await update({
-            state: "stopping",
-            error:
-              "GitHub assigned a run that is not approved for this destination. It was blocked before workflow code executed.",
-          });
+        const decision = await decideAssignment(session, snapshot.githubAdmission);
+        if (!decision) return;
+        if (decision.refusal) await update(decision.refusal);
+        if (signal?.aborted || lease.lost) return;
+        await worker.admitGitHub(binary, directory, snapshot.githubAdmission.id, decision.allow);
+        if (!decision.allow) await update({ state: "stopping" });
         return;
       }
       if (snapshot.state === "idle" && session.state !== "stopping") {
-        if (signal?.aborted || lost) return;
+        if (signal?.aborted || lease.lost) return;
         // Re-probe immediately before registration. An ARM image never claims
         // x64, and a native Mac retains its actual architecture.
-        runner = { ...runner, capabilities: execution.capabilities ?? runner.capabilities };
-        const capabilities = runner.capabilities!;
-        const platform = actionContainerPlatform(capabilities, runner.config, session.spec);
-        const architecture = platform
-          ? platform === "linux/arm64"
-            ? "arm64"
-            : "x64"
-          : capabilities.architecture;
-        const os =
-          runner.config.mode === "container" || capabilities.os === "linux" ? "linux" : "osx";
+        const capabilities = execution.capabilities ?? runner.capabilities;
+        if (!capabilities)
+          throw new AppError("Missing runner capabilities", 409, "ACTIONS_RUNNER_UNSUPPORTED");
+        const target = actionRunnerRegistration(capabilities, runner.config, session.spec);
+        const os = target.os === "macos" ? "osx" : target.os;
         const artifact = (await api.downloads()).find(
-          (item) => item.os === os && item.architecture === architecture,
+          (item) => item.os === os && item.architecture === target.architecture,
         );
         if (!artifact)
           throw new AppError(
@@ -506,6 +492,7 @@ async function reconcileSession(
           session,
           runner,
           directory,
+          target,
           artifact,
           decrypt(session.registration!),
         );
@@ -541,7 +528,7 @@ async function reconcileSession(
           registration: null,
           error: error ?? null,
         });
-        if (error) await repos.actions.workflowError(org, workflow.id, error);
+        if (error) await reportDemandError(session, error);
         await cleanup();
       }
     } finally {
@@ -549,7 +536,7 @@ async function reconcileSession(
     }
   } catch (error) {
     const retryable = observationUnavailable(error);
-    if (!lost && retryable && session.state !== "stopping") {
+    if (!lease.lost && retryable && session.state !== "stopping") {
       errorReporter.capture(error, {
         component: "actions/github-runners",
         summary: "Runner observation unavailable; retrying without stopping the worker",
@@ -562,7 +549,7 @@ async function reconcileSession(
       });
       return;
     }
-    if (!lost) {
+    if (!lease.lost) {
       const failed = !session.finishedAt && !retryable;
       await update({
         state: "stopping",
@@ -594,17 +581,13 @@ async function reconcileSession(
         }
       }
       if (workflow && failed)
-        await repos.actions.workflowError(
-          org,
-          workflow.id,
-          session.error ?? safeErrorMessage(error),
-        );
+        await reportDemandError(session, session.error ?? safeErrorMessage(error));
     }
     diagnostics.warn("actions/github-runners", "GitHub runner reconciliation failed", error, {
       sessionId: candidate.id,
     });
   } finally {
-    clearInterval(timer);
+    await lease.stop();
     await repos.actions.releaseRunnerSession(org, candidate.id, owner);
   }
 }
