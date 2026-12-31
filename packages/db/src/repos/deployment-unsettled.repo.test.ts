@@ -33,6 +33,18 @@ const row = (
   projectId = "p1",
 ) => ({ id, projectId, organizationId: "org1", status, branch: "main", meta });
 
+describe("hasProjectDeployments", () => {
+  it("counts every deployment state for only the requested project", async () => {
+    const { db, repo } = await freshRepo();
+    expect(await repo.hasProjectDeployments("empty")).toBe(false);
+    for (const status of ["ready", "failed", "cancelled"]) {
+      await db.insert(deployment).values(row(status, status, null, status));
+      expect(await repo.hasProjectDeployments(status)).toBe(true);
+    }
+    expect(await repo.hasProjectDeployments("empty")).toBe(false);
+  });
+});
+
 describe("listUnsettledByProject", () => {
   // A project holds at most one queued, building or deploying row at a time.
   it.each(["queued", "building", "deploying"])("returns a %s deployment", async (status) => {

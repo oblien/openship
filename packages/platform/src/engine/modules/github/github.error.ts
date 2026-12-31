@@ -1,3 +1,5 @@
+import { httpErrorStatus } from "@repo/core";
+
 const TRANSIENT_NETWORK_CODES = new Set([
   "ECONNRESET",
   "ECONNREFUSED",
@@ -9,22 +11,27 @@ const TRANSIENT_NETWORK_CODES = new Set([
   "UND_ERR_SOCKET",
 ]);
 
+type GitHubFailure = {
+  code?: string;
+  name?: string;
+  credentialRejected?: boolean;
+  cause?: unknown;
+};
+
 /**
  * True when a failed GitHub call says nothing about the credential itself: a
  * server error, a rate limit, a timeout or a broken connection. Such failures
  * must be retried by the caller instead of being read as "no credential".
  */
-export function isTransientGitHubFailure(error: unknown): boolean {
+export function isTransientGitHubFailure(
+  error: unknown,
+  classify?: (cause: GitHubFailure) => boolean | undefined,
+): boolean {
   for (let cause = error, depth = 0; cause && typeof cause === "object" && depth < 4; depth++) {
-    const value = cause as {
-      status?: number;
-      statusCode?: number;
-      code?: string;
-      name?: string;
-      credentialRejected?: boolean;
-      cause?: unknown;
-    };
-    const status = Number(value.status ?? value.statusCode);
+    const value = cause as GitHubFailure;
+    const decision = classify?.(value);
+    if (decision !== undefined) return decision;
+    const status = httpErrorStatus(value);
     if (
       status === 408 ||
       status === 429 ||

@@ -182,6 +182,13 @@ describe("translation catalogs", () => {
 });
 
 describe("article and release translations", () => {
+  test("translates deeply nested release prose without overflowing the call stack", () => {
+    const messages = { Copy: { [messageKey("Pricing")]: "Tarifs" } };
+    const copy = createCopy(createTranslator({ locale: "fr", messages, namespace: "Copy" }));
+    const html = "<div>".repeat(20_000) + "Pricing" + "</div>".repeat(20_000);
+    expect(translateHtml(html, copy)).toBe(html.replace("Pricing", "Tarifs"));
+  });
+
   test("translated HTML preserves code and escapes translated text", () => {
     const messages: Record<string, Record<string, string>> = {
       Copy: { [messageKey("Pricing")]: '<img src=x onerror="alert(1)">' },

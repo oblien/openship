@@ -19,15 +19,17 @@ import { Icon as UiIcon } from "@repo/ui/icons";
  * is the same FormModalContent scaffold the admin tabs use.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ManagedMailReceipt, SendingDomainStatus } from "@repo/contracts/managed-mail";
 import { useSendingApi, SendingApiProvider } from "../mail-sending-context";
-import { useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
+import { useScopedMutation } from "@/hooks/use-scoped-resource";
+import { useSenderDomain } from "./sender-domain-form";
 import {
   getApiErrorMessage,
   mailAdminApi,
   type AdminDomain,
 } from "@/lib/api";
+import { getApiErrorCode } from "@/lib/api/client";
 import { useToast } from "@/context/ToastContext";
 import { useI18n } from "@/components/i18n-provider";
 import { CustomSelect } from "@/components/ui/CustomSelect";
@@ -35,8 +37,8 @@ import { Field, FormModalContent, inputClassName } from "./_shared/form-modal-co
 import { useHostedModal } from "./_shared/hosted-modal";
 
 type Target =
-  | { serverId: string; managedDomain?: never; onStatus?: never; onSubmitted?: never }
-  | { serverId?: never; managedDomain: SendingDomainStatus; onStatus(status: SendingDomainStatus): void; onSubmitted(): void };
+  | { serverId: string; managedDomain?: never; onSubmitted?: never }
+  | { serverId?: never; managedDomain: SendingDomainStatus; onSubmitted(): void };
 
 type Props = Target & {
   open: boolean;
@@ -117,7 +119,6 @@ export function SendTestMailModal({ open, onClose, ...target }: Props) {
 function SendTestMailContent({
   serverId,
   managedDomain,
-  onStatus,
   onSubmitted,
   onClose,
 }: Target & { onClose: () => void }) {
@@ -132,18 +133,11 @@ function SendTestMailContent({
   const { showToast } = useToast();
   const { t } = useI18n();
   const s = t.emailsAdmin.sendTest;
-  // The modal host captures its opening props. Re-read a pending domain while
-  // the recipient is being entered so activation never discards the draft.
-  const pendingId = managedDomain && managedDomain.state !== "ready" ? managedDomain.id : undefined;
-  const readiness = useScopedResource(
-    useCallback(async () => pendingId ? sendingApi.sender(pendingId) : null, [sendingApi, pendingId]),
-    pendingDomainInterval,
-  );
-  useEffect(() => {
-    if (readiness.data) onStatus?.(readiness.data);
-  }, [readiness.data, onStatus]);
+  // Hosted modals capture their opening props. Follow the same sender without
+  // remounting the form or losing the recipient and retry key.
+  const readiness = useSenderDomain(result ? undefined : managedDomain?.id, true);
   const currentDomain = readiness.data ?? managedDomain;
-  const waiting = currentDomain && currentDomain.state !== "ready";
+  const waiting = currentDomain && (readiness.loading || readiness.refreshing || !!readiness.error || currentDomain.state !== "ready");
 
   // Active domains only — the test would fail at SMTP auth otherwise.
   useEffect(() => {
@@ -183,11 +177,16 @@ function SendTestMailContent({
     if (managedDomain) {
       if (attempt.current?.to !== trimmedRecipient)
         attempt.current = { to: trimmedRecipient, key: crypto.randomUUID() };
-      const res = await sendingApi.testEmail(managedDomain.id, {
-        to: trimmedRecipient, idempotencyKey: attempt.current.key,
-      });
-      setResult(res);
-      onSubmitted();
+      try {
+        const res = await sendingApi.testEmail(managedDomain.id, {
+          to: trimmedRecipient, idempotencyKey: attempt.current.key,
+        });
+        setResult(res);
+        onSubmitted();
+      } catch (error) {
+        if (getApiErrorCode(error) !== "MAIL_DOMAIN_PENDING") throw error;
+        readiness.refresh();
+      }
       return;
     }
     const res = await mailAdminApi.testEmail.send(
@@ -332,8 +331,4 @@ function SentStage({
       </div>
     </section>
   );
-}
-
-function pendingDomainInterval(domain: SendingDomainStatus | null) {
-  return domain?.state === "verifying" || domain?.state === "pending_dns" ? 30_000 : 0;
 }

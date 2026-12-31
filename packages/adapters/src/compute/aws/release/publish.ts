@@ -37,6 +37,7 @@ export async function publishRelease(
   assetDistribution?: string,
   workspace = release,
   initial?: InitialSiteCertificate,
+  egressNetworkConnectorArn?: string,
 ) {
   const { projectId, instructions, progress } = request;
   const opts = { abortSignal: signal };
@@ -287,6 +288,7 @@ export async function publishRelease(
       endpoint,
       wasCached !== cached,
       progress,
+      egressNetworkConnectorArn,
     ).catch(async error => {
       if (wasCached && cached && cacheReceipt?.writtenETag && cacheReceipt.previous) {
         const cleanup = AbortSignal.timeout(15_000);

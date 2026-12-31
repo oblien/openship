@@ -63,6 +63,11 @@ async function reuseRetainedArtifact(opts: {
     return null;
   };
 
+  if (snapshot.dockerMigration) {
+    const { reuseSwarmImage } = await import("./swarm-migration");
+    return reuse(await reuseSwarmImage(snapshot.dockerMigration, opts));
+  }
+
   const staticDir = pinnedStaticDir(snapshot);
   if (staticDir) {
     // A pin we cannot VERIFY is a pin we don't trust: rebuild rather than fail the

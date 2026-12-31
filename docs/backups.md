@@ -210,6 +210,20 @@ fails. This prevents concurrent writes but does not flush application buffers. P
 a logical database dump for a live database. Bare processes
 reject quiescing because they cannot provide that guarantee.
 
+Docker volume backups with exclusions check names before looking up file
+metadata. An excluded SQLite journal can disappear during capture. The reader
+processes names in batches and opens included files relative to their open
+parent directory. It rejects a replacement before reading from it. A live
+capture still allows in-place writes. Back up the database separately before
+excluding its files.
+
+OpenShip ships the filtered reader for Linux amd64 and arm64 and copies it
+into the disposable Alpine container for each filtered capture. No extra
+image is required. When running directly from a source checkout, build the
+reader with `node packages/adapters/volume-archive/build.mjs` using Go and tar.
+The first filtered incremental run after this change can reuse fewer blocks
+because the tar headers and entry order can change.
+
 Capture commands must exit successfully. A successful compressor cannot hide a failed
 dump or tar command. Empty captures, incomplete uploads and mismatched checksums fail
 the run. Post-hooks run once after capture, including its failure path. Failed uploads
@@ -237,8 +251,61 @@ This implementation scans the entire source on every run. Reuse saves new upload
 retained storage, but verifying reused blocks reads them back, so it does not promise
 lower total network traffic. Changes that shift tar offsets or alter compressed dump
 output may reduce reuse. Snapshots support up to 131,072 blocks and a 32 MiB index.
-Incremental storage adds no application-level encryption at rest; configure encryption
-on the destination if required.
+
+### Encrypt backups
+
+Enable **Encrypt backups** under the policy's Advanced settings, or set
+`encryptionAtRest: true`. It is off by default. OpenShip then encrypts every archive,
+incremental block, index and manifest with streaming AES-256-GCM before upload. The setting applies
+to new backups, and earlier ones keep restoring as they were stored. After a change, the
+next incremental backup uploads every block again. Object names, sizes and dates stay visible.
+
+After each successful run, save the output of `openship --json backup run get <runId>`
+securely off the server. Retain the original organization ID, manifest key and exact
+object keys. Keep incremental indexes and every referenced block.
+
+- **OpenShip Cloud** operators manage the secret for runs executed by Cloud, including
+  those started from a linked dashboard. Customers restore through the original Cloud
+  organization. Downloaded objects and run records alone cannot be restored offline.
+  Never give customers the control plane secret or ask them to supply one.
+- **Self-hosted operators** must keep a secure copy of the original `BETTER_AUTH_SECRET`
+  separately from the server and its backups. Never share it, including with support.
+
+The key is derived from the original control plane’s `BETTER_AUTH_SECRET`. Before rotating
+the secret or retiring the instance, operators must test recovery of existing encrypted
+runs. An instance with a different secret cannot restore them. Importing an encrypted
+backup into a cluster database is not supported.
+
+Each segment is authenticated before any of its plaintext is released. Restore also
+checks the recorded SHA-256. Encrypted runs always verify during preparation,
+even when the policy normally defers verification. The physical bucket prefix is separate.
+Moving an object under a different logical key or into another organization prevents
+decryption. Previously unencrypted copies remain readable until they expire.
+
+Before moving an instance or importing a project elsewhere, test a restore on
+the source. The transfer includes selected backup history. It does not move
+the backup key or re-encrypt the stored objects. Keep secrets out of the export
+and retain the original run metadata. After the move,
+take a fresh backup on the destination and test it before retiring the source.
+
+#### Offline recovery for self-hosted operators
+
+To recover one downloaded object, use a trusted checkout of this version
+with its dependencies installed. Load the original `BETTER_AUTH_SECRET` privately
+into the environment. Use a new output file on a trusted disk.
+
+```sh
+node --import tsx packages/adapters/scripts/decrypt-backup.ts \
+  "$organization_id" "$object_key" "$downloaded_file" "$output"
+```
+
+This recovers one object. A full incremental restore also needs the index and its
+referenced blocks. Keep the run metadata and use the normal restore flow for those.
+
+The wire format is [Tink streaming AEAD](https://developers.google.com/tink/streaming-aead/aes_gcm_hkdf_streaming)
+with the RAW AES256_GCM_HKDF_1MB template. The 32-byte input key is derived with
+HKDF-SHA256 from the instance secret, empty salt and UTF-8 info `openship-backup`.
+Associated data is the UTF-8 encoding of `JSON.stringify([organizationId, objectKey])`.
 
 ## Restore behavior
 
@@ -311,11 +378,12 @@ RUN_DOCKER_E2E=1 OPENSHIP_JOB_RUNNER=in-process \
   backup-volume-roundtrip backup-db-roundtrip backup-payload-matrix backup-lifecycle
 ```
 
-The four files cover 27 cases: real Docker volumes and bind mounts, exact wipe/restore,
+The four suites cover real Docker volumes and bind mounts, exact wipe and restore,
 PostgreSQL restore and rollback on failure, custom commands, folder merge/replacement,
 codec handling, quiescing, missing sources, and the public API/SDK backup lifecycle.
 The lifecycle fixture uses a separate OpenSSH/SFTP container and storage volume. It
-tests incremental reuse and exact restore after pruning the parent, protection,
+tests encrypted full and incremental backups, recovery after policy encryption is disabled,
+incremental reuse, exact restore after pruning the parent, protection,
 corruption refusal, destination changes, scheduled runs and pause, upload failure,
 helper cleanup, duplicate worker delivery, retention races and project batches. A
 paused storage server holds an apply open while a second public apply request is

@@ -25,7 +25,7 @@ import { getRemoteClient, nativeSession, isNativeMode } from "../lib/ship-client
 import { CONFIG_PATH, getActiveContext, getApiUrl, getContext } from "../lib/config";
 import { isJsonMode, printJson } from "../lib/output";
 import { readInstanceUrl } from "../lib/ports";
-import { stop as stopService, restart as restartService } from "../lib/service";
+import { restart as restartService } from "../lib/service";
 import { startService } from "./up";
 import {
   gatherStatus,
@@ -34,7 +34,9 @@ import {
   dashboardPort,
   internalGet,
   waitApiHealthy,
+  withStoppedDatabase,
   lastServiceError,
+  restartAfterRepairFailure,
   type DoctorStatus,
   type CheckState,
 } from "../lib/repair";
@@ -196,32 +198,56 @@ async function reportOnce(): Promise<void> {
 /* ── Non-interactive light repair (--fix) ────────────────────────────────── */
 
 async function autoFix(): Promise<void> {
-  const out = (m: string) => process.stdout.write(`  ${m}\n`);
+  const out = (m: string) => {
+    if (!isJsonMode()) process.stdout.write(`  ${m}\n`);
+  };
+  const finish = (healed: boolean, backupDir: string | null, detail: string, failed = false) => {
+    if (isJsonMode()) printJson({ healed, backupDir, detail });
+    else out(failed ? chalk.red(detail) : detail);
+    if (failed) exitCommand(1);
+  };
   if (!dataDirExists()) {
-    out(chalk.dim(`No embedded database at ${resolveDataDir()} — nothing to repair.`));
+    finish(false, null, `No embedded database at ${resolveDataDir()}, nothing to repair.`);
     return;
   }
   if ((await internalGet("/api/system/health"))?.db?.ok) {
-    out(chalk.green("Database is healthy — nothing to fix."));
+    finish(false, null, "Database is healthy. Nothing to fix.");
     return;
   }
-  out("Stopping the service…");
-  stopService();
-  await new Promise((r) => setTimeout(r, 2000));
-  const backup = backupDataDir();
-  out(`Backup saved → ${backup}`);
-  const heal = healDataDir();
-  out(`Repaired (${heal.removedPostmasterPid ? "cleared lock; " : ""}${heal.trimmedWalSegment ? `trimmed WAL ${heal.trimmedWalSegment}` : "no WAL tail"}).`);
-  out("Restarting…");
-  await startService({}, { quiet: true } as { quiet?: boolean });
+  out("Stopping the service...");
+  let backupDir: string | null = null;
+  const repair = await withStoppedDatabase((dataDir) => {
+    backupDir = backupDataDir(dataDir);
+    out(`Backup saved at ${backupDir}`);
+    const heal = healDataDir(dataDir);
+    out(`Repaired (${heal.removedPostmasterPid ? "cleared lock; " : ""}${heal.trimmedWalSegment ? `trimmed WAL ${heal.trimmedWalSegment}` : "no WAL tail"}).`);
+    return backupDir;
+  });
+  if (repair.kind === "blocked") {
+    finish(false, backupDir, repair.detail, true);
+    return;
+  }
+  if (repair.kind === "failed") {
+    const detail = await restartAfterRepairFailure(
+      `Repair failed: ${repair.error instanceof Error ? repair.error.message : String(repair.error)}`,
+    );
+    finish(false, backupDir, detail, true);
+    return;
+  }
+
+  const backup = repair.value;
+  out("Restarting...");
+  await startService({}, { quiet: true });
   const healthy = await waitApiHealthy(60);
   const verified = healthy && !!(await internalGet("/api/system/health"))?.db?.ok;
-  if (verified) {
-    out(chalk.green("Database is healthy again. Your data is intact."));
-  } else {
-    out(chalk.red(`Still not healthy. Backup preserved at ${backup}. Run \`openship doctor\` for guided recovery.`));
-    exitCommand(1);
-  }
+  finish(
+    verified,
+    backup,
+    verified
+      ? "Database is healthy again."
+      : `Still not healthy. Backup preserved at ${backup}. Run \`openship doctor\` for guided recovery.`,
+    !verified,
+  );
 }
 
 /* ── Interactive doctor (TTY, local) ─────────────────────────────────────── */

@@ -295,6 +295,13 @@ export const AUDIT_EVENTS: Record<string, AuditEventDef> = {
     tone: "warning",
     description: "DNS records for this domain don't point here yet.",
   },
+  "domain.dns_unconfirmed": {
+    category: "domains",
+    action: "checked the DNS target for",
+    label: "DNS target unconfirmed",
+    tone: "warning",
+    description: "Ownership, the project route and HTTPS passed. Public DNS did not expose the target.",
+  },
   // The name the AUDIT row carries — `verify` and `verifyStream` both write it,
   // while the notification namespace uses `verification_failed` above. Both are
   // catalogued rather than renamed: the event type is a stored, queryable column,
@@ -802,6 +809,20 @@ export const AUDIT_EVENTS: Record<string, AuditEventDef> = {
     label: "Instance data imported",
     tone: "warning",
     description: "A database dump from another instance was loaded in.",
+  },
+  "instance.pairing_requested": {
+    category: "security",
+    action: "requested a device pairing code",
+    label: "Device pairing requested",
+    tone: "warning",
+    description: "OpenShip issued a code to pair a device with this instance.",
+  },
+  "instance.device_paired": {
+    category: "security",
+    action: "paired a device with this instance",
+    label: "Device paired",
+    tone: "warning",
+    description: "A device completed pairing and gained access to this instance.",
   },
   "instance.move_requested": {
     category: "security",

@@ -38,7 +38,7 @@ import { cp, mkdir, rm, readFile, readdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createReleaseServerPackage } from './release-server-package';
+import { createReleaseServerPackage, DOMUTILS_PATCH } from './release-server-package';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CLIENT_DIR = join(ROOT, 'client');
@@ -362,6 +362,8 @@ async function main() {
   //    no dev deps, just runtime semver pins + a `start` script).
   await step('writing dist/server/package.json', async () => {
     const pkg = await buildServerPackageJson();
+    await mkdir(join(DIST, 'server', 'patches'), { recursive: true });
+    await cp(join(SERVER_DIR, DOMUTILS_PATCH), join(DIST, 'server', DOMUTILS_PATCH));
     await writeJson(join(DIST, 'server', 'package.json'), pkg);
   });
 

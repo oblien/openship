@@ -14,7 +14,7 @@ export function useDnsProviderOptions(compact = false) {
     </span>
   );
   return {
-    manual: { id: "manual" as const, label: t.autoDns.manualSetup, icon: domainIcon },
+    manual: { id: "manual" as const, label: compact ? t.autoDns.manualLabel : t.autoDns.manualSetup, icon: domainIcon },
     providers: ROUTING_DNS_PROVIDERS.map((provider) => ({
       id: provider,
       label: getCredentialProvider(provider)?.label ?? provider,

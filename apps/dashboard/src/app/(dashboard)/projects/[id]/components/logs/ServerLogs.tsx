@@ -1,5 +1,6 @@
 "use client";
 
+import { formatBytes } from "@/lib/formatBytes";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
@@ -74,16 +75,6 @@ export const ServerLogs: React.FC<ServerLogsProps> = ({
   // Read inside the effect without depending on it (see above).
   const domainsLoadingRef = useRef(false);
   domainsLoadingRef.current = Boolean(domainsData?.isLoading);
-
-  const formatBytes = useCallback((bytes?: number) => {
-    const b = typeof bytes === 'number' ? bytes : 0;
-    if (b < 1024) return `${b} B`;
-    const kb = b / 1024;
-    if (kb < 1024) return `${kb.toFixed(1)} KB`;
-    const mb = kb / 1024;
-    if (mb < 1024) return `${mb.toFixed(2)} MB`;
-    return `${(mb / 1024).toFixed(2)} GB`;
-  }, []);
 
   useEffect(() => {
     setServerLogs([]);

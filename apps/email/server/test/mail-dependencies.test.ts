@@ -2,8 +2,27 @@ import { expect, test } from "bun:test";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import type { Socket } from "node:net";
+import { load } from "cheerio";
 import nodemailer from "nodemailer";
 import { simpleParser } from "mailparser";
+
+test("HTML-only mail keeps its text and supports Cheerio selectors after parsing", async () => {
+  const message = await simpleParser([
+    "From: sender@example.test",
+    "To: recipient@example.test",
+    "Content-Type: text/html; charset=utf-8",
+    "",
+    "<main><p>Fish &amp; chips</p><p><strong>Delivery</strong></p></main>",
+  ].join("\r\n"));
+  expect(message.text).toContain("Fish & chips");
+  expect(message.text).toContain("Delivery");
+  if (!message.html) throw new Error("Missing HTML alternative");
+  const $ = load(message.html);
+  expect($("main:has(p) > p:nth-child(2):not([hidden])").text()).toBe("Delivery");
+  const fragment = load($("main").html()!, null, false);
+  expect(fragment("p:first, p:last")).toHaveLength(2);
+  expect(fragment("p:first").html()).toBe("Fish &amp; chips");
+});
 
 test("the shipped mail composer and parser preserve Unicode and attachment bytes", async () => {
   const transport = nodemailer.createTransport({ streamTransport: true, buffer: true });

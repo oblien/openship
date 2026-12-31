@@ -1,3 +1,6 @@
+/** Concurrent interactive domain checks per authenticated user, across projects. */
+export const DOMAIN_VERIFY_CONCURRENCY = 3;
+
 /** Shared by the persisted retry query and the domain details read model. */
 export const DOMAIN_VERIFY_GRACE_MS = 10 * 60_000;
 export const DOMAIN_RETRY_DELAYS_MS: readonly number[] = [15, 30, 60, 120, 240, 360].map(

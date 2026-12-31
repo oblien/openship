@@ -180,7 +180,7 @@ export async function getBillingState(orgId: string, workspaceId?: CloudWorkspac
     capabilities: {
       portal: managed,
       namespaceDashboard: managed && !mailBilled && env.CLOUD_MODE
-        && Boolean(env.OBLIEN_CLIENT_ID && env.OBLIEN_CLIENT_SECRET)
+        && Boolean(env.OBLIEN_TOKEN)
         && typeof Reflect.get(getOblienClient().namespaces, "dashboardLink") === "function",
       cancellation: managed && subscription !== null && subscription.status !== "canceled" && !changingPlan,
       resumption: managed && subscription !== null && subscription.status !== "canceled" && subscription.cancelAtPeriodEnd && !changingPlan,
@@ -209,28 +209,6 @@ export async function getBillingState(orgId: string, workspaceId?: CloudWorkspac
  *  has a subscription object, and upgrading them must swap its price, not open a
  *  second one alongside it. */
 const CHANGEABLE_STATUSES = ["active", "trialing", "past_due", "unpaid"] as const;
-
-/**
- * The org's subscription that an upgrade/downgrade should modify, if any.
- *
- * Newest first, because a historical canceled row must never be picked up and
- * re-priced. Returns undefined when the org has no live subscription, which is
- * the signal to open a fresh Checkout Session.
- */
-export async function findChangeableSubscription(orgId: string) {
-  const [row] = await db
-    .select()
-    .from(billingSubscription)
-    .where(
-      and(
-        eq(billingSubscription.organizationId, orgId),
-        inArray(billingSubscription.status, [...CHANGEABLE_STATUSES]),
-      ),
-    )
-    .orderBy(desc(billingSubscription.createdAt))
-    .limit(1);
-  return row;
-}
 
 /**
  * EVERY live subscription for the org, newest first.

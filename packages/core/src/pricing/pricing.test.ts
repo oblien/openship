@@ -26,8 +26,6 @@ import {
   validatePlanPriceIds,
   toPricingLocale,
   pricingUi,
-  activeCampaign,
-  effectiveMonthlyPrice,
   annualSavingsPercent,
   type PlanTierId,
   type PricingLocale,
@@ -495,78 +493,9 @@ describe("campaigns (time-bounded automatic discounts)", () => {
     return pricingCatalogSchema.safeParse(clone);
   };
 
-  it("ships no campaign by default — list price until one is added", () => {
+  it("rejects even a well-formed automatic campaign because provider checkout cannot honor it", () => {
     expect(PRICING.campaigns).toEqual([]);
-  });
-
-  it("accepts a well-formed campaign", () => {
-    expect(withCampaigns([CAMPAIGN]).success).toBe(true);
-  });
-
-  it("rejects a bare date, which is timezone-ambiguous and ends a day early", () => {
-    // "2026-09-30" is UTC midnight; "2026-09-30T00:00:00" is LOCAL. The two are
-    // indistinguishable in review and differ by up to a day.
-    expect(withCampaigns([{ ...CAMPAIGN, endsAt: "2026-09-30" }]).success).toBe(false);
-    expect(withCampaigns([{ ...CAMPAIGN, endsAt: "2026-09-30T23:59:59" }]).success).toBe(false);
-    expect(withCampaigns([{ ...CAMPAIGN, endsAt: "2026-09-30T23:59:59+02:00" }]).success).toBe(true);
-  });
-
-  it("rejects a window that ends before it starts", () => {
-    expect(withCampaigns([{ ...CAMPAIGN, endsAt: "2026-08-01T00:00:00Z" }]).success).toBe(false);
-  });
-
-  it("rejects a campaign targeting an unknown plan", () => {
-    expect(withCampaigns([{ ...CAMPAIGN, appliesTo: ["ghost"] }]).success).toBe(false);
-    expect(withCampaigns([{ ...CAMPAIGN, appliesTo: ["pro"] }]).success).toBe(true);
-  });
-
-  it("rejects two campaigns overlapping on the same plan", () => {
-    // Whichever the resolver reached first would win silently, and the page and
-    // the Stripe coupon could disagree about which discount applied.
-    const second = { ...CAMPAIGN, id: "other", startsAt: "2026-09-15T00:00:00Z", endsAt: "2026-10-15T00:00:00Z" };
-    expect(withCampaigns([CAMPAIGN, second]).success).toBe(false);
-    // Non-overlapping windows are fine.
-    const later = { ...second, startsAt: "2026-10-01T00:00:00Z" };
-    expect(withCampaigns([CAMPAIGN, later]).success).toBe(true);
-    // Same window, different plans is fine.
-    const otherPlan = { ...second, appliesTo: ["team"] as string[] };
-    expect(withCampaigns([{ ...CAMPAIGN, appliesTo: ["pro"] }, otherPlan]).success).toBe(true);
-  });
-
-  it("rejects a percentage outside 1–100", () => {
-    expect(withCampaigns([{ ...CAMPAIGN, percentOff: 0 }]).success).toBe(false);
-    expect(withCampaigns([{ ...CAMPAIGN, percentOff: 101 }]).success).toBe(false);
-  });
-
-  it("computes the effective price from the LIST price, leaving list intact", () => {
-    // 50% off $39 = $19.50. List stays available for the struck-through number.
-    const list = 3900;
-    const discounted = Math.round(list * 0.5);
-    expect(discounted).toBe(1950);
-  });
-
-  it("never discounts a tier with no self-serve price", () => {
-    // Free is already 0 and enterprise is negotiated — a percentage off either is
-    // meaningless, and 0 × anything would render "$0 was $0".
-    const now = new Date("2026-09-15T00:00:00Z");
-    expect(activeCampaign("free", now)).toBeNull();
-    expect(activeCampaign("enterprise", now)).toBeNull();
-    expect(effectiveMonthlyPrice("enterprise", now).effectiveCents).toBeNull();
-  });
-
-  it("is a pure function of `now` — no module-level clock", () => {
-    // The catalog is imported into browser bundles and into a statically
-    // prerendered page. Anything read at module scope freezes at BUILD time, so a
-    // campaign resolved that way could never expire.
-    const before = new Date("2026-08-31T23:59:59Z");
-    const during = new Date("2026-09-15T12:00:00Z");
-    const after = new Date("2026-10-01T00:00:01Z");
-    // With no campaigns configured every instant yields list price — the shape of
-    // the assertion is what matters here; window logic is covered by the schema
-    // tests above plus the API's request-time resolution.
-    for (const t of [before, during, after]) {
-      expect(effectiveMonthlyPrice("pro", t).effectiveCents).toBe(effectiveMonthlyPrice("pro", t).listCents);
-    }
+    expect(withCampaigns([CAMPAIGN]).success).toBe(false);
   });
 });
 

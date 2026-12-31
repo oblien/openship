@@ -38,6 +38,7 @@ export async function publishWebFunction(
   endpointName = "live",
   switchingOrigin = false,
   progress?: (message: string) => void,
+  egressNetworkConnectorArn?: string,
 ) {
   const opts = { abortSignal: signal };
   let lastState = "";
@@ -66,6 +67,7 @@ export async function publishWebFunction(
     },
     serviceConfig: {
       executionRoleArn,
+      ...(egressNetworkConnectorArn && { egressNetworkConnectorArn }),
       environmentVariables: { ...env, AWS_LAMBDA_NODEJS_ENTRYPOINT: "openship-bootstrap.mjs" },
     },
   };
@@ -114,7 +116,13 @@ export async function publishWebFunction(
     if (revision.state) report("revision " + revisionId, revision.state);
     if (revision.state === "Failed")
       throw new Error("Lambda revision failed. " + revision.stateReason);
-    if (revision.state === "Active") return true;
+    if (revision.state === "Active") {
+      // A recovered deployment may have created its immutable revision before
+      // the operator changed or revoked the connector grant.
+      if (revision.serviceConfig?.egressNetworkConnectorArn !== egressNetworkConnectorArn)
+        throw new Error("The saved Lambda revision has different network access. Start a new deployment.");
+      return true;
+    }
   }, signal);
   const weights = [{ revisionId, weight: 100 }];
   const readEndpoint = () =>

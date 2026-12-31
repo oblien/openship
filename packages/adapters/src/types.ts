@@ -1076,6 +1076,8 @@ export interface ShellOptions {
   cols?: number;
   /** Initial terminal row count (default 24). */
   rows?: number;
+  /** Bound a managed Docker service shell even if its controller disappears. */
+  hardCapMs?: number;
   /** TERM env value advertised to the remote shell (default "xterm-256color"). */
   term?: string;
 }

@@ -10,14 +10,18 @@ export function buildKitBuildSpec(): { context: string; dockerfile: string } | u
   );
 }
 
-export function pinnedBuildKitImage(): string {
+/** A release check run from a checkout must resolve the same published
+ * worker as the packaged API, without the checkout-only development tag. */
+export function pinnedBuildKitImage(options?: { published?: boolean }): string {
   return buildImageRef(
     {
-      fallbackTag: devFallbackTag(APP_VERSION, buildKitBuildSpec(), [
-        "packages/adapters/Dockerfile.buildkit",
-        "packages/adapters/scripts/render-buildkit-guard.ts",
-        "packages/core/src/build-metadata-policy.ts",
-      ]),
+      fallbackTag: options?.published
+        ? APP_VERSION
+        : devFallbackTag(APP_VERSION, buildKitBuildSpec(), [
+            "packages/adapters/Dockerfile.buildkit",
+            "packages/adapters/scripts/render-buildkit-guard.ts",
+            "packages/core/src/build-metadata-policy.ts",
+          ]),
     },
     {
       name: "openship-buildkit",

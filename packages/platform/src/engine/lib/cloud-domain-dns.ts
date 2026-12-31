@@ -15,6 +15,9 @@ export async function checkCloudDomainDns(client: Pick<Oblien, "domain">, hostna
   return {
     verified,
     cname: result.cname,
+    // Address-only answers can mask the target. An explicit wrong CNAME
+    // or an absent DNS record is a different result.
+    addressOnly: !result.records?.CNAME?.length && !!(result.records?.A?.length || result.records?.AAAA?.length),
     ownership: result.ownership,
     requiredRecords,
     message: verified ? undefined : missing.length

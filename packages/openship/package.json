@@ -1,6 +1,6 @@
 {
   "name": "openship",
-  "version": "2.1.2",
+  "version": "2.1.5",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -76,7 +76,7 @@
     "prepack": "bun run build.ts --check"
   },
   "dependencies": {
-    "ws": "^8.21.3",
+    "ws": "^8.23.4",
     "mindwire": "0.1.61",
     "@bomb.sh/tab": "^0.0.22",
     "@clack/prompts": "^0.11.0",

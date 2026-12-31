@@ -291,6 +291,9 @@ export interface RuntimeAdapter {
     opts?: { beforeStart?: (containerId: string) => Promise<void> },
   ): Promise<{ containerId: string }>;
 
+  /** Advisory only. Identify a shell still running as the role's container init. */
+  roleHasShellInit?(containerId: string, signal: AbortSignal): Promise<boolean>;
+
   /** Stop a running container/process (preserves state) */
   stop(containerId: string): Promise<void>;
 

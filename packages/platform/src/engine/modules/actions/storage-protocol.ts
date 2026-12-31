@@ -40,6 +40,21 @@ function bytes(value: unknown, max = MAX_OBJECT): number {
     throw invalid("Invalid Actions upload size");
   return number;
 }
+function cachePartNames(parts: Iterable<{ name: string; size: number }>, size: number) {
+  const ordered = [...parts].sort(
+    (a, b) => Number(a.name.split(":")[0]) - Number(b.name.split(":")[0]),
+  );
+  let next = 0;
+  for (const chunk of ordered) {
+    const [start, end] = chunk.name.split(":").map(Number);
+    if (start !== next || end! - start! + 1 !== chunk.size)
+      throw invalid("Cache chunks are incomplete or overlapping");
+    next += chunk.size;
+  }
+  if (next !== size) throw invalid("Cache size does not match uploaded chunks");
+  return ordered.map((chunk) => chunk.name);
+}
+
 async function readSmall(request: Request, max = 64 * 1024): Promise<string> {
   const values: Buffer[] = [];
   let size = 0;
@@ -364,27 +379,7 @@ export class ActionStorageProtocol {
         await this.finalize(object, size);
         return new Response(null, { status: 204 });
       }
-      const chunks = await this.ports.repo.chunks(object.organizationId, object.id);
-      const latest = new Map(
-        chunks
-          .filter((chunk) => chunk.kind === "part" && chunk.state === "complete")
-          .map((chunk) => [chunk.name, chunk]),
-      );
-      const ordered = [...latest.values()].sort(
-        (a, b) => Number(a.name.split(":")[0]) - Number(b.name.split(":")[0]),
-      );
-      let next = 0;
-      for (const chunk of ordered) {
-        const [start, end] = chunk.name.split(":").map(Number);
-        if (start !== next || end! - start! + 1 !== chunk.size)
-          throw invalid("Cache chunks are incomplete or overlapping");
-        next += chunk.size;
-      }
-      if (next !== size) throw invalid("Cache size does not match uploaded chunks");
-      await this.assemble(
-        object,
-        ordered.map((chunk) => chunk.name),
-      );
+      await this.assemble(object, { cacheSize: size });
       await this.finalize((await this.ports.repo.get(object.organizationId, object.id))!, size);
       return new Response(null, { status: 204 });
     }
@@ -416,12 +411,11 @@ export class ActionStorageProtocol {
       if (comp === "blocklist") {
         const xml = await readSmall(request);
         if (/<!|&/.test(xml)) throw invalid("Invalid block list");
-        const matches = [
-          ...xml.matchAll(/<(Latest|Uncommitted|Committed)>([A-Za-z0-9+/=]+)<\/\1>/g),
-        ];
+        const blockTag = /<(Latest|Uncommitted|Committed)>([A-Za-z0-9+/=]+)<\/\1>/g;
+        const matches = [...xml.matchAll(blockTag)];
         const stripped = xml
           .replace(/^\s*<\?xml[^?]*\?>\s*/, "")
-          .replace(/<(Latest|Uncommitted|Committed)>[A-Za-z0-9+/=]+<\/\1>/g, "")
+          .replace(blockTag, "")
           .replace(/\s/g, "");
         if (stripped !== "<BlockList></BlockList>" || !matches.length || matches.length > 1024)
           throw invalid("Invalid block list");
@@ -531,16 +525,20 @@ export class ActionStorageProtocol {
     }
   }
 
-  private async assemble(object: ActionStorageObject, names: string[]) {
+  private async assemble(object: ActionStorageObject, blocks: string[] | { cacheSize: number }) {
     const current = await this.ports.repo.get(object.organizationId, object.id);
     if (current?.state === "uploaded" || current?.state === "complete") return;
-    if (new Set(names).size !== names.length) throw invalid("Repeated blob blocks");
     const chunks = await this.ports.repo.chunks(object.organizationId, object.id);
     const latest = new Map(
       chunks
         .filter((chunk) => chunk.kind === "part" && chunk.state === "complete")
         .map((chunk) => [chunk.name, chunk]),
     );
+    // Validate and assemble the same snapshot, including retried byte ranges.
+    const names = Array.isArray(blocks)
+      ? blocks
+      : cachePartNames(latest.values(), blocks.cacheSize);
+    if (new Set(names).size !== names.length) throw invalid("Repeated blob blocks");
     const selected = names.map((name) => latest.get(name));
     if (selected.some((chunk) => !chunk)) throw invalid("Some upload blocks are missing");
     const total = selected.reduce((sum, chunk) => sum + chunk!.size, 0);

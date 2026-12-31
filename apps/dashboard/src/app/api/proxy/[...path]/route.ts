@@ -109,6 +109,18 @@ function buildForwardedHeaders(req: NextRequest, upstream: URL): Headers {
   // req.url when /api/mcp rewrites here, so it stays distinct from an explicit
   // /api/proxy/api/mcp request. Overwrite any client-supplied value.
   out.set("x-forwarded-uri", requestUrl.pathname);
+  // Node fetch rewrites Sec-Fetch-Mode to "cors", so the API cannot tell a
+  // browser navigation to the OAuth authorize endpoint from a programmatic
+  // request and answers JSON instead of redirecting. Preserve the navigation
+  // intent in Accept, which is what the provider checks.
+  if (
+    req.method === "GET" &&
+    req.headers.get("sec-fetch-mode") === "navigate" &&
+    (upstream.pathname === "/api/auth/oauth2/authorize" ||
+      upstream.pathname === "/api/auth/mcp/authorize")
+  ) {
+    out.set("accept", "text/html");
+  }
   // Override Host so HTTP/1.1 routing on the upstream points at the
   // upstream's authority, not the original public host.
   out.set("host", upstream.host);

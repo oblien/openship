@@ -11,6 +11,7 @@ import {
   cloudRuntimeTargetId,
   dashboardRuntimeOrigins,
   AWS_IAM_ROLE_ARN,
+  AWS_LAMBDA_CONNECTOR_ARN,
   LOCAL_WEB_URL,
 } from "@repo/core";
 
@@ -379,6 +380,9 @@ const envSchema = z.object({
 
   /** Public controller IAM role shown in the cross-account setup instructions. */
   OPENSHIP_AWS_PROVISIONER_ROLE_ARN: z.string().trim().regex(AWS_IAM_ROLE_ARN).optional(),
+  OPENSHIP_AWS_EGRESS_ORGANIZATION_ID: z.string().trim().min(1).optional(),
+  OPENSHIP_AWS_EGRESS_PROJECT_ID: z.string().trim().min(1).optional(),
+  OPENSHIP_AWS_EGRESS_NETWORK_CONNECTOR_ARN: z.string().trim().regex(AWS_LAMBDA_CONNECTOR_ARN).optional(),
 
   /* ---------- Oblien Cloud ---------- */
   OPENSHIP_MAIL_DEDICATED_FLEET: z.string().optional(),
@@ -389,8 +393,12 @@ const envSchema = z.object({
   OPENSHIP_MAIL_ENGINES: z.string().optional(),
   OPENSHIP_MAIL_PLAN_GRANTS: z.string().optional(),
   OPENSHIP_SYSTEM_MAIL_API_KEY: z.string().min(1).optional(),
-  OBLIEN_CLIENT_ID: z.string().optional(),
-  OBLIEN_CLIENT_SECRET: z.string().optional(),
+  OBLIEN_TOKEN: z.string().trim().optional(),
+  OBLIEN_SERVICE_ID: z.string().trim().regex(/^[a-f0-9]{32}$/).optional(),
+  OBLIEN_SERVICE_TOKEN: z.string().trim().regex(/^obl_v2_[a-f0-9]{96}$/).optional(),
+  OBLIEN_SERVICE_NAMESPACES: z.string().transform(value => value.split(","))
+    .pipe(z.array(z.string().trim().max(255).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)))
+    .transform(slugs => new Set(slugs)).optional(),
   /** Enable once Oblien enforces direct-upload limits in customer workspaces. */
   OPENSHIP_STATIC_UPLOADS_ENABLED: envBool("false"),
   /** Control-plane endpoint. Override only for an Oblien staging installation. */
@@ -511,6 +519,33 @@ const envSchema = z.object({
     .max(8 * 1024 * 1024)
     .default(512 * 1024),
 }).superRefine((cfg, ctx) => {
+  if (cfg.OBLIEN_SERVICE_ID || cfg.OBLIEN_SERVICE_TOKEN || cfg.OBLIEN_SERVICE_NAMESPACES) {
+    if (!cfg.CLOUD_MODE || !cfg.OBLIEN_TOKEN || !cfg.OBLIEN_SERVICE_ID ||
+        !cfg.OBLIEN_SERVICE_TOKEN || cfg.OBLIEN_SERVICE_TOKEN === cfg.OBLIEN_TOKEN ||
+        !cfg.OBLIEN_SERVICE_NAMESPACES?.size) {
+      ctx.addIssue({
+        code: "custom", path: ["OBLIEN_SERVICE_ID"],
+        message: "Cloud delegation requires a separate owner token, service ID, service token and explicit namespaces.",
+      });
+    }
+    if (cfg.OBLIEN_API_URL && cfg.OBLIEN_API_URL.replace(/\/+$/, "") !== "https://api.oblien.com/v2") {
+      ctx.addIssue({
+        code: "custom", path: ["OBLIEN_API_URL"],
+        message: "Use the production Oblien API for service delegation.",
+      });
+    }
+  }
+  const egress = [
+    cfg.OPENSHIP_AWS_EGRESS_ORGANIZATION_ID,
+    cfg.OPENSHIP_AWS_EGRESS_PROJECT_ID,
+    cfg.OPENSHIP_AWS_EGRESS_NETWORK_CONNECTOR_ARN,
+  ];
+  if (egress.some(Boolean) && !egress.every(Boolean)) {
+    ctx.addIssue({
+      code: "custom", path: ["OPENSHIP_AWS_EGRESS_NETWORK_CONNECTOR_ARN"],
+      message: "Set the AWS egress connector ARN, organization ID and project ID together.",
+    });
+  }
   // Fail ACME misconfiguration HERE, at boot, with the variable named — not at
   // the first deploy, where NginxProvider's constructor re-checks the same rules
   // (that check stays: the adapter also serves non-env callers). Empty/whitespace

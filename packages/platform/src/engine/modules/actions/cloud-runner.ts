@@ -15,12 +15,14 @@ import {
   actionContainerPlatform,
   actionDockerPlatforms,
   actionRunnerMismatch,
+  httpErrorStatus,
   safeErrorMessage,
 } from "@repo/core";
 import { repos, type ActionRun, type ActionJob, type ActionRunner } from "@repo/db";
 import type { ActionWorkerAllocation, UpdateActionAllocation } from "./worker-execution";
 import { env } from "../../config/env";
-import { getOblienClient, getOblienBillingApi } from "../../lib/oblien-client";
+import { getOblienBillingApi } from "../../lib/oblien-client";
+import { issueWorkloadToken } from "../../lib/oblien-workload";
 import type { OblienBillingApi } from "../../lib/oblien-billing-api";
 import { findBillingOwnerByNamespace } from "../billing/billing-namespace-owner";
 
@@ -165,11 +167,7 @@ async function clientFor(run: Pick<ActionRun, "organizationId">, runner: ActionR
   // Namespace-scoped clients only, even inside the SaaS. Never pass the master
   // client to an executor or expose a runtime token to workflow code.
   const namespace = runner.cloudPoolId;
-  const issueToken = () => getOblienClient().tokens.create({
-    scope: "namespace",
-    namespace,
-    ttl: 1800,
-  });
+  const issueToken = () => issueWorkloadToken(namespace, 1800);
   const result = await issueToken();
   return new Oblien({ token: result.token, baseUrl: env.OBLIEN_API_URL,
     tokenRefresh: { expiresAt: result.expiresAt, refresh: issueToken },
@@ -280,7 +278,7 @@ export async function openCloudActionWorker(
     if (
       firstRequest &&
       !job.providerWorkspaceId &&
-      [400, 402, 403, 404, 422].includes(httpStatus(error))
+      [400, 402, 403, 404, 422].includes(httpErrorStatus(error))
     ) {
       // The SDK sends this create once (no automatic POST retry). A definitive
       // rejection of that first request creates nothing. After an uncertain
@@ -412,10 +410,5 @@ export async function removeCloudActionWorker(
 }
 
 function isMissing(error: unknown): boolean {
-  return httpStatus(error) === 404;
-}
-
-function httpStatus(error: unknown): number {
-  if (!error || typeof error !== "object") return 0;
-  return Number("status" in error ? error.status : "statusCode" in error ? error.statusCode : 0);
+  return httpErrorStatus(error) === 404;
 }

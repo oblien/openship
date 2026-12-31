@@ -230,7 +230,10 @@
         "invalidRetention": "Saisissez un entier supérieur à zéro, ou laissez le champ vide pour conserver toutes les sauvegardes."
       },
       "incrementalLabel": "Sauvegardes incrémentielles",
-      "incrementalHint": "Transférer uniquement les blocs modifiés. Chaque sauvegarde reste un point de restauration complet ; les exports de bases de données peuvent économiser moins d’espace."
+      "incrementalHint": "Transférer uniquement les blocs modifiés. Chaque sauvegarde reste un point de restauration complet ; les exports de bases de données peuvent économiser moins d’espace.",
+      "encryptionLabel": "Chiffrer les sauvegardes",
+      "encryptionHint": "Conservez hors du serveur les métadonnées de chaque sauvegarde, dont la valeur initiale de organizationId et les clés des objets. OpenShip Cloud gère le secret des sauvegardes Cloud. Restaurez-les depuis l’organisation Cloud d’origine.",
+      "encryptionSelfHostedHint": "En auto-hébergement, l’administrateur doit conserver la valeur initiale de BETTER_AUTH_SECRET à part et ne jamais la partager."
     }
   },
   "cloud": {

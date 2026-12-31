@@ -60,6 +60,7 @@ curl -X POST "$OPENSHIP_URL/api/projects/proj_123/backup-policies" \
     payloadConfig: { type: 'object', description: 'Free-form payload options for the chosen payloadKind.', default: '{}' },
     preHook: { type: 'string', description: 'Shell command run before the backup.', default: 'null' },
     postHook: { type: 'string', description: 'Shell command run after the backup.', default: 'null' },
+    encryptionAtRest: { type: 'boolean', description: 'Encrypt backups before upload. Save run metadata, including the original organizationId and object keys, off the server. OpenShip Cloud manages the secret for Cloud backups. Self-hosted operators must keep the original BETTER_AUTH_SECRET separately and never share it.', default: 'false' },
     enabled: { type: 'boolean', description: 'Whether the policy is active.', default: 'true' },
   }}
 />
@@ -87,6 +88,7 @@ PATCH /api/backup-policies/:policyId
     preHook: { type: 'string | null', description: 'Command run before the backup.' },
     postHook: { type: 'string | null', description: 'Command run after the backup.' },
     hookTimeoutSeconds: { type: 'number', description: 'Timeout applied to pre/post hooks.' },
+    encryptionAtRest: { type: 'boolean', description: 'Encrypt new backups before upload. Save run metadata, including the original organizationId and object keys, off the server. OpenShip Cloud manages the secret for Cloud backups. Self-hosted operators must keep the original BETTER_AUTH_SECRET separately and never share it.' },
     enabled: { type: 'boolean', description: 'Enable or disable the policy.' },
     destinationId: { type: 'string', description: 'Repoint the policy at a different destination in your org.' },
   }}
@@ -195,6 +197,13 @@ Cancel a staged or in-flight restore with `POST /api/backup-restores/:restoreId/
 Both streams send an initial `snapshot` containing the current `run` or `restore`, then send updated
 snapshots as the saved state changes. Intermediate changes can be combined. Restore streams can also
 send transient `warning` events. On reconnect, read the latest snapshot for the verification result.
+
+During a restore, `GET /api/backup-restores/:restoreId` and stream snapshots can include
+`progress` with `phase`, `bytesProcessed`, `totalBytes`, `percent`, and an optional `etaSeconds`.
+The `preparing` counter covers only artifacts read for checksum verification. The `applying`
+counter starts over and covers all input bytes. ETA estimates the remaining read time from
+recent samples. It disappears when data stops moving or the input has been read. Even at
+100%, database replay and service startup may still be running. Wait for `succeeded`.
 
 At `prepared`, `bytesRestored` can already equal the total artifact size even though replacement
 hasn't started. Don't use it as a percentage of data written to the target.

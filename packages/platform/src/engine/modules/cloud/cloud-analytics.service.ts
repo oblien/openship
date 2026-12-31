@@ -5,7 +5,7 @@ import { env } from "../../config/env";
 import type { ExecutionContext } from "../../../context";
 import { authorization } from "../../lib/authorization";
 import { cloudBillingOwner, workspaceForServer, requireWorkspaceServer } from "../../lib/cloud-workspace-scope";
-import { getOblienClient } from "../../lib/oblien-client";
+import { issueWorkloadToken } from "../../lib/oblien-workload";
 
 export type CloudAnalyticsOperation = "timeseries";
 
@@ -43,7 +43,7 @@ export async function getNamespaceAnalytics(organizationId: string, workspaceId:
 async function analyticsForNamespace(namespace: string | null) {
   if (!namespace) throw new AppError("This managed server has no Edge namespace", 404, "CLOUD_NAMESPACE_NOT_FOUND");
 
-  const credentials = await getOblienClient().tokens.create({ scope: "namespace", namespace, ttl: 60 });
+  const credentials = await issueWorkloadToken(namespace, 60);
   if (!credentials.success || credentials.scope !== "namespace" || !credentials.token)
     throw new AppError("Cloud traffic metrics are unavailable", 502, "ANALYTICS_UPSTREAM_UNAVAILABLE");
   return new Oblien({ token: credentials.token, baseUrl: env.OBLIEN_API_URL }).analytics;

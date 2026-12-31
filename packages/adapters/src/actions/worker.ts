@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   ACTIONS_ENGINE_VERSION,
   ACTIONS_PROTOCOL_VERSION,
+  ActionGitHubAdmissionRequestSchema,
   AppError,
   shellQuote as q,
   type ActionCapabilities,
@@ -155,7 +156,7 @@ export class ActionsWorker {
       );
       if (
         (await this.executor.exec(`${q(binary)} version`)).trim() !==
-        `openship-actions/1 act/${ACTIONS_ENGINE_VERSION}`
+        `openship-actions/${ACTIONS_PROTOCOL_VERSION} act/${ACTIONS_ENGINE_VERSION}`
       )
         throw new Error("Actions runner protocol mismatch");
     } finally {
@@ -183,7 +184,7 @@ export class ActionsWorker {
       throw new Error("Actions worker returned an invalid response");
     for (const event of value.events) {
       if (
-        event.version !== 1 ||
+        event.version !== ACTIONS_PROTOCOL_VERSION ||
         !Number.isSafeInteger(event.sequence) ||
         event.sequence <= after ||
         !["started", "log", "result"].includes(event.type)
@@ -218,7 +219,8 @@ export class ActionsWorker {
   }
 
   async admitGitHub(binary: string, directory: string, id: string, allow: boolean): Promise<void> {
-    if (!/^[a-f0-9]{64}$/.test(id)) throw new Error("Invalid GitHub admission identity");
+    if (!ActionGitHubAdmissionRequestSchema.shape.id.safeParse(id).success)
+      throw new Error("Invalid GitHub admission identity");
     await this.executor.exec(
       `${q(binary)} github-admit ${q(directory)} ${q(id)} ${allow ? "allow" : "deny"}`,
     );

@@ -62,11 +62,10 @@ export async function discover(c: Context) {
   return c.json({
     data: await operationData(
       c,
-      actions().discover(operationContext(c), {
-        owner: c.req.query("owner") ?? "",
-        repo: c.req.query("repo") ?? "",
-        ref: c.req.query("ref") ?? "",
-      }),
+      actions().discover(
+        operationContext(c),
+        parseInput(ActionCollectionSchemas.discover.input, c.req.query()),
+      ),
     ),
   });
 }
@@ -90,12 +89,10 @@ export async function repositorySource(c: Context) {
   return c.json({
     data: await operationData(
       c,
-      actions().repositorySource(operationContext(c), {
-        owner: c.req.query("owner") ?? "",
-        repo: c.req.query("repo") ?? "",
-        ref: c.req.query("ref") ?? "",
-        path: c.req.query("path") ?? "",
-      }),
+      actions().repositorySource(
+        operationContext(c),
+        parseInput(ActionCollectionSchemas.repositorySource.input, c.req.query()),
+      ),
     ),
   });
 }

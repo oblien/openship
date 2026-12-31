@@ -17,9 +17,14 @@ export function useSenderDomains(enabled: boolean) {
     enabled ? (await sendingApi.domains()).data.filter(domain => !domain.disabled) : [], [sendingApi, enabled]));
 }
 
-export function useSenderDomain(id?: string) {
+// The provider can recheck a previously ready domain. Read only the selected
+// sender while Sending is visible. DNS verification stays an explicit action.
+export function useSenderDomain(id?: string, watch = false) {
   const sendingApi = useSendingApi();
-  const resource = useScopedResource(useCallback(async () => id ? sendingApi.sender(id) : null, [sendingApi, id]));
+  const resource = useScopedResource(
+    useCallback(async () => id ? sendingApi.sender(id) : null, [sendingApi, id]),
+    watch && id ? 30_000 : 0,
+  );
   const [checked, setChecked] = useState<{ source: SendingDomainStatus; result: SendingDomainStatus }>();
   const update = (result: SendingDomainStatus) => {
     if (resource.data?.id === result.id) setChecked({ source: resource.data, result });

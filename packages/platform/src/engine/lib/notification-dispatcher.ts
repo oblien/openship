@@ -32,7 +32,7 @@
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { repos, createNotificationDeliveryRepo, type Database, type NotificationDelivery } from "@repo/db";
 import type { ChannelKind } from "@repo/db";
-import { applicationFailureSubscription, categoryForEventType, findCategory } from "./notification-categories";
+import { categoryForEventType, findCategory, PROJECT_CATEGORIES, projectSubscription } from "./notification-categories";
 import { fireJobTriggers } from "../modules/jobs/job-events";
 import { captureAssistantAutomationEvent } from "../modules/assistant/automation-events";
 import { trackBackgroundWork } from "./background-work";
@@ -104,8 +104,8 @@ async function dispatch(input: NotificationEmitInput, prepared?: PendingDelivery
     if (channel?.enabled && channel.verified) await enqueue(channel.userId, channel);
   });
   if (input.destinations && !input.destinations.includeSubscriptions) return;
-  const keys = category === "application.failure" && input.resourceType === "project" && input.resourceId
-    ? [category, applicationFailureSubscription(input.resourceId)]
+  const keys = PROJECT_CATEGORIES.has(category) && input.resourceType === "project" && input.resourceId
+    ? [category, projectSubscription(category, input.resourceId)]
     : category;
   const subs = await read(source.notificationSubscription.listEnabledForDispatch(org, keys), []);
   for (const sub of subs) await tolerate(async () => {

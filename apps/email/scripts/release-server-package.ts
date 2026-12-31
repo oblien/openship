@@ -1,5 +1,11 @@
 type DependencyMap = Record<string, string>;
 
+// Cheerio's selector adapter still imports the domhandler guards from domutils.
+// Only this reviewed compatibility patch belongs in the production bundle.
+const DOMUTILS_VERSION = '4.1.2';
+const DOMUTILS_PACKAGE = `domutils@${DOMUTILS_VERSION}`;
+export const DOMUTILS_PATCH = `patches/${DOMUTILS_PACKAGE}.patch`;
+
 function dependencyMap(value: unknown, label: string): DependencyMap {
   if (value === undefined) return {};
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -32,6 +38,15 @@ export function createReleaseServerPackage(source: Record<string, unknown>) {
       throw new Error(`Release override "${name}" must match its explicit runtime dependency`);
     }
   }
+  const patches = dependencyMap(source.patchedDependencies, 'patchedDependencies');
+  const needsPatch = !!dependencies.cheerio || !!dependencies.domutils;
+  if (
+    Object.keys(patches).length !== (needsPatch ? 1 : 0) ||
+    (needsPatch &&
+      (overrides.domutils !== DOMUTILS_VERSION || patches[DOMUTILS_PACKAGE] !== DOMUTILS_PATCH))
+  ) {
+    throw new Error('Webmail requires the reviewed domutils compatibility patch');
+  }
   return {
     name: '@zero/server',
     version: source.version ?? '0.0.0',
@@ -40,5 +55,6 @@ export function createReleaseServerPackage(source: Record<string, unknown>) {
     scripts: { start: 'bun run src/main.ts' },
     dependencies,
     ...(Object.keys(overrides).length ? { overrides } : {}),
+    ...(needsPatch ? { patchedDependencies: { [DOMUTILS_PACKAGE]: DOMUTILS_PATCH } } : {}),
   };
 }

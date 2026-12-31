@@ -230,7 +230,10 @@
         "invalidRetention": "0 より大きい整数を入力してください。すべて保持する場合は空欄にしてください。"
       },
       "incrementalLabel": "増分バックアップ",
-      "incrementalHint": "変更されたブロックのみをアップロードします。各バックアップは完全に復元できます。データベースのエクスポートでは容量の削減が少ない場合があります。"
+      "incrementalHint": "変更されたブロックのみをアップロードします。各バックアップは完全に復元できます。データベースのエクスポートでは容量の削減が少ない場合があります。",
+      "encryptionLabel": "バックアップを暗号化",
+      "encryptionHint": "元の organizationId とオブジェクトキーを含む各実行のメタデータをサーバー外に保存してください。Cloud バックアップのシークレットは OpenShip Cloud が管理します。元の Cloud 組織から復元してください。",
+      "encryptionSelfHostedHint": "セルフホストの場合、管理者は元の BETTER_AUTH_SECRET を別途保管し、誰にも共有しないでください。"
     }
   },
   "cloud": {

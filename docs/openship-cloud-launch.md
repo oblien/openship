@@ -1,5 +1,54 @@
 # Openship Cloud release gate
 
+## Verify the protected builder before rollout
+
+Run `bun run --cwd apps/api cloud:check` from the candidate checkout with
+the Cloud environment configured. The **Protected BuildKit manifest** check
+looks up the published worker anonymously, bypassing the development tag
+and local caches. For a pinned image, the registry must return the exact
+digest, including when the reference also contains a tag.
+
+Keep the current API live until the check passes and the publication job
+has verified the worker policy on both architectures. If the worker is
+missing, publish it and repeat the check with build protection enabled.
+
+## Optional workload delegation
+
+OpenShip Cloud can use its own Oblien service account to issue short-lived
+workload credentials for selected existing namespaces. Leave all three settings
+unset to keep the current issuer. This feature does not move customers, change
+resource limits or remove the owner credential from the Cloud control plane.
+
+1. In Oblien, assign the exact Cloud namespace to a service account dedicated
+   to this OpenShip environment. A service key can reach every namespace
+   assigned to its service. Keep other products and environments separate.
+2. Keep the existing `OBLIEN_TOKEN` for account operations. Set
+   `OBLIEN_SERVICE_ID`, `OBLIEN_SERVICE_TOKEN` and `OBLIEN_SERVICE_NAMESPACES`
+   together on the API and every worker. Use the default Oblien API endpoint.
+   Supply the exact comma-separated slugs stored by OpenShip. Wildcards are
+   invalid. Keep both keys out of client builds, projects and runner environments.
+3. Restart the API and workers together. Check a scoped VM read and a deployment
+   for the assigned workspace. Confirm an unassigned workspace is still served
+   by its original issuer. Membership and permissions are enforced by Oblien.
+   An unavailable service or rejected grant fails the selected operation.
+4. New namespaces use the owner path until explicitly assigned and added to
+   the selection. Quota, billing, webhook and namespace administration keep
+   their existing authorization. Selection does not constrain an owner key.
+   To revoke service access, revoke the key at Oblien. Removing a slug from
+   the selection deliberately restores owner issuance for that namespace.
+
+## Managed service terminals
+
+Managed service terminals start a timer inside the Docker exec. At
+`TERMINAL_HARD_CAP_MS` the timer interrupts the active command even if the
+API has exited. A busy shell gets up to two additional seconds to collect
+its children before closing. This avoids handing terminated jobs to a
+database running as PID 1. The timer requires `sleep`, shell job control
+and Linux procfs inside the container. If these are unavailable, the managed
+terminal exits with an error. Unmanaged terminals have no new requirements.
+Workspace recovery still requires the controller lock and confirmation from
+Docker that the execs have exited. A timeout alone never releases a server claim.
+
 ## Free static hosting
 
 A verified member with permission to deploy can publish a prebuilt folder from
@@ -641,8 +690,7 @@ assuming the `.env.saas` filename indicates production provider credentials.
    ```dotenv
    CLOUD_MODE=true
    OPENSHIP_TARGET=cloud-saas
-   OBLIEN_CLIENT_ID=<server-only key>
-   OBLIEN_CLIENT_SECRET=<server-only secret>
+   OBLIEN_TOKEN=<server-only bearer token without the Bearer prefix>
    OBLIEN_WEBHOOK_SECRET=<shared signing secret>
    # Optional when the deployed runtime API origin is already correct:
    # OBLIEN_WEBHOOK_URL=https://<deployed-api>/api/billing/oblien-webhook
@@ -682,8 +730,12 @@ Both Compose stacks read the repository's root `.env`. The
 `apps/api/.env.saas` file is loaded by `dev:saas`; copying credentials there does
 not configure a deployed container. The normal API `start` command loads `.env`
 in its working directory. Deployment platforms should supply the flags and
-`OBLIEN_CLIENT_ID`, `OBLIEN_CLIENT_SECRET`, and `OBLIEN_WEBHOOK_SECRET` directly to
-the API service. Use the production Oblien account for production. No Openship
+`OBLIEN_TOKEN` and `OBLIEN_WEBHOOK_SECRET` directly to
+the API service. Supply the raw account bearer token from the intended Oblien account.
+The server uses this token for reseller operations and obtains separate scoped
+tokens for managed workloads. Configure every API and worker before switching
+traffic. Remove the old API key pair from deployment configuration. OAuth app
+credentials for connected servers remain separate. No Openship
 Stripe keys or price IDs are required for this flow.
 
 For the root SaaS Compose stack, apply changed environment values with:

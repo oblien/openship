@@ -115,6 +115,23 @@ describe("exclusive restore targets", () => {
     });
   }
 
+  it("persists the greatest sample per phase without overwriting lifecycle markers", async () => {
+    const row = await prepare("progress", { projectId: "project" });
+    const sample = { phase: "applying", bytesProcessed: 500, totalBytes: 1000, sampledAt: Date.now() } as const;
+    await restores.recordProgress(row.id, sample);
+    expect((await restores.findById(row.id))!.meta).not.toHaveProperty("_byteProgress");
+    await restores.claimApply(row.id, row.projectId, row.organizationId);
+    await restores.recordProgress(row.id, sample);
+    await restores.transition(row.id, "applying", { meta: { destructive: true } });
+    await restores.recordProgress(row.id, { ...sample, bytesProcessed: 100 });
+    await restores.recordProgress(row.id, { ...sample, phase: "preparing", bytesProcessed: 999 });
+    expect((await restores.findById(row.id))!.meta).toEqual({ destructive: true, _byteProgress: sample });
+    await restores.requestCancel(row.id);
+    const cancelled = await restores.findById(row.id);
+    await restores.recordProgress(row.id, { ...sample, bytesProcessed: 800 });
+    expect(await restores.findById(row.id)).toEqual(cancelled);
+  });
+
   it("admits one of two different backups targeting the same project and keeps the loser retryable", async () => {
     const rows = await Promise.all([
       prepare("first", { projectId: "project" }),

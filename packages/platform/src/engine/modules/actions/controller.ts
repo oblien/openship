@@ -24,6 +24,7 @@ import {
 } from "./expressions";
 import { concreteJob, expandMatrix, record } from "./workflow";
 import { actionCallFrame, scopeActionJob, scopedActionRun } from "./reusable";
+import { processPending, startLeaseRenewal } from "./queue";
 
 export type ActionsRepository = ReturnType<typeof createActionsRepo>;
 export interface ActionExecution {
@@ -78,6 +79,10 @@ export function aggregateActionJobs(jobs: ActionJob[]): ActionNeedsResult {
   return { result, outputs };
 }
 
+function jobFailure(error: unknown) {
+  return { status: "failure" as const, error: safeErrorMessage(error), finishedAt: new Date() };
+}
+
 /** Short durable ticks; jobs execute remotely and survive this controller's lifetime. */
 export class ActionController {
   private readonly owner = `actions-${randomUUID()}`;
@@ -89,37 +94,22 @@ export class ActionController {
     const pending = await this.ports.repo.pendingRuns(50);
     // Each worker is one small reconciliation operation, not a resident task
     // per workflow. Database leases fence other API replicas.
-    for (let i = 0; i < pending.length && !signal?.aborted; i += 4)
-      await Promise.all(
-        pending.slice(i, i + 4).map((run) => this.reconcile(run.organizationId, run.id, signal)),
-      );
+    await processPending(pending, (run) => this.reconcile(run.organizationId, run.id, signal));
   }
 
   async reconcile(org: string, id: string, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted || this.running.has(id)) return;
     this.running.add(id);
     const repo = this.ports.repo;
-    let leaseLost = false;
-    let timer: ReturnType<typeof setInterval> | undefined;
+    let lease: ReturnType<typeof startLeaseRenewal> | undefined;
     try {
       let run = await repo.claimRun(org, id, this.owner);
-      if (!run) return;
-      if (run.controller === "github") {
-        await repo.releaseRun(org, id, this.owner);
-        return;
-      }
-      timer = setInterval(() => {
-        void repo
-          .claimRun(org, id, this.owner)
-          .then((value) => {
-            if (!value) leaseLost = true;
-          })
-          .catch((error) => {
-            leaseLost = true;
-            this.ports.reportError(error, { runId: id });
-          });
-      }, 15_000);
-      timer.unref?.();
+      if (!run || run.controller === "github") return;
+      lease = startLeaseRenewal(
+        () => repo.claimRun(org, id, this.owner),
+        (error) => this.ports.reportError(error, { runId: id }),
+        15_000,
+      );
       if (!run.finishedAt) {
         try {
           await this.ports.authorize(run);
@@ -145,7 +135,7 @@ export class ActionController {
       }
       let jobs = await repo.jobs(org, id);
       for (const job of jobs) {
-        if (leaseLost || signal?.aborted) return;
+        if (lease.lost || signal?.aborted) return;
         const siblingsFailed =
           job.spec?.failFast &&
           jobs.some(
@@ -191,7 +181,7 @@ export class ActionController {
         .updateRun(org, id, this.owner, { error: safeErrorMessage(error) })
         .catch((e) => this.ports.reportError(e, { runId: id }));
     } finally {
-      if (timer) clearInterval(timer);
+      await lease?.stop();
       await repo
         .releaseRun(org, id, this.owner)
         .catch((error) => this.ports.reportError(error, { runId: id }));
@@ -224,6 +214,29 @@ export class ActionController {
         needs[dep] = aggregateActionJobs(entries);
       }
       if (!ready && !run.cancelRequestedAt) continue;
+      // Skipped jobs and failed expansions both need a row without evaluating
+      // the matrix, interpolating the name or requesting a worker.
+      const expandSkipped = () => {
+        const parent = scope.at(-1)?.name;
+        const name = definition.name.includes("${{") ? definition.id : definition.name;
+        const placeholder: ActionJobSpec = {
+          jobId: definition.id,
+          name: parent ? `${parent} / ${name}` : name,
+          scope,
+          labels: [],
+          matrix: {},
+          strategy: {},
+          needs,
+          timeoutSeconds: 3600,
+          maxParallel: 1,
+          failFast: true,
+          continueOnError: false,
+          concurrency: null,
+          permissions: {},
+          requiresDocker: false,
+        };
+        return repo.expandJobs(run.organizationId, run.id, this.owner, key, [placeholder], true);
+      };
       try {
         const context = actionContext(run, needs);
         // failure() includes failed ancestors even when an intermediate job was
@@ -241,31 +254,7 @@ export class ActionController {
             "failure",
         );
         if (run.cancelRequestedAt || !evaluateJobCondition(definition.condition, context)) {
-          await repo.expandJobs(
-            run.organizationId,
-            run.id,
-            this.owner,
-            key,
-            [
-              {
-                jobId: definition.id,
-                name: `${scope.at(-1)?.name ? scope.at(-1)!.name + " / " : ""}${definition.name.includes("${{") ? definition.id : definition.name}`,
-                scope,
-                labels: [],
-                matrix: {},
-                strategy: {},
-                needs,
-                timeoutSeconds: 3600,
-                maxParallel: 1,
-                failFast: true,
-                continueOnError: false,
-                concurrency: null,
-                permissions: {},
-                requiresDocker: false,
-              },
-            ],
-            true,
-          );
+          await expandSkipped();
         } else {
           const matrices = expandMatrix(evaluateTemplate(definition.matrix, context));
           const specs = matrices.map((matrix, index) =>
@@ -286,38 +275,12 @@ export class ActionController {
       } catch (error) {
         if (scope.length) throw error;
         this.ports.reportError(error, { runId: run.id });
-        await repo.expandJobs(
-          run.organizationId,
-          run.id,
-          this.owner,
-          key,
-          [
-            {
-              jobId: definition.id,
-              name: `${scope.at(-1)?.name ? scope.at(-1)!.name + " / " : ""}${definition.name.includes("${{") ? definition.id : definition.name}`,
-              scope,
-              labels: [],
-              matrix: {},
-              strategy: {},
-              needs,
-              timeoutSeconds: 3600,
-              maxParallel: 1,
-              failFast: true,
-              continueOnError: false,
-              concurrency: null,
-              permissions: {},
-              requiresDocker: false,
-            },
-          ],
-          true,
-        );
+        await expandSkipped();
         const failed = (await repo.jobs(run.organizationId, run.id)).find(
           (job) => job.jobKey === key,
         )!;
         await repo.updateJob(run.organizationId, failed.id, this.owner, {
-          status: "failure",
-          error: safeErrorMessage(error),
-          finishedAt: new Date(),
+          ...jobFailure(error),
           cleanedAt: new Date(),
         });
       }
@@ -446,11 +409,7 @@ export class ActionController {
               this.validateResult(snapshot.result);
             } catch (error) {
               this.ports.reportError(error, { runId: run.id, jobId: job.id });
-              await update({
-                status: "failure",
-                error: safeErrorMessage(error),
-                finishedAt: new Date(),
-              });
+              await update(jobFailure(error));
               job = (await repo.job(org, job.id))!;
             }
           }
@@ -619,7 +578,7 @@ export class ActionController {
       }
     } catch (error) {
       this.ports.reportError(error, { runId: run.id, jobId: job.id });
-      await update({ status: "failure", error: safeErrorMessage(error), finishedAt: new Date() });
+      await update(jobFailure(error));
       // The next tick cancels and drains any children already started.
     }
   }

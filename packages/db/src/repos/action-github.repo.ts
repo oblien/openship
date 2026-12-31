@@ -2,7 +2,7 @@ import { and, asc, eq, exists, gt, inArray, isNull, lt, or, sql } from "drizzle-
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { actionRunnerAdmitted } from "./action-run-admission";
-import { AppError, actionRunnerMismatch } from "@repo/core";
+import { AppError, actionRunnerMismatch, requestsOpenshipRunner } from "@repo/core";
 import type { Database } from "../client";
 import {
   actionWorkflow,
@@ -19,6 +19,21 @@ export type ActionRunnerSession = typeof actionRunnerSession.$inferSelect;
 type Workflow = typeof actionWorkflow.$inferSelect;
 type Run = typeof actionRun.$inferInsert;
 type Job = typeof actionJob.$inferInsert;
+
+// GitHub may assign a different job. Check the actual job on every admission.
+function canRunGitHubJob(
+  workflow: Workflow,
+  run: typeof actionRun.$inferSelect,
+  runner: typeof actionRunner.$inferSelect,
+  spec: ActionRunnerSession["spec"],
+) {
+  return (
+    requestsOpenshipRunner(spec.labels) &&
+    actionRunnerAdmitted(workflow, run, runner) &&
+    !actionRunnerMismatch(runner.capabilities, runner.config, spec)
+  );
+}
+
 export function githubActionRunId(org: string, id: string, attempt: number) {
   return `arun_${createHash("sha256").update(`github:${org}:${id}:${attempt}`).digest("hex").slice(0, 32)}`;
 }
@@ -27,6 +42,12 @@ export function githubActionJobId(org: string, id: string) {
 }
 
 export function createActionGitHubRepo(db: Database) {
+  // Match action_runner_session_demand_unique. A refused foreign assignment
+  // has an admission ID but no admitted job. Its errors stay on that session.
+  const holdsDemand = or(
+    isNull(actionRunnerSession.admissionId),
+    eq(actionRunnerSession.admittedJobId, actionRunnerSession.demandJobId),
+  );
   // Epoch zero is the initial import. Only explicit refreshes get priority.
   const requestedAt = new Date(-1);
   const eligible = () => or(
@@ -194,6 +215,7 @@ export function createActionGitHubRepo(db: Database) {
             and(
               eq(actionRunnerSession.organizationId, org),
               eq(actionRunnerSession.workflowId, id),
+              holdsDemand,
               sql`${actionRunnerSession.error} IS NOT NULL`,
               isNull(actionJob.finishedAt),
             ),
@@ -295,6 +317,8 @@ export function createActionGitHubRepo(db: Database) {
             prior.workflowId !== workflow.id ||
             prior.revision !== value.revision ||
             prior.github?.id !== value.github.id ||
+            (prior.github.repositoryId !== undefined &&
+              prior.github.repositoryId !== value.github.repositoryId) ||
             prior.attempt !== value.attempt)
         )
           throw new Error("GitHub run identity changed");
@@ -557,18 +581,13 @@ export function createActionGitHubRepo(db: Database) {
               isNull(actionRun.finishedAt),
             ),
           );
-        if (!run || !runner || actionRunnerMismatch(runner.capabilities, runner.config, job.spec))
-          return;
-        if (!actionRunnerAdmitted(workflow, run, runner)) return;
+        if (!run || !runner || !canRunGitHubJob(workflow, run, runner, job.spec)) return;
         if (
-          !runner ||
           (await actionRunnerAllocationCount(tx, value.organizationId, runner)) >=
-            runner.config.maxParallel
+          runner.config.maxParallel
         )
           return;
         // A provisioning failure needs explicit retry/rerun, never a paid VM loop.
-        // Registrations match by label, so GitHub may hand a session another
-        // queued job. That session no longer serves this demand, nor do its errors.
         const [previous] = await tx
           .select()
           .from(actionRunnerSession)
@@ -576,10 +595,7 @@ export function createActionGitHubRepo(db: Database) {
             and(
               eq(actionRunnerSession.organizationId, value.organizationId),
               eq(actionRunnerSession.demandJobId, value.demandJobId),
-              or(
-                isNull(actionRunnerSession.admittedJobId),
-                eq(actionRunnerSession.admittedJobId, value.demandJobId),
-              ),
+              holdsDemand,
               or(
                 isNull(actionRunnerSession.cleanedAt),
                 sql`${actionRunnerSession.error} IS NOT NULL`,
@@ -613,7 +629,8 @@ export function createActionGitHubRepo(db: Database) {
               eq(actionRunnerSession.repoOwner, value.repoOwner),
               eq(actionRunnerSession.repoName, value.repoName),
               inArray(actionRunnerSession.state, ["preparing", "listening"]),
-              isNull(actionRunnerSession.admittedJobId),
+              isNull(actionRunnerSession.admissionId),
+              isNull(actionRunnerSession.error),
               isNull(actionRunnerSession.cancelRequestedAt),
               isNull(actionRunnerSession.cleanedAt),
               or(sql`${actionJob.status} <> 'queued'`, sql`${actionJob.finishedAt} IS NOT NULL`),
@@ -623,11 +640,7 @@ export function createActionGitHubRepo(db: Database) {
         const wanted = wantedSpec.labels.map((label) => label.toLowerCase());
         if (
           spares.some(({ spec, runner: spare }) => {
-            if (
-              !actionRunnerAdmitted(workflow, run, spare) ||
-              actionRunnerMismatch(spare.capabilities, spare.config, wantedSpec)
-            )
-              return false;
+            if (!canRunGitHubJob(workflow, run, spare, wantedSpec)) return false;
             const offered = spec.labels.map((label) => label.toLowerCase());
             return wanted.every((label) => offered.includes(label));
           })
@@ -705,20 +718,17 @@ export function createActionGitHubRepo(db: Database) {
           .for("update");
         if (
           !workflow ||
-          !runner?.enabled ||
+          !runner ||
           !run ||
           !job?.github ||
-          !actionRunnerAdmitted(workflow, run, runner) ||
+          !job.spec ||
+          !canRunGitHubJob(workflow, run, runner, job.spec) ||
           run.admission?.key !== key ||
           workflow.owner !== session.repoOwner ||
           workflow.repo !== session.repoName ||
-          !workflow.runnerIds.includes(runner.id) ||
           job.github.runnerName !== session.runnerName ||
           job.github.runnerId !== session.githubRunnerId ||
-          job.finishedAt ||
-          (run.untrusted && !runner.cloudPoolId) ||
-          !job.spec ||
-          actionRunnerMismatch(runner.capabilities, runner.config, job.spec)
+          job.finishedAt
         )
           return false;
         // Retry only the same durable decision while the attempt is still valid.
@@ -774,6 +784,7 @@ export function createActionGitHubRepo(db: Database) {
           | "cancelRequestedAt"
           | "finishedAt"
           | "cleanedAt"
+          | "admissionId"
           | "error"
         >
       >,

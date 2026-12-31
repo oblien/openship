@@ -1727,6 +1727,24 @@ export function createBackupRestoreRepo(db: Database) {
       return current?.confirmationToken ?? null;
     },
 
+    /** Only the current phase owns its sample. A delayed write cannot change the
+     * outcome, heartbeat, cancellation state, or any other piece of restore metadata. */
+    async recordProgress(id: string, sample: {
+      phase: "preparing" | "applying"; bytesProcessed: number; totalBytes: number;
+      sampledAt: number; etaSeconds?: number;
+    }) {
+      const current = sql`${backupRestore.meta} -> '_byteProgress'`;
+      await db.update(backupRestore).set({
+        meta: sql`coalesce(${backupRestore.meta}, '{}'::jsonb) || jsonb_build_object('_byteProgress', ${JSON.stringify(sample)}::jsonb)`,
+      }).where(and(
+        eq(backupRestore.id, id),
+        eq(backupRestore.status, sample.phase),
+        eq(backupRestore.cancelRequested, false),
+        sql`(${current} ->> 'phase' is distinct from ${sample.phase}
+          or (${current} ->> 'bytesProcessed')::bigint < ${sample.bytesProcessed})`,
+      ));
+    },
+
     /**
      * Record a cancel request without transitioning — the running phase honors
      * it at its next checkpoint. Returns the updated row so the caller can read
@@ -1870,7 +1888,10 @@ export function createBackupRestoreRepo(db: Database) {
         (values, guarded) =>
           db
             .update(backupRestore)
-            .set(values as Partial<NewBackupRestore>)
+            // An applying marker can race a newer byte sample. Merge under the row lock.
+            .set(status === "applying" && values.meta
+              ? { ...values, meta: sql`coalesce(${backupRestore.meta}, '{}'::jsonb) || ${JSON.stringify(values.meta)}::jsonb` }
+              : values as Partial<NewBackupRestore>)
             // Same rule as backup_run above. This table is where it was first observed:
             // "the operator watched a cancel undo itself" (restore.orchestrator.ts) was
             // patched with a read-then-check in the ORCHESTRATOR, leaving the repo write

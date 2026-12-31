@@ -27,7 +27,7 @@ const subscription = { success: true, namespace: "os-one", subscription: {
 } };
 function setup(body: unknown, status = 200) {
   const fetcher = vi.fn(async (_url: Parameters<typeof fetch>[0], _init?: RequestInit) => Response.json(providerBillingFixture(body), { status }));
-  const api = new OblienBillingApi({ clientId: "test-id", clientSecret: "test-secret", fetch: fetcher as unknown as typeof fetch });
+  const api = new OblienBillingApi({ token: "test-secret", fetch: fetcher as unknown as typeof fetch });
   return { api, fetcher };
 }
 describe("Oblien billing SDK and transport contract", () => {
@@ -45,7 +45,7 @@ describe("Oblien billing SDK and transport contract", () => {
   it("preserves the initial throttle when Retry-After cannot fit the billing deadline", async () => {
     const fetcher = vi.fn<typeof fetch>(async () =>
       Response.json({ error: "rate_limit" }, { status: 429, headers: { "Retry-After": "1" } }));
-    const api = new OblienBillingApi({ clientId: "test-id", clientSecret: "test-secret", fetch: fetcher, timeoutMs: 100 });
+    const api = new OblienBillingApi({ token: "test-secret", fetch: fetcher, timeoutMs: 100 });
     await expect(api.getSubscription("os-one")).rejects.toMatchObject({ statusCode: 429 });
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
@@ -68,7 +68,7 @@ describe("Oblien billing SDK and transport contract", () => {
       affiliateBuyer, affiliateCode: "AF-0123456789", successUrl: "https://app.openship.io", cancelUrl: "https://app.openship.io", idempotencyKey: "referral-transport" });
     expect(fetcher).toHaveBeenCalledExactlyOnceWith("https://api.oblien.com/v2/billing/checkout", expect.objectContaining({
       method: "POST", redirect: "error", signal: expect.any(AbortSignal),
-      headers: expect.objectContaining({ "X-Client-ID": "test-id", "X-Client-Secret": "test-secret" }),
+      headers: expect.objectContaining({ Authorization: "Bearer test-secret" }),
     }));
     expect(JSON.parse(fetcher.mock.calls[0]![1]!.body as string)).toMatchObject({
       affiliateBuyer, affiliateCode: "AF-0123456789", billingInterval: "yearly", allowPromotionCodes: true,
@@ -127,8 +127,7 @@ describe("Oblien billing SDK and transport contract", () => {
         redirect: "error",
         signal: expect.any(AbortSignal),
         headers: expect.objectContaining({
-          "X-Client-ID": "test-id",
-          "X-Client-Secret": "test-secret",
+          Authorization: "Bearer test-secret",
         }),
       }),
     );
@@ -271,7 +270,7 @@ describe("Oblien billing SDK and transport contract", () => {
     const { api, fetcher } = setup(entitlement);
     expect((await api.getEntitlement("os-one")).quota.used).toBe(-50);
     expect(fetcher).toHaveBeenCalledWith("https://api.oblien.com/v2/billing/entitlement?namespace=os-one", expect.objectContaining({
-      headers: expect.objectContaining({ "X-Client-ID": "test-id", "X-Client-Secret": "test-secret" }), redirect: "error",
+      headers: expect.objectContaining({ Authorization: "Bearer test-secret" }), redirect: "error",
     }));
     await expect(api.getEntitlement("os-two")).rejects.toMatchObject({ code: "OBLIEN_BILLING_NAMESPACE_MISMATCH" });
   });
@@ -279,7 +278,7 @@ describe("Oblien billing SDK and transport contract", () => {
     const { api, fetcher } = setup({ success: true, plans: [], creditPacks: [] });
     await api.getCatalog();
     expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ headers: { Accept: "application/json" } });
-    expect((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].headers).not.toHaveProperty("X-Client-Secret");
+    expect((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].headers).not.toHaveProperty("Authorization");
   });
   it("posts the documented namespace, interval and idempotency key", async () => {
     const { api, fetcher } = setup({ success: true, url: "https://checkout.stripe.com/c/pay/test", checkoutId: "cs_test" });
@@ -655,7 +654,7 @@ describe("Oblien monthly capacity contract", () => {
     expect(catalog.tariff.usage).toEqual({ activeVcpuHourCents: 3, reservedGiBHourCents: 0.8, retainedGiBMonthCents: 5, monthHours: 720 });
     const [url, request] = fetcher.mock.calls[0]!;
     expect(String(url)).toBe("https://api.oblien.com/v2/billing/capacity/catalog");
-    expect(request?.headers).not.toHaveProperty("X-Client-Secret");
+    expect(request?.headers).not.toHaveProperty("Authorization");
     expect(request?.headers).not.toHaveProperty("X-Client-ID");
   });
   it("pauses new sales when Stripe monthly purchases are unavailable", async () => {

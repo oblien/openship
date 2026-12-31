@@ -43,6 +43,29 @@ afterEach(() => {
 });
 
 describe("MCP route input and transport contracts", () => {
+  it("omits project identity fields and rejects them before forwarding a PATCH", async () => {
+    const patch = tool("patch_projects_by_id");
+    const schema = patch.inputSchema as TSchema;
+    const id = "project-a";
+    for (const key of [
+      "gitOwner",
+      "gitRepo",
+      "gitProvider",
+      "installationId",
+      "releaseSource",
+      "slug",
+    ]) {
+      expect(schema.properties.body.properties).not.toHaveProperty(key);
+    }
+    expect(Value.Check(schema, { id, body: { gitBranch: "develop", port: 3001 } })).toBe(true);
+    const args = { id, body: { name: "Shop EU", gitOwner: "other-org" } };
+    expect(await dispatchTool(patch, args, "test-token", origin)).toMatchObject({
+      status: 400,
+      data: { code: "INVALID_TOOL_ARGUMENTS", details: [{ path: "/body/gitOwner" }] },
+    });
+    expect(forwarding.fetch).not.toHaveBeenCalled();
+  });
+
   it("advertises scoped Fail2ban inputs and rejects command options before forwarding", async () => {
     const read = tool("get_mail_admin_by_serverId_fail2ban_status");
     const ban = tool("post_mail_admin_by_serverId_fail2ban_ban");

@@ -16,14 +16,12 @@ export function useClusterAccess(serverId?: string) {
     () => (capabilities ? Promise.resolve(capabilities) : privateNetworksApi.capabilities()),
     [capabilities],
   );
-  return {
-    eligible:
-      local ||
-      !!(
-        capabilities?.available &&
-        capabilities.serverIds?.length &&
-        (!serverId || capabilities.serverIds.includes(serverId))
-      ),
-    loadCapabilities,
-  };
+  const isEligible = (id?: string) =>
+    local ||
+    !!(
+      capabilities?.available &&
+      capabilities.serverIds?.length &&
+      (!id || capabilities.serverIds.includes(id))
+    );
+  return { eligible: isEligible(serverId), isEligible, loadCapabilities };
 }

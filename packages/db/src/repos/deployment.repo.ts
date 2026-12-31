@@ -1,3 +1,4 @@
+import { bindClusterProject } from "./cluster-runtime.repo";
 import type { RoleContainerRef, DeploymentVerification, HostedTarget } from "@repo/core";
 import {
   reportCaughtError as observeCaughtError,
@@ -187,6 +188,22 @@ function hasContentDigest(column: RecordedImageColumn, hashes: string[]) {
 
 export function createDeploymentRepo(db: Database, encryption: ConfigurationEncryption) {
   const codec = createConfigurationSecrets(encryption);
+
+  // Both the teardown barrier and the Updates feed must include cancelled
+  // deployments whose worker still owns a live build session.
+  async function inFlightForProjects(projectIds: string[]) {
+    if (!projectIds.length) return [];
+    const rows = await db.query.deployment.findMany({
+      where: and(
+        inArray(deployment.projectId, projectIds),
+        or(
+          inArray(deployment.status, ["queued", "building", "deploying"]),
+          liveBuildExecutionCondition(),
+        ),
+      ),
+    });
+    return rows.map(codec.openDeployment);
+  }
 
   const cloudBuildRequestedAt = () => sql`case
     when jsonb_typeof(${deployment.meta}->'cloudBuildRequestedAt') = 'number'
@@ -708,15 +725,13 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
      * status side at one; the EXISTS side covers its still-running cancelled
      * worker without trusting that terminal-looking status. */
     async listInFlightByProject(projectId: string): Promise<Deployment[]> {
-      return (await db.query.deployment.findMany({
-        where: and(
-          eq(deployment.projectId, projectId),
-          or(
-            inArray(deployment.status, ["queued", "building", "deploying"]),
-            liveBuildExecutionCondition(),
-          ),
-        ),
-      })).map(codec.openDeployment);
+      return inFlightForProjects([projectId]);
+    },
+
+    async listInFlightByProjects(projectIds: string[]): Promise<Map<string, Deployment[]>> {
+      const out = new Map<string, Deployment[]>(projectIds.map((id) => [id, []]));
+      for (const row of await inFlightForProjects(projectIds)) out.get(row.projectId)?.push(row);
+      return out;
     },
 
     /** Deployments whose containers may still run outside the active release.
@@ -1280,6 +1295,33 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       return rows.length > 0;
     },
 
+    /** One commit point for the reviewed destination, live pointer and release.
+     * A concurrent cancellation or changed project rolls back all three writes. */
+    async promoteDockerMigration(input: {
+      organizationId: string; projectId: string; id: string; containerId: string;
+      clusterId: string; runtimeId: string; config: import("@repo/core").ClusterWorkloadConfig;
+      serverId: string; previousId: string; expectedUpdatedAt: string;
+      release: Pick<NewDeployment, "meta" | "url" | "version" | "buildDurationMs">;
+    }) {
+      return db.transaction(async tx => {
+        await bindClusterProject(
+          tx, input.organizationId, input.projectId, input.clusterId, input.config, input.expectedUpdatedAt,
+          { ...input, deploymentId: input.id },
+        );
+        const [published] = await tx.update(deployment)
+          .set(codec.sealDeployment({
+            ...input.release, containerId: input.containerId, status: "ready", errorMessage: null, updatedAt: new Date(),
+          }))
+          .where(and(
+            eq(deployment.id, input.id), eq(deployment.projectId, input.projectId),
+            eq(deployment.organizationId, input.organizationId), eq(deployment.status, "deploying"),
+            sql`${deployment.meta} ->> 'clusterRuntimeId' = ${input.runtimeId}`,
+            sql`${deployment.meta} #>> '{dockerMigration,deploymentId}' = ${input.previousId}`,
+          )).returning();
+        if (!published) throw new AppError("The migration is no longer current.", 409, "CLUSTER_WORKLOAD_CONFLICT");
+      });
+    },
+
     /** Routing changes keep the same release and encrypted service snapshot. */
     async recordAwsComposeRouting(input: {
       id: string; projectId: string; organizationId: string; revision: string;
@@ -1841,6 +1883,15 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
         )
         .orderBy(asc(deployment.createdAt));
       return rows.map((row) => codec.openDeployment(row)!);
+    },
+
+    /** Include failed or cancelled attempts without opening release configuration. */
+    async hasProjectDeployments(projectId: string): Promise<boolean> {
+      const row = await db.query.deployment.findFirst({
+        columns: { id: true },
+        where: eq(deployment.projectId, projectId),
+      });
+      return !!row;
     },
 
     /** Find the most recent deployment for a project (any status) */

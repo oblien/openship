@@ -7,8 +7,10 @@
 import { cp, mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { stageActionRunnerAssets } from "../../../packages/actions-runner/assets.mjs";
+import { stageVolumeArchiveAssets } from "../../../packages/adapters/volume-archive/build.mjs";
 
 stageActionRunnerAssets("dist/assets/actions-runner");
+stageVolumeArchiveAssets("dist/assets/volume-archive");
 
 const src = "assets";
 const dest = "dist/assets";

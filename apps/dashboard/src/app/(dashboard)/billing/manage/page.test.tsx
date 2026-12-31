@@ -15,6 +15,8 @@ const h = vi.hoisted(() => ({
   query: "",
   get: vi.fn(),
   purchase: vi.fn(),
+  startTrial: vi.fn(),
+  cancelCheckout: vi.fn(),
   confirm: vi.fn(),
   cancel: vi.fn(),
   resumeCheckout: vi.fn(),
@@ -598,4 +600,73 @@ it("shows an unfinished Manage purchase as a named pending plan with recovery ac
   expect(host.textContent).toContain(baseDictionary.billing.hub.paymentRequired);
   expect(button("Resume checkout")).toBeDefined();
   expect(host.querySelector('[role="radiogroup"]')).toBeNull();
+});
+
+const trialCopy = baseDictionary.billing.managementPlans;
+const trialButtons = () =>
+  [...host.querySelectorAll("button")].filter((node) => node.textContent?.trim() === trialCopy.startTrial);
+const beginTrial = async () => {
+  state = {
+    ...state, active: true, serverLimit: 3, pendingCheckout: false,
+    trial: { status: "active", endsAt: new Date(Date.now() + 86_400_000 * 30).toISOString() },
+  };
+  return structuredClone(state);
+};
+
+it.each(["plan=basic", "plan=basic&interval=annual"])("starts the free trial from the pricing link ?%s without checkout", async (query) => {
+  state.pricing = managementPricing(true);
+  state.trial = { status: "eligible" };
+  h.query = query;
+  h.startTrial.mockImplementation(beginTrial);
+  await render();
+  expect(h.startTrial).not.toHaveBeenCalled();
+  expect(trialButtons()).toHaveLength(1);
+  expect(host.textContent).not.toContain("Continue to checkout");
+  await click(trialCopy.startTrial);
+  expect(h.startTrial).toHaveBeenCalledOnce();
+  expect(h.purchase).not.toHaveBeenCalled();
+  expect(h.cancelCheckout).not.toHaveBeenCalled();
+  expect(host.querySelector('a[href="/servers/new"]')).not.toBeNull();
+});
+
+it("closes an abandoned checkout before starting the trial", async () => {
+  state.trial = { status: "eligible" };
+  state.pendingCheckout = true;
+  h.query = "plan=basic";
+  h.cancelCheckout.mockImplementation(async () => {
+    expect(h.startTrial).not.toHaveBeenCalled();
+    state = { ...state, pendingCheckout: false };
+    return structuredClone(state);
+  });
+  h.startTrial.mockImplementation(beginTrial);
+  await render();
+  expect(host.textContent).not.toContain(baseDictionary.billing.hub.paymentRequired);
+  expect(trialButtons()).toHaveLength(1);
+  await click(trialCopy.startTrial);
+  expect(h.cancelCheckout).toHaveBeenCalledOnce();
+  expect(h.startTrial).toHaveBeenCalledOnce();
+  expect(h.resumeCheckout).not.toHaveBeenCalled();
+});
+
+it("keeps a checkout that was paid while the trial was on screen", async () => {
+  state.trial = { status: "eligible" };
+  state.pendingCheckout = true;
+  h.query = "plan=basic";
+  h.cancelCheckout.mockImplementation(async () => {
+    state = { ...state, trial: undefined };
+    return structuredClone(state);
+  });
+  await render();
+  await click(trialCopy.startTrial);
+  expect(h.startTrial).not.toHaveBeenCalled();
+  expect(trialButtons()).toHaveLength(0);
+});
+
+it("does not offer the trial on return from a completed checkout", async () => {
+  state.trial = { status: "eligible" };
+  state.pendingCheckout = true;
+  h.query = "organizationId=org-one&checkout=success";
+  await render();
+  expect(trialButtons()).toHaveLength(0);
+  expect(host.textContent).not.toContain(trialCopy.trialOffer);
 });

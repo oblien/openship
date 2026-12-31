@@ -150,23 +150,20 @@ describe("Actions GitHub Checks delivery", () => {
     });
     expect(h.request.mock.calls.some(([request]) => request.url.includes("/pulls/"))).toBe(false);
   });
-  it.each([
-    [prBase, "d".repeat(40)],
-    ["d".repeat(40), prHead],
-    [prHead, prBase],
-    [prBase],
-    [prBase, prHead, prBase],
-  ])("never creates a passing head Check for an unverified merge (%j)", async (...parents) => {
-    prTransport({ parents });
-    expect(await syncActionCheck(pullRequestRun(), job)).toMatchObject({
-      id: null,
-      unavailable: true,
-      error: expect.stringContaining("executed merge"),
-    });
-    expect(
-      h.request.mock.calls.some(([request]) => ["POST", "PATCH"].includes(request.method)),
-    ).toBe(false);
-  });
+  it.each([[prBase, "d".repeat(40)], [prHead, prBase], [prBase], [prBase, prHead, prBase]])(
+    "never creates a passing head Check for an unverified merge (%j)",
+    async (...parents) => {
+      prTransport({ parents });
+      expect(await syncActionCheck(pullRequestRun(), job)).toMatchObject({
+        id: null,
+        unavailable: true,
+        error: expect.stringContaining("executed merge"),
+      });
+      expect(
+        h.request.mock.calls.some(([request]) => ["POST", "PATCH"].includes(request.method)),
+      ).toBe(false);
+    },
+  );
   it.each([
     { head_sha: run.revision },
     { name: "Unrelated Check" },

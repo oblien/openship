@@ -132,7 +132,7 @@ export interface StreamPathOpts {
   /** Physical store selected before the executor refreshes its mount list. */
   expectedSource?: Pick<BackupSource, "source" | "type">;
   compression?: PayloadCompression;
-  /** Glob-ish patterns to exclude (passed to tar `--exclude`). */
+  /** Patterns to exclude using tar `--exclude` semantics. */
   exclude?: string[];
   /**
    * Give up after this long with NO output — not this long overall. Same

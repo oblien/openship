@@ -8,7 +8,7 @@ import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics"
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { isLoopbackHost } from "@repo/core";
+import { isEncryptedBackupObject, isLoopbackHost } from "@repo/core";
 import {
   countInstanceSubgraphTables,
   db,
@@ -114,6 +114,16 @@ async function buildManifest(
   ) {
     warnings.push(
       "Backup folders on the source control-plane host are not embedded. Reconnect or copy those folders on the destination; their imported backup schedules stay disabled until you verify the storage.",
+    );
+  }
+  // A retained run can outlive its policy or a change to the encryption setting.
+  if (
+    dump.tables.backup_run?.some(
+      ({ manifestKey }) => typeof manifestKey === "string" && isEncryptedBackupObject(manifestKey),
+    )
+  ) {
+    warnings.push(
+      "This history includes encrypted backups. Keep the original BETTER_AUTH_SECRET separately, along with the source organization ID, object keys and run metadata. The archive does not transfer the backup key.",
     );
   }
   if (projects.some((project) => project.localPath))
