@@ -21,6 +21,7 @@ import { HtmlDocumentEditor } from "./HtmlDocumentEditor";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { projectsApi, getApiErrorMessage } from "@/lib/api";
 import { reportCaughtError } from "@repo/core/diagnostics";
+import { hasRouteProtection } from "@repo/core";
 
 export type RouteProtectionDraft = Extract<RouteProtectionInput, { action: "protect" }>;
 
@@ -48,7 +49,7 @@ export function routeProtectionHref(projectId: string, hostname: string) {
 
 /** The Access tab and the wizard share the same state, validation and mutation flow. */
 export function RouteProtectionPanel(
-  props: Pick<Props, "hostname" | "unsupported"> & { projectId: string },
+  props: Pick<Props, "hostname" | "unsupported"> & { projectId: string; canRestrictOrigin?: boolean },
 ) {
   return <ProtectionEditor key={`${props.projectId}:${props.hostname}`} {...props} inline />;
 }
@@ -60,7 +61,8 @@ function ProtectionEditor({
   draft,
   onDraftChange,
   inline = false,
-}: Props & { inline?: boolean }) {
+  canRestrictOrigin = false,
+}: Props & { inline?: boolean; canRestrictOrigin?: boolean }) {
   const { t, locale } = useI18n();
   const w = t.widgets.routing.protection;
   const p = t.widgets.routing.pages;
@@ -75,14 +77,14 @@ function ProtectionEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmUnlock, setConfirmUnlock] = useState(false);
+  const [removal, setRemoval] = useState<"unlock" | "cloudflare">();
   const [options, setOptions] = useState<RouteProtectionOptions>(draft?.options ?? defaults);
   const [customPage, setCustomPage] = useState(!!draft?.options?.loginHtml);
   const close = () => {
     if (!busy) {
       setOpen(false);
       setPassword("");
-      setConfirmUnlock(false);
+      setRemoval(undefined);
     }
   };
   const { dialog, onKeyDown } = useDialogFocus(close, open && !inline);
@@ -124,38 +126,19 @@ function ProtectionEditor({
 
   const enabled = !!draft || status?.enabled === true;
   const cloudflareOnly = status?.cloudflareOnly === true;
-  async function save(action: RouteProtectionInput["action"]) {
+  async function save(input: RouteProtectionInput) {
     setBusy(true);
     setError("");
+    setRemoval(undefined);
     try {
-      const input: RouteProtectionInput =
-        action === "protect"
-          ? {
-              hostname,
-              action,
-              password: password || draft?.password || "",
-              options: { ...options, loginHtml: customPage ? options.loginHtml : undefined },
-            }
-          : action === "configure"
-            ? {
-                hostname,
-                action,
-                options: { ...options, loginHtml: customPage ? options.loginHtml : undefined },
-              }
-            : action === "cloudflare"
-              ? { hostname, action, cloudflareOnly: !cloudflareOnly }
-              : { hostname, action };
       if (projectId) {
         const result = await projectsApi.changeRouteProtection(projectId, input);
         setStatus(result.data);
         setKnown(true);
-      } else if (action === "protect") {
-        onDraftChange?.(input as RouteProtectionDraft);
       } else {
-        onDraftChange?.(undefined);
+        onDraftChange?.(input.action === "protect" ? input : undefined);
       }
-      if (action !== "cloudflare") setPassword("");
-      setConfirmUnlock(false);
+      if (input.action !== "cloudflare") setPassword("");
       if (!projectId) setOpen(false);
     } catch (err) {
       setError(getApiErrorMessage(err, w.saveFailed));
@@ -175,7 +158,7 @@ function ProtectionEditor({
       setBusy(false);
     }
   }
-  const applied = known && (enabled || cloudflareOnly) && status?.status === "applied";
+  const applied = known && status?.status === "applied" && hasRouteProtection(status);
   const showHtml = options.mode !== "basic" && customPage;
   const lockClass = applied
     ? "text-success bg-success-bg hover:text-success hover:bg-success-bg"
@@ -203,6 +186,28 @@ function ProtectionEditor({
     );
   }
 
+  const confirmation = removal && (
+    <div className="space-y-3 rounded-xl bg-muted/40 p-4">
+      <p className="text-sm">
+        {removal === "cloudflare" ? w.allowDirectConfirm : cloudflareOnly ? w.keepCloudflare : w.unlockConfirm}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant="destructive"
+          disabled={busy || !known}
+          onClick={() => void save(removal === "cloudflare"
+            ? { hostname, action: "cloudflare", cloudflareOnly: false }
+            : { hostname, action: "unlock" })}
+        >
+          {removal === "cloudflare" ? w.allowDirect : cloudflareOnly ? w.removePassword : w.unlock}
+        </Button>
+        <Button type="button" variant="ghost" disabled={busy} onClick={() => setRemoval(undefined)}>
+          {w.cancel}
+        </Button>
+      </div>
+    </div>
+  );
   const passwordControls = (
     <section className="min-w-0 space-y-4 rounded-2xl bg-card p-5">
       <label htmlFor={passwordId} className="block text-sm font-medium">
@@ -242,12 +247,12 @@ function ProtectionEditor({
           type="button"
           variant="secondary"
           disabled={busy}
-          onClick={() => void save("retry")}
+          onClick={() => void save({ hostname, action: "retry" })}
         >
           {w.retry}
         </Button>
       )}
-      {enabled && (
+      {enabled && removal !== "unlock" && (
         <div className="flex flex-wrap gap-2">
           {projectId && options.mode !== "basic" && (
             <Button
@@ -255,7 +260,7 @@ function ProtectionEditor({
               size="sm"
               variant="secondary"
               disabled={busy}
-              onClick={() => void save("revoke")}
+              onClick={() => void save({ hostname, action: "revoke" })}
             >
               {w.revoke}
             </Button>
@@ -265,35 +270,13 @@ function ProtectionEditor({
             size="sm"
             variant="ghost"
             disabled={busy}
-            onClick={() => setConfirmUnlock(true)}
+            onClick={() => setRemoval("unlock")}
           >
-            {w.remove}
+            {cloudflareOnly ? w.removePassword : w.remove}
           </Button>
         </div>
       )}
-      {confirmUnlock && (
-        <div className="space-y-3 rounded-xl bg-muted/40 p-4">
-          <p className="text-sm">{cloudflareOnly ? w.keepCloudflare : w.unlockConfirm}</p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={busy}
-              onClick={() => void save("unlock")}
-            >
-              {cloudflareOnly ? w.removePassword : w.unlock}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => setConfirmUnlock(false)}
-            >
-              {w.cancel}
-            </Button>
-          </div>
-        </div>
-      )}
+      {removal === "unlock" && confirmation}
       <details className="text-xs text-muted-foreground">
         <DisclosureSummary className="cursor-pointer">{p.scope}</DisclosureSummary>
         <p className="mt-2 leading-relaxed">{w.scope}</p>
@@ -337,7 +320,7 @@ function ProtectionEditor({
           {w.retry}
         </Button>
       )}
-      {inline && projectId && (
+      {canRestrictOrigin && projectId && (
         <section className="flex items-center justify-between gap-6 rounded-2xl bg-card p-5">
           <div className="space-y-1">
             <h3 className="text-sm font-medium">{w.cloudflareOnly}</h3>
@@ -347,16 +330,25 @@ function ProtectionEditor({
             ariaLabel={w.cloudflareOnly}
             checked={cloudflareOnly}
             disabled={busy || loading || !known}
-            onChange={() => void save("cloudflare")}
+            onChange={(checked) => {
+              if (checked) void save({ hostname, action: "cloudflare", cloudflareOnly: true });
+              else setRemoval("cloudflare");
+            }}
           />
         </section>
       )}
+      {removal === "cloudflare" && confirmation}
       <form
         className={`grid items-start gap-5 ${showHtml ? "@3xl/protection:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]" : inline ? "@3xl/protection:grid-cols-2" : ""}`}
         aria-busy={busy}
         onSubmit={(event) => {
           event.preventDefault();
-          void save(enabled && projectId && !password ? "configure" : "protect");
+          const settings = { ...options, loginHtml: customPage ? options.loginHtml : undefined };
+          if (enabled && projectId && !password) {
+            void save({ hostname, action: "configure", options: settings });
+          } else {
+            void save({ hostname, action: "protect", password: password || draft?.password || "", options: settings });
+          }
         }}
       >
         <div className="min-w-0 space-y-5">

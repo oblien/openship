@@ -175,12 +175,57 @@ it("can restrict a hostname without setting or sending a password", async () => 
     data: { hostname: "private.test", enabled: false, cloudflareOnly: true, status: "applied" },
   });
   await act(async () =>
-    root.render(<RouteProtectionPanel hostname="private.test" projectId="proj" />),
+    root.render(<RouteProtectionPanel hostname="private.test" projectId="proj" canRestrictOrigin />),
   );
   await click("Only accept traffic from Cloudflare");
   expect(api.changeRouteProtection).toHaveBeenCalledWith("proj", {
     hostname: "private.test", action: "cloudflare", cloudflareOnly: true,
   });
   expect(container.textContent).toContain("Cloudflare origin protection is active");
+  expect(container.textContent).not.toContain("This route is public");
+});
+
+it("keeps the origin restriction when the password is removed", async () => {
+  const policy = { hostname: "private.test", cloudflareOnly: true, status: "applied" };
+  api.listRouteProtection.mockResolvedValue({ data: [{ ...policy, enabled: true }] });
+  api.changeRouteProtection.mockResolvedValue({ data: { ...policy, enabled: false } });
+  await act(async () =>
+    root.render(<RouteProtectionPanel hostname="private.test" projectId="proj" canRestrictOrigin />),
+  );
+  await click("Remove password");
+  expect(container.textContent).toContain("keep the Cloudflare restriction");
+  expect(api.changeRouteProtection).not.toHaveBeenCalled();
+  await click("Remove password");
+  expect(api.changeRouteProtection).toHaveBeenCalledExactlyOnceWith("proj", {
+    hostname: policy.hostname, action: "unlock",
+  });
+  expect(container.textContent).toContain("Cloudflare origin protection is active");
+});
+
+it("keeps the switch off unsupported hosts", async () => {
+  await act(async () =>
+    root.render(<RouteProtectionPanel hostname="private.test" projectId="proj" canRestrictOrigin={false} />),
+  );
+  expect(container.textContent).not.toContain("Only accept traffic from Cloudflare");
+  expect(container.querySelector('input[type="password"]')).toBeTruthy();
+});
+
+it("requires confirmation to allow direct traffic and keeps the password active", async () => {
+  const policy = { hostname: "private.test", enabled: true, status: "applied" };
+  api.listRouteProtection.mockResolvedValue({ data: [{ ...policy, cloudflareOnly: true }] });
+  api.changeRouteProtection.mockResolvedValue({ data: policy });
+  await act(async () =>
+    root.render(<RouteProtectionPanel hostname="private.test" projectId="proj" canRestrictOrigin />),
+  );
+  await click("Only accept traffic from Cloudflare");
+  await click("Cancel");
+  expect(api.changeRouteProtection).not.toHaveBeenCalled();
+  await click("Only accept traffic from Cloudflare");
+  expect(api.changeRouteProtection).not.toHaveBeenCalled();
+  await click("Allow direct traffic");
+  expect(api.changeRouteProtection).toHaveBeenCalledExactlyOnceWith("proj", {
+    hostname: policy.hostname, action: "cloudflare", cloudflareOnly: false,
+  });
+  expect(container.textContent).toContain("Password protection is active");
   expect(container.textContent).not.toContain("This route is public");
 });

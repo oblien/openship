@@ -515,6 +515,8 @@
       "cloudflareOnly": "Aceptar solo tráfico de Cloudflare",
       "cloudflareHint": "Activa primero el proxy de Cloudflare para este dominio. Las solicitudes directas recibirán un error 403, salvo la validación HTTP de certificados.",
       "cloudflareActive": "La protección de origen de Cloudflare está activa",
+      "allowDirect": "Permitir tráfico directo",
+      "allowDirectConfirm": "Las conexiones directas omitirán los controles de seguridad de Cloudflare. La configuración de la contraseña no cambiará.",
       "keepCloudflare": "¿Quitar la contraseña y mantener la restricción de Cloudflare?",
       "removePassword": "Quitar contraseña",
       "unknown": "No se pudo comprobar el estado de la protección.",
