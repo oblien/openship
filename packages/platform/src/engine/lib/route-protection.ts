@@ -1,4 +1,13 @@
-import { AppError, NotFoundError, normalizeCustomHostname, isWildcardHostname, projectDomainCapabilities, isHostedTarget } from "@repo/core";
+import {
+  AppError,
+  NotFoundError,
+  hasRouteProtection,
+  isWildcardHostname,
+  normalizeCustomHostname,
+  projectDomainCapabilities,
+  supportsCloudflareOrigin,
+  type DeployTarget,
+} from "@repo/core";
 import {
   createRouteProtection,
   revokeRouteSessions,
@@ -6,7 +15,7 @@ import {
   type RouteProtection,
   type RouteConfig,
 } from "@repo/adapters";
-import { repos, type Project } from "@repo/db";
+import { repos, type Domain, type Project } from "@repo/db";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { assertResourceInOrg } from "./resource-access";
 import { withProjectRuntimeLock } from "./project-runtime-lock";
@@ -50,22 +59,26 @@ async function selfHostedProject(
 ): Promise<Project> {
   const project = await repos.project.findById(id);
   assertResourceInOrg(project, "Project", ctx.organizationId, id);
+  await assertSelfHostedEdge(project);
+  if (project.deletionInProgress)
+    throw new AppError("Project cleanup is pending.", 409, "PROJECT_DELETION_PENDING");
+  return project;
+}
+
+async function assertSelfHostedEdge(project: Project) {
   const target = await resolveProjectDeployTarget(project);
   if (
     env.CLOUD_MODE ||
     !projectDomainCapabilities({ ...project, deployTarget: target.deployTarget }).selfHostedEdge ||
     (project.serverId &&
-      !(await repos.server.getInOrganization(project.serverId, ctx.organizationId)))
+      !(await repos.server.getInOrganization(project.serverId, project.organizationId)))
   ) {
     throw new AppError(
-      "Password protection requires a self-hosted HTTPS edge. Cloud and cluster edges are not supported yet.",
+      "Route protection requires a self-hosted OpenShip edge.",
       400,
       "ROUTE_PROTECTION_UNSUPPORTED",
     );
   }
-  if (project.deletionInProgress)
-    throw new AppError("Project cleanup is pending.", 409, "PROJECT_DELETION_PENDING");
-  return project;
 }
 
 export async function listRouteProtection(
@@ -187,10 +200,20 @@ export async function inheritPreviewRouteProtection(projectId: string, hostname:
       "PREVIEW_ROUTE_PROTECTION_REQUIRED",
     );
   const domain = hostnameOf(hostname);
-  const scope = JSON.stringify([source.id, inherited.row.revision, child.id, domain]);
-  const revision = createHash("sha256").update(scope).digest("hex");
+  // Only the password is inherited. A change to the source hostname's network
+  // policy must not replace the preview's signing key.
+  const identity = (version: string) => {
+    const scope = JSON.stringify([source.id, version, child.id, domain]);
+    return { scope, revision: createHash("sha256").update(scope).digest("hex") };
+  };
+  const { scope, revision } = identity(inherited.policy.version);
   const prior = await repos.routeProtection.readPrivate(child.id, domain);
-  if (prior?.revision === revision && prior.enabled && prior.secret) {
+  // Existing previews used the whole route revision. Keep them valid on upgrade.
+  if (
+    prior?.enabled &&
+    prior.secret &&
+    (prior.revision === revision || prior.revision === identity(inherited.row.revision).revision)
+  ) {
     privatePolicy(prior);
     return prior;
   }
@@ -229,12 +252,13 @@ export async function syncPreviewRouteProtection(ctx: ExecutionContext, projectI
 
 /** Resolve the saved policy once; acknowledge that revision only after publication. */
 export async function resolveProjectRouteProtection(
-  projectId: string,
+  project: Project,
   hostname: string,
 ): Promise<{
   routeOptions: Pick<RouteConfig, "protection" | "cloudflareOnly" | "terminatesTlsLocally">;
   onApplied?: () => Promise<void>;
 }> {
+  const projectId = project.id;
   await inheritPreviewRouteProtection(projectId, hostname);
   const row = await repos.routeProtection.readPrivate(projectId, hostname.toLowerCase());
   // The database owns the policy for managed project routes. Do not inherit a
@@ -247,7 +271,10 @@ export async function resolveProjectRouteProtection(
       409,
       "ROUTE_OWNER_CHANGED",
     );
-  if (row.cloudflareOnly) assertCloudflareOrigin(owner);
+  if (row.cloudflareOnly) {
+    await assertSelfHostedEdge(project);
+    assertCloudflareOrigin(owner);
+  }
   const protection = privatePolicy(row);
   const { hostname: savedHostname, revision, appliedRevision } = row;
   return {
@@ -265,10 +292,8 @@ export async function resolveProjectRouteProtection(
   };
 }
 
-function assertCloudflareOrigin(domain?: {
-  externalIngress: boolean; domainType: string | null; operatorManagedOrigin: boolean;
-} | null) {
-  if (!domain || domain.externalIngress || domain.domainType !== "custom" || domain.operatorManagedOrigin)
+function assertCloudflareOrigin(domain: Domain | null | undefined) {
+  if (!domain || !supportsCloudflareOrigin(domain))
     throw new AppError(
       "Cloudflare origin protection requires a custom hostname served by the OpenShip edge.",
       400,
@@ -316,7 +341,7 @@ export async function changeRouteProtection(
         throw new NotFoundError("Project domain", hostname);
       if (domain && (domain.externalIngress || domain.domainType === "free"))
         throw new AppError(
-          "This hostname must terminate HTTPS on your own edge to use a password.",
+          "Route protection requires a custom hostname served by your own edge.",
           400,
           "ROUTE_PROTECTION_HTTPS_REQUIRED",
         );
@@ -331,13 +356,8 @@ export async function changeRouteProtection(
           "ROUTE_PROTECTION_NOT_ENABLED",
         );
       if (input.action === "retry" && !prior) throw new NotFoundError("Route protection", hostname);
-      let policy =
-        prepared ??
-        (input.action === "unlock" || !prior
-          ? null
-          : input.action === "revoke"
-            ? revokeRouteSessions(privatePolicy(prior!)!)
-            : privatePolicy(prior!));
+      let policy = prepared ?? (input.action === "unlock" || !prior ? null : privatePolicy(prior));
+      if (input.action === "revoke" && policy) policy = revokeRouteSessions(policy);
       if ((input.action === "protect" || input.action === "configure") && input.options && policy) {
         // Changing the presentation or lifetime revokes old sessions too.
         policy = revokeRouteSessions({ ...policy, ...input.options, loginHtml: input.options.loginHtml });
@@ -352,7 +372,7 @@ export async function changeRouteProtection(
           policy === null ? null : JSON.stringify(policy),
           cloudflareOnly,
         );
-      if (project.previewSettings?.protectionHostname === hostname)
+      if (input.action !== "cloudflare" && project.previewSettings?.protectionHostname === hostname)
         for (const preview of await repos.pullRequestPreview.list(project.id, ctx.organizationId))
           if (preview.projectId) await repos.pullRequestPreview.enqueue(preview);
       const result: RouteProtectionStatus = {
@@ -371,7 +391,7 @@ export async function changeRouteProtection(
         const routing = resolved.platform.routing;
         if (!routing?.setRouteProtection)
           throw new AppError(
-            "This edge does not support password protection.",
+            "This edge does not support route protection.",
             400,
             "ROUTE_PROTECTION_UNSUPPORTED",
           );
@@ -391,11 +411,11 @@ export async function changeRouteProtection(
  * cannot enforce its policy. Unlock first, or keep it on a self-hosted target. */
 export async function assertRouteProtectionTarget(
   project: Pick<Project, "id">,
-  target: string | undefined | null,
+  target: DeployTarget | undefined | null,
 ) {
   if (
-    (target === "cloud" || target === "cluster" || isHostedTarget(target)) &&
-    (await repos.routeProtection.list(project.id)).some((row) => row.enabled || row.cloudflareOnly)
+    !projectDomainCapabilities({ deployTarget: target }).selfHostedEdge &&
+    (await repos.routeProtection.list(project.id)).some(hasRouteProtection)
   ) {
     throw new AppError(
       "This project has protected routes. Keep it on a self-hosted HTTPS edge, or remove protection before changing targets.",

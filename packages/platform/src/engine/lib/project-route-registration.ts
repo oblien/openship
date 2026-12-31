@@ -20,7 +20,7 @@ export async function registerProjectRoute(
         "PROJECT_DELETION_PENDING",
       );
     const { routeOptions, onApplied } = await resolveProjectRouteProtection(
-      project.id,
+      current,
       route.domain,
     );
     // A restored policy must never be acknowledged by a provider that ignores it.

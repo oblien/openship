@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { revokeRouteSessions } from "@repo/adapters";
 import type { ExecutionContext } from "@repo/platform";
 const state = vi.hoisted(() => ({
   project: {
@@ -158,6 +160,22 @@ it("applies Cloudflare filtering independently of the password and keeps it acro
   expect(state.setProtection).toHaveBeenLastCalledWith(route.domain, null, true);
 });
 
+it.each(["cloud", "cluster", "aws", "cloudflare", "cloud controller"])(
+  "refuses to publish a restored origin lock on a %s destination",
+  async (target) => {
+    state.row = { hostname: route.domain, enabled: false, cloudflareOnly: true, revision: "v2" };
+    state.cloud = target === "cloud controller";
+    state.target = state.cloud ? "local" : target;
+    await expect(
+      registerProjectRoute({ id: "proj" }, {
+        registerRoute: state.register, setRouteProtection: state.setProtection,
+      }, route),
+    ).rejects.toMatchObject({ code: "ROUTE_PROTECTION_UNSUPPORTED" });
+    expect(state.register).not.toHaveBeenCalled();
+    expect(state.markApplied).not.toHaveBeenCalled();
+  },
+);
+
 it("does not clear a password when changing the origin filter", async () => {
   state.setProtection.mockResolvedValue(false);
   expect(await changeRouteProtection(ctx, "proj", {
@@ -266,11 +284,30 @@ describe("native preview password inheritance", () => {
     expect(state.register).not.toHaveBeenCalled();
   });
 
-  it("rotates inherited sessions when the source revision changes and prevents a child unlock", async () => {
+  it("keeps a preview password issued before origin restrictions were available", async () => {
+    preview();
+    const legacyScope = JSON.stringify(["source", "source-v1", "proj", route.domain]);
+    state.row = {
+      hostname: route.domain,
+      revision: createHash("sha256").update(legacyScope).digest("hex"),
+      enabled: true,
+      secret: JSON.stringify(revokeRouteSessions(policy)),
+    };
+    await registerProjectRoute({ id: "proj" }, { registerRoute: state.register }, route);
+    expect(state.save).not.toHaveBeenCalled();
+  });
+
+  it("rotates preview sessions on revocation but keeps them through an origin-only change", async () => {
     preview();
     await registerProjectRoute({ id: "proj" }, { registerRoute: state.register }, route);
     const oldKey = JSON.parse(state.row!.secret as string).signingKey;
     state.sourceRow!.revision = "source-v2";
+    state.sourceRow!.cloudflareOnly = true;
+    await registerProjectRoute({ id: "proj" }, { registerRoute: state.register }, route);
+    expect(JSON.parse(state.row!.secret as string).signingKey).toBe(oldKey);
+    expect(state.save).toHaveBeenCalledTimes(1);
+    state.sourceRow!.revision = "source-v3";
+    state.sourceRow!.secret = JSON.stringify(revokeRouteSessions(policy));
     await registerProjectRoute({ id: "proj" }, { registerRoute: state.register }, route);
     expect(JSON.parse(state.row!.secret as string).signingKey).not.toBe(oldKey);
     await expect(
