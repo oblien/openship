@@ -192,7 +192,10 @@ export function parseComposeFile(
   // where `<<` is an ordinary key. Compose files that hoist shared config into
   // an anchor (`x-environment: &shared` + `<<: *shared`) otherwise lose every
   // anchored value and carry a literal "<<" key through to the container env.
-  const doc = parseYaml(content, { merge: true });
+  // Integers are read as BigInt first: a JS number would round an unquoted
+  // 19-digit ID (`GUILD_ID: 1234567890123456789`) that Compose passes through
+  // exactly. The ones a number can't hold become strings, the rest numbers.
+  const doc = parseYaml(content, exactInteger, { merge: true, intAsBigInt: true });
 
   if (!doc || typeof doc !== "object") {
     return { services: [], volumes: [], networks: [], missingRequired: [], unsupported: [] };
@@ -339,6 +342,12 @@ export function parseComposeFile(
     })),
     unsupported,
   };
+}
+
+function exactInteger(_key: unknown, value: unknown): unknown {
+  if (typeof value !== "bigint") return value;
+  const number = Number(value);
+  return Number.isSafeInteger(number) ? number : String(value);
 }
 
 /** Any entry the caller must refuse the import on. */
