@@ -1165,6 +1165,46 @@ services:
       SETTINGS__APP_COMPONENT: "web",
     });
   });
+
+  it("keeps every digit of unquoted integers beyond Number.MAX_SAFE_INTEGER", () => {
+    // Discord/Slack-style snowflake IDs are usually written without quotes.
+    // Compose passes them through exactly; a JS number rounds the last digits.
+    const parsed = parseComposeFile(`
+services:
+  bot:
+    build:
+      context: .
+      args:
+        GUILD_ID: 1234567890123456789
+    mem_limit: 1073741824
+    ports:
+      - 3000
+    environment:
+      GUILD_ID: 1234567890123456789
+      NEGATIVE: -1234567890123456789
+      MAX_UINT64: 18446744073709551615
+      PORT: 3000
+      RATIO: 1.10
+  worker:
+    image: worker
+    environment:
+      - GUILD_ID=1234567890123456789
+`);
+
+    const [bot, worker] = parsed.services;
+    expect(bot!.environment).toEqual({
+      GUILD_ID: "1234567890123456789",
+      NEGATIVE: "-1234567890123456789",
+      MAX_UINT64: "18446744073709551615",
+      PORT: "3000",
+      RATIO: "1.1",
+    });
+    expect(bot!.buildArgs).toEqual({ GUILD_ID: "1234567890123456789" });
+    expect(worker!.environment).toEqual({ GUILD_ID: "1234567890123456789" });
+    // Ordinary integers still reach the fields that read them as numbers.
+    expect(bot!.ports).toEqual(["3000"]);
+    expect(bot!.advanced?.resources).toEqual({ memoryMb: 1024 });
+  });
 });
 
 describe("parseComposeFile - mandatory variable operators (:? and ?)", () => {
