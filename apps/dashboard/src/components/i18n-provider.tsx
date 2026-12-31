@@ -7,6 +7,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -95,12 +96,19 @@ export function I18nProvider({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Locale whose dictionary is in `t`. The server already sent the initial one
+  // with the page, so mount must not download every namespace a second time.
+  const loadedLocale = useRef<Locale>(initialDictionary ? initialLocale : defaultLocale);
+
   // Reload the dictionary when the locale changes at runtime (base resolves
-  // instantly; the initial locale is already seeded above so mount is a no-op).
+  // instantly).
   useEffect(() => {
+    if (loadedLocale.current === locale) return;
     let alive = true;
     void loadDictionary(locale).then((d) => {
-      if (alive) setT(d);
+      if (!alive) return;
+      loadedLocale.current = locale;
+      setT(d);
     });
     return () => {
       alive = false;
