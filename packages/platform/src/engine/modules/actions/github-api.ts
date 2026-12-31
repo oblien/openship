@@ -6,6 +6,7 @@ import { ghFetchPublic } from "../github/github.http";
 import { githubFetch, type GitHubFetchOptions } from "../github/github.auth";
 
 const identifier = z.number().int().positive().safe();
+const pageSchema = z.object({ total_count: z.int().nonnegative() });
 const timestamp = z.string().datetime({ offset: true }).nullable();
 const repository = z.object({
   id: identifier,
@@ -123,6 +124,24 @@ export class GitHubActionsApi {
       );
     return result.data;
   }
+  /** A partial listing cannot establish that a job or registration disappeared. */
+  private async listAll<Page extends z.infer<typeof pageSchema>, Item>(
+    path: string,
+    schema: z.ZodType<Page>,
+    items: (page: Page) => Item[],
+    message: string,
+    code: string,
+  ): Promise<Item[]> {
+    const result: Item[] = [];
+    for (let page = 1; page <= 100; page++) {
+      const batch = await this.request(`${path}?per_page=100&page=${page}`, schema);
+      const rows = items(batch);
+      result.push(...rows);
+      if (result.length >= batch.total_count) return result;
+      if (!rows.length) break;
+    }
+    throw new AppError(message, 502, code);
+  }
   async matchingRefs(name: string) {
     const result: string[] = [];
     for (const kind of ["heads", "tags"]) {
@@ -167,18 +186,11 @@ export class GitHubActionsApi {
       created_at: z.string(),
       expires_at: z.string(),
     });
-    const result: z.infer<typeof schema>[] = [];
-    for (let page = 1; page <= 100; page++) {
-      const batch = await this.request(
-        `/actions/runs/${encodeURIComponent(runId)}/artifacts?per_page=100&page=${page}`,
-        z.object({ total_count: z.number(), artifacts: z.array(schema) }),
-      );
-      result.push(...batch.artifacts);
-      if (result.length >= batch.total_count) return result;
-    }
-    throw new AppError(
+    return this.listAll(
+      `/actions/runs/${encodeURIComponent(runId)}/artifacts`,
+      pageSchema.extend({ artifacts: z.array(schema) }),
+      (page) => page.artifacts,
       "GitHub artifact listing is incomplete",
-      502,
       "ACTIONS_GITHUB_RESPONSE_INVALID",
     );
   }
@@ -216,23 +228,16 @@ export class GitHubActionsApi {
     return (
       await this.request(
         `/actions/workflows/${encodeURIComponent(workflowId)}/runs?per_page=100&page=${page}`,
-        z.object({ total_count: z.number(), workflow_runs: z.array(githubRunSchema) }),
+        pageSchema.extend({ workflow_runs: z.array(githubRunSchema) }),
       )
     ).workflow_runs;
   }
   async jobs(runId: string, attempt: number) {
-    const jobs: GitHubWorkflowJob[] = [];
-    for (let page = 1; page <= 100; page++) {
-      const batch = await this.request(
-        `/actions/runs/${encodeURIComponent(runId)}/attempts/${attempt}/jobs?per_page=100&page=${page}`,
-        z.object({ total_count: z.number(), jobs: z.array(githubJobSchema) }),
-      );
-      jobs.push(...batch.jobs);
-      if (jobs.length >= batch.total_count) return jobs;
-    }
-    throw new AppError(
-      "This GitHub run has too many jobs to synchronize in one request",
-      502,
+    return this.listAll(
+      `/actions/runs/${encodeURIComponent(runId)}/attempts/${attempt}/jobs`,
+      pageSchema.extend({ jobs: z.array(githubJobSchema) }),
+      (page) => page.jobs,
+      "GitHub job listing is incomplete",
       "ACTIONS_GITHUB_JOBS_INCOMPLETE",
     );
   }
@@ -265,18 +270,11 @@ export class GitHubActionsApi {
       busy: z.boolean(),
       labels: z.array(z.object({ name: z.string() })),
     });
-    const runners: z.infer<typeof schema>[] = [];
-    for (let page = 1; page <= 100; page++) {
-      const batch = await this.request(
-        `/actions/runners?per_page=100&page=${page}`,
-        z.object({ total_count: z.number(), runners: z.array(schema) }),
-      );
-      runners.push(...batch.runners);
-      if (runners.length >= batch.total_count) return runners;
-    }
-    throw new AppError(
+    return this.listAll(
+      "/actions/runners",
+      pageSchema.extend({ runners: z.array(schema) }),
+      (page) => page.runners,
       "GitHub runner registration could not be reconciled",
-      502,
       "ACTIONS_GITHUB_RUNNERS_INCOMPLETE",
     );
   }
