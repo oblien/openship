@@ -2702,6 +2702,11 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     const current = enrolledMailEngine(repaired)!;
     transport.mockResolvedValueOnce(lost("A database error"));
     await expect(engineResponse(current, "/status")).rejects.toMatchObject({ statusCode: 502 });
+    transport.mockResolvedValueOnce(new Response("SSH connection lost", { status: 500 }));
+    await expect(engineResponse(current, "/status")).rejects.toMatchObject({
+      statusCode: 502,
+      message: "Your mail engine could not complete this operation.",
+    });
     expect(issueSsh).toHaveBeenCalledTimes(beforeReconnect + 2);
     // Rechecking the same active ticket makes no worker changes. Never replay a
     // mutation, or loop if the replacement connection also fails.

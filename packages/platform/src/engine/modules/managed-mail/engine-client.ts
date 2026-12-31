@@ -51,7 +51,10 @@ export async function sharedMailTarget(
 // The installer reports SSH transport failures in the JSON error field.
 // Other worker failures must never trigger a credential refresh.
 async function installerDisconnected(response: Response) {
-  const body: unknown = await response.json().catch(() => null);
+  const body: unknown = await response.json().catch(() => {
+    // diagnostics-ignore: an unreadable worker response keeps the redacted 502 and cannot trigger SSH renewal.
+    return null;
+  });
   if (!body || typeof body !== "object" || !("error" in body)) return false;
   const { error } = body;
   return typeof error === "string" && (
