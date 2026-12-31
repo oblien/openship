@@ -78,6 +78,10 @@ export function aggregateActionJobs(jobs: ActionJob[]): ActionNeedsResult {
   return { result, outputs };
 }
 
+function jobFailure(error: unknown) {
+  return { status: "failure" as const, error: safeErrorMessage(error), finishedAt: new Date() };
+}
+
 /** Short durable ticks; jobs execute remotely and survive this controller's lifetime. */
 export class ActionController {
   private readonly owner = `actions-${randomUUID()}`;
@@ -290,22 +294,11 @@ export class ActionController {
           (job) => job.jobKey === key,
         )!;
         await repo.updateJob(run.organizationId, failed.id, this.owner, {
-          status: "failure",
-          error: safeErrorMessage(error),
-          finishedAt: new Date(),
+          ...jobFailure(error),
           cleanedAt: new Date(),
         });
       }
     }
-  }
-
-  private failJob(job: ActionJob, error: unknown) {
-    this.ports.reportError(error, { runId: job.runId, jobId: job.id });
-    return this.ports.repo.updateJob(job.organizationId, job.id, this.owner, {
-      status: "failure",
-      error: safeErrorMessage(error),
-      finishedAt: new Date(),
-    });
   }
 
   private async reconcileJob(run: ActionRun, job: ActionJob, signal?: AbortSignal): Promise<void> {
@@ -429,7 +422,8 @@ export class ActionController {
             try {
               this.validateResult(snapshot.result);
             } catch (error) {
-              await this.failJob(job, error);
+              this.ports.reportError(error, { runId: run.id, jobId: job.id });
+              await update(jobFailure(error));
               job = (await repo.job(org, job.id))!;
             }
           }
@@ -597,7 +591,8 @@ export class ActionController {
         });
       }
     } catch (error) {
-      await this.failJob(job, error);
+      this.ports.reportError(error, { runId: run.id, jobId: job.id });
+      await update(jobFailure(error));
       // The next tick cancels and drains any children already started.
     }
   }
