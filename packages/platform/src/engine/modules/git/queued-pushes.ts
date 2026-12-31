@@ -7,7 +7,10 @@ import { captureExecutionAuthority } from "../../lib/execution-authority";
 import { notification } from "../../lib/notification-dispatcher";
 import { nativeJobsEnabled } from "../../native/execution-policy";
 import { projectRepository } from "./provider";
-import { automaticDeploymentIntent } from "../deployments/automatic-deployment-intent";
+import {
+  automaticDeploymentIntent,
+  automaticDeploymentTarget,
+} from "../deployments/automatic-deployment-intent";
 
 export function notifyAutoDeployFailed(project: Project, err: unknown): void {
   notification.emit({
@@ -41,12 +44,8 @@ export async function queueBlockedPush(
       id: generateId("adep"),
       organizationId: project.organizationId,
       projectId: project.id,
-      revision,
-      ref: `refs/heads/${branch}`,
-      requirements: {},
+      ...automaticDeploymentTarget(branch, revision, head),
       authority: await captureExecutionAuthority(ctx),
-      status: head === revision ? "waiting" : "superseded",
-      error: head === revision ? null : "This push is older than the current repository branch.",
       createdAt: receivedAt,
       intent: {
         ...automaticDeploymentIntent(input),
