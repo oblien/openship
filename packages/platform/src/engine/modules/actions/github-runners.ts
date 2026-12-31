@@ -153,6 +153,13 @@ function requestFor(
   };
 }
 
+// Match the official runner gate before using a missing run to free demand.
+function githubIdentifier(value: string) {
+  return (
+    typeof value === "string" && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value))
+  );
+}
+
 /** The supervisor has received GitHub's job but has not started Runner.Worker.
  * Verify the actual assignment, including jobs routed to this registration
  * instead of its original demand. No workflow-supplied environment is trusted. */
@@ -162,9 +169,14 @@ async function admitAssignment(
 ) {
   if (
     !/^[a-f0-9]{64}$/.test(request.id) ||
+    !githubIdentifier(request.runId) ||
+    !githubIdentifier(request.repositoryId) ||
+    !Number.isSafeInteger(request.attempt) ||
+    request.attempt < 1 ||
+    typeof request.repository !== "string" ||
     request.repository.toLowerCase() !== `${session.repoOwner}/${session.repoName}`
   )
-    return false;
+    throw new AppError("Invalid GitHub runner assignment", 409, "ACTIONS_GITHUB_IDENTITY_MISMATCH");
   if (session.admissionId) {
     if (session.admissionId !== request.id || !session.admittedJobId) return false;
     const job = await repos.actions.job(session.organizationId, session.admittedJobId);
@@ -189,11 +201,16 @@ async function admitAssignment(
   const api = new GitHubActionsApi(sourceContext, session.repoOwner, session.repoName);
   const remote = await api.run(request.runId);
   if (
+    String(remote.id) !== request.runId ||
     String(remote.repository.id) !== request.repositoryId ||
-    remote.run_attempt !== request.attempt ||
-    remote.status === "completed"
+    remote.run_attempt !== request.attempt
   )
-    return false;
+    throw new AppError(
+      "GitHub returned a different assignment",
+      502,
+      "ACTIONS_GITHUB_IDENTITY_MISMATCH",
+    );
+  if (remote.status === "completed") return false;
   const workflow = (await repos.actions.listWorkflows(session.organizationId)).find(
     (row) =>
       row.controller === "github" &&
@@ -231,13 +248,40 @@ async function admitAssignment(
   );
 }
 
-async function assignedToAnotherRun(
+/** The caller saves a refusal before delivery. While the supervisor is still
+ * waiting for the decision, a recorded failure is final even if GitHub recovers. */
+async function decideAssignment(
   session: ActionRunnerSession,
   request: ActionGitHubAdmissionRequest,
 ) {
-  const job = await repos.actions.job(session.organizationId, session.demandJobId);
-  const run = job && (await repos.actions.run(session.organizationId, job.runId));
-  return !!run?.github && run.github.id !== request.runId;
+  if (session.error !== null) return { allow: false };
+  let error =
+    "GitHub assigned a run that is not approved for this destination. It was blocked before workflow code executed.";
+  try {
+    const allowed = await admitAssignment(session, request);
+    if (allowed === null) return null;
+    if (allowed) return { allow: true };
+  } catch (cause) {
+    if (observationUnavailable(cause)) throw cause;
+    error = safeErrorMessage(cause);
+    diagnostics.warn(
+      "actions/github-runners",
+      "GitHub runner assignment could not be verified",
+      cause,
+      { sessionId: session.id },
+    );
+    if (cause instanceof AppError && cause.code === "ACTIONS_GITHUB_IDENTITY_MISMATCH")
+      return { allow: false, refusal: { error } };
+  }
+  // Keep a failed original demand blocked until an explicit rerun. Only a
+  // different run may free it for another potentially billable registration.
+  if (!session.admissionId) {
+    const job = await repos.actions.job(session.organizationId, session.demandJobId);
+    const run = job && (await repos.actions.run(session.organizationId, job.runId));
+    if (run?.github && run.github.id !== request.runId)
+      return { allow: false, refusal: { admissionId: request.id, error } };
+  }
+  return { allow: false, refusal: { error } };
 }
 
 type RunnerRegistrations = Map<string, Promise<Awaited<ReturnType<GitHubActionsApi["runners"]>>>>;
@@ -314,6 +358,10 @@ async function reconcileSession(
   );
   if (!session) return;
   const org = session.organizationId;
+  const reportDemandError = async (row: ActionRunnerSession, error: string) => {
+    if (!row.admissionId || row.admittedJobId === row.demandJobId)
+      await repos.actions.workflowError(org, row.workflowId, error);
+  };
   let lost = false;
   const timer = setInterval(() => {
     void repos.actions
@@ -465,38 +513,12 @@ async function reconcileSession(
         snapshot.state === "running" &&
         session.state !== "stopping"
       ) {
-        let allowed: boolean | null;
-        let refusal =
-          "GitHub assigned a run that is not approved for this destination. It was blocked before workflow code executed.";
-        try {
-          allowed = await admitAssignment(session, snapshot.githubAdmission);
-        } catch (error) {
-          if (observationUnavailable(error)) throw error;
-          // Refuse explicitly, or GitHub leaves the job running until it times out.
-          allowed = false;
-          refusal = safeErrorMessage(error);
-          diagnostics.warn(
-            "actions/github-runners",
-            "GitHub runner assignment could not be verified",
-            error,
-            { sessionId: session.id },
-          );
-        }
+        const decision = await decideAssignment(session, snapshot.githubAdmission);
+        if (!decision) return;
+        if (decision.refusal) await update(decision.refusal);
         if (signal?.aborted || lost) return;
-        if (allowed === null) return;
-        // Another run's refusal must not block this session's own demand.
-        if (
-          !allowed &&
-          !session.admissionId &&
-          (await assignedToAnotherRun(session, snapshot.githubAdmission))
-        )
-          await update({ admissionId: snapshot.githubAdmission.id });
-        await worker.admitGitHub(binary, directory, snapshot.githubAdmission.id, allowed);
-        if (!allowed)
-          await update({
-            state: "stopping",
-            error: refusal,
-          });
+        await worker.admitGitHub(binary, directory, snapshot.githubAdmission.id, decision.allow);
+        if (!decision.allow) await update({ state: "stopping" });
         return;
       }
       if (snapshot.state === "idle" && session.state !== "stopping") {
@@ -572,7 +594,7 @@ async function reconcileSession(
           registration: null,
           error: error ?? null,
         });
-        if (error) await repos.actions.workflowError(org, workflow.id, error);
+        if (error) await reportDemandError(session, error);
         await cleanup();
       }
     } finally {
@@ -625,11 +647,7 @@ async function reconcileSession(
         }
       }
       if (workflow && failed)
-        await repos.actions.workflowError(
-          org,
-          workflow.id,
-          session.error ?? safeErrorMessage(error),
-        );
+        await reportDemandError(session, session.error ?? safeErrorMessage(error));
     }
     diagnostics.warn("actions/github-runners", "GitHub runner reconciliation failed", error, {
       sessionId: candidate.id,

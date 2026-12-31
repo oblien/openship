@@ -448,6 +448,12 @@ describe("GitHub-owned workflows", () => {
     expect(
       await repo.reserveRunnerSession({ ...forOther, id: generateId("session") }),
     ).toBeUndefined();
+    // A worker waiting for delivery of a refusal cannot serve the other job.
+    await connection.db
+      .update(schema.actionRunnerSession)
+      .set({ admissionId: "c".repeat(64), error: "Assignment refused" })
+      .where(eq(schema.actionRunnerSession.id, f.session.id));
+    expect(await repo.reserveRunnerSession(forOther)).toBeTruthy();
   });
   it.each(["unlisted", "stale approval", "unsupported job", "eligible"] as const)(
     "uses only eligible spare registrations (%s)",
@@ -775,9 +781,12 @@ describe("GitHub-owned workflows", () => {
         id: generateId("session"),
         runnerName: `openship-${generateId("runner")}`,
       });
-      expect(await repo.reserveRunnerSession(next())).toBeTruthy();
-      // The replacement is the job's own registration, so it still blocks a third.
-      expect(await repo.reserveRunnerSession(next())).toBeUndefined();
+      const reservations = await Promise.all([
+        repo.reserveRunnerSession(next()),
+        repo.reserveRunnerSession(next()),
+      ]);
+      // Two slots remain, but only one may serve the waiting job.
+      expect(reservations.filter(Boolean)).toHaveLength(1);
     },
   );
 });

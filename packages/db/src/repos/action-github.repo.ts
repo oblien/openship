@@ -27,6 +27,12 @@ export function githubActionJobId(org: string, id: string) {
 }
 
 export function createActionGitHubRepo(db: Database) {
+  // Match action_runner_session_demand_unique. A refused foreign assignment
+  // has an admission ID but no admitted job. Its errors stay on that session.
+  const holdsDemand = or(
+    isNull(actionRunnerSession.admissionId),
+    eq(actionRunnerSession.admittedJobId, actionRunnerSession.demandJobId),
+  );
   // Epoch zero is the initial import. Only explicit refreshes get priority.
   const requestedAt = new Date(-1);
   const eligible = () => or(
@@ -194,6 +200,7 @@ export function createActionGitHubRepo(db: Database) {
             and(
               eq(actionRunnerSession.organizationId, org),
               eq(actionRunnerSession.workflowId, id),
+              holdsDemand,
               sql`${actionRunnerSession.error} IS NOT NULL`,
               isNull(actionJob.finishedAt),
             ),
@@ -567,9 +574,6 @@ export function createActionGitHubRepo(db: Database) {
         )
           return;
         // A provisioning failure needs explicit retry/rerun, never a paid VM loop.
-        // Registrations match by label, so GitHub may hand a session another
-        // queued job. That session no longer serves this demand, nor do its errors.
-        // Keep in step with action_runner_session_demand_unique.
         const [previous] = await tx
           .select()
           .from(actionRunnerSession)
@@ -577,10 +581,7 @@ export function createActionGitHubRepo(db: Database) {
             and(
               eq(actionRunnerSession.organizationId, value.organizationId),
               eq(actionRunnerSession.demandJobId, value.demandJobId),
-              or(
-                isNull(actionRunnerSession.admissionId),
-                eq(actionRunnerSession.admittedJobId, value.demandJobId),
-              ),
+              holdsDemand,
               or(
                 isNull(actionRunnerSession.cleanedAt),
                 sql`${actionRunnerSession.error} IS NOT NULL`,
@@ -614,7 +615,8 @@ export function createActionGitHubRepo(db: Database) {
               eq(actionRunnerSession.repoOwner, value.repoOwner),
               eq(actionRunnerSession.repoName, value.repoName),
               inArray(actionRunnerSession.state, ["preparing", "listening"]),
-              isNull(actionRunnerSession.admittedJobId),
+              isNull(actionRunnerSession.admissionId),
+              isNull(actionRunnerSession.error),
               isNull(actionRunnerSession.cancelRequestedAt),
               isNull(actionRunnerSession.cleanedAt),
               or(sql`${actionJob.status} <> 'queued'`, sql`${actionJob.finishedAt} IS NOT NULL`),

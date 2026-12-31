@@ -475,26 +475,35 @@ describe("official GitHub runner reconciliation", () => {
     expect((await f.get())?.state).toBe("stopping");
   });
 
-  it.each(["repository", "repositoryId", "attempt", "workflow", "completed", "nonce"])(
-    "denies a mismatched %s before starting workflow code",
-    async (mismatch) => {
-      const f = await assignmentFixture();
-      if (mismatch === "repository") f.request.repository = "other/repository";
-      if (mismatch === "repositoryId") f.remote.repository.id = 99;
-      if (mismatch === "attempt") f.remote.run_attempt = 2;
-      if (mismatch === "workflow") f.remote.workflow_id = 99;
-      if (mismatch === "completed") f.remote.status = "completed";
-      if (mismatch === "nonce") f.request.id = "invalid";
-      await reconcileGitHubRunners();
-      expect(f.admit).toHaveBeenCalledExactlyOnceWith(
-        "/worker",
-        "/jobs/owned",
-        f.request.id,
-        false,
-      );
-      expect(await f.get()).toMatchObject({ state: "stopping", admittedJobId: null });
-    },
-  );
+  it.each([
+    "repository",
+    "repositoryId",
+    "run",
+    "attempt",
+    "workflow",
+    "completed",
+    "nonce",
+    "malformed run",
+  ])("denies a mismatched %s before starting workflow code", async (mismatch) => {
+    const f = await assignmentFixture();
+    // A different run ID alone cannot release the original reservation.
+    if (mismatch !== "workflow" && mismatch !== "completed") f.request.runId = "43";
+    if (mismatch !== "run") f.remote.id = Number(f.request.runId);
+    if (mismatch === "repository") f.request.repository = "other/repository";
+    if (mismatch === "repositoryId") f.remote.repository.id = 99;
+    if (mismatch === "attempt") f.remote.run_attempt = 2;
+    if (mismatch === "workflow") f.remote.workflow_id = 99;
+    if (mismatch === "completed") f.remote.status = "completed";
+    if (mismatch === "nonce") f.request.id = "invalid";
+    if (mismatch === "malformed run") f.request.runId = "invalid";
+    await reconcileGitHubRunners();
+    expect(f.admit).toHaveBeenCalledExactlyOnceWith("/worker", "/jobs/owned", f.request.id, false);
+    expect(await f.get()).toMatchObject({
+      state: "stopping",
+      admissionId: null,
+      admittedJobId: null,
+    });
+  });
 
   it.each([true, false])(
     "evaluates the actual workflow when GitHub assigns another matching job (approved: %s)",
@@ -555,11 +564,31 @@ describe("official GitHub runner reconciliation", () => {
     },
   );
 
+  it("retries a lost refusal without changing the decision when GitHub recovers", async () => {
+    const f = await assignmentFixture();
+    state.run.mockRejectedValueOnce(Object.assign(new Error("Not Found"), { status: 404 }));
+    f.admit.mockRejectedValueOnce(Object.assign(new Error("offline"), { code: "ECONNRESET" }));
+    await reconcileGitHubRunners();
+    await reconcileGitHubRunners();
+    expect(f.admit.mock.calls.map((args) => args[3])).toEqual([false, false]);
+    expect(await f.get()).toMatchObject({ state: "stopping", admittedJobId: null });
+  });
+
+  it.each([429, 503])("keeps the same runner pending during GitHub HTTP %i", async (status) => {
+    const f = await assignmentFixture();
+    state.run.mockRejectedValueOnce(Object.assign(new Error("unavailable"), { status }));
+    await reconcileGitHubRunners();
+    expect(f.admit).not.toHaveBeenCalled();
+    expect(await f.get()).toMatchObject({ state: "running", error: null, admissionId: null });
+    await reconcileGitHubRunners();
+    expect(f.admit).toHaveBeenCalledExactlyOnceWith("/worker", "/jobs/owned", f.request.id, true);
+  });
+
   it.each([
-    ["another run's missing run", "43", "missing"],
-    ["another run's refusal", "43", "refused"],
-    ["its own run's missing run", "1", "missing"],
-  ] as const)("frees the demand only after %s", async (_name, runId, failure) => {
+    ["a missing run", "43", "missing"],
+    ["a refused run", "43", "refused"],
+    ["a missing original run", "1", "missing"],
+  ] as const)("attributes the failure correctly for %s", async (_name, runId, failure) => {
     const f = await assignmentFixture();
     await connection.db
       .update(schema.actionJob)
@@ -572,6 +601,7 @@ describe("official GitHub runner reconciliation", () => {
       .set({ github: { ...run.github!, actor: { provider: "github", id: "42", login: "owner" } } })
       .where(eq(schema.actionRun.id, f.runId));
     f.request.runId = runId;
+    f.remote.id = Number(runId);
     if (failure === "missing")
       state.run.mockRejectedValue(Object.assign(new Error("Not Found"), { status: 404 }));
     else f.remote.status = "completed";
@@ -579,6 +609,8 @@ describe("official GitHub runner reconciliation", () => {
     f.admit.mockRejectedValueOnce(Object.assign(new Error("offline"), { code: "ECONNRESET" }));
     await reconcileGitHubRunners();
     expect((await f.get())?.state).toBe("running");
+    // A refused worker still uses its Cloud allocation until cleanup.
+    expect(await repo.runnerSessions(f.org)).toHaveLength(1);
     await reconcileGitHubRunners();
     expect(f.admit).toHaveBeenCalledTimes(2);
     expect(f.admit).toHaveBeenLastCalledWith("/worker", "/jobs/owned", f.request.id, false);
@@ -604,6 +636,11 @@ describe("official GitHub runner reconciliation", () => {
     // The same sweep reserves a new registration for the waiting job.
     const sessions = await repo.runnerSessions(f.org);
     expect(sessions.map((row) => row.demandJobId)).toEqual(runId === "43" ? [f.jobId] : []);
+    const expected = runId === "43" ? null : "Assignment refused";
+    expect((await repo.workflow(f.org, f.workflow.id))?.lastError).toBe(expected);
+    expect(await repo.claimGitHubSync(f.org, f.workflow.id, "sync")).toBeTruthy();
+    await repo.finishGitHubSync(f.org, f.workflow.id, "sync", null);
+    expect((await repo.workflow(f.org, f.workflow.id))?.lastError).toBe(expected);
   });
 
   it("rejects revoked access even after the registration has accepted a job", async () => {
