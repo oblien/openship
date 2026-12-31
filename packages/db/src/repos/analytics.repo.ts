@@ -1,5 +1,6 @@
 import { eq, and, gte, lte, lt, desc, sql, type SQLWrapper } from "drizzle-orm";
 import type { Database } from "../client";
+import { affectedRows } from "../affected-rows";
 import { serverAnalytics, serverAnalyticsGeo } from "../schema";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -201,20 +202,18 @@ export function createAnalyticsRepo(db: Database) {
 
     /** Delete minute buckets older than `beforeMinute` (epoch minutes). */
     async pruneBuckets(beforeMinute: number): Promise<number> {
-      const rows = await db
+      const result = await db
         .delete(serverAnalytics)
-        .where(lt(serverAnalytics.minute, beforeMinute))
-        .returning();
-      return rows.length;
+        .where(lt(serverAnalytics.minute, beforeMinute));
+      return affectedRows(result);
     },
 
     /** Delete daily rollups older than `beforeDay` ("YYYYMMDD"). */
     async pruneGeo(beforeDay: string): Promise<number> {
-      const rows = await db
+      const result = await db
         .delete(serverAnalyticsGeo)
-        .where(lt(serverAnalyticsGeo.day, beforeDay))
-        .returning();
-      return rows.length;
+        .where(lt(serverAnalyticsGeo.day, beforeDay));
+      return affectedRows(result);
     },
   };
 }

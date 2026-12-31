@@ -1,6 +1,7 @@
 import { and, desc, eq, lt, or, inArray, isNull, isNotNull, sql } from "drizzle-orm";
 import { generateId } from "@repo/core";
 import type { Database } from "../client";
+import { affectedRows } from "../affected-rows";
 import { webhookDelivery } from "../schema";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -160,11 +161,10 @@ export function createWebhookDeliveryRepo(db: Database) {
 
     /** Delete rows older than `cutoff` (retention). Returns rows deleted. */
     async pruneOlderThan(cutoff: Date): Promise<number> {
-      const rows = await db
+      const result = await db
         .delete(webhookDelivery)
-        .where(lt(webhookDelivery.receivedAt, cutoff))
-        .returning();
-      return rows.length;
+        .where(lt(webhookDelivery.receivedAt, cutoff));
+      return affectedRows(result);
     },
   };
 }

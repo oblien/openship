@@ -1,6 +1,7 @@
 import { and, desc, eq, isNull, isNotNull, lt, lte, sql, inArray, or, ne, notExists } from "drizzle-orm";
 import { generateId } from "@repo/core";
 import type { Database } from "../client";
+import { affectedRows } from "../affected-rows";
 import { serviceIncident, project, deployment, service, serviceDeployment, type IncidentKind } from "../schema";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -343,24 +344,22 @@ export function createServiceIncidentRepo(db: Database) {
 
     /** Clear only this organization's resolved history observed before the cutoff. */
     async clearResolvedByOrg(organizationId: string, cutoff: Date): Promise<number> {
-      const rows = await db
+      const result = await db
         .delete(serviceIncident)
         .where(and(
           eq(serviceIncident.organizationId, organizationId),
           eq(serviceIncident.status, "resolved"),
           lte(serviceIncident.resolvedAt, cutoff),
-        ))
-        .returning();
-      return rows.length;
+        ));
+      return affectedRows(result);
     },
 
     /** Retention: drop resolved history past the cutoff. Open rows are never pruned. */
     async deleteResolvedOlderThan(cutoff: Date): Promise<number> {
-      const rows = await db
+      const result = await db
         .delete(serviceIncident)
-        .where(and(eq(serviceIncident.status, "resolved"), lt(serviceIncident.resolvedAt, cutoff)))
-        .returning();
-      return rows.length;
+        .where(and(eq(serviceIncident.status, "resolved"), lt(serviceIncident.resolvedAt, cutoff)));
+      return affectedRows(result);
     },
   };
 }
