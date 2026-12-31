@@ -15,6 +15,7 @@ import {
   actionContainerPlatform,
   actionDockerPlatforms,
   actionRunnerMismatch,
+  httpErrorStatus,
   safeErrorMessage,
 } from "@repo/core";
 import { repos, type ActionRun, type ActionJob, type ActionRunner } from "@repo/db";
@@ -277,7 +278,7 @@ export async function openCloudActionWorker(
     if (
       firstRequest &&
       !job.providerWorkspaceId &&
-      [400, 402, 403, 404, 422].includes(httpStatus(error))
+      [400, 402, 403, 404, 422].includes(httpErrorStatus(error))
     ) {
       // The SDK sends this create once (no automatic POST retry). A definitive
       // rejection of that first request creates nothing. After an uncertain
@@ -409,10 +410,5 @@ export async function removeCloudActionWorker(
 }
 
 function isMissing(error: unknown): boolean {
-  return httpStatus(error) === 404;
-}
-
-function httpStatus(error: unknown): number {
-  if (!error || typeof error !== "object") return 0;
-  return Number("status" in error ? error.status : "statusCode" in error ? error.statusCode : 0);
+  return httpErrorStatus(error) === 404;
 }

@@ -52,7 +52,7 @@ vi.mock("./github-api", () => ({
     run = state.run;
   },
 }));
-import { reconcileGitHubRunners, requestsOpenshipRunner } from "./github-runners";
+import { reconcileGitHubRunners } from "./github-runners";
 let connection: DatabaseConnection;
 let repo: ReturnType<typeof createRepositories>["actions"];
 beforeAll(async () => {
@@ -204,6 +204,7 @@ async function fixture(finished = true, destination: "cloud" | "server" = "cloud
       actor: "owner",
       github: {
         id: "1",
+        repositoryId: "10",
         workflowId: "1",
         url: "https://github.com/owner/test/actions/runs/1",
         status: "queued",
@@ -505,6 +506,44 @@ describe("official GitHub runner reconciliation", () => {
     });
   });
 
+  it("checks the repository with GitHub again for a pre-upgrade approval", async () => {
+    const f = await assignmentFixture();
+    await reconcileGitHubRunners();
+    const run = (await repo.run(f.org, f.runId))!;
+    await connection.db
+      .update(schema.actionRun)
+      .set({ github: { ...run.github!, repositoryId: undefined } })
+      .where(eq(schema.actionRun.id, f.runId));
+    f.request.repositoryId = "11";
+    await reconcileGitHubRunners();
+    expect(state.run).toHaveBeenCalledTimes(2);
+    expect(f.admit).toHaveBeenLastCalledWith("/worker", "/jobs/owned", f.request.id, false);
+  });
+
+  it.each([{ runId: "2" }, { attempt: 2 }, { repositoryId: "11" }])(
+    "does not replay an approval for a changed assignment %j",
+    async (changed) => {
+      const f = await assignmentFixture();
+      await reconcileGitHubRunners();
+      expect(f.admit).toHaveBeenLastCalledWith("/worker", "/jobs/owned", f.request.id, true);
+      Object.assign(f.request, changed);
+      await reconcileGitHubRunners();
+      expect(f.admit).toHaveBeenLastCalledWith("/worker", "/jobs/owned", f.request.id, false);
+    },
+  );
+
+  it("does not admit a non-string nonce that coerces to the expected hex format", async () => {
+    const f = await assignmentFixture();
+    Object.assign(f.request, { id: [f.request.id] });
+    await reconcileGitHubRunners();
+    expect(state.run).not.toHaveBeenCalled();
+    expect(await f.get()).toMatchObject({
+      state: "stopping",
+      admissionId: null,
+      admittedJobId: null,
+    });
+  });
+
   it.each([true, false])(
     "evaluates the actual workflow when GitHub assigns another matching job (approved: %s)",
     async (approved) => {
@@ -656,11 +695,6 @@ describe("official GitHub runner reconciliation", () => {
     expect((await f.get())?.admittedJobId).toBeNull();
   });
 
-  it("allocates only explicitly opted-in labels", () => {
-    expect(requestsOpenshipRunner(["ubuntu-latest"])).toBe(false);
-    expect(requestsOpenshipRunner(["self-hosted", "linux"])).toBe(false);
-    expect(requestsOpenshipRunner(["SELF-HOSTED", "Openship", "linux"])).toBe(true);
-  });
   it("resumes asynchronous VM deletion without reconnecting or releasing capacity early", async () => {
     const f = await fixture();
     state.remove.mockResolvedValueOnce(false).mockResolvedValue(true);
@@ -790,9 +824,7 @@ describe("official GitHub runner reconciliation", () => {
         error: null,
         cancelRequestedAt: null,
         githubRunnerId: null,
-        ...(patch.server
-          ? { providerWorkspaceId: null, workerBinary: null, directory: null }
-          : {}),
+        ...(patch.server ? { providerWorkspaceId: null, workerBinary: null, directory: null } : {}),
       })
       .where(eq(schema.actionRunnerSession.id, f.id));
     state.open.mockReset();

@@ -15,6 +15,14 @@ export class AppError extends Error {
   }
 }
 
+/** Provider errors use status, while application errors use statusCode. */
+export function httpErrorStatus(error: unknown): number {
+  if (!error || typeof error !== "object") return 0;
+  const { status, statusCode } = error as { status?: unknown; statusCode?: unknown };
+  const value = status ?? statusCode;
+  return typeof value === "number" || typeof value === "string" ? Number(value) : 0;
+}
+
 export class NotFoundError extends AppError {
   constructor(resource: string, id?: string) {
     super(id ? `${resource} '${id}' not found` : `${resource} not found`, 404, "NOT_FOUND");

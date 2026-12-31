@@ -193,6 +193,7 @@ export async function synchronizeGitHubRun(
       controller: "github",
       github: {
         id: String(remote.id),
+        repositoryId: String(remote.repository.id),
         workflowId: String(remote.workflow_id),
         url: remote.html_url,
         status: remote.status,

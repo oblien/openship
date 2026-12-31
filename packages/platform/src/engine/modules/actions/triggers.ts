@@ -1,9 +1,14 @@
 import { createHash } from "node:crypto";
-import { requestsOpenshipRunner } from "./github-runner-labels";
 import { githubActionActor } from "./run-access";
 import { parseCron } from "../../lib/cron";
-import { githubActionRunId, repos } from "@repo/db";
-import { DEFAULT_GIT_PROVIDER, ValidationError, isFullCommitSha, safeErrorMessage } from "@repo/core";
+import { githubActionRunId, repos, type ActionWorkflow } from "@repo/db";
+import {
+  DEFAULT_GIT_PROVIDER,
+  ValidationError,
+  isFullCommitSha,
+  requestsOpenshipRunner,
+  safeErrorMessage,
+} from "@repo/core";
 import { diagnostics } from "@repo/core/diagnostics";
 import { nativeJobsEnabled } from "../../native/execution-policy";
 import { resolveExecutionAuthority } from "../../lib/execution-authority";
@@ -36,13 +41,11 @@ function queuedJobOwner(event: Record<string, unknown>) {
   };
 }
 
-/** Called only after the delivering GitHub App signature has been verified. */
-export async function enqueueActionWebhook(
-  eventName: string,
-  value: unknown,
-  delivery: string,
-  organizationIds?: readonly string[],
-): Promise<void> {
+async function recordTriggerFailure(workflow: ActionWorkflow, error: unknown) {
+  await repos.actions.workflowError(workflow.organizationId, workflow.id, safeErrorMessage(error));
+}
+
+function actionWebhook(eventName: string, value: unknown, delivery: string) {
   if (
     !nativeJobsEnabled() ||
     !delivery ||
@@ -52,18 +55,32 @@ export async function enqueueActionWebhook(
   const event = record(value);
   const installationId = record(event.installation).id;
   const ref = webhookRepository(event);
-  if (!ref || !Number.isSafeInteger(installationId)) return;
+  if (!ref || typeof installationId !== "number" || !Number.isSafeInteger(installationId)) return;
+  return { event, installationId, ref };
+}
+
+async function matchesInstallation(org: string, owner: string, installationId: number) {
+  const installation = await repos.gitInstallation.findByOrgAndOwner(org, owner);
+  return installation?.installationId === installationId;
+}
+
+/** Called only after the delivering GitHub App signature has been verified. */
+export async function enqueueActionWebhook(
+  eventName: string,
+  value: unknown,
+  delivery: string,
+  organizationIds?: readonly string[],
+): Promise<void> {
+  const payload = actionWebhook(eventName, value, delivery);
+  if (!payload) return;
+  const { event, installationId, ref } = payload;
   if (Buffer.byteLength(JSON.stringify(event)) > 2 * 1024 * 1024)
     throw new ValidationError("Actions webhook payload exceeds 2 MiB");
   const jobOwner = eventName === "workflow_job" ? queuedJobOwner(event) : undefined;
   if (eventName === "workflow_job" && !jobOwner) return;
   const owner = ref.namespace;
   for (const workflow of await repos.actions.matchingWorkflows(ref, organizationIds)) {
-    const installation = await repos.gitInstallation.findByOrgAndOwner(
-      workflow.organizationId,
-      owner,
-    );
-    if (installation?.installationId !== installationId) continue;
+    if (!(await matchesInstallation(workflow.organizationId, owner, installationId))) continue;
     // GitHub owns these runs and the reconciler polls them independently. A
     // webhook only needs to request an earlier poll; persisting its full body
     // once per imported workflow turns busy repositories into an unbounded
@@ -106,26 +123,15 @@ export async function dispatchActionWebhook(
   delivery: string,
   target: { organizationId: string; workflowId: string },
 ): Promise<void> {
-  if (
-    !nativeJobsEnabled() ||
-    !delivery ||
-    !["push", "pull_request", "check_run", "workflow_run", "workflow_job"].includes(eventName)
-  )
-    return;
-  const event = record(value);
+  const payload = actionWebhook(eventName, value, delivery);
+  if (!payload) return;
+  const { event, installationId, ref: repositoryRef } = payload;
   const repository = record(event.repository);
-  const installationId = record(event.installation).id;
-  const repositoryRef = webhookRepository(event);
-  if (!repositoryRef || !Number.isSafeInteger(installationId)) return;
   const { namespace: owner, name: repo } = repositoryRef;
   for (const workflow of await repos.actions.matchingWorkflows(repositoryRef, [target.organizationId])) {
     if (workflow.id !== target.workflowId)
       continue;
-    const installation = await repos.gitInstallation.findByOrgAndOwner(
-      workflow.organizationId,
-      owner,
-    );
-    if (installation?.installationId !== installationId) continue;
+    if (!(await matchesInstallation(workflow.organizationId, owner, installationId))) continue;
     try {
       const ctx = await resolveExecutionAuthority(
         workflow.authority,
@@ -290,11 +296,7 @@ export async function dispatchActionWebhook(
       });
       await repos.actions.workflowError(workflow.organizationId, workflow.id, null);
     } catch (error) {
-      await repos.actions.workflowError(
-        workflow.organizationId,
-        workflow.id,
-        safeErrorMessage(error),
-      );
+      await recordTriggerFailure(workflow, error);
       diagnostics.warn("actions/webhook", "Workflow trigger failed", error, {
         workflowId: workflow.id,
         delivery,
@@ -332,11 +334,7 @@ export async function dispatchActionSchedules(now = new Date()): Promise<void> {
         });
         await repos.actions.workflowError(workflow.organizationId, workflow.id, null);
       } catch (error) {
-        await repos.actions.workflowError(
-          workflow.organizationId,
-          workflow.id,
-          safeErrorMessage(error),
-        );
+        await recordTriggerFailure(workflow, error);
         diagnostics.warn("actions/schedule", "Workflow schedule failed", error, {
           workflowId: workflow.id,
         });

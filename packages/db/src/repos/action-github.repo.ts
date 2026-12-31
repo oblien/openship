@@ -302,6 +302,8 @@ export function createActionGitHubRepo(db: Database) {
             prior.workflowId !== workflow.id ||
             prior.revision !== value.revision ||
             prior.github?.id !== value.github.id ||
+            (prior.github.repositoryId !== undefined &&
+              prior.github.repositoryId !== value.github.repositoryId) ||
             prior.attempt !== value.attempt)
         )
           throw new Error("GitHub run identity changed");
@@ -568,9 +570,8 @@ export function createActionGitHubRepo(db: Database) {
           return;
         if (!actionRunnerAdmitted(workflow, run, runner)) return;
         if (
-          !runner ||
           (await actionRunnerAllocationCount(tx, value.organizationId, runner)) >=
-            runner.config.maxParallel
+          runner.config.maxParallel
         )
           return;
         // A provisioning failure needs explicit retry/rerun, never a paid VM loop.
@@ -708,18 +709,16 @@ export function createActionGitHubRepo(db: Database) {
           .for("update");
         if (
           !workflow ||
-          !runner?.enabled ||
+          !runner ||
           !run ||
           !job?.github ||
           !actionRunnerAdmitted(workflow, run, runner) ||
           run.admission?.key !== key ||
           workflow.owner !== session.repoOwner ||
           workflow.repo !== session.repoName ||
-          !workflow.runnerIds.includes(runner.id) ||
           job.github.runnerName !== session.runnerName ||
           job.github.runnerId !== session.githubRunnerId ||
           job.finishedAt ||
-          (run.untrusted && !runner.cloudPoolId) ||
           !job.spec ||
           actionRunnerMismatch(runner.capabilities, runner.config, job.spec)
         )
