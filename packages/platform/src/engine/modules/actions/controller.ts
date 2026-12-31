@@ -24,6 +24,7 @@ import {
 } from "./expressions";
 import { concreteJob, expandMatrix, record } from "./workflow";
 import { actionCallFrame, scopeActionJob, scopedActionRun } from "./reusable";
+import { processPending, startLeaseRenewal } from "./queue";
 
 export type ActionsRepository = ReturnType<typeof createActionsRepo>;
 export interface ActionExecution {
@@ -93,37 +94,22 @@ export class ActionController {
     const pending = await this.ports.repo.pendingRuns(50);
     // Each worker is one small reconciliation operation, not a resident task
     // per workflow. Database leases fence other API replicas.
-    for (let i = 0; i < pending.length && !signal?.aborted; i += 4)
-      await Promise.all(
-        pending.slice(i, i + 4).map((run) => this.reconcile(run.organizationId, run.id, signal)),
-      );
+    await processPending(pending, (run) => this.reconcile(run.organizationId, run.id, signal));
   }
 
   async reconcile(org: string, id: string, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted || this.running.has(id)) return;
     this.running.add(id);
     const repo = this.ports.repo;
-    let leaseLost = false;
-    let timer: ReturnType<typeof setInterval> | undefined;
+    let lease: ReturnType<typeof startLeaseRenewal> | undefined;
     try {
       let run = await repo.claimRun(org, id, this.owner);
-      if (!run) return;
-      if (run.controller === "github") {
-        await repo.releaseRun(org, id, this.owner);
-        return;
-      }
-      timer = setInterval(() => {
-        void repo
-          .claimRun(org, id, this.owner)
-          .then((value) => {
-            if (!value) leaseLost = true;
-          })
-          .catch((error) => {
-            leaseLost = true;
-            this.ports.reportError(error, { runId: id });
-          });
-      }, 15_000);
-      timer.unref?.();
+      if (!run || run.controller === "github") return;
+      lease = startLeaseRenewal(
+        () => repo.claimRun(org, id, this.owner),
+        (error) => this.ports.reportError(error, { runId: id }),
+        15_000,
+      );
       if (!run.finishedAt) {
         try {
           await this.ports.authorize(run);
@@ -149,7 +135,7 @@ export class ActionController {
       }
       let jobs = await repo.jobs(org, id);
       for (const job of jobs) {
-        if (leaseLost || signal?.aborted) return;
+        if (lease.lost || signal?.aborted) return;
         const siblingsFailed =
           job.spec?.failFast &&
           jobs.some(
@@ -195,7 +181,7 @@ export class ActionController {
         .updateRun(org, id, this.owner, { error: safeErrorMessage(error) })
         .catch((e) => this.ports.reportError(e, { runId: id }));
     } finally {
-      if (timer) clearInterval(timer);
+      await lease?.stop();
       await repo
         .releaseRun(org, id, this.owner)
         .catch((error) => this.ports.reportError(error, { runId: id }));

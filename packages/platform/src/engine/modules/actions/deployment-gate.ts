@@ -30,6 +30,7 @@ import {
 } from "./action.service";
 import { record } from "./workflow";
 import { assertRequiredPushWorkflow } from "./required-checks";
+import { isPermanentQueueError, processPending, startLeaseRenewal } from "./queue";
 import { authorization } from "../../lib/authorization";
 import { notifyAutoDeployFailed } from "../git/queued-pushes";
 
@@ -104,8 +105,7 @@ export class ActionDeploymentController {
   constructor(private readonly ports: ActionDeploymentPorts) {}
   async tick(now = new Date()) {
     const pending = await this.ports.repo.pendingActionDeployments(now);
-    for (let i = 0; i < pending.length; i += 4)
-      await Promise.all(pending.slice(i, i + 4).map((request) => this.reconcile(request, now)));
+    await processPending(pending, (request) => this.reconcile(request, now));
   }
   private async reconcile(candidate: ActionDeploymentRequest, now: Date) {
     const { repo } = this.ports;
@@ -116,26 +116,17 @@ export class ActionDeploymentController {
       now,
     );
     if (!request) return;
-    let lost = false;
-    const timer = setInterval(() => {
-      void repo
-        .renewActionDeployment(request.organizationId, request.id, this.owner)
-        .then((lease) => {
-          if (!lease) lost = true;
-        })
-        .catch((error) => {
-          lost = true;
-          this.ports.reportError(error, request);
-        });
-    }, 30_000);
-    timer.unref?.();
+    const lease = startLeaseRenewal(
+      () => repo.renewActionDeployment(request.organizationId, request.id, this.owner),
+      (error) => this.ports.reportError(error, request),
+    );
     const save = (
       status: ActionDeploymentRequest["status"],
       error: string | null,
       release = true,
       deploymentId?: string,
     ) =>
-      lost
+      lease.lost
         ? Promise.resolve(undefined)
         : repo.updateActionDeployment(
             request.organizationId,
@@ -212,18 +203,14 @@ export class ActionDeploymentController {
         error instanceof AppError &&
         ["ACTIONS_CHECKS_PENDING", "DEPLOYMENT_IN_PROGRESS"].includes(error.code ?? "");
       if (!waiting) this.ports.reportError(error, request);
-      const permanent =
-        error instanceof AppError &&
-        error.statusCode < 500 &&
-        ![408, 429].includes(error.statusCode) &&
-        !["ACTIONS_CHECKS_PENDING", "DEPLOYMENT_IN_PROGRESS"].includes(error.code ?? "");
+      const permanent = !waiting && isPermanentQueueError(error);
       const saved = await save(
         permanent ? "failed" : "waiting",
         waiting ? null : safeErrorMessage(error),
       );
       if (saved && permanent) this.ports.failed?.(request, error);
     } finally {
-      clearInterval(timer);
+      await lease.stop();
     }
   }
 }

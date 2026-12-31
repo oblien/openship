@@ -31,6 +31,7 @@ import { GitHubActionsApi } from "./github-api";
 import { openActionWorker, removeActionWorker } from "./worker-execution";
 import { refreshActionRunAdmission } from "./run-access";
 import { synchronizeGitHubRun } from "./github-sync";
+import { startLeaseRenewal } from "./queue";
 
 const owner = `github-runners-${randomUUID()}`;
 const idleMs = 10 * 60_000;
@@ -313,26 +314,19 @@ async function reconcileSession(
     if (!row.admissionId || row.admittedJobId === row.demandJobId)
       await repos.actions.workflowError(org, row.workflowId, error);
   };
-  let lost = false;
-  const timer = setInterval(() => {
-    void repos.actions
-      .claimRunnerSession(org, candidate.id, owner)
-      .then((row) => {
-        if (!row) lost = true;
-      })
-      .catch((error) => {
-        lost = true;
-        diagnostics.warn("actions/github-runners", "Runner session lease renewal failed", error, {
-          sessionId: candidate.id,
-        });
-      });
-  }, 30_000);
-  timer.unref?.();
+  const lease = startLeaseRenewal(
+    () => repos.actions.claimRunnerSession(org, candidate.id, owner),
+    (error) =>
+      diagnostics.warn("actions/github-runners", "Runner session lease renewal failed", error, {
+        sessionId: candidate.id,
+      }),
+  );
   const update = async (patch: Parameters<typeof repos.actions.updateRunnerSession>[3]) => {
-    if (lost) throw new Error("GitHub runner session lease was lost");
-    const row = await repos.actions.updateRunnerSession(org, candidate.id, owner, patch);
+    const row = lease.lost
+      ? undefined
+      : await repos.actions.updateRunnerSession(org, candidate.id, owner, patch);
     if (!row) {
-      lost = true;
+      lease.invalidate();
       throw new Error("GitHub runner session lease was lost");
     }
     session = row;
@@ -438,7 +432,7 @@ async function reconcileSession(
         state: "stopping",
         error: session.error ?? "GitHub runner exceeded its maximum lifetime.",
       });
-    if (signal?.aborted || lost) return;
+    if (signal?.aborted || lease.lost) return;
     // Cleanup is a durable phase. Once the supervisor has exited, a retry must
     // not try to open a VM whose asynchronous deletion is already in progress.
     if (session.state === "stopping" && (session.finishedAt || !session.workerStartedAt)) {
@@ -460,13 +454,13 @@ async function reconcileSession(
         const decision = await decideAssignment(session, snapshot.githubAdmission);
         if (!decision) return;
         if (decision.refusal) await update(decision.refusal);
-        if (signal?.aborted || lost) return;
+        if (signal?.aborted || lease.lost) return;
         await worker.admitGitHub(binary, directory, snapshot.githubAdmission.id, decision.allow);
         if (!decision.allow) await update({ state: "stopping" });
         return;
       }
       if (snapshot.state === "idle" && session.state !== "stopping") {
-        if (signal?.aborted || lost) return;
+        if (signal?.aborted || lease.lost) return;
         // Re-probe immediately before registration. An ARM image never claims
         // x64, and a native Mac retains its actual architecture.
         const capabilities = execution.capabilities ?? runner.capabilities;
@@ -542,7 +536,7 @@ async function reconcileSession(
     }
   } catch (error) {
     const retryable = observationUnavailable(error);
-    if (!lost && retryable && session.state !== "stopping") {
+    if (!lease.lost && retryable && session.state !== "stopping") {
       errorReporter.capture(error, {
         component: "actions/github-runners",
         summary: "Runner observation unavailable; retrying without stopping the worker",
@@ -555,7 +549,7 @@ async function reconcileSession(
       });
       return;
     }
-    if (!lost) {
+    if (!lease.lost) {
       const failed = !session.finishedAt && !retryable;
       await update({
         state: "stopping",
@@ -593,7 +587,7 @@ async function reconcileSession(
       sessionId: candidate.id,
     });
   } finally {
-    clearInterval(timer);
+    await lease.stop();
     await repos.actions.releaseRunnerSession(org, candidate.id, owner);
   }
 }
