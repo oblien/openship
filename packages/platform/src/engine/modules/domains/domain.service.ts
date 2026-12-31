@@ -1777,10 +1777,10 @@ export async function renewOrgCerts(ctx: RequestContext, contextFor?: DomainBatc
 
   for (let page = 1; ; page++) {
     const projects = await repos.project.listByOrganization(ctx.organizationId, { page, perPage: 1000 });
-    for (const p of projects.rows) {
-      if (p.organizationId !== ctx.organizationId) continue;
-      const domains = await repos.domain.listByProject(p.id);
-      for (const d of domains) {
+    const owned = projects.rows.filter((p) => p.organizationId === ctx.organizationId);
+    const domainsByProject = await repos.domain.listByProjects(owned.map((p) => p.id));
+    for (const p of owned) {
+      for (const d of domainsByProject.get(p.id) ?? []) {
         if (d.status === "dns_unconfirmed" || (d.sslStatus !== "active" && d.sslStatus !== "error") || !d.sslExpiresAt) continue;
         if (tlsIssuedElsewhere(d)) continue;
         const daysLeft = (new Date(d.sslExpiresAt).getTime() - Date.now()) / (1000 * 60 * 60 * 24);
