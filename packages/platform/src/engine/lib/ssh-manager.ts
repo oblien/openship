@@ -38,6 +38,7 @@ import {
   HostChannelUnavailableError,
   invalidateEnvironment,
   isRetryableRemoteConnectionError,
+  SshCooldownError,
   probeTcp,
   runReliable,
   type CommandExecutor,
@@ -480,9 +481,7 @@ export class SshConnectionManager {
     const cooldownLeft = this.cooldownRemaining(serverId);
     if (cooldownLeft > 0) {
       debugSsh(`acquire:short-circuit server=${serverId} cooldown=${cooldownLeft}ms`);
-      throw new Error(
-        `Server is unreachable — cooling down after repeated failures, retry in ~${Math.ceil(cooldownLeft / 1000)}s.`,
-      );
+      throw new SshCooldownError(cooldownLeft);
     }
 
     // Dedup concurrent acquire() calls for the same server

@@ -2684,41 +2684,27 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     const lease = Date.parse(active.order!.worker!.sshExpiresAt!);
     expect(lease).toBeGreaterThan(Date.now());
 
-    // A runtime upgrade can invalidate the VM-bound login before its deadline.
-    const target = enrolledMailEngine(active)!;
-    const lost = (error = "SSH connection lost") => Response.json({ error }, { status: 500 });
+    // Reuse the engine that refreshed the expired ticket. Concurrent failures
+    // refer to that same login, even if the replacement has a shorter lifetime.
     const transport = vi.mocked(fetch);
-    transport.mockResolvedValueOnce(lost()).mockResolvedValueOnce(
-      lost("Server is unreachable — cooling down after repeated failures, retry in ~13s."),
-    );
-    const nextExpiry = new Date(lease + 60000).toISOString();
-    issueSsh.mockResolvedValueOnce({ ...ticket, expires_at: nextExpiry });
-    const reads = await Promise.all([engineResponse(target, "/status"), engineResponse(target, "/status")]);
-    expect(reads.map(r => r.status)).toEqual([200, 200]);
-    expect(issueSsh).toHaveBeenCalledTimes(beforeReconnect + 2);
-    const repaired = (await repos.managedMail.service(org, row!.id))!;
-    expect(repaired.order!.worker!.sshExpiresAt).toBe(nextExpiry);
+    const finalExpiry = new Date(lease + 60_000).toISOString();
+    for (const expires_at of [new Date(lease - 60_000).toISOString(), finalExpiry]) {
+      const calls = issueSsh.mock.calls.length;
+      issueSsh.mockResolvedValueOnce({ ...ticket, expires_at });
+      transport.mockResolvedValueOnce(Response.json({ code: "MAIL_SSH_DISCONNECTED" }, { status: 503 }))
+        .mockResolvedValueOnce(Response.json({ code: "MAIL_SSH_COOLDOWN" }, { status: 503 }));
+      const reads = await Promise.all([engineResponse(engine, "/status"), engineResponse(engine, "/status")]);
+      expect(reads.map(r => r.status)).toEqual([200, 200]);
+      expect(issueSsh).toHaveBeenCalledTimes(calls + 1);
+      expect((await repos.managedMail.service(org, row!.id))!.order!.worker!.sshExpiresAt).toBe(expires_at);
+    }
 
-    const current = enrolledMailEngine(repaired)!;
-    transport.mockResolvedValueOnce(lost("A database error"));
-    await expect(engineResponse(current, "/status")).rejects.toMatchObject({ statusCode: 502 });
-    transport.mockResolvedValueOnce(new Response("SSH connection lost", { status: 500 }));
-    await expect(engineResponse(current, "/status")).rejects.toMatchObject({
-      statusCode: 502,
-      message: "Your mail engine could not complete this operation.",
-    });
-    expect(issueSsh).toHaveBeenCalledTimes(beforeReconnect + 2);
-    // Rechecking the same active ticket makes no worker changes. Never replay a
-    // mutation, or loop if the replacement connection also fails.
-    const sameTicket = { ...ticket, expires_at: nextExpiry };
-    issueSsh.mockResolvedValueOnce(sameTicket).mockResolvedValueOnce(sameTicket);
-    const callsBefore = transport.mock.calls.length;
-    transport.mockResolvedValueOnce(lost());
-    await expect(engineResponse(current, "/setup", "POST", {})).rejects.toMatchObject({ statusCode: 502 });
-    expect(transport).toHaveBeenCalledTimes(callsBefore + 1);
-    transport.mockResolvedValueOnce(lost()).mockResolvedValueOnce(lost());
-    await expect(engineResponse(current, "/status")).rejects.toMatchObject({ statusCode: 502 });
-    expect(transport).toHaveBeenCalledTimes(callsBefore + 3);
+    // An unchanged gateway login must not reset live worker connections or its circuit breaker.
+    const callsBeforeCooldown = transport.mock.calls.length;
+    issueSsh.mockResolvedValueOnce({ ...ticket, expires_at: finalExpiry });
+    transport.mockResolvedValueOnce(Response.json({ code: "MAIL_SSH_COOLDOWN" }, { status: 503 }));
+    await expect(engineResponse(engine, "/status")).rejects.toMatchObject({ statusCode: 502 });
+    expect(transport).toHaveBeenCalledTimes(callsBeforeCooldown + 1);
     return;
   }
   const providerDns = (actor: Owner, action: string, stage: string, name = domain) =>

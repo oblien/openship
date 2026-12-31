@@ -457,6 +457,7 @@ export {
   isRuntimeNotFoundError,
   isSshDisconnectedError,
   SshDisconnectedError,
+  SshCooldownError,
   HostChannelUnavailableError,
   isHostChannelUnavailableError,
 } from "./system/errors";

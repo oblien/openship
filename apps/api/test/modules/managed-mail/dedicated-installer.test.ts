@@ -2,21 +2,48 @@ import "../jobs/_env";
 import { Hono } from "hono";
 import { afterEach, expect, it, vi } from "vitest";
 import { repos } from "@repo/db";
+import { SshCooldownError, SshDisconnectedError } from "@repo/adapters";
+import { sshManager } from "@repo/platform/engine/lib/ssh-manager";
 import { env } from "@repo/platform/engine/config/env";
 import { hashPatToken } from "@repo/platform/engine/lib/pat";
 import { MAIL_DEDICATED_VM_HEADER, MAIL_SERVICE_HEADER } from "@repo/contracts/managed-mail";
 import { serverManagementRoutes } from "../../../src/modules/system/server-management.routes";
 import { serverResourceRoutes } from "../../../src/modules/system/server-resource.routes";
 import { mailRoutes } from "../../../src/modules/mail/mail.routes";
+import { mailAccountRoutes } from "../../../src/modules/mail/accounts.routes";
 import { handleApiError } from "../../../src/middleware/error-handler";
 import { seedScopedToken } from "../audit/_harness";
-import { seedOwner } from "../jobs/_harness";
+import { seedOwner, seedServer } from "../jobs/_harness";
 
 const io = vi.hoisted(() => ({ login: vi.fn(), relay: vi.fn() }));
 vi.mock("@repo/platform/engine/lib/customer-ssh", () => ({ verifyCustomerSshConnection: io.login }));
 vi.mock("@repo/platform/engine/modules/mail/admin/api-relay", () => ({ mailApiRelay: io.relay, mailApiRelayAvailable: async () => true }));
 const previous = env.OPENSHIP_MAIL_DEDICATED_PROVISIONER_TOKEN_ID;
 afterEach(() => { env.OPENSHIP_MAIL_DEDICATED_PROVISIONER_TOKEN_ID = previous; vi.clearAllMocks(); });
+
+it("reports typed SSH failures to the dedicated client without exposing command or transport details", async () => {
+  const owner = await seedOwner({ instanceAdmin: true });
+  const server = await seedServer(owner.orgId);
+  const operator = await seedScopedToken(owner, [{ resourceType: "mail_server", resourceId: server, permissions: ["read"] }]);
+  const app = new Hono().onError(handleApiError).route("/api/mail", mailRoutes).route("/api/mail", mailAccountRoutes);
+  const headers = { ...operator.auth, [MAIL_DEDICATED_VM_HEADER]: "vm", [MAIL_SERVICE_HEADER]: "managed-mail-test" };
+  const stats = "/api/mail/admin/" + server + "/stats";
+  const executor = vi.spyOn(sshManager, "withExecutor");
+  try {
+    executor.mockRejectedValueOnce(new SshDisconnectedError("private transport detail"));
+    const lost = await app.request(stats, { headers });
+    expect(lost.status).toBe(500);
+    expect(await lost.json()).toEqual({ code: "MAIL_SSH_DISCONNECTED", error: "The mail server could not complete this operation." });
+    executor.mockRejectedValueOnce(new SshCooldownError(13_000));
+    const status = await app.request("/api/mail/status?serverId=" + server, { headers });
+    expect(status.status).toBe(503);
+    expect(await status.json()).toMatchObject({ code: "MAIL_SSH_COOLDOWN" });
+    executor.mockRejectedValueOnce(new Error("SSH connection lost"));
+    expect(await (await app.request(stats, { headers })).json()).toMatchObject({ code: "MAIL_INSTALLER_ERROR" });
+  } finally {
+    executor.mockRestore();
+  }
+});
 
 it("enrolls verified VM leases and confines installer access to the matching org, plan, VM and fleet credential", async () => {
   const owner = await seedOwner({ instanceAdmin: true });
