@@ -210,6 +210,25 @@ the box yet, the command prints the records to add and you re-run verification o
 domain workflow — DNS records, verification, primary vs. redirect — lives in the
 [Custom domains](/docs/guides/custom-domains) guide; `openship edge domains` is the edge-scoped view of it.
 
+## Restricting direct access to a Cloudflare origin
+
+On self-hosted OpenShip, enable the Cloudflare proxy for an exact custom hostname
+first. In **Domains & Routes → Access**, select the hostname and turn on
+**Only accept traffic from Cloudflare**. Wait for the edge to confirm the change.
+When disabling the proxy, turn off this restriction first. Password protection
+works independently.
+
+The edge checks the [original connection address](https://nginx.org/en/docs/http/ngx_http_realip_module.html#var_realip_remote_addr)
+against the same [Cloudflare IPv4 and IPv6 ranges](https://www.cloudflare.com/ips/)
+used for visitor IPs. A direct connection receives HTTP 403 even with a
+Cloudflare header. HTTP certificate challenges remain available on port 80.
+Other hostnames keep their own policies.
+
+The edge must see Cloudflare as its immediate peer. A separate load balancer or
+tunnel that replaces the peer address will also be blocked. This filter checks
+the source network. Use separate authentication when you need to verify a visitor
+or restrict access to a specific Cloudflare account.
+
 ## Protecting a route
 
 For a private preview or internal site, use the lock icon beside its hostname.

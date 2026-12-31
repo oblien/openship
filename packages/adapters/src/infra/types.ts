@@ -31,6 +31,7 @@ export interface RoutingProvider {
   setRouteProtection?(
     domain: string,
     policy: RouteProtection | null,
+    cloudflareOnly?: boolean,
   ): Promise<boolean>;
   /** Register a reverse-proxy route (domain → container/process) */
   registerRoute(route: RouteConfig): Promise<void>;

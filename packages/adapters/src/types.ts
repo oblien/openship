@@ -609,6 +609,8 @@ interface BaseRouteConfig {
   edgePages?: import("@repo/core").CompiledEdgePages | null;
   /** Private edge material. null explicitly unlocks; omission preserves an existing lock. */
   protection?: RouteProtection | null;
+  /** Only accept Cloudflare TCP peers. Undefined preserves an existing gate during repairs. */
+  cloudflareOnly?: boolean;
   /** External domain (e.g. "my-app.example.com") */
   domain: string;
   /** Whether TLS is enabled */
