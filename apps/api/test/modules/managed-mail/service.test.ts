@@ -2680,7 +2680,40 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     const beforeReconnect = issueSsh.mock.calls.length;
     await Promise.all([engineResponse(engine, "/status"), engineResponse(engine, "/status")]);
     expect(issueSsh).toHaveBeenCalledTimes(beforeReconnect + 1);
-    expect(Date.parse((await repos.managedMail.service(org, row!.id))!.order!.worker!.sshExpiresAt!)).toBeGreaterThan(Date.now());
+    const active = (await repos.managedMail.service(org, row!.id))!;
+    const lease = Date.parse(active.order!.worker!.sshExpiresAt!);
+    expect(lease).toBeGreaterThan(Date.now());
+
+    // A runtime upgrade can invalidate the VM-bound login before its deadline.
+    const target = enrolledMailEngine(active)!;
+    const lost = (error = "SSH connection lost") => Response.json({ error }, { status: 500 });
+    const transport = vi.mocked(fetch);
+    transport.mockResolvedValueOnce(lost()).mockResolvedValueOnce(
+      lost("Server is unreachable — cooling down after repeated failures, retry in ~13s."),
+    );
+    const nextExpiry = new Date(lease + 60000).toISOString();
+    issueSsh.mockResolvedValueOnce({ ...ticket, expires_at: nextExpiry });
+    const reads = await Promise.all([engineResponse(target, "/status"), engineResponse(target, "/status")]);
+    expect(reads.map(r => r.status)).toEqual([200, 200]);
+    expect(issueSsh).toHaveBeenCalledTimes(beforeReconnect + 2);
+    const repaired = (await repos.managedMail.service(org, row!.id))!;
+    expect(repaired.order!.worker!.sshExpiresAt).toBe(nextExpiry);
+
+    const current = enrolledMailEngine(repaired)!;
+    transport.mockResolvedValueOnce(lost("A database error"));
+    await expect(engineResponse(current, "/status")).rejects.toMatchObject({ statusCode: 502 });
+    expect(issueSsh).toHaveBeenCalledTimes(beforeReconnect + 2);
+    // Rechecking the same active ticket makes no worker changes. Never replay a
+    // mutation, or loop if the replacement connection also fails.
+    const sameTicket = { ...ticket, expires_at: nextExpiry };
+    issueSsh.mockResolvedValueOnce(sameTicket).mockResolvedValueOnce(sameTicket);
+    const callsBefore = transport.mock.calls.length;
+    transport.mockResolvedValueOnce(lost());
+    await expect(engineResponse(current, "/setup", "POST", {})).rejects.toMatchObject({ statusCode: 502 });
+    expect(transport).toHaveBeenCalledTimes(callsBefore + 1);
+    transport.mockResolvedValueOnce(lost()).mockResolvedValueOnce(lost());
+    await expect(engineResponse(current, "/status")).rejects.toMatchObject({ statusCode: 502 });
+    expect(transport).toHaveBeenCalledTimes(callsBefore + 3);
     return;
   }
   const providerDns = (actor: Owner, action: string, stage: string, name = domain) =>

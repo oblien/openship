@@ -48,6 +48,19 @@ export async function sharedMailTarget(
   };
 }
 
+// The installer reports SSH transport failures in the JSON error field.
+// Other worker failures must never trigger a credential refresh.
+async function installerDisconnected(response: Response) {
+  const body: unknown = await response.json().catch(() => null);
+  if (!body || typeof body !== "object" || !("error" in body)) return false;
+  const { error } = body;
+  return typeof error === "string" && (
+    error === "SSH connection lost" ||
+    error.startsWith("SSH connection lost: ") ||
+    error.startsWith("Server is unreachable — cooling down after repeated failures, retry in ")
+  );
+}
+
 export async function engineResponse(
   engine: MailTarget,
   path: string,
@@ -59,10 +72,11 @@ export async function engineResponse(
   const prefix = engine.tenant
     ? "/api/mail/tenants/" + encodeURIComponent(engine.tenant)
     : "/api/mail";
-  const result = await fetch(new URL(prefix + path, engine.origin), {
+  const signal = AbortSignal.timeout(timeout);
+  const request = () => fetch(new URL(prefix + path, engine.origin), {
     method,
     redirect: "error",
-    signal: AbortSignal.timeout(timeout),
+    signal,
     headers: {
       authorization: "Bearer " + engine.token,
       "content-type": "application/json",
@@ -77,6 +91,13 @@ export async function engineResponse(
   }).catch(() => {
     throw new AppError("Cannot reach your mail engine.", 503, "MAIL_ENGINE_UNAVAILABLE");
   });
+  let result = await request();
+  if (result.status === 500 && !engine.tenant && engine.placement === "dedicated" &&
+      engine.ensureInstallerAccess && await installerDisconnected(result)) {
+    await engine.ensureInstallerAccess("disconnected");
+    // A write may already have reached the VM. Only retry a read, once.
+    if (method === "GET") result = await request();
+  }
   if (!result.ok) {
     if (result.status === 404)
       throw new AppError("Mail resource not found.", 404, "MAIL_NOT_FOUND");

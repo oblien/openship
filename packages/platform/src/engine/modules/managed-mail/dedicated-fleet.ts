@@ -76,8 +76,11 @@ export function enrolledMailEngine(row: Service, fleet = dedicatedFleet()): Mail
   const hostname = mailHostname(domain);
   const expiry = row.order.worker.sshExpiresAt;
   return {
-    ...(expiry && { dedicatedServiceId: row.id, ensureInstallerAccess: async () => {
-      if (Date.parse(expiry) <= Date.now()) await renewDedicatedWorkerAccess(row, fleet, new Date(), true);
+    ...(expiry && { dedicatedServiceId: row.id, ensureInstallerAccess: async (reason?: "disconnected") => {
+      // Rebooting can invalidate a still-current gateway ticket. Only recheck the
+      // observed lease. A concurrent renewal will have advanced it under the lock.
+      if (reason === "disconnected" || Date.parse(expiry) <= Date.now())
+        await renewDedicatedWorkerAccess(row, fleet, new Date(expiry), true);
     } }),
     origin: fleet.origin,
     token: fleet.token,
