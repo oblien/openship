@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CommandExecutor } from "@repo/adapters";
+import { SshCooldownError, type CommandExecutor } from "@repo/adapters";
 
 const h = vi.hoisted(() => ({
   get: vi.fn(),
@@ -65,6 +65,18 @@ describe("SSH reachability with per-operation connections", () => {
 });
 
 describe("SSH authentication refresh (#408)", () => {
+  it("keeps the cooldown until a verified credential refresh allows another connection", async () => {
+    h.create.mockImplementationOnce(() => { throw new Error("unreachable"); })
+      .mockImplementationOnce(() => { throw new Error("unreachable"); });
+    await expect(manager.acquire("remote")).rejects.toThrow("unreachable");
+    await expect(manager.acquire("remote")).rejects.toThrow("unreachable");
+    await expect(manager.acquire("remote")).rejects.toBeInstanceOf(SshCooldownError);
+    expect(h.create).toHaveBeenCalledTimes(2);
+    await manager.refreshStoredAuthentication("remote");
+    expect(await manager.acquire("remote")).toBeDefined();
+    expect(h.create).toHaveBeenCalledTimes(3);
+  });
+
   it("uses the new login for future operations while retaining an active terminal", async () => {
     const old = await manager.acquire("remote");
     manager.retain("remote");

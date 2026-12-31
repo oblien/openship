@@ -1,6 +1,7 @@
 import { observedAllSettled, reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { Value } from "@sinclair/typebox/value";
 import { ManagedSetupRelayInput } from "@repo/contracts/managed-mail";
+import { installerError } from "./installer-error";
 import { refreshMailCertificate } from "@repo/platform/engine/modules/mail/mail-certificate.service";
 /**
  * Mail setup controller - HTTP endpoints for the iRedMail setup wizard.
@@ -353,7 +354,7 @@ export async function getStatus(c: Context) {
     });
   } catch (diagnosticFailure) {
     observeCaughtError(diagnosticFailure, "api/modules/mail/mail.controller");
-    return c.json({
+    return c.json(installerError(c, diagnosticFailure) ?? {
       code: "MAIL_STATUS_UNAVAILABLE",
       message: "Openship could not read this mail server's status. Its health is unknown. Check the connection and retry.",
     }, 503);
@@ -1695,6 +1696,6 @@ export async function getHealth(c: Context) {
     // Same reason as the mail-admin funnel: this 500 is answered here, so `app.onError`
     // never logs it and every Health-tab failure was invisible in the API log.
     errorDiagnostics.error("api/modules/mail/mail.controller", `[MAIL HEALTH ERROR] ${requestTag(c)}`, err);
-    return c.json({ error: message }, 500);
+    return c.json(installerError(c, err) ?? { error: message }, 500);
   }
 }

@@ -63,6 +63,11 @@ export const MAIL_TENANT_TOKEN_PREFIX = "opsh_mail_";
 export const CUSTOMER_WEBMAIL_PROJECT_HEADER = "x-openship-webmail-project";
 export const MAIL_DEDICATED_VM_HEADER = "x-openship-mail-vm";
 export const MAIL_SERVICE_HEADER = "x-openship-mail-service";
+export const MAIL_INSTALLER_ERRORS = {
+  disconnected: "MAIL_SSH_DISCONNECTED",
+  cooldown: "MAIL_SSH_COOLDOWN",
+  failed: "MAIL_INSTALLER_ERROR",
+} as const;
 export const managedMailNamespacePattern = /^openship-mail-[a-f0-9]{32}$/;
 export function managedMailDomainProof(serviceId: string, domain: string) {
   return {

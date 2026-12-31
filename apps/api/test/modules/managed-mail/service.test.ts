@@ -2680,7 +2680,31 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     const beforeReconnect = issueSsh.mock.calls.length;
     await Promise.all([engineResponse(engine, "/status"), engineResponse(engine, "/status")]);
     expect(issueSsh).toHaveBeenCalledTimes(beforeReconnect + 1);
-    expect(Date.parse((await repos.managedMail.service(org, row!.id))!.order!.worker!.sshExpiresAt!)).toBeGreaterThan(Date.now());
+    const active = (await repos.managedMail.service(org, row!.id))!;
+    const lease = Date.parse(active.order!.worker!.sshExpiresAt!);
+    expect(lease).toBeGreaterThan(Date.now());
+
+    // Reuse the engine that refreshed the expired ticket. Concurrent failures
+    // refer to that same login, even if the replacement has a shorter lifetime.
+    const transport = vi.mocked(fetch);
+    const finalExpiry = new Date(lease + 60_000).toISOString();
+    for (const expires_at of [new Date(lease - 60_000).toISOString(), finalExpiry]) {
+      const calls = issueSsh.mock.calls.length;
+      issueSsh.mockResolvedValueOnce({ ...ticket, expires_at });
+      transport.mockResolvedValueOnce(Response.json({ code: "MAIL_SSH_DISCONNECTED" }, { status: 503 }))
+        .mockResolvedValueOnce(Response.json({ code: "MAIL_SSH_COOLDOWN" }, { status: 503 }));
+      const reads = await Promise.all([engineResponse(engine, "/status"), engineResponse(engine, "/status")]);
+      expect(reads.map(r => r.status)).toEqual([200, 200]);
+      expect(issueSsh).toHaveBeenCalledTimes(calls + 1);
+      expect((await repos.managedMail.service(org, row!.id))!.order!.worker!.sshExpiresAt).toBe(expires_at);
+    }
+
+    // An unchanged gateway login must not reset live worker connections or its circuit breaker.
+    const callsBeforeCooldown = transport.mock.calls.length;
+    issueSsh.mockResolvedValueOnce({ ...ticket, expires_at: finalExpiry });
+    transport.mockResolvedValueOnce(Response.json({ code: "MAIL_SSH_COOLDOWN" }, { status: 503 }));
+    await expect(engineResponse(engine, "/status")).rejects.toMatchObject({ statusCode: 502 });
+    expect(transport).toHaveBeenCalledTimes(callsBeforeCooldown + 1);
     return;
   }
   const providerDns = (actor: Owner, action: string, stage: string, name = domain) =>

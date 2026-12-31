@@ -12,6 +12,7 @@
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { isWebmailOnMailServer } from "@repo/contracts";
+import { installerError } from "../installer-error";
 import type { Context } from "hono";
 import { AppError, isRelayProviderId, RELAY_PROVIDER_IDS } from "@repo/core";
 import { env } from "@repo/platform/engine/config/index";
@@ -60,7 +61,7 @@ function deployError(c: Context, err: unknown) {
   // Answered here, so `app.onError` never logs it — same blind spot as the other two
   // self-answered mail 500s.
   errorDiagnostics.error("api/modules/mail/webmail/webmail.controller", `[WEBMAIL ERROR] ${requestTag(c)}`, err);
-  return c.json({ error: message }, 500);
+  return c.json(installerError(c, err) ?? { error: message }, 500);
 }
 
 // ─── GET /mail/webmail/targets ───────────────────────────────────────────────

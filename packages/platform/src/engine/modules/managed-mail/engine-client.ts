@@ -1,9 +1,13 @@
 import { PLATFORM_LOCAL_PART } from "../mail/mail-domain";
 import { TtlCache } from "../../../state/cache";
-import { CUSTOMER_WEBMAIL_PROJECT_HEADER, MAIL_DEDICATED_VM_HEADER, MAIL_SERVICE_HEADER, MAIL_TENANT_TOKEN_PREFIX } from "@repo/contracts/managed-mail";
+import {
+  CUSTOMER_WEBMAIL_PROJECT_HEADER, MAIL_DEDICATED_VM_HEADER, MAIL_INSTALLER_ERRORS,
+  MAIL_SERVICE_HEADER, MAIL_TENANT_TOKEN_PREFIX,
+} from "@repo/contracts/managed-mail";
 import { createHash } from "node:crypto";
 import { diagnostics } from "@repo/core/diagnostics";
-import { AppError } from "@repo/core";
+import { AppError, withTimeout } from "@repo/core";
+import { readBoundedResponseText } from "@repo/core/bounded-response";
 import { isWebmailOnMailServer, type MailSetupStatusSchema } from "@repo/contracts";
 import type { Static } from "@sinclair/typebox";
 import type { MailEngine } from "./service";
@@ -48,6 +52,51 @@ export async function sharedMailTarget(
   };
 }
 
+async function installerSshFailure(response: Response) {
+  if (response.status !== 500 && response.status !== 503) return;
+  let body: unknown;
+  try {
+    body = JSON.parse(await readBoundedResponseText(response, 8192, "Mail installer error"));
+  } catch {
+    // diagnostics-ignore: malformed worker errors keep the generic 502 and never trigger renewal.
+    return;
+  }
+  if (!body || typeof body !== "object") return;
+  if ("code" in body) {
+    if (body.code === MAIL_INSTALLER_ERRORS.disconnected || body.code === MAIL_INSTALLER_ERRORS.cooldown)
+      return body.code;
+    return;
+  }
+  // Older installers only sent these two messages on HTTP 500.
+  if (response.status !== 500 || !("error" in body) || typeof body.error !== "string") return;
+  if (body.error === "SSH connection lost" || body.error.startsWith("SSH connection lost: "))
+    return MAIL_INSTALLER_ERRORS.disconnected;
+  if (/^Server is unreachable — cooling down after repeated failures, retry in ~\d+s\.$/.test(body.error))
+    return MAIL_INSTALLER_ERRORS.cooldown;
+}
+
+const unavailable = () => new AppError("Cannot reach your mail engine.", 503, "MAIL_ENGINE_UNAVAILABLE");
+
+async function installerRequest(
+  access: NonNullable<MailEngine["ensureInstallerAccess"]>,
+  request: () => Promise<Response>,
+  method: string,
+  signal: AbortSignal,
+) {
+  const lease = await access(signal);
+  signal.throwIfAborted();
+  const response = await request();
+  const failure = await installerSshFailure(response);
+  if (!failure) return response;
+
+  signal.throwIfAborted();
+  const current = await access(signal, lease);
+  // A write may have reached the VM. An unchanged login leaves the worker's cooldown in force.
+  if (method !== "GET" || (failure === MAIL_INSTALLER_ERRORS.cooldown && current === lease)) return response;
+  signal.throwIfAborted();
+  return request();
+}
+
 export async function engineResponse(
   engine: MailTarget,
   path: string,
@@ -55,28 +104,37 @@ export async function engineResponse(
   body?: unknown,
   timeout = 45_000,
 ) {
-  await engine.ensureInstallerAccess?.();
+  const signal = AbortSignal.timeout(timeout);
+  const dedicated = !engine.tenant && engine.placement === "dedicated";
   const prefix = engine.tenant
     ? "/api/mail/tenants/" + encodeURIComponent(engine.tenant)
     : "/api/mail";
-  const result = await fetch(new URL(prefix + path, engine.origin), {
+  const request = () => fetch(new URL(prefix + path, engine.origin), {
     method,
     redirect: "error",
-    signal: AbortSignal.timeout(timeout),
+    signal,
     headers: {
       authorization: "Bearer " + engine.token,
       "content-type": "application/json",
-      ...(engine.customerProjectId && engine.placement === "dedicated" && !engine.tenant && path.includes("/webmail/") && { [CUSTOMER_WEBMAIL_PROJECT_HEADER]: engine.customerProjectId }),
+      ...(dedicated && engine.customerProjectId && path.includes("/webmail/") && { [CUSTOMER_WEBMAIL_PROJECT_HEADER]: engine.customerProjectId }),
       ...(engine.serviceId && { [MAIL_SERVICE_HEADER]: engine.serviceId }),
-      ...(!engine.tenant && engine.placement === "dedicated" && engine.dedicatedServiceId && engine.providerVmId && {
+      ...(dedicated && engine.dedicatedServiceId && engine.providerVmId && {
         [MAIL_SERVICE_HEADER]: engine.dedicatedServiceId,
         [MAIL_DEDICATED_VM_HEADER]: engine.providerVmId,
       }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   }).catch(() => {
-    throw new AppError("Cannot reach your mail engine.", 503, "MAIL_ENGINE_UNAVAILABLE");
+    throw unavailable();
   });
+  // Bound the caller's wait even if the provider cannot cancel an in-flight credential update.
+  const result = dedicated && engine.ensureInstallerAccess
+    ? await withTimeout(installerRequest(engine.ensureInstallerAccess, request, method, signal),
+        undefined, "Mail installer request timed out", signal).catch(error => {
+          if (signal.aborted) throw unavailable();
+          throw error;
+        })
+    : await request();
   if (!result.ok) {
     if (result.status === 404)
       throw new AppError("Mail resource not found.", 404, "MAIL_NOT_FOUND");

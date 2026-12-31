@@ -72,7 +72,7 @@ let executor: { exec: ReturnType<typeof vi.fn> };
 function context() {
   const json = vi.fn((body: unknown) => body);
   return {
-    req: { query: (k: string) => (k === "serverId" ? SERVER : undefined) },
+    req: { query: (k: string) => (k === "serverId" ? SERVER : undefined), header: () => undefined },
     json,
   } as never;
 }
