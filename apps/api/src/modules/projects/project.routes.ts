@@ -397,7 +397,10 @@ r.patch(
     tag: "project:write",
     body: UpdateProjectBody,
     auditHandledByOperation: true,
-    mcp: { description: "Update a project's configuration (build config, source, options)." },
+    mcp: {
+      description:
+        "Update project settings such as the display name, gitBranch, build configuration or port. Use POST /api/projects/:id/git/link to change repositories. The project slug is immutable.",
+    },
   },
   ctrl.update,
 );

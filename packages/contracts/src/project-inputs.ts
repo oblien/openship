@@ -573,12 +573,29 @@ export const CreateProjectBody = Type.Object({
   internalAlias: Type.Optional(Type.Union([Type.String({ maxLength: 100 }), Type.Null()])),
 });
 
-// `serverId` is create/ensure-only. Keeping it out of the generic PATCH body is
-// also what keeps PROJECT_UPDATE_KEYS from becoming a target-retargeting path.
-export const UpdateProjectBody = Type.Object({
-  ...Type.Partial(Type.Omit(CreateProjectBody, ["serverId", "awsRelease", "cloudflareRelease"])).properties,
-  iconUrl: Type.Optional(Type.Union([Type.String({ maxLength: MAX_IMAGE_URL_LENGTH }), Type.Null()])),
-});
+// This schema also supplies the MCP tool and PROJECT_UPDATE_KEYS. Reject omitted
+// fields before input cleaning can silently drop them and apply a partial edit.
+export const UpdateProjectBody = Type.Object(
+  {
+    ...Type.Partial(
+      Type.Omit(CreateProjectBody, [
+        "serverId",
+        "awsRelease",
+        "cloudflareRelease",
+        "gitProvider",
+        "gitOwner",
+        "gitRepo",
+        "installationId",
+        "releaseSource",
+        "slug",
+      ]),
+    ).properties,
+    iconUrl: Type.Optional(
+      Type.Union([Type.String({ maxLength: MAX_IMAGE_URL_LENGTH }), Type.Null()]),
+    ),
+  },
+  { additionalProperties: false },
+);
 
 /**
  * POST /projects/ensure — CreateProjectBody plus an optional `projectId` to
