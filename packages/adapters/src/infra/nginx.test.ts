@@ -21,6 +21,7 @@ import {
 import { scanOpenshipEdge, scanRunningOpenshipEdge } from "../system/proxy/import/nginx";
 import { makeTestCert, makeTestRenewalConf } from "../system/proxy/test-certs";
 import { compileVercelRouting } from "./vercel-routing";
+import { CLOUDFLARE_ORIGIN_FILE } from "./edge-real-ip";
 import {
   OPENRESTY_DEFAULT_PATHS,
   luaSourceAvailable,
@@ -2126,13 +2127,24 @@ describe("provisionCert legacy route recovery", () => {
     const { nginx, conf, issue, files } = issuing();
     await nginx.registerRoute({ ...route, cloudflareOnly: true });
     expect(conf(slug)).toContain("if ($openship_direct_http) { return 403; }");
-    expect([...files.keys()].some(name => name.endsWith("_openship-cloudflare-origin.conf"))).toBe(true);
+    expect(files.has(`${SITES}/${CLOUDFLARE_ORIGIN_FILE}`)).toBe(true);
     issue();
     await nginx.registerRoute({ ...route, tls: true });
     expect(conf(slug)).toContain("if ($openship_direct_http) { return 403; }");
     expect(conf(slug)).toContain("if ($openship_direct_peer) { return 403; }");
     await nginx.setRouteProtection(domain, null, false);
     expect(conf(slug)).not.toContain("$openship_direct_");
+  });
+
+  test.each([true, false])("rolls back the origin switch and shared configuration on a failed reload (enabled: %s)", async (enabled) => {
+    const { nginx, files, opts } = issuing();
+    await nginx.registerRoute({ ...route, cloudflareOnly: enabled });
+    const snapshots = [configPath, statePath, `${SITES}/${CLOUDFLARE_ORIGIN_FILE}`].map(
+      (path) => [path, files.get(path)] as const,
+    );
+    opts.failReload = true;
+    await expect(nginx.setRouteProtection(domain, null, !enabled)).rejects.toThrow();
+    for (const [path, content] of snapshots) expect(files.get(path)).toBe(content);
   });
 
   test("refuses to lose a Cloudflare restriction when the sidecar is missing", async () => {

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import Docker from "dockerode";
 import { request as httpsRequest, Agent } from "node:https";
 import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
@@ -21,6 +21,13 @@ import { edgeDefaultCertPaths } from "../../../../packages/adapters/src/infra/op
 import { EMBEDDED_LUA } from "../../../../packages/adapters/src/infra/lua-embedded";
 import { makeTestCert } from "../../../../packages/adapters/src/system/proxy/test-certs";
 import { describeDockerE2E, requireDocker, dockerSocketPath } from "../helpers/docker-e2e";
+
+// Two proxies inside the isolated container can both report visitor IPs.
+// Only the first belongs to the fixture's Cloudflare network.
+vi.mock("../../../../packages/adapters/src/infra/cloudflare-ips.generated", async (original) => {
+  const ranges = await original<typeof import("../../../../packages/adapters/src/infra/cloudflare-ips.generated")>();
+  return { ...ranges, CLOUDFLARE_IPV4: [...ranges.CLOUDFLARE_IPV4, "127.0.0.2/32"] };
+});
 
 // Isolated edge container with loopback-only test ports. The host-network opt-in
 // is for a separate development VM with SSH forwarding, never a production daemon.
@@ -226,9 +233,25 @@ describeDockerE2E("password-protected routes through the real edge", () => {
     await exec(`mkdir -p ${sq(paths.sitesDir)} && openresty`);
     // Isolated fake application. It can report received cookies but cannot see
     // the edge's signing key. The pressure endpoint exists in this fixture only.
+    const proxy = (name: string, peer: string, visitor: string) => `
+      server {
+        listen ${httpPort};
+        server_name ${name};
+        location / {
+          proxy_bind ${peer};
+          proxy_set_header Host public.test;
+          proxy_set_header CF-Connecting-IP ${visitor};
+          proxy_ssl_server_name on;
+          proxy_ssl_name public.test;
+          proxy_pass https://127.0.0.1:${tlsPort};
+        }
+      }`;
     await write(
       `${paths.sitesDir}/_test_upstream.conf`,
-      `server {
+      `set_real_ip_from 127.0.0.3/32;
+      ${proxy("cloudflare.test", "127.0.0.2", "192.0.2.1")}
+      ${proxy("other-proxy.test", "127.0.0.3", "127.0.0.2")}
+      server {
       listen 127.0.0.1:39482;
       header_filter_by_lua_block { }
       body_filter_by_lua_block { }
@@ -330,6 +353,10 @@ describeDockerE2E("password-protected routes through the real edge", () => {
       // The fixture has no certbot listener, so only the reserved HTTP location reaches it.
       expect((await ask(challenge, { host, http: true })).status).toBe(502);
       expect((await ask(challenge, { host })).status).toBe(403);
+      expect(await ask("/", { host: "cloudflare.test", http: true })).toMatchObject({
+        status: 200, body: "private document",
+      });
+      expect((await ask("/", { host: "other-proxy.test", http: true })).status).toBe(403);
       expect((await ask("/", { host: "private.test" })).status).toBe(401);
       await registerFixture(host);
       await settleReload();

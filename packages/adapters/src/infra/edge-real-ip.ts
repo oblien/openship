@@ -66,10 +66,11 @@ import { isIP } from "node:net";
 import { CLOUDFLARE_IPV4, CLOUDFLARE_IPV6 } from "./cloudflare-ips.generated";
 
 const cloudflareCidrs = [...CLOUDFLARE_IPV4, ...CLOUDFLARE_IPV6];
+export const CLOUDFLARE_ORIGIN_FILE = "_openship-cloudflare-origin.conf";
 
 /** A single HTTP-level classifier for all protected hosts. Extra real-IP proxies
  * can report visitor IPs, but must never gain access to a Cloudflare-only origin. */
-export function cloudflareOriginConf(challengePrefix: typeof import("./openresty-lua").ACME_CHALLENGE_URL_PREFIX): string {
+export function cloudflareOriginConf(challengePrefix: string): string {
   return [
     "geo $realip_remote_addr $openship_direct_peer {",
     "    default 1;",
