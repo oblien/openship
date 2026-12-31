@@ -130,6 +130,69 @@ describe("tunnelRequest truncated responses", () => {
   });
 });
 
+describe("tunnelRequest across network chunks", () => {
+  const body = JSON.stringify({ city: "München", rows: Array(12).fill("0\r\n\r\n") });
+  const bytes = Buffer.from(body);
+  const chunked = (size: number) => {
+    const parts: Buffer[] = [];
+    for (let i = 0; i < bytes.length; i += size) {
+      const data = bytes.subarray(i, i + size);
+      parts.push(Buffer.from(`${data.length.toString(16)};ext=1\r\n`), data, Buffer.from("\r\n"));
+    }
+    return Buffer.concat([...parts, Buffer.from("0\r\n\r\n")]);
+  };
+  const responses = {
+    chunked: ["Transfer-Encoding: chunked", chunked(11)],
+    "content-length": [`Content-Length: ${bytes.length}`, bytes],
+    "connection close": ["Content-Type: application/json", bytes],
+  } as const;
+
+  it.each(Object.entries(responses))(
+    "reads a body framed by %s at any split",
+    async (_name, [header, raw]) => {
+      const response = Buffer.concat([Buffer.from(`HTTP/1.1 200 OK\r\n${header}\r\n\r\n`), raw]);
+      for (const size of [1, 2, 3, 7, 64, response.length]) {
+        const tunnel = openTunnel();
+        const pending = tunnelRequest("srv_1", 9145, "/analytics");
+        await awaitRequest(tunnel);
+        for (let i = 0; i < response.length; i += size) tunnel.push(response.subarray(i, i + size));
+        await tick();
+        tunnel.destroy();
+        expect((await pending)?.body, `split ${size}`).toBe(body);
+      }
+    },
+  );
+
+  it.each(["chunked", "content-length"])("copies a large %s body once", async (framing) => {
+    const packet = Buffer.alloc(32 * 1024, "x");
+    const packets = 64;
+    const total = packet.length * packets;
+    const tunnel = openTunnel();
+    const pending = tunnelRequest("srv_1", 9145, "/analytics");
+    await awaitRequest(tunnel);
+
+    const concat = vi.spyOn(Buffer, "concat");
+    tunnel.push(
+      framing === "chunked"
+        ? "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        : `HTTP/1.1 200 OK\r\nContent-Length: ${total}\r\n\r\n`,
+    );
+    for (let i = 0; i < packets; i++) {
+      if (framing === "chunked") tunnel.push(`${packet.length.toString(16)}\r\n`);
+      tunnel.push(packet);
+      if (framing === "chunked") tunnel.push("\r\n");
+      await tick();
+    }
+    if (framing === "chunked") tunnel.push("0\r\n\r\n");
+    const response = await pending;
+    const copied = concat.mock.results.reduce((sum, call) => sum + call.value.length, 0);
+    concat.mockRestore();
+
+    expect(response?.body).toHaveLength(total);
+    expect(copied).toBeLessThan(total * 2);
+  });
+});
+
 const SSE_HEAD = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
 
 describe("tunnelStream byte relay", () => {
