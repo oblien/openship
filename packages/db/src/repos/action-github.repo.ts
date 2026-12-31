@@ -2,7 +2,7 @@ import { and, asc, eq, exists, gt, inArray, isNull, lt, or, sql } from "drizzle-
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { actionRunnerAdmitted } from "./action-run-admission";
-import { AppError, actionRunnerMismatch } from "@repo/core";
+import { AppError, actionRunnerMismatch, requestsOpenshipRunner } from "@repo/core";
 import type { Database } from "../client";
 import {
   actionWorkflow,
@@ -19,6 +19,21 @@ export type ActionRunnerSession = typeof actionRunnerSession.$inferSelect;
 type Workflow = typeof actionWorkflow.$inferSelect;
 type Run = typeof actionRun.$inferInsert;
 type Job = typeof actionJob.$inferInsert;
+
+// GitHub may assign a different job. Check the actual job on every admission.
+function canRunGitHubJob(
+  workflow: Workflow,
+  run: typeof actionRun.$inferSelect,
+  runner: typeof actionRunner.$inferSelect,
+  spec: ActionRunnerSession["spec"],
+) {
+  return (
+    requestsOpenshipRunner(spec.labels) &&
+    actionRunnerAdmitted(workflow, run, runner) &&
+    !actionRunnerMismatch(runner.capabilities, runner.config, spec)
+  );
+}
+
 export function githubActionRunId(org: string, id: string, attempt: number) {
   return `arun_${createHash("sha256").update(`github:${org}:${id}:${attempt}`).digest("hex").slice(0, 32)}`;
 }
@@ -566,9 +581,7 @@ export function createActionGitHubRepo(db: Database) {
               isNull(actionRun.finishedAt),
             ),
           );
-        if (!run || !runner || actionRunnerMismatch(runner.capabilities, runner.config, job.spec))
-          return;
-        if (!actionRunnerAdmitted(workflow, run, runner)) return;
+        if (!run || !runner || !canRunGitHubJob(workflow, run, runner, job.spec)) return;
         if (
           (await actionRunnerAllocationCount(tx, value.organizationId, runner)) >=
           runner.config.maxParallel
@@ -627,11 +640,7 @@ export function createActionGitHubRepo(db: Database) {
         const wanted = wantedSpec.labels.map((label) => label.toLowerCase());
         if (
           spares.some(({ spec, runner: spare }) => {
-            if (
-              !actionRunnerAdmitted(workflow, run, spare) ||
-              actionRunnerMismatch(spare.capabilities, spare.config, wantedSpec)
-            )
-              return false;
+            if (!canRunGitHubJob(workflow, run, spare, wantedSpec)) return false;
             const offered = spec.labels.map((label) => label.toLowerCase());
             return wanted.every((label) => offered.includes(label));
           })
@@ -712,15 +721,14 @@ export function createActionGitHubRepo(db: Database) {
           !runner ||
           !run ||
           !job?.github ||
-          !actionRunnerAdmitted(workflow, run, runner) ||
+          !job.spec ||
+          !canRunGitHubJob(workflow, run, runner, job.spec) ||
           run.admission?.key !== key ||
           workflow.owner !== session.repoOwner ||
           workflow.repo !== session.repoName ||
           job.github.runnerName !== session.runnerName ||
           job.github.runnerId !== session.githubRunnerId ||
-          job.finishedAt ||
-          !job.spec ||
-          actionRunnerMismatch(runner.capabilities, runner.config, job.spec)
+          job.finishedAt
         )
           return false;
         // Retry only the same durable decision while the attempt is still valid.

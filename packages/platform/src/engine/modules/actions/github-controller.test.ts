@@ -180,6 +180,13 @@ describe("GitHub-owned workflows", () => {
     expect((await repo.run(f.org, f.run.id))?.admission?.state).toBe("allowed");
     expect(await repo.reserveRunnerSession(f.session)).toBeTruthy();
   });
+  it("checks the stored job's routing labels before reserving a runner", async () => {
+    const f = await fixture();
+    await repo.upsertGitHubRun(f.workflow, f.run, [
+      { ...f.job, spec: { ...f.job.spec, labels: ["self-hosted", "linux"] } },
+    ]);
+    expect(await repo.reserveRunnerSession(f.session)).toBeUndefined();
+  });
   it("rejects stale approvals and allocations after a policy or destination changes", async () => {
     const f = await fixture();
     await repo.upsertGitHubRun(f.workflow, f.run, [f.job]);

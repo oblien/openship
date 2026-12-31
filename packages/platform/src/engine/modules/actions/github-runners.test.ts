@@ -544,9 +544,14 @@ describe("official GitHub runner reconciliation", () => {
     });
   });
 
-  it.each([true, false])(
-    "evaluates the actual workflow when GitHub assigns another matching job (approved: %s)",
-    async (approved) => {
+  it.each([
+    { approved: true, labels: ["SELF-HOSTED", "Openship", "linux"], allow: true },
+    { approved: false, labels: ["self-hosted", "openship", "linux"], allow: false },
+    { approved: true, labels: ["self-hosted", "linux"], allow: false },
+    { approved: true, labels: ["openship", "linux"], allow: false },
+  ])(
+    "checks the reassigned job's workflow and routing labels %j",
+    async ({ approved, labels, allow }) => {
       const f = await assignmentFixture();
       const workflow = await repo.saveWorkflow({
         ...f.workflow,
@@ -575,6 +580,7 @@ describe("official GitHub runner reconciliation", () => {
         ...originalJob,
         id: generateId("job"),
         runId: run.id,
+        spec: { ...originalJob.spec!, labels },
         github: { ...originalJob.github!, id: "44" },
       };
       await repo.upsertGitHubRun(workflow, run, [job]);
@@ -597,9 +603,9 @@ describe("official GitHub runner reconciliation", () => {
         "/worker",
         "/jobs/owned",
         f.request.id,
-        approved,
+        allow,
       );
-      expect((await f.get())?.admittedJobId).toBe(approved ? job.id : null);
+      expect((await f.get())?.admittedJobId).toBe(allow ? job.id : null);
     },
   );
 

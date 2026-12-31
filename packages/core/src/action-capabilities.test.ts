@@ -87,12 +87,17 @@ describe("Actions execution architectures", () => {
       architecture: "arm64" as const,
       dockerArchitecture: "x64" as const,
     };
-    expect(actionRunnerRegistration(mac, { ...runner, mode: "native" }, arm)).toEqual({
+    const native = { ...runner, mode: "native" as const };
+    expect(actionRunnerRegistration(mac, native, arm)).toEqual({
       os: "macos",
       architecture: "arm64",
       containerPlatform: undefined,
       labels: ["self-hosted", "openship", "macos", "arm64"],
     });
+    const requested = { ...arm, labels: ["self-hosted", "openship", "macOS-latest"] };
+    expect(actionRunnerMismatch(mac, native, requested)).toBeNull();
+    expect(actionRunnerRegistration(mac, native, requested).labels).toContain("macos-latest");
+    expect(actionRunnerRegistration(host, runner, requested).labels).not.toContain("macos-latest");
   });
   it("never turns native macOS or Linux jobs into emulated containers", () => {
     const native = { ...runner, mode: "native" as const, image: null };

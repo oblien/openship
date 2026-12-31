@@ -86,22 +86,30 @@ function runnerLabels(
   os: ActionCapabilities["os"],
   architectures: ActionArchitecture[],
   custom: string[],
+  job?: Pick<ActionJobSpec, "labels">,
 ) {
-  return new Set([...openshipLabels, os, ...architectures, ...custom]);
+  const labels = new Set([...openshipLabels, os, ...architectures]);
+  for (const label of custom.map((label) => label.toLowerCase())) {
+    if (!["arm64", "x64", "linux", "macos", "windows"].includes(label)) labels.add(label);
+  }
+  // A native Mac supports this alias, but only advertise it to GitHub when requested.
+  if (
+    os === "macos" &&
+    (!job || job.labels.some((label) => label.toLowerCase() === "macos-latest"))
+  )
+    labels.add("macos-latest");
+  return [...labels];
 }
 
 export function actionRunnerLabels(
   capabilities: ActionCapabilities,
   config: ActionRunnerConfig,
 ): string[] {
-  const os = runnerOs(capabilities, config);
-  const labels = runnerLabels(
-    os,
+  return runnerLabels(
+    runnerOs(capabilities, config),
     actionRunnerArchitectures(capabilities, config),
-    config.labels.map((l) => l.toLowerCase()),
+    config.labels,
   );
-  if (os === "macos") labels.add("macos-latest");
-  return [...labels];
 }
 
 /** One registration advertises only the architecture of the selected runner binary. */
@@ -115,14 +123,11 @@ export function actionRunnerRegistration(
     ? platformArchitecture(containerPlatform)
     : capabilities.architecture;
   const os = runnerOs(capabilities, config);
-  const custom = config.labels
-    .map((label) => label.toLowerCase())
-    .filter((label) => !["arm64", "x64", "linux", "macos", "windows"].includes(label));
   return {
     os,
     architecture,
     containerPlatform,
-    labels: [...runnerLabels(os, [architecture], custom)],
+    labels: runnerLabels(os, [architecture], config.labels, job),
   };
 }
 
