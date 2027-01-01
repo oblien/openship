@@ -375,6 +375,27 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
       port: first.hostPortByContainerPort?.[8080],
     });
   });
+  it("refuses a second hostname when the VM blocks Edge, then publishes on the same port after recovery", async () => {
+    const hostname = `retry-${tag}.opsh.io`;
+    const port = (await a.getContainerInfo(aId)).hostPortByContainerPort![8080]!;
+    const before = await vmNetwork.getFirewall();
+    expect(before.edge_port_ranges).toContainEqual({ start: port, end: port });
+    vmNetwork.get.mockResolvedValueOnce({ public_access: false, ingress_ports: [port] });
+    await expect(routingA.publishRoute(hostname, port, false))
+      .rejects.toMatchObject({ code: "CLOUD_EDGE_INGRESS_UNAVAILABLE" });
+    expect(pages.has(`retry-${tag}`)).toBe(false);
+    expect(routes.has(hostname)).toBe(false);
+
+    await routingA.publishRoute(hostname, port, false);
+    const action = routes.get(hostname).routes[0].action;
+    expect(action).toMatchObject({ kind: "proxy", vm: providerVm, port });
+    expect(await exec(helperId, `wget -qO- http://127.0.0.1:${action.port}/`)).toBe("one");
+    expect(await vmNetwork.getFirewall()).toEqual(before);
+    await routingA.removeRoute(hostname);
+    expect(routes.has(hostname)).toBe(false);
+    expect(routes.has(`${ids[0]}.opsh.io`)).toBe(true);
+  });
+
   it("rejects foreign containers, routes, mounts, network groups and backup sources", async () => {
     await expect(a.stop(bId)).rejects.toMatchObject({ code: "CONTAINER_NOT_FOUND" });
     await expect(a.getContainerInfo(bId)).rejects.toMatchObject({ code: "CONTAINER_NOT_FOUND" });
@@ -693,17 +714,30 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
       });
       return { platform: bound, owned: true, serverId: null } as never;
     });
+    const managedMeta = {
+      deployTarget: "cloud" as const,
+      managedWorkspaceId: ownerWorkspaceId,
+      managedServer: { projectId: a.projectId, workspaceId: providerVm, ownerWorkspaceId },
+    };
+    // A previous failed Pages build can leave only an image reference to a
+    // directory that no longer exists. It must not block a later Docker teardown.
+    const buildPath = a.staticBuildPath(`failed_${tag}`);
+    expect(await a.executor.exists(buildPath)).toBe(false);
+    await repos.deployment.create({
+      projectId: a.projectId,
+      organizationId,
+      branch: "main",
+      status: "failed",
+      imageRef: buildPath,
+      meta: { ...managedMeta, cloudStaticHosting: "pages" },
+    });
     await repos.deployment.create({
       projectId: a.projectId,
       organizationId,
       branch: "main",
       status: "ready",
       containerId: worker.containerId,
-      meta: {
-        deployTarget: "cloud",
-        managedWorkspaceId: ownerWorkspaceId,
-        managedServer: { projectId: a.projectId, workspaceId: providerVm, ownerWorkspaceId },
-      },
+      meta: managedMeta,
     });
     const project = (await repos.project.findById(a.projectId))!;
     const siblingPort = (await b.getContainerInfo(bId)).hostPortByContainerPort![8080]!;
@@ -714,6 +748,7 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
         .filter((resource) => resource.type === "container")
         .map((resource) => resource.ref),
     ).toContain(worker.containerId);
+    expect(manifest.resources.filter(r => r.ref === buildPath).map(r => r.type)).toEqual(["artifact"]);
     const cleanup = await executeCleanup(manifest);
     expect(cleanup.failed).toEqual([]);
     expect(await routingA.listProjectRouteHostnames()).toEqual([]);
