@@ -200,11 +200,14 @@ export interface ContainerLifecycleEvent {
 
 // ─── Interface ───────────────────────────────────────────────────────────────
 
-export interface ReleaseCommandOptions {
-  timeoutMs?: number;
-  signal?: AbortSignal;
+interface ContainerStartOptions {
   /** Attach the candidate's service networks before its command can execute. */
   beforeStart?: (containerId: string) => Promise<void>;
+}
+
+export interface ReleaseCommandOptions extends ContainerStartOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface RuntimeAdapter {
@@ -571,7 +574,7 @@ export interface MultiServiceGroupHandle {
   id: string;
 }
 
-export interface MultiServiceDeployConfig {
+export interface MultiServiceDeployConfig extends ContainerStartOptions {
   deploymentId: string;
   /** Exact outgoing service container, before the deployment pipeline removes it. */
   previousContainerId?: string;

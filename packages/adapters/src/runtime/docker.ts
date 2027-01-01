@@ -933,14 +933,17 @@ function parseTimestampedLine(line: string): { timestamp: string; message: strin
   };
 }
 
-/** Extract first host port and first container IP from an inspected container */
-/** First non-empty IPAddress across a container's networks — the `docker ps`
- *  list view carries the same network map as inspect, so both paths agree. */
-function firstNetworkIp(networks: unknown): string | undefined {
-  for (const net of Object.values((networks ?? {}) as Record<string, { IPAddress?: string }>)) {
-    if (net?.IPAddress) return net.IPAddress;
+/** A linked service adds a second network. Its address must never displace
+ *  the project address just because Docker returned that network first. */
+function primaryNetworkIp(networks: unknown, mode?: string): string | undefined {
+  const entries = (networks ?? {}) as Record<string, { IPAddress?: string; NetworkID?: string }>;
+  let fallback: string | undefined;
+  for (const [name, net] of Object.entries(entries)) {
+    if (!net?.IPAddress) continue;
+    if (mode && (name === mode || net.NetworkID === mode)) return net.IPAddress;
+    fallback ??= net.IPAddress;
   }
-  return undefined;
+  return fallback;
 }
 
 function extractNetworkInfo(data: { NetworkSettings?: any; HostConfig?: any }): {
@@ -948,13 +951,7 @@ function extractNetworkInfo(data: { NetworkSettings?: any; HostConfig?: any }): 
   hostPort?: number;
   hostPortByContainerPort?: Record<number, number>;
 } {
-  let ip: string | undefined;
-  for (const net of Object.values(data.NetworkSettings?.Networks ?? {}) as any[]) {
-    if (net.IPAddress) {
-      ip = net.IPAddress;
-      break;
-    }
-  }
+  const ip = primaryNetworkIp(data.NetworkSettings?.Networks, data.HostConfig?.NetworkMode);
   const liveBindings = (data.NetworkSettings?.Ports ?? {}) as Record<
     string,
     Array<{ HostIp?: string; HostPort?: string }> | null
@@ -5167,7 +5164,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
       const labels = c.Labels ?? {};
       // The list view already carries the network map, so the live-state read
       // gets each container's internal IP without an inspect round-trip.
-      const ip = firstNetworkIp(c.NetworkSettings?.Networks);
+      const ip = primaryNetworkIp(c.NetworkSettings?.Networks, c.HostConfig?.NetworkMode);
       return {
         id: c.Id,
         names: (c.Names ?? []).map((n) => n.replace(/^\//, "")),
@@ -5931,10 +5928,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     const container = this.docker.getContainer(containerId);
     const data = await container.inspect();
 
-    for (const net of Object.values(data.NetworkSettings.Networks ?? {})) {
-      if (net.IPAddress) return net.IPAddress;
-    }
-    return null;
+    return primaryNetworkIp(data.NetworkSettings?.Networks, data.HostConfig?.NetworkMode) ?? null;
   }
 
   /**
@@ -6749,6 +6743,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     });
 
     try {
+      await config.beforeStart?.(container.id);
       await container.start();
     } catch (startErr) {
       // Clean up the created container so it doesn't become orphaned
