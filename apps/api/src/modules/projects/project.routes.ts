@@ -12,6 +12,7 @@
  * local handler. See lib/cloud/project-router.ts.
  */
 
+import type { HttpBindings } from "@hono/node-server";
 import { Hono } from "hono";
 import { SOURCE_UPLOAD } from "@repo/core";
 import {
@@ -224,12 +225,58 @@ r.get(
  * `session` returns an authenticated upload target for private source staging.
  * Builds transfer that source to the selected connected or managed server. The
  * binary /folder/upload route is excluded from MCP; /folder/files accepts JSON. */
+// An early 413 can race a client still writing the request. Read and discard
+// in-flight bytes for at most 500 ms or one JSON upload limit. The adapter's
+// incoming stream also covers chunked requests whose web reader Hono holds.
+function drainRejectedSource(incoming: HttpBindings["incoming"]): Promise<void> {
+  return new Promise((resolve) => {
+    let remaining = MAX_SOURCE_FILES_BODY_BYTES;
+    function finish() {
+      clearTimeout(timer);
+      incoming.off("data", discard);
+      incoming.off("end", finish);
+      incoming.off("close", finish);
+      resolve();
+    }
+    function discard(chunk: Buffer) {
+      remaining -= chunk.length;
+      if (remaining <= 0) {
+        incoming.pause();
+        finish();
+      }
+    }
+    const timer = setTimeout(finish, 500);
+    incoming.once("end", finish);
+    incoming.once("close", finish);
+    incoming.on("data", discard);
+    incoming.resume();
+  });
+}
+
 function sourceBodyLimit(maxSize: number, error: string) {
-  // A Content-Length rejection can arrive while the client is still
-  // uploading. Keep that socket out of the pool for the archive fallback.
+  const payload = new TextEncoder().encode(JSON.stringify({ error, code: "PAYLOAD_TOO_LARGE" }));
   return bodyLimit({
     maxSize,
-    onError: (c) => c.json({ error, code: "PAYLOAD_TOO_LARGE" }, 413, { Connection: "close" }),
+    onError(c) {
+      const incoming = (c.env as HttpBindings | undefined)?.incoming;
+      // Content-Length lets the client finish reading the error immediately.
+      // End the stream separately so the HTTP adapter doesn't close the socket
+      // mid-write (EPIPE) or reuse it for the next archive session.
+      const response = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          controller.enqueue(payload);
+          if (incoming && !incoming.complete && !incoming.destroyed) {
+            await drainRejectedSource(incoming);
+          }
+          if (controller.desiredSize !== null) controller.close();
+        },
+      });
+      return c.body(response, 413, {
+        "Content-Type": "application/json",
+        "Content-Length": String(payload.byteLength),
+        Connection: "close",
+      });
+    },
   });
 }
 
