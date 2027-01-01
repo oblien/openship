@@ -39,7 +39,7 @@ import {
   resolveLocalDockerSocketPath,
   systemCatalog,
   resolveLocalEnvironmentSync,
-} from "@repo/adapters";
+} from "@repo/adapters/host";
 import { sanitizeEdgeVhosts } from "@repo/adapters/proxy";
 import { DEFAULT_CONTAINER_LOG_CONFIG } from "@repo/adapters/container-logging";
 import {
