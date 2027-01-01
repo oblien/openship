@@ -30,6 +30,29 @@ credentials or cached host usage. Project configuration remains local. Cloud
 stores the installation's registered project identities to coordinate host
 administration without copying projects or introducing another deployment engine.
 
+## Managed route checks
+
+OpenShip compiles the full route table for a hostname. A static Page serves
+its exported files directly. A proxy rule sends requests to a project-owned
+port on the selected VM. A mixed route can use both.
+
+1. Match the project, server and namespace. Check the hostname, deployed
+   container or process, host port and current Oblien binding together.
+2. For a VM origin, check host ingress first. When the host blocks Edge,
+   publication stops with `CLOUD_EDGE_INGRESS_UNAVAILABLE`. Confirm the
+   intended policy with the owner before changing it.
+3. On a split firewall, the Edge list controls access even when it is empty.
+   A private rule alone cannot grant Edge access. On a combined firewall the
+   provider exposes one shared rule. Use the existing revision-checked rule
+   operation. Keep public TCP and UDP closed unless explicitly requested.
+4. Check the application from the origin and through its public hostname.
+   Verify the expected body and `x-oblien-error-status` as well as the HTTP
+   status. A branded gateway error can arrive with HTTP 200.
+
+When deleting a project, let the cleanup manifest identify owned artifacts
+and containers. A missing Pages build directory is safe to retry. Confirm
+the old domain has been released before assigning it to another project.
+
 ## Capacity and lifecycle
 
 Checkout provisions the purchased server once. A sole destination is selected
@@ -213,10 +236,9 @@ clients run outside Openship's deployment queue; administrators must coordinate
 their own commands with application work.
 
 The provider Runtime endpoint defaults to `https://vm.oblien.com` and can
-be overridden with `OBLIEN_RUNTIME_URL`. These controls use Oblien SDK 3.0.2 and
-require the matching native VM API/gateway and fresh scoped credentials. Follow
-the [SDK 3 cutover instructions](openship-cloud-launch.md#oblien-sdk-3-and-versioned-api-activation),
-including the Desktop/self-hosted client rollout. Deploy the Openship API and
+be overridden with `OBLIEN_RUNTIME_URL`. Follow the
+[provider setup guide](openship-cloud-launch.md#oblien-provider-setup)
+for the API, workers and linked clients. Deploy the OpenShip API and
 dashboard from the same release. Existing OpenShip server response shapes are
 unchanged. Detailed network reads opt in with
 `getNetworkSettings(id, { details: true })` / `?details=true`; writes return
