@@ -1,25 +1,14 @@
 "use client";
 import type { RemoveProjectInput } from "@repo/contracts";
 import { managedReleaseTarget } from "@repo/core";
-import { ProjectActions } from "@/components/actions/ProjectActions";
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-import { DomainSettings } from "../components/DomainSettings";
-import { GitSettings } from "../components/GitSettings";
-import { IncomingWebhooks } from "../components/IncomingWebhooks";
-import { LogsSettings } from "../components/LogsSettings";
-import { BackupSettings } from "../components/BackupSettings";
-import { Deployments } from "../components/Deployments";
-import { HealthTab } from "../components/HealthTab";
-import { MonitoringTab } from "../components/MonitoringTab";
-import { AdvancedSettings } from "../components/AdvancedSettings";
 import { DedicatedMailAppStatus } from "../../../emails/_components/dedicated-mail-installation";
 import { OverviewTab } from "../components/OverviewTab";
-import { ServicesTab } from "../components/ServicesTab";
+import { GitSettingsSkeleton } from "../components/GitSettingsSkeleton";
 import { ProjectTopologyPage } from "@/components/topology/ProjectTopologyPage";
-import { DomainSection } from "../components/DomainSection";
 import { ProjectSidebar, ProjectMobileTabs } from "../components/ProjectSidebar";
 import { ProjectTabSections } from "../components/ProjectTabSections";
 import { DraftProjectView } from "../components/DraftProjectView";
@@ -37,6 +26,7 @@ import {
   PROJECT_INFO_NOT_FOUND,
   retryProjectRequests,
 } from "@/hooks/useProjectEndpoints";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useToast } from "@/context/ToastContext";
@@ -47,10 +37,74 @@ import { invalidateSidebarNavCounts } from "@/lib/sidebar-nav-counts";
 import ErrorState from "@/components/shared/ErrorState";
 import { ProviderSync } from "../components/ProviderProject";
 import { PageContainer } from "@/components/ui/PageContainer";
+import { SkeletonBlock, SkeletonList } from "@/components/ui/Skeleton";
 import { Button } from "@/components/ui/button";
 import { HelpMenu } from "@/components/HelpMenu";
 import { DismissiblePopover } from "@/components/ui/Popover";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+/**
+ * The project tabs other than Overview. The page shows one at a time, so each is a
+ * separate chunk that downloads when its tab first opens.
+ */
+const ServicesTab = dynamic(
+  () => import("../components/ServicesTab").then((module) => module.ServicesTab),
+  { loading: TabSkeleton },
+);
+const DomainSection = dynamic(
+  () => import("../components/DomainSection").then((module) => module.DomainSection),
+  { loading: TabSkeleton },
+);
+const DomainSettings = dynamic(
+  () => import("../components/DomainSettings").then((module) => module.DomainSettings),
+  { loading: TabSkeleton },
+);
+const ProjectActions = dynamic(
+  () => import("@/components/actions/ProjectActions").then((module) => module.ProjectActions),
+  { loading: TabSkeleton },
+);
+const Deployments = dynamic(
+  () => import("../components/Deployments").then((module) => module.Deployments),
+  { loading: TabSkeleton },
+);
+const HealthTab = dynamic(
+  () => import("../components/HealthTab").then((module) => module.HealthTab),
+  { loading: TabSkeleton },
+);
+const MonitoringTab = dynamic(
+  () => import("../components/MonitoringTab").then((module) => module.MonitoringTab),
+  { loading: TabSkeleton },
+);
+const GitSettings = dynamic(
+  () => import("../components/GitSettings").then((module) => module.GitSettings),
+  { loading: GitSettingsSkeleton },
+);
+const IncomingWebhooks = dynamic(
+  () => import("../components/IncomingWebhooks").then((module) => module.IncomingWebhooks),
+  { loading: TabSkeleton },
+);
+const LogsSettings = dynamic(
+  () => import("../components/LogsSettings").then((module) => module.LogsSettings),
+  { loading: TabSkeleton },
+);
+const BackupSettings = dynamic(
+  () => import("../components/BackupSettings").then((module) => module.BackupSettings),
+  { loading: TabSkeleton },
+);
+const AdvancedSettings = dynamic(
+  () => import("../components/AdvancedSettings").then((module) => module.AdvancedSettings),
+  { loading: TabSkeleton },
+);
+
+function TabSkeleton() {
+  const { t } = useI18n();
+  return (
+    <div className="space-y-3 rounded-2xl border border-border/50 bg-card p-5">
+      <SkeletonBlock className="h-4 w-40 max-w-full" />
+      <SkeletonList label={t.projects.stats.loading} count={4} />
+    </div>
+  );
+}
 
 const branchToEnvironmentName = (branch: string) =>
   branch
