@@ -24,11 +24,10 @@ import {
   type DatabaseTransaction,
 } from "@repo/db";
 
-import { env } from "@repo/platform/engine/config/env";
 import { reconcileRuntimeStateAfterImport } from "../../../lib/database-runtime-state";
 import { rebindLocalUserAfterInstanceRestore } from "../../../lib/local-user";
 import { reassertMigrationLockAfterRestore, withMigrationLock } from "../migration/migration-lock";
-import { CloudInstanceNotTransferableError } from "./errors";
+import { assertInstanceTransferAllowed } from "./instance-access";
 import { openTransferSecrets, transferSecretsRequirePassphrase } from "./passphrase-crypto";
 import { sealForInstance } from "./secret-codec";
 import { SECRET_COLUMNS, stripTransferSecrets, type SecretColumn } from "./secret-registry";
@@ -231,7 +230,7 @@ export async function previewInstanceImport(opts: {
   selection?: ImportSelection;
   context: ImportContext;
 }): Promise<ImportPreview> {
-  if (env.CLOUD_MODE) throw new CloudInstanceNotTransferableError();
+  assertInstanceTransferAllowed();
   assertValidEnvelope(opts.file);
   validateImportSelection(opts.selection);
   const scope =
@@ -278,7 +277,7 @@ export async function importInstance(opts: {
   context?: ImportContext;
   onBeforeCommit?: (tx: DatabaseTransaction, result: ImportResult) => Promise<void>;
 }): Promise<ImportResult> {
-  if (env.CLOUD_MODE) throw new CloudInstanceNotTransferableError();
+  assertInstanceTransferAllowed();
   assertValidEnvelope(opts.file);
   return importPreparedInstance({
     file: opts.file,
@@ -302,12 +301,10 @@ export async function importPreparedInstance(opts: {
   context?: ImportContext;
   onBeforeCommit?: (tx: DatabaseTransaction, result: ImportResult) => Promise<void>;
 }): Promise<ImportResult> {
+  assertInstanceTransferAllowed();
   const { mode } = opts;
   let file = opts.file;
   let bundle = opts.selection?.includeSecrets === false ? null : opts.secrets;
-  // GATE 1: never import (esp. wipe) onto a multi-tenant SaaS instance — a
-  // wipe restore TRUNCATEs every tenant. Refuse before opening the bundle.
-  if (env.CLOUD_MODE) throw new CloudInstanceNotTransferableError();
   assertValidEnvelope(file);
   assertValidSecretBundle(bundle);
   validateImportSelection(opts.selection);
