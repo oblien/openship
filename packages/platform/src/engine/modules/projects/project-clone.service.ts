@@ -32,7 +32,7 @@
  */
 
 import {
-  slugify,
+  slugifyProjectName,
   NotFoundError,
   ValidationError,
   composeNamespaceDependencies,
@@ -215,7 +215,7 @@ export async function cloneProjectToServer(input: {
 
   const { project: created } = await withProjectCreationLock(input.organizationId, async () => {
     await assertProjectQuota(input.organizationId, target.workspaceId, target.id);
-    const slug = await uniqueProjectSlug(input.organizationId, slugify(desiredName));
+    const slug = await uniqueProjectSlug(input.organizationId, slugifyProjectName(desiredName));
     return repos.project.createProjectWithRecords({
       group: {
         organizationId: source.organizationId,

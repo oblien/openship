@@ -21,7 +21,7 @@ import {
   NotFoundError,
   ValidationError,
   providerImportKinds,
-  slugify,
+  slugifyProjectName,
   type ProviderImport,
 } from "@repo/core";
 import type {
@@ -372,8 +372,8 @@ export async function importProvider(ctx: ExecutionContext, input: ProviderImpor
   if (input.containers && !input.asDraft)
     throw new ValidationError("Container choices are only valid for a Compose draft.");
   const name = input.name.trim();
-  const slug = slugify(name);
-  if (!slug || /[\u0000-\u001f]/.test(name)) throw new ValidationError("Choose a project name.");
+  const slug = slugifyProjectName(name);
+  if (!name || /[\u0000-\u001f]/.test(name)) throw new ValidationError("Choose a project name.");
   const reviewed = await inspect(ctx, input);
   const expiry = Number(input.proof.split(".")[0]);
   if (

@@ -26,7 +26,7 @@ import {
   isValidCustomHostname,
   normalizeCustomHostname,
   normalizeServiceLabel,
-  slugify,
+  slugifyProjectName,
   formatCpuCores,
   formatMemoryMb,
   hasMinResources,
@@ -472,12 +472,12 @@ export default function AppInstallPage() {
 
   // ── Draft re-entry: show what's persisted, not the template defaults ───────
   /** The project label the installer will build free hostnames from — its slug,
-   *  which is `slugify(name)`. Same input the server uses, so the label previewed
+   *  which is `slugifyProjectName(name)`. Same input the server uses, so the label previewed
    *  here is the label persisted there. */
-  const projectLabel = slugify(appName.trim() || template?.name || "");
+  const projectLabel = slugifyProjectName(appName.trim() || template?.name || "");
   // The draft this Install will land on: the one in the URL, or the org's open
   // draft while the typed name still resolves to it (the exact match the
-  // installer itself makes, on `slugify(name)`).
+  // installer itself makes, on `slugifyProjectName(name)`).
   const targetDraftId =
     adoptedProjectId ?? (openDraft && projectLabel === openDraft.slug ? openDraft.projectId : null);
 
@@ -606,7 +606,7 @@ export default function AppInstallPage() {
         setDraftRouting({
           projectId: targetDraftId,
           status: "ready",
-          slug: project.slug ?? (project.name ? slugify(project.name) : null),
+          slug: project.slug ?? (project.name ? slugifyProjectName(project.name) : null),
           initialSettings, storedSettings: settings?.values.filter(setting => setting.set) ?? [], managed: !!project.managedMailServiceId,
         });
       })

@@ -34,6 +34,7 @@ import {
   DEFAULT_GIT_PROVIDER,
   isImageUrl,
   slugify,
+  slugifyProjectName,
   matchesProjectRepository,
   normalizeProjectRootDirectory,
   runtimeProjectUpdate,
@@ -1673,6 +1674,21 @@ async function findProjectByAppSlug(
   return (await repos.project.findBySlugInOrg(organizationId, slug)) ?? null;
 }
 
+/**
+ * The project that already has this name. One created before `slugifyProjectName` keeps its old
+ * slug ("Café" is `caf`). Other names share that slug, so it only counts for the same name.
+ */
+async function findProjectByName(
+  name: string,
+  findBySlug: (slug: string) => Promise<Project | null | undefined>,
+): Promise<Project | null> {
+  const slug = slugifyProjectName(name);
+  const oldSlug = slugify(name);
+  const older = oldSlug === slug ? null : await findBySlug(oldSlug);
+  if (older && slugifyProjectName(older.name) === slug) return older;
+  return (await findBySlug(slug)) ?? null;
+}
+
 // ─── Ensure project (create or return existing) ─────────────────────────────
 
 /** All project creators count groups under the same lock, including prebuilt uploads. */
@@ -1731,7 +1747,7 @@ function prepareProjectUpload(
 
 export async function ensureProject(data: EnsureProjectBody, organizationId: string, ctx?: RequestContext, options?: { mustCreate: true }) {
   assertUniqueMonorepoNames(data);
-  const nameSlug = slugify(data.name);
+  const nameSlug = slugifyProjectName(data.name);
   const desiredSlug = data.slug || nameSlug;
 
   let project: Project | null = null;
@@ -1741,7 +1757,9 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
   }
 
   if (!project) {
-    project = await findProjectByAppSlug(organizationId, nameSlug, data.gitBranch);
+    project = await findProjectByName(data.name, (slug) =>
+      findProjectByAppSlug(organizationId, slug, data.gitBranch),
+    );
   }
   if (!project && desiredSlug !== nameSlug) {
     project = await findProjectByAppSlug(organizationId, desiredSlug, data.gitBranch);
@@ -2084,10 +2102,12 @@ export async function getProject(projectId: string, organizationId: string) {
 /** @scope org — only reads organizationId as a DB key. */
 export async function createProject(data: EnsureProjectBody, organizationId: string, access?: { tokenId: string }, ctx?: RequestContext) {
   assertUniqueMonorepoNames(data);
-  const slug = slugify(data.name);
+  const slug = slugifyProjectName(data.name);
 
-  const existing = await findProjectByAppSlug(organizationId, slug);
-  if (existing) throw new ConflictError(`Project "${data.name}" already exists`);
+  const existing = await findProjectByName(data.name, (s) =>
+    findProjectByAppSlug(organizationId, s),
+  );
+  if (existing) throw new ConflictError(`Project slug "${existing.slug}" already exists`);
 
   // installationId is resolved server-side inside createProductionProject, which
   // both creating entry points share — see the comment there.
@@ -2220,9 +2240,11 @@ async function updateProjectUnlocked(
   // The collision check stays: the slug namespace remains reserved per org, so
   // names can't silently converge (same rule as createProject).
   if (data.name && data.name !== p.name) {
-    const existing = await repos.project.findBySlugInOrg(organizationId, slugify(data.name));
+    const existing = await findProjectByName(data.name, (slug) =>
+      repos.project.findBySlugInOrg(organizationId, slug),
+    );
     if (existing && existing.id !== projectId) {
-      throw new ConflictError(`Project "${data.name}" already exists`);
+      throw new ConflictError(`Project slug "${existing.slug}" already exists`);
     }
   }
 
