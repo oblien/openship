@@ -13,7 +13,7 @@ import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics"
 import chalk from "chalk";
 import ora from "ora";
 import { EDGE_CONTAINER_NAME, edgeCrashReason, type ImportedSite } from "@repo/adapters/proxy";
-import { LocalExecutor } from "@repo/adapters";
+import { LocalExecutor } from "@repo/adapters/host";
 import { internalTokenProblem, resolveInternalToken } from "./internal-token";
 import { internalFetch } from "./loopback-api";
 import { startUnitHint } from "./this-host";

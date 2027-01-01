@@ -17,7 +17,7 @@ import { CommandExit } from "../../src/lib/command-exit";
 // ─── @repo/adapters partial mocks ────────────────────────────────────────────
 
 /**
- * The docker-socket resolver, for the hand-built `vi.mock("@repo/adapters")`
+ * The docker-socket resolver, for the hand-built `vi.mock("@repo/adapters/host")`
  * factories. compose.ts imports it to decide the HOST side of the api's socket
  * mount, and a partial mock without it fails the whole file.
  *

@@ -107,7 +107,7 @@ vi.mock("@repo/adapters/proxy", async (importOriginal) => ({
   edgeIsBroken: async () => e.edgeBroken,
   edgeCrashReason: async () => e.edgeCrashReason,
 }));
-vi.mock("@repo/adapters", async () => {
+vi.mock("@repo/adapters/host", async () => {
   const ops = await import("../../../../packages/adapters/src/system/environment-ops");
   const fixtures = await import("../../../../packages/adapters/src/system/environment.fixtures");
   return {

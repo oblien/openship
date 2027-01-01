@@ -7,7 +7,7 @@ const state = vi.hoisted(() => {
   process.env.OPENSHIP_HOME = home;
   return { home, pid: 4200, processes: "4200 1\n4201 4200\n4202 4201\n9000 1", probe: vi.fn() };
 });
-vi.mock("@repo/adapters", () => ({
+vi.mock("@repo/adapters/host", () => ({
   LocalExecutor: class {},
   probeListeningPortOwners: state.probe,
 }));

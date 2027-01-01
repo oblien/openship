@@ -7,10 +7,10 @@ import { describe, it, expect, vi } from "vitest";
  * `rc-service sshd` on Alpine. Only the resolver is replaced — the command is still
  * rendered by the real `envOps`, so this can't drift from the one table.
  */
-vi.mock("@repo/adapters", async (importOriginal) => {
+vi.mock("@repo/adapters/host", async (importOriginal) => {
   const fixtures = await import("../../../../packages/adapters/src/system/environment.fixtures");
   return {
-    ...(await importOriginal<typeof import("@repo/adapters")>()),
+    ...(await importOriginal<typeof import("@repo/adapters/host")>()),
     resolveLocalEnvironmentSync: () => fixtures.profileFixture(),
   };
 });

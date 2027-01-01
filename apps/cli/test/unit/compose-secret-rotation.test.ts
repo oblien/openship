@@ -75,7 +75,7 @@ vi.mock("node:fs", () => ({
 
 vi.mock("../../src/lib/source-install", () => ({ readSourceInstall: () => null }));
 vi.mock("@repo/adapters/proxy", () => ({ sanitizeEdgeVhosts: async () => {} }));
-vi.mock("@repo/adapters", async () => {
+vi.mock("@repo/adapters/host", async () => {
   const lua = await import("../../../../packages/adapters/src/infra/openresty-lua");
   const { dockerSocketMock } = await import("../helpers/harness");
   return {

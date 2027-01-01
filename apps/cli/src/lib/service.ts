@@ -15,7 +15,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { LocalExecutor, probeListeningPortOwners } from "@repo/adapters";
+import { LocalExecutor, probeListeningPortOwners } from "@repo/adapters/host";
 
 import { readCliInstall } from "./cli-install";
 import { IS_ALT_HOME, LOG_DIR, OS_DIR } from "./paths";

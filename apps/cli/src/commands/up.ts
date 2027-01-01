@@ -40,7 +40,7 @@ import {
 import { importMigratedSites } from "../lib/edge-import";
 import { verifyHostChannel } from "../lib/host-channel-preflight";
 import { edgeIsBroken, edgeCrashReason, EDGE_CONTAINER_NAME } from "@repo/adapters/proxy";
-import { LocalExecutor } from "@repo/adapters";
+import { LocalExecutor } from "@repo/adapters/host";
 import {
   resolveInstallInputs,
   headlessProvision,

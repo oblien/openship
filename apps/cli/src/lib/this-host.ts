@@ -11,7 +11,7 @@
  * `resolveLocalEnvironmentSync`, so calling it per question costs nothing.
  */
 
-import { envOps, resolveLocalEnvironmentSync, type EnvOps, type Op } from "@repo/adapters";
+import { envOps, resolveLocalEnvironmentSync, type EnvOps, type Op } from "@repo/adapters/host";
 
 export function thisHost(): EnvOps {
   return envOps(resolveLocalEnvironmentSync());
