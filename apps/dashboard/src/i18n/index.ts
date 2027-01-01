@@ -83,6 +83,9 @@ function deepMerge<T>(base: T, src: unknown): T {
   return out as T;
 }
 
+/** Merged dictionaries. The server renders every page from these, so a locale is merged once. */
+const merged = new Map<Locale, Dictionary>();
+
 /**
  * Resolve a locale's dictionary. The base locale returns synchronously-bundled
  * data; other locales dynamically import their namespace JSON (separate lazy
@@ -90,6 +93,8 @@ function deepMerge<T>(base: T, src: unknown): T {
  */
 export async function loadDictionary(locale: Locale): Promise<Dictionary> {
   if (locale === defaultLocale) return baseDictionary;
+  const cached = merged.get(locale);
+  if (cached) return cached;
   const parts = await Promise.all(
     NAMESPACES.map(async (ns) => {
       try {
@@ -102,5 +107,8 @@ export async function loadDictionary(locale: Locale): Promise<Dictionary> {
     }),
   );
   const loaded = Object.fromEntries(parts.filter(([, v]) => v !== undefined));
-  return deepMerge(baseDictionary, loaded);
+  const dictionary = deepMerge(baseDictionary, loaded);
+  // A namespace that failed to load must be able to load next time.
+  if (parts.every(([, v]) => v !== undefined)) merged.set(locale, dictionary);
+  return dictionary;
 }
