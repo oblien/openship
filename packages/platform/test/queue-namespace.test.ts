@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { QueueBase, QueueOptions } from "bullmq";
+import { AppError } from "@repo/core";
+import { DelayedError, type QueueBase, type QueueOptions } from "bullmq";
 
 const observed = vi.hoisted(() => ({ queues: [] as QueueBase[] }));
 
@@ -36,8 +37,8 @@ vi.mock("bullmq", async (importOriginal) => {
       }
     },
     Worker: class {
-      constructor(name: string, _processor: unknown, options: QueueOptions) {
-        return queue(name, options);
+      constructor(name: string, processFn: unknown, options: QueueOptions) {
+        return Object.assign(queue(name, options), { processFn });
       }
     },
   };
@@ -87,5 +88,49 @@ describe("backup queue namespace compatibility", () => {
       expect(recurringWorker!.keys).toEqual(recurring!.keys);
     }
     expect(observed.queues[0]!.toKey("wait")).not.toBe(observed.queues[4]!.toKey("wait"));
+  });
+});
+
+describe("backup workspace admission", () => {
+  async function processor(processRun: (id: string) => Promise<void>) {
+    const runner = new BullMQJobRunner();
+    runners.push(runner);
+    await runner.start({ processRun });
+    const worker = observed.queues.find(
+      queue => queue.name === "backup-run" && "processFn" in queue,
+    ) as QueueBase & { processFn: (job: unknown, token?: string) => Promise<void> };
+    return worker.processFn;
+  }
+
+  it("keeps the original delivery through a long build and runs it when admitted", async () => {
+    const busy = new AppError("in use", 409, "CLOUD_WORKSPACE_ACTIVITY_BUSY");
+    const run = vi.fn().mockRejectedValue(busy);
+    const processJob = await processor(run);
+    const job = { data: { runId: "original" }, attemptsMade: 0, moveToDelayed: vi.fn() };
+    const start = Date.now();
+    for (let i = 0; i < 5; i++) {
+      await expect(processJob(job, "owner")).rejects.toBeInstanceOf(DelayedError);
+    }
+    expect(job.moveToDelayed).toHaveBeenCalledTimes(5);
+    expect(job.moveToDelayed).toHaveBeenCalledWith(expect.any(Number), "owner");
+    expect(job.moveToDelayed.mock.calls[0]![0]).toBeGreaterThanOrEqual(start + 30_000);
+    run.mockResolvedValueOnce(undefined);
+    await expect(processJob(job, "owner")).resolves.toBeUndefined();
+    expect(run).toHaveBeenLastCalledWith("original");
+    expect(job.moveToDelayed).toHaveBeenCalledTimes(5);
+  });
+
+  it("preserves normal failures and never reports a delay after losing queue ownership", async () => {
+    const conflict = new AppError("changed", 409, "CLOUD_WORKSPACE_ACTIVITY_CHANGED");
+    const busy = new AppError("in use", 409, "CLOUD_WORKSPACE_ACTIVITY_BUSY");
+    const lost = new Error("lost lock");
+    const run = vi.fn().mockRejectedValueOnce(conflict).mockRejectedValue(busy);
+    const processJob = await processor(run);
+    const job = { data: { runId: "original" }, attemptsMade: 0, moveToDelayed: vi.fn().mockRejectedValue(lost) };
+    await expect(processJob(job, "owner")).rejects.toBe(conflict);
+    await expect(processJob(job)).rejects.toBe(busy);
+    expect(job.moveToDelayed).not.toHaveBeenCalled();
+    await expect(processJob(job, "stale")).rejects.toBe(lost);
+    expect(job.moveToDelayed).toHaveBeenCalledTimes(1);
   });
 });

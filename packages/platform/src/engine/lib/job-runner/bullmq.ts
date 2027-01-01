@@ -16,14 +16,16 @@
  * jobs can also be resolved by a consumer that has not registered them locally.
  */
 
+import { AppError } from "@repo/core";
 import { diagnosticTraceparent, observedAllSettled, reportError, reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { observeBackground } from "@repo/core/diagnostics/node";
-import { getNextMillis, Queue, Worker, type ConnectionOptions } from "bullmq";
+import { DelayedError, getNextMillis, Queue, Worker, type ConnectionOptions } from "bullmq";
 import IORedis from "ioredis";
 import { env } from "../../config/env";
 import { parseCron } from "../cron";
 import type { JobRunner, JobRunnerStartOptions } from "./types";
 
+const BACKUP_RETRY_MS = 30_000;
 const Q_RUN = "backup-run";
 const Q_RECURRING = "backup-recurring";
 
@@ -72,7 +74,7 @@ export class BullMQJobRunner implements JobRunner {
       connection: conn,
       defaultJobOptions: {
         attempts: 3,
-        backoff: { type: "exponential", delay: 30_000 },
+        backoff: { type: "exponential", delay: BACKUP_RETRY_MS },
         removeOnComplete: { count: 100 },
         removeOnFail: { count: 1000 },
       },
@@ -89,10 +91,29 @@ export class BullMQJobRunner implements JobRunner {
 
     this.runWorker = new Worker<{ runId: string; traceparent?: string }>(
       Q_RUN,
-      async (job) => {
+      async (job, token) => {
         const { runId } = job.data;
         if (!runId) throw new Error("backup-run job missing runId");
-        await observeBackground({ component: "backup-runner", runId, attempt: job.attemptsMade + 1 }, () => opts.processRun(runId), { parent: job.data.traceparent });
+        const deferred = await observeBackground(
+          { component: "backup-runner", runId, attempt: job.attemptsMade + 1 },
+          async () => {
+            try {
+              await opts.processRun(runId);
+            } catch (error) {
+              if (!token || !(error instanceof AppError) || error.code !== "CLOUD_WORKSPACE_ACTIVITY_BUSY")
+                throw error;
+              // A build can own the workspace longer than all three retries.
+              // Keep this delivery. The orchestrator rechecks queued state on
+              // every attempt, including cancellations and the 6h stale sweep.
+              await job.moveToDelayed(Date.now() + BACKUP_RETRY_MS, token);
+              return true;
+            }
+            return false;
+          },
+          { parent: job.data.traceparent },
+        );
+        // BullMQ control flow belongs outside the error-reporting span.
+        if (deferred) throw new DelayedError();
       },
       { connection: conn, concurrency: 2, ...queueScope },
     );
@@ -162,7 +183,7 @@ export class BullMQJobRunner implements JobRunner {
       {
         jobId: runId, // dedupe replays of the same runId
         attempts: 3,
-        backoff: { type: "exponential", delay: 30_000 },
+        backoff: { type: "exponential", delay: BACKUP_RETRY_MS },
       },
     );
   }
