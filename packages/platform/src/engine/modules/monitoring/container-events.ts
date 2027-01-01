@@ -260,11 +260,36 @@ async function connect(sub: Subscription): Promise<void> {
       sub.retained = true;
     }
     sub.runtime = runtime;
-    sub.stopStream = await runtime.watchContainerEvents({
+    let openedAt: number | undefined;
+    let earlyClose: Error | null | undefined;
+    const stop = await runtime.watchContainerEvents({
       onEvent: (event) => onEvent(sub, event),
-      onClose: (err) => void trackBackgroundWork(onClose(sub, err)),
+      onClose: (err) => {
+        if (sub.closed || sub.runtime !== runtime) return;
+        // Don't start the retry timer while connect() is still waiting for
+        // the cleanup handle. It can fire before this attempt settles.
+        if (openedAt === undefined) {
+          earlyClose = err;
+          return;
+        }
+        // A bridge can accept the stream and drop it immediately. Only a
+        // stable connection earns the fast first retry again.
+        if (Date.now() - openedAt >= RECONNECT_MAX_MS) {
+          sub.backoffMs = RECONNECT_MIN_MS;
+        }
+        void trackBackgroundWork(onClose(sub, err));
+      },
     });
-    sub.backoffMs = RECONNECT_MIN_MS;
+    if (sub.closed) {
+      stop();
+      return;
+    }
+    sub.stopStream = stop;
+    if (earlyClose !== undefined) {
+      await onClose(sub, earlyClose);
+      return;
+    }
+    openedAt = Date.now();
 
     // A (re)connect is itself a reason to read state: whatever changed while we
     // were not listening has no event left to replay.
@@ -304,6 +329,7 @@ function onEvent(sub: Subscription, event: ContainerLifecycleEvent): void {
 async function onClose(sub: Subscription, err: Error | null): Promise<void> {
   if (sub.closed) return;
   await releaseTransport(sub);
+  if (sub.closed) return;
   if (err) {
     errorDiagnostics.warn("platform/engine/modules/monitoring/container-events", `[container-events] ${sub.key} stream closed: ${safeErrorMessage(err)}`);
   }
