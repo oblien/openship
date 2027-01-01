@@ -73,6 +73,10 @@ if getent passwd vmail >/dev/null 2>&1; then
   chown -R vmail:vmail /var/vmail 2>/dev/null || true
   chmod 750 /var/vmail 2>/dev/null || true
 fi
+# The mount hides the global spam-to-Junk rule. Seed it as the mailbox owner
+# without passing the entrypoint's database credentials to the child.
+env -i PATH="$PATH" runuser -u vmail -- python3 -I /opt/openship-mail/prepare-dovecot-sieve.py \
+  || log "WARN: could not seed global Dovecot sieve filter"
 
 # 2. Recreate the resolver view inside Postfix's persistent chroot on EVERY boot.
 # The iRedMail installer does this at image-build time, but /var/spool/postfix is

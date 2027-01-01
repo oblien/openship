@@ -180,11 +180,18 @@ RUN postconf -X inet_protocols
 
 # Preserve the baked config OUTSIDE the mount paths so the entrypoint can
 # seed-if-absent into empty bind mounts on first boot (a bind mount over
-# /etc/postfix would otherwise hide the built config).
+# /etc/postfix would otherwise hide the built config, and /var/vmail hides
+# the global Dovecot spam-to-Junk Sieve filter).
 RUN mkdir -p /opt/openship-mail/seed \
     && cp -a /etc/postfix       /opt/openship-mail/seed/postfix      2>/dev/null || true \
     && cp -a /etc/dovecot       /opt/openship-mail/seed/dovecot      2>/dev/null || true \
     && cp -a /etc/amavis/conf.d /opt/openship-mail/seed/amavis-confd 2>/dev/null || true \
+    && cp -a /var/vmail/sieve   /opt/openship-mail/seed/sieve        2>/dev/null || true \
+    && { [ -s /opt/openship-mail/seed/sieve/dovecot.sieve ] \
+       && runuser -u vmail -- test -r /opt/openship-mail/seed/sieve/dovecot.sieve || { \
+         echo "FATAL: global Dovecot sieve filter missing or unreadable by vmail" >&2; \
+         exit 1; \
+       }; } \
     && chmod +x /opt/openship-mail/entrypoint.sh /opt/openship-mail/postfix-chroot-etc.sh
 
 # ClamAV signatures, fetched into the SEED dir (issue #565).
