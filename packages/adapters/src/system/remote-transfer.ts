@@ -1,12 +1,12 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
-import { chmod, mkdtemp, rm as fsRm, writeFile as fsWriteFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm as fsRm, stat, writeFile as fsWriteFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 
-import { formatBytes } from "@repo/core";
-import { getTarCreateEnv } from "../archive";
+import { formatBytes, TRANSFER_EXCLUDES } from "@repo/core";
+import { getTarCreateEnv, prepareSourceTarArgs, type TarTransferOptions } from "../archive";
 import type { LogEntry, SshConfig } from "../types";
 import {
   emitBufferedLines,
@@ -28,8 +28,7 @@ import { buildSshTransportArgs } from "./system-ssh";
  *     password auth when `sshpass` exists). Uses `--partial --inplace
  *     --append-verify --timeout` + a retry loop: a dropped/stalled transfer
  *     RESUMES from the partial (verified by checksum), it never restarts from 0.
- *   - ssh2 SFTP (in-process) — the fallback for password auth without `sshpass`;
- *     the executor makes it stall-proof + resumable on its side.
+ *   - The executor's fallback uses resumable SFTP or a stream over the OpenSSH master.
  */
 
 type LogCallback = (log: LogEntry) => void;
@@ -112,6 +111,50 @@ export async function extractRemoteArchive(
 export interface RsyncDeps {
   config: SshConfig;
   hasRemoteCommand(command: string): Promise<boolean>;
+}
+
+interface SourceTransfer extends RsyncDeps {
+  exec(command: string): Promise<string>;
+  fallback(local: string, remote: string, bytes: number, reason: string): Promise<void>;
+}
+
+/** Pack and verify one archive regardless of how the executor uploads it. */
+export async function transferSourceArchive(
+  localPath: string,
+  remotePath: string,
+  transfer: SourceTransfer,
+  onLog?: LogCallback,
+  options?: TarTransferOptions,
+): Promise<void> {
+  const { args, cleanup } = await prepareSourceTarArgs(localPath, {
+    ...options,
+    excludes: options?.excludes ?? [...TRANSFER_EXCLUDES],
+  });
+  let directory: string | undefined;
+  try {
+    directory = await mkdtemp(join(tmpdir(), "openship-xfer-"));
+    const local = join(directory, "context.tar.gz");
+    // Only the local path uses native separators. The archive sits beside its Linux destination.
+    const remote = `${remotePath}.openship-xfer.tar.gz`;
+    onLog?.(logEntry("Packing source into a single archive..."));
+    await packLocalArchive(args, local);
+    const bytes = (await stat(local)).size;
+    await transfer.exec(`mkdir -p ${sq(posix.dirname(remote))}`);
+    const rsync = await canUseRemoteRsync(transfer);
+    if (rsync.ok) {
+      onLog?.(logEntry(`Uploading ${formatBytes(bytes)} archive via rsync (resumable)...`));
+      await uploadFileWithRsync(local, remote, transfer, onLog);
+    } else {
+      await transfer.fallback(local, remote, bytes, rsync.reason);
+    }
+    await extractRemoteArchive(transfer.exec, remote, remotePath, bytes, onLog);
+  } finally {
+    await cleanup().catch(error => observeCaughtError(error, "adapters/system/remote-transfer"));
+    if (directory) {
+      await fsRm(directory, { recursive: true, force: true })
+        .catch(error => observeCaughtError(error, "adapters/system/remote-transfer"));
+    }
+  }
 }
 
 /**

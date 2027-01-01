@@ -4,17 +4,16 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { once } from "node:events";
-import { mkdtemp, rm as fsRm, stat, unlink } from "node:fs/promises";
+import { unlink } from "node:fs/promises";
 import { connect as netConnect } from "node:net";
-import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { posix } from "node:path";
 import { Duplex } from "node:stream";
 import { promisify } from "node:util";
 import { randomBytes } from "node:crypto";
 
-import { TRANSFER_EXCLUDES, formatBytes, safeErrorMessage } from "@repo/core";
+import { formatBytes, safeErrorMessage } from "@repo/core";
 
-import { prepareSourceTarArgs, type TarTransferOptions } from "../archive";
+import type { TarTransferOptions } from "../archive";
 import type {
   CommandExecutor,
   LogEntry,
@@ -23,7 +22,7 @@ import type {
   SshConfig,
 } from "../types";
 import { logEntry, mkdirCommand, sq } from "./local-shell";
-import { canUseRemoteRsync, extractRemoteArchive, packLocalArchive, uploadFileWithRsync } from "./remote-transfer";
+import { transferSourceArchive } from "./remote-transfer";
 import {
   buildBaseSshArgs,
   makeControlPath,
@@ -37,9 +36,7 @@ import { commandForError, sshAbortError, SshDisconnectedError } from "./errors";
 
 const execFileAsync = promisify(execFile);
 
-/** `dirname` for a path on the TARGET Linux box — always POSIX, never the control
- *  plane's native separators. The plain `join` is the other namespace: LOCAL
- *  staging paths under tmpdir. See SshExecutor for what a leaked backslash costs. */
+/** The remote filesystem uses POSIX separators even on a Windows client. */
 const remoteDirname = posix.dirname;
 
 /**
@@ -468,48 +465,15 @@ export class SystemSshExecutor implements CommandExecutor {
     onLog?: (log: LogEntry) => void,
     options?: TarTransferOptions,
   ): Promise<void> {
-    // Pack the tree into ONE archive, upload that single file, verify + extract.
-    // rsync (fast + resumable) over the agent-authenticated OpenSSH client when
-    // available; otherwise stream the file over the existing ControlMaster.
-    const deps = { config: this.config, hasRemoteCommand: (c: string) => this.hasRemoteCommand(c) };
-    const excludes = options?.excludes ?? [...TRANSFER_EXCLUDES];
-    const { args: tarArgs, cleanup: cleanupTarList } = await prepareSourceTarArgs(localPath, {
-      ...options,
-      excludes,
-    });
-    const tmpLocalDir = await mkdtemp(join(tmpdir(), "openship-xfer-"));
-    const localArchive = join(tmpLocalDir, "context.tar.gz");
-    // Sibling of the destination dir so it lands on the same filesystem.
-    const remoteArchive = `${remotePath}.openship-xfer.tar.gz`;
-
-    try {
-      onLog?.(logEntry("Packing source into a single archive..."));
-      await packLocalArchive(tarArgs, localArchive);
-      const totalBytes = (await stat(localArchive)).size;
-      await this.exec(`mkdir -p ${sq(remoteDirname(remoteArchive))}`);
-
-      const rsync = await canUseRemoteRsync(deps);
-      if (rsync.ok) {
-        onLog?.(logEntry(`Uploading ${formatBytes(totalBytes)} archive via rsync (resumable)...`));
-        await uploadFileWithRsync(localArchive, remoteArchive, deps, onLog);
-      } else {
-        // No rsync → stream over the master. The `cat >` truncates, so this
-        // restarts (not resumes) on failure; bounded retry.
-        onLog?.(
-          logEntry(`Uploading ${formatBytes(totalBytes)} archive over the SSH connection — ${rsync.reason}.`),
-        );
-        await this.streamArchiveWithRetry(localArchive, remoteArchive, onLog);
-      }
-
-      await extractRemoteArchive((command) => this.exec(command), remoteArchive, remotePath, totalBytes, onLog);
-    } finally {
-      await cleanupTarList().catch((diagnosticFailure) => {
-        observeCaughtError(diagnosticFailure, "adapters/system/system-ssh-executor");
-      });
-      await fsRm(tmpLocalDir, { recursive: true, force: true }).catch((diagnosticFailure) => {
-        observeCaughtError(diagnosticFailure, "adapters/system/system-ssh-executor");
-      });
-    }
+    return transferSourceArchive(localPath, remotePath, {
+      config: this.config,
+      exec: command => this.exec(command),
+      hasRemoteCommand: command => this.hasRemoteCommand(command),
+      fallback: (local, remote, bytes, reason) => {
+        onLog?.(logEntry(`Uploading ${formatBytes(bytes)} archive over the SSH connection — ${reason}.`));
+        return this.streamArchiveWithRetry(local, remote, onLog);
+      },
+    }, onLog, options);
   }
 
   /** Stream a single local file over the ControlMaster, retrying from 0 on

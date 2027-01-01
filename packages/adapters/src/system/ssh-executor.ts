@@ -2,11 +2,9 @@ import { terminalWindowSize } from "@repo/contracts/terminal-window";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createReadStream } from "node:fs";
-import { mkdtemp, rm as fsRm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { posix } from "node:path";
 
-import { prepareSourceTarArgs, type TarTransferOptions } from "../archive";
+import type { TarTransferOptions } from "../archive";
 import type {
   CommandExecutor,
   FileStat,
@@ -20,12 +18,7 @@ import { fileStatOf } from "./file-stat";
 /** SSH_FX_NO_SUCH_FILE (draft-ietf-secsh-filexfer). */
 const SFTP_NO_SUCH_FILE = 2;
 import { logEntry, mkdirCommand, sq } from "./local-shell";
-import {
-  canUseRemoteRsync,
-  extractRemoteArchive,
-  packLocalArchive,
-  uploadFileWithRsync,
-} from "./remote-transfer";
+import { transferSourceArchive } from "./remote-transfer";
 import type { Client as SshClient, ClientChannel, SFTPWrapper } from "ssh2";
 import type { Readable, Duplex } from "node:stream";
 import {
@@ -42,17 +35,9 @@ import {
   SshDisconnectedError,
   SshExecRequestError,
 } from "./errors";
-import { TRANSFER_EXCLUDES, formatBytes } from "@repo/core";
+import { formatBytes } from "@repo/core";
 
-/**
- * `dirname` for a path on the TARGET box, which is Linux — so always POSIX,
- * never the control plane's native separators. A backslash reaching SSH is an
- * ordinary filename character there: the file lands in the login shell's cwd
- * under that literal name instead of the directory it was meant to name.
- *
- * The plain `join` above is the other namespace — LOCAL staging paths under
- * tmpdir, where native separators are correct.
- */
+/** The remote filesystem uses POSIX separators even on a Windows client. */
 const remoteDirname = posix.dirname;
 
 /** File operations are small control-plane payloads (state, vhosts, app
@@ -1186,46 +1171,15 @@ export class SshExecutor implements CommandExecutor {
     onLog?: (log: LogEntry) => void,
     options?: TarTransferOptions,
   ): Promise<void> {
-    // Pack the tree into ONE archive, upload that single file, verify + extract.
-    // Transport: rsync (fast + resumable) when the toolchain allows; otherwise
-    // ssh2 SFTP, made stall-proof + resumable on our side.
-    const deps = { config: this.config, hasRemoteCommand: (c: string) => this.hasRemoteCommand(c) };
-    const excludes = options?.excludes ?? [...TRANSFER_EXCLUDES];
-    const { args: tarArgs, cleanup: cleanupTarList } = await prepareSourceTarArgs(localPath, {
-      ...options,
-      excludes,
-    });
-    const tmpLocalDir = await mkdtemp(join(tmpdir(), "openship-xfer-"));
-    const localArchive = join(tmpLocalDir, "context.tar.gz");
-    // Sibling of the destination dir so it lands on the same filesystem.
-    const remoteArchive = `${remotePath}.openship-xfer.tar.gz`;
-
-    try {
-      onLog?.(logEntry("Packing source into a single archive..."));
-      await packLocalArchive(tarArgs, localArchive);
-      const totalBytes = (await stat(localArchive)).size;
-      await this.exec(`mkdir -p ${sq(remoteDirname(remoteArchive))}`);
-
-      const rsync = await canUseRemoteRsync(deps);
-      if (rsync.ok) {
-        onLog?.(logEntry(`Uploading ${formatBytes(totalBytes)} archive via rsync (resumable)...`));
-        await uploadFileWithRsync(localArchive, remoteArchive, deps, onLog);
-      } else {
-        onLog?.(
-          logEntry(`Uploading ${formatBytes(totalBytes)} archive via SFTP (resumable) — ${rsync.reason}.`),
-        );
-        await this.sftpUploadResumable(localArchive, remoteArchive, totalBytes, onLog);
-      }
-
-      await extractRemoteArchive((command) => this.exec(command), remoteArchive, remotePath, totalBytes, onLog);
-    } finally {
-      await cleanupTarList().catch((diagnosticFailure) => {
-        observeCaughtError(diagnosticFailure, "adapters/system/ssh-executor");
-      });
-      await fsRm(tmpLocalDir, { recursive: true, force: true }).catch((diagnosticFailure) => {
-        observeCaughtError(diagnosticFailure, "adapters/system/ssh-executor");
-      });
-    }
+    return transferSourceArchive(localPath, remotePath, {
+      config: this.config,
+      exec: command => this.exec(command),
+      hasRemoteCommand: command => this.hasRemoteCommand(command),
+      fallback: (local, remote, bytes, reason) => {
+        onLog?.(logEntry(`Uploading ${formatBytes(bytes)} archive via SFTP (resumable) — ${reason}.`));
+        return this.sftpUploadResumable(local, remote, bytes, onLog);
+      },
+    }, onLog, options);
   }
 
   private async hasRemoteCommand(command: string): Promise<boolean> {
