@@ -354,23 +354,42 @@ describe("containers on one Oblien Docker workspace", () => {
     expect(ws.workloads.create).toHaveBeenCalledOnce();
     expect(ws.restart).not.toHaveBeenCalled();
   });
-  it("keeps a removed container's routed ports reserved until the hostnames are retired", async () => {
-    const page = {
-      id: 1, hostname: "old.example.org", slug: "old", domain: "example.org",
-      route_type: "routes", owner_type: "page", owner_id: "1",
-      namespace: "namespace-a", is_custom: false, status: "active",
-    };
-    const proxy = (port: number, vm = "workspace-a") => ({
-      a: { k: "proxy", vm, backend: `http://192.0.2.1:${port}` },
+  const routedPage = {
+    id: 1, hostname: "old.opsh.io", slug: "old", domain: "opsh.io",
+    route_type: "routes", owner_type: "page", owner_id: "1",
+    namespace: "namespace-a", is_custom: false, status: "active",
+  };
+  const proxy = (port: number, vm = "workspace-a") => ({
+    a: { k: "proxy", vm, backend: `http://192.0.2.1:${port}` },
+  });
+
+  it("checks the exact Page identity once per matching Bare route and refuses changed ownership", async () => {
+    const route = { ...routedPage, target: JSON.stringify({ v: 1, rules: [proxy(30000), proxy(30001)] }) };
+    domainRoutes.mockResolvedValue({ success: true, data: [route] });
+    pageRows.set(route.slug, {
+      id: 1, slug: route.slug, domain: route.domain, namespace: route.namespace,
+      exported_path: `${runtime.routingScope().routeRoot}/${route.slug}`, source_vm_id: "workspace-a",
     });
+    const check = (ports: number[]) => runtime.connection.publishedPorts({
+      projectId: "project-a", ports, ownsRoute: row => infra.ownsProjectRoute(row),
+    });
+    expect(await check([30002])).toEqual([]);
+    expect(pages.get).not.toHaveBeenCalled();
+    expect(await check([30000, 30001])).toEqual([]);
+    expect(pages.get).toHaveBeenCalledOnce();
+    pageRows.get(route.slug)!.id = 2;
+    expect(await check([30000, 30001])).toEqual([30000, 30001]);
+  });
+
+  it("keeps a removed container's routed ports reserved until the hostnames are retired", async () => {
     domainRoutes.mockResolvedValueOnce({
       success: true,
       data: [
-        { ...page, target: JSON.stringify({ v: 1, rules: [
+        { ...routedPage, target: JSON.stringify({ v: 1, rules: [
           { a: { k: "redirect" } }, proxy(30000), proxy(30001), proxy(30002, "another-vm"),
         ] }) },
-        { ...page, namespace: "another-namespace", target: JSON.stringify({ v: 1, rules: [proxy(30002)] }) },
-        { ...page, route_type: "static", target: "static-root" },
+        { ...routedPage, namespace: "another-namespace", target: JSON.stringify({ v: 1, rules: [proxy(30002)] }) },
+        { ...routedPage, route_type: "static", target: "static-root" },
       ],
     });
     const first = await runtime.deployServiceWorkload(group, config);

@@ -294,6 +294,16 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     });
   }
 
+  /** A matching hostname alone cannot authorize reuse of a shared VM port. */
+  async ownsProjectRoute(route: DomainRoute): Promise<boolean> {
+    if (route.owner_type !== "page" || route.namespace !== this.options.namespace) return false;
+    const hostname = normalizeHostname(route.hostname);
+    const slug = this.routeSlug(hostname, route.is_custom);
+    const page = await getCloudPage(this.pages, slug);
+    return !!page && page.id != null && String(page.id) === String(route.owner_id) &&
+      cloudPageHostnames(page).includes(hostname) && this.projectPage(slug).owns(page);
+  }
+
   /** Read provider ownership without opening Docker or resuming a stopped VM.
    * Includes route anchors from a deployment that failed before its DB write. */
   async listProjectRouteHostnames(): Promise<string[]> {

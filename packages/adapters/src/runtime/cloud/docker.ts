@@ -3,7 +3,7 @@ import { managedNodeEnvironment } from "./node-listener";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import type { Oblien } from "oblien";
-import { listCloudDomainRoutes, type CloudAdminProxy } from "../../infra/cloud-admin";
+import type { CloudAdminProxy } from "../../infra/cloud-admin";
 import { AppError, SYSTEM, safeErrorMessage, isHostPathSource } from "@repo/core";
 import { DockerRuntime } from "../docker";
 import { isExactContainerId } from "../docker-container-removal";
@@ -628,43 +628,15 @@ export class CloudDockerRuntime extends DockerRuntime {
       (container): container is NonNullable<typeof container> => container !== null,
     );
   }
-  // A Page can outlive its container. Reallocating that port would silently
-  // direct traffic for the old hostname to the replacement service.
-  private async routedHostPorts(): Promise<Set<number>> {
-    const ports = new Set<number>();
-    const routes = await listCloudDomainRoutes(this.client, this.options.namespace, this.options.domainRoutes);
-    for (const route of routes) {
-      if (route.route_type !== "routes") continue;
-      let config;
-      try {
-        config = JSON.parse(route.target);
-      } catch {
-        throw new Error("Unexpected managed route configuration");
-      }
-      if (config?.v !== 1 || (config.rules !== undefined && !Array.isArray(config.rules)))
-        throw new Error("Unexpected managed route configuration");
-      for (const rule of config.rules ?? []) {
-        const action = rule?.a;
-        if (action?.k !== "proxy" || action.vm !== this.workspaceId) continue;
-        const origin = new URL(action.backend);
-        const port = Number(origin.port || (origin.protocol === "https:" ? 443 : 80));
-        ports.add(port);
-      }
-    }
-    return ports;
-  }
-
   private async occupiedHostPorts(): Promise<Set<number>> {
-    const [reserved, routed, scan] = await Promise.all([
+    const [reserved, scan] = await Promise.all([
       this.connection.publishedPorts(),
-      this.routedHostPorts(),
       scanPorts(this.executor),
     ]);
     if (!scan.scanned)
       throw new Error("Could not read server listeners before publishing applications");
     return new Set([
       ...reserved,
-      ...routed,
       ...scan.listeners
         .filter((listener) => listener.proto === "tcp")
         .map((listener) => listener.port),

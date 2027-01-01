@@ -279,13 +279,17 @@ async function createCloudPlatform(config: PlatformConfig): Promise<Platform> {
     throw new Error("Managed servers require organization-scoped credentials");
   const client = new Oblien({ token: config.cloudToken, baseUrl: config.cloudApiUrl });
 
+  const server = {
+    ...config.cloudServer,
+    namespace: config.cloudNamespace,
+    beforeProvision: config.cloudBeforeProvision,
+    domainRoutes: config.cloudAdminProxy?.domainRoutes,
+  };
+
   if (config.runtime !== "bare") {
     const { CloudDockerRuntime } = await import("./runtime/cloud/docker");
     const runtime = await CloudDockerRuntime.forWorkspace(client, {
-      ...config.cloudServer,
-      namespace: config.cloudNamespace,
-      beforeProvision: config.cloudBeforeProvision,
-      domainRoutes: config.cloudAdminProxy?.domainRoutes,
+      ...server,
       allowHostSource: config.allowHostBuild,
     });
     const infra = new CloudInfraProvider(client, { ...common, scope: runtime.routingScope() });
@@ -305,16 +309,26 @@ async function createCloudPlatform(config: PlatformConfig): Promise<Platform> {
   const { CloudProcessSupervisor } = await import("./runtime/cloud/process-supervisor");
   const { prepareRemoteSource } = await import("./runtime/remote-source");
   const { managedProjectRoutingScope } = await import("./runtime/cloud/routing-scope");
-  const connection = new CloudServerConnection(client, {
-    ...config.cloudServer,
-    namespace: config.cloudNamespace,
-    beforeProvision: config.cloudBeforeProvision,
-  });
+  const connection = new CloudServerConnection(client, server);
   const paths = cloudDockerProjectPaths(config.cloudServer.projectId);
+  // One routing scope handles host processes, static releases and Docker
+  // sidecars. Open its Docker transport only if this platform changes routes.
+  let routingRuntime: Promise<import("./runtime/cloud/docker").CloudDockerRuntime> | undefined;
+  const projectRoutes = async () => {
+    routingRuntime ??= import("./runtime/cloud/docker").then(({ CloudDockerRuntime }) =>
+      CloudDockerRuntime.forWorkspace(client, server),
+    );
+    return (await routingRuntime).containerRouteTargets();
+  };
+  const infra = new CloudInfraProvider(client, {
+    ...common,
+    scope: managedProjectRoutingScope(connection, config.cloudServer, projectRoutes),
+  });
   const supervisor = new CloudProcessSupervisor(
     connection,
     config.cloudServer.projectId,
     paths.bare,
+    route => infra.ownsProjectRoute(route),
   );
   const runtime = new BareRuntime({
     ...config.bare,
@@ -326,23 +340,6 @@ async function createCloudPlatform(config: PlatformConfig): Promise<Platform> {
     supervisorFactory: async () => supervisor,
     prepareSource: (build, directory, logger) =>
       prepareRemoteSource(connection, build, directory, logger),
-  });
-  // One routing scope handles host processes, static releases and Docker
-  // sidecars. Open its Docker transport only if this platform changes routes.
-  let routingRuntime: Promise<import("./runtime/cloud/docker").CloudDockerRuntime> | undefined;
-  const projectRoutes = async () => {
-    routingRuntime ??= import("./runtime/cloud/docker").then(({ CloudDockerRuntime }) =>
-      CloudDockerRuntime.forWorkspace(client, {
-        ...config.cloudServer!,
-        namespace: config.cloudNamespace!,
-        beforeProvision: config.cloudBeforeProvision,
-      }),
-    );
-    return (await routingRuntime).containerRouteTargets();
-  };
-  const infra = new CloudInfraProvider(client, {
-    ...common,
-    scope: managedProjectRoutingScope(connection, config.cloudServer, projectRoutes),
   });
   const dispose = runtime.dispose.bind(runtime);
   runtime.dispose = async () => {
