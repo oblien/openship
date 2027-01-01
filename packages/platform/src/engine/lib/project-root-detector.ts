@@ -20,6 +20,7 @@ import {
   type RepoFile,
   type StackResult,
 } from "./stack-detector";
+import { workspacePatterns } from "./workspace-patterns";
 import { posix as pathPosix } from "node:path";
 
 export interface RepoTreeEntry {
@@ -185,52 +186,6 @@ function sourcePriority(source: ProjectRootHint["source"]): number {
   }
 }
 
-// Patterns come from the repository being deployed, so no RegExp: repeated
-// wildcards would backtrack catastrophically.
-function matchesSegment(segment: string, glob: string): boolean {
-  const [first = "", ...rest] = glob.split("*");
-  const last = rest.pop();
-  if (last === undefined) return segment === first;
-  const end = segment.length - last.length;
-  if (end < first.length || !segment.startsWith(first) || !segment.endsWith(last)) return false;
-
-  let from = first.length;
-  for (const part of rest) {
-    const at = segment.indexOf(part, from);
-    if (at < 0 || at + part.length > end) return false;
-    from = at + part.length;
-  }
-  return true;
-}
-
-function matchesWorkspacePattern(rootDirectory: string, pattern: string): boolean {
-  const normalizedRoot = normalizeProjectRootDirectory(rootDirectory);
-  const normalizedPattern = normalizeProjectRootDirectory(pattern);
-  if (!normalizedRoot || !normalizedPattern) {
-    return false;
-  }
-
-  const directories = normalizedRoot.split("/");
-  // How many directory segments the pattern segments so far can have consumed.
-  let reachable = new Set([0]);
-  const globs = normalizedPattern.split("/");
-  for (const [index, glob] of globs.entries()) {
-    const next = new Set<number>();
-    for (const at of reachable) {
-      if (glob === "**") {
-        // A trailing ** needs a directory; elsewhere it may match none.
-        const from = index === globs.length - 1 ? at + 1 : at;
-        for (let to = from; to <= directories.length; to++) next.add(to);
-      } else if (at < directories.length && matchesSegment(directories[at]!, glob)) {
-        next.add(at + 1);
-      }
-    }
-    reachable = next;
-  }
-
-  return reachable.has(directories.length);
-}
-
 /**
  * Walk every registered workspace detector and ask, "do you see your manifest
  * at this root, and if so, what sub-project paths does it declare?"
@@ -317,17 +272,6 @@ function extractPackageJsonWorkspacePatterns(packageJson: Record<string, unknown
   return [];
 }
 
-function getWorkspacePatterns(
-  rootPackageJson?: Record<string, unknown>,
-  rootFileContents?: Record<string, string>,
-  rootFiles: ReadonlyArray<{ name: string }> = [],
-): string[] {
-  return detectWorkspaces(rootFileContents, rootPackageJson, rootFiles)
-    .flatMap((match) => match.patterns)
-    .map((pattern) => normalizeProjectRootDirectory(pattern))
-    .filter(Boolean);
-}
-
 function preScoreHint(rootDirectory: string, source: ProjectRootHint["source"]): number {
   const normalized = normalizeProjectRootDirectory(rootDirectory);
   if (!normalized) {
@@ -401,7 +345,7 @@ export function discoverProjectRootHints(
   const hints = new Map<string, ProjectRootHint>();
   // Synthesize the depth-0 file listing from the tree so workspace
   // detectors that match by regex (e.g. *.sln) can find their manifest
-  // - without this, getWorkspacePatterns defaults rootFiles to [] and
+  // - without the listing,
   // the regex path in detectWorkspaces is skipped entirely.
   const rootFiles = treeEntries
     .filter((entry) => {
@@ -410,7 +354,12 @@ export function discoverProjectRootHints(
       return entry.path.length > 0 && !entry.path.includes("/");
     })
     .map((entry) => ({ name: entry.path }));
-  const workspacePatterns = getWorkspacePatterns(rootPackageJson, rootFileContents, rootFiles);
+  const workspace = workspaceContext({
+    rootDirectory: "",
+    files: rootFiles,
+    packageJson: rootPackageJson,
+    fileContents: rootFileContents,
+  });
   const normalizedRootFileContents = normalizeFileContents(rootFileContents);
 
   for (const rootDirectory of parseVercelRootDirectories(normalizedRootFileContents["vercel.json"])) {
@@ -438,9 +387,7 @@ export function discoverProjectRootHints(
       continue;
     }
 
-    const source: ProjectRootHint["source"] = workspacePatterns.some((pattern) =>
-      matchesWorkspacePattern(rootDirectory, pattern)
-    )
+    const source: ProjectRootHint["source"] = workspace?.isMember(rootDirectory)
       ? "workspace"
       : "discovered";
 
@@ -458,10 +405,8 @@ export function discoverProjectRootHints(
   // DISCOVERED_ROOT_MARKERS. Glob-based patterns (e.g. pnpm
   // "apps/*") are skipped - the tree-marker loop above already
   // handles those.
-  for (const pattern of workspacePatterns) {
-    if (/[*?[\]]/.test(pattern)) continue;
-    const rootDirectory = normalizeProjectRootDirectory(pattern);
-    if (!rootDirectory || isIgnoredRepoPath(rootDirectory)) continue;
+  for (const rootDirectory of workspace?.literals ?? []) {
+    if (isIgnoredRepoPath(rootDirectory)) continue;
     const existing = hints.get(rootDirectory);
     if (!existing || sourcePriority("workspace") > sourcePriority(existing.source)) {
       hints.set(rootDirectory, { rootDirectory, source: "workspace" });
@@ -556,15 +501,19 @@ function workspaceContext(root: ProjectRootSnapshotInput) {
     .filter(({ detector }) => isJsPackageManager(detector.packageManager))
     .flatMap(({ patterns }) => patterns);
   const jsWorkspace = jsPatterns.length > 0;
-  const excluded = jsPatterns.filter((p) => p.startsWith("!")).map((p) => p.slice(1));
   const packageManager = detectPackageManager(root.files, manifest, root.fileContents, { jsWorkspace });
+  const jsManager = jsWorkspace && isJsPackageManager(packageManager) ? packageManager : undefined;
+  const js = workspacePatterns(jsPatterns, jsManager);
+  // A JS exclusion must never suppress an independently declared .NET, Go or Cargo root.
+  const others = matches
+    .filter(({ detector }) => !isJsPackageManager(detector.packageManager))
+    .map(({ patterns }) => workspacePatterns(patterns));
   return {
     packageManager,
-    jsManager: jsWorkspace && isJsPackageManager(packageManager) ? packageManager : undefined,
-    isJsMember: (rootDirectory: string) => {
-      const matches = (pattern: string) => matchesWorkspacePattern(rootDirectory, pattern);
-      return jsPatterns.some(matches) && !excluded.some(matches);
-    },
+    jsManager,
+    isJsMember: js.matches,
+    isMember: (root: string) => js.matches(root) || others.some((other) => other.matches(root)),
+    literals: [...js.literals, ...others.flatMap((other) => other.literals)],
   };
 }
 
