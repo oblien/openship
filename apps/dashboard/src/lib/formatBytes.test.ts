@@ -8,3 +8,9 @@ it.each([
 ] as const)("formats %s with the shared binary size convention", (value, label) => {
   expect(formatBytes(value)).toBe(label);
 });
+
+it("keeps fractional byte rates compact near zero and the KB boundary", () => {
+  expect(formatBytes(139264 / 600)).toBe("232.1 B");
+  expect(formatBytes(1 / 600)).toBe("<0.1 B");
+  expect(formatBytes(1023.99)).toBe("1.0 KB");
+});
