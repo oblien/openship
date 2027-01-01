@@ -1,3 +1,4 @@
+import { runningInContainer } from "@repo/adapters";
 import { assertLocalHostExecutionAllowed, type AppLocale } from "@repo/core";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -132,11 +133,15 @@ export async function probeHarness(
       /* Next PATH entry. */
     }
   }
-  return inspectHarness(
+  const result = await inspectHarness(
     provider,
     path,
     async (args) => (await exec(path!, args, { env, timeout: 10000, maxBuffer: 256000 })).stdout,
   );
+  if (!path && runningInContainer()) {
+    result.issue = `${spec.name} was not found on the OpenShip API container’s PATH. Installing it on the Docker host alone won’t make it visible. Avoid running agents in a container with root or Docker socket access.`;
+  }
+  return result;
 }
 
 /** Same capability policy on local and remote hosts; only command transport differs. */

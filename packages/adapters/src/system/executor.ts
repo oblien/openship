@@ -99,7 +99,7 @@ export function hostControlDisabled(): boolean {
  * the cgroup scan covers podman and Docker configurations that omit it. Sync reads
  * because callers are synchronous, and both are single small local files.
  */
-function runningInContainer(): boolean {
+export function runningInContainer(): boolean {
   if (process.env.OPENSHIP_IN_CONTAINER?.trim().toLowerCase() === "true") return true;
   try {
     if (existsSync("/.dockerenv")) return true;

@@ -501,6 +501,7 @@ export {
   SystemSshExecutor,
   createExecutor,
   createHostExecutor,
+  runningInContainer,
   unavailableExecutor,
   hostControlDisabled,
   setHostControlOverride,
