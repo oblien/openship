@@ -98,6 +98,11 @@ export class FreeSubdomainLimitError extends PlanUpgradeRequiredError {
 
 type PlanSnapshot = { tier: PlanTierId; limits: PlanLimits; resourceLimits: OblienLimits };
 
+/** Self-hosted instances and customer-managed servers supply their own capacity. */
+async function serverUsesCloudPlan(organizationId: string, serverId?: string | null): Promise<boolean> {
+  return env.CLOUD_MODE && !(await isCustomerServer(organizationId, serverId));
+}
+
 /** The org's current tier. Unknown/missing → the catalog's most restrictive. */
 async function planFor(organizationId: string, workspaceId?: CloudWorkspaceScope): Promise<PlanSnapshot> {
   const org = await repos.organization.findById(organizationId);
@@ -173,7 +178,7 @@ export async function assertPlanAllowsDeployShape(
   shape: DeployShape,
   workspaceId?: CloudWorkspaceScope,
 ): Promise<void> {
-  if (!env.CLOUD_MODE || await isCustomerServer(organizationId, shape.serverId)) return;
+  if (!(await serverUsesCloudPlan(organizationId, shape.serverId))) return;
 
   return assertDeployShapeForPlan(await planFor(organizationId, workspaceId), shape);
 }
@@ -213,7 +218,7 @@ export async function assertDeployShapeForPlan(
  * these paths never build and never pass through the deploy gate above.
  */
 export async function assertPlanAllowsServices(organizationId: string, workspaceId?: CloudWorkspaceScope, serverId?: string | null): Promise<void> {
-  if (!env.CLOUD_MODE || await isCustomerServer(organizationId, serverId)) return;
+  if (!(await serverUsesCloudPlan(organizationId, serverId))) return;
 
   const { tier, limits } = await planFor(organizationId, workspaceId);
   if (!limits.services) {
@@ -244,7 +249,7 @@ export async function assertPlanAllowsResourceTier(
   workspaceId?: CloudWorkspaceScope,
   serverId?: string | null,
 ): Promise<void> {
-  if (!env.CLOUD_MODE || await isCustomerServer(organizationId, serverId)) return;
+  if (!(await serverUsesCloudPlan(organizationId, serverId))) return;
 
   const { tier, limits } = await planFor(organizationId, workspaceId);
   assertResourcesFitPlan(tier, requested, limits, workspaceId);
@@ -346,22 +351,26 @@ async function assertServiceAllowance(
   }
 }
 
-/** The same slot/plan gate for new deployments and existing-container resumes. */
-export async function assertCloudServiceAllowance(organizationId: string, input: CloudServiceAllowance): Promise<void> {
-  if (!env.CLOUD_MODE || await isCustomerProject(organizationId, input.projectId)) return;
+async function checkedServicePlan(organizationId: string, input: CloudServiceAllowance) {
+  if (!env.CLOUD_MODE || await isCustomerProject(organizationId, input.projectId)) return null;
   const workspaceId = await workspaceForProject(organizationId, input.projectId, input.workspaceId);
   const { tier, limits } = await planFor(organizationId, workspaceId);
   await assertServiceAllowance(organizationId, tier, input, limits, workspaceId);
+  return { tier, limits, workspaceId };
+}
+
+/** The same slot/plan gate for new deployments and existing-container resumes. */
+export async function assertCloudServiceAllowance(organizationId: string, input: CloudServiceAllowance): Promise<void> {
+  await checkedServicePlan(organizationId, input);
 }
 
 /** Validate the effective configuration on every deployment entry and again
  * immediately before provisioning. Saved config, Compose, updates and rollbacks
  * must obey the same limits as the dashboard's resource picker. */
 export async function assertCloudDeploymentLimits(organizationId: string, input: CloudDeploymentLimits): Promise<void> {
-  if (!env.CLOUD_MODE || await isCustomerProject(organizationId, input.projectId)) return;
-  const workspaceId = await workspaceForProject(organizationId, input.projectId, input.workspaceId);
-  const { tier, limits } = await planFor(organizationId, workspaceId);
-  await assertServiceAllowance(organizationId, tier, input, limits, workspaceId);
+  const plan = await checkedServicePlan(organizationId, input);
+  if (!plan) return;
+  const { tier, limits, workspaceId } = plan;
   const services = input.services?.filter(service => service.enabled !== false);
   for (const service of services ?? []) {
     assertResourcesFitPlan(
@@ -391,7 +400,7 @@ export async function assertCloudRuntimeLimits(organizationId: string,
   workspaceId?: CloudWorkspaceScope,
   serverId?: string | null,
 ): Promise<void> {
-  if (!env.CLOUD_MODE || containers.length === 0 || await isCustomerServer(organizationId, serverId)) return;
+  if (containers.length === 0 || !(await serverUsesCloudPlan(organizationId, serverId))) return;
   const { tier, limits } = await planFor(organizationId, workspaceId);
   if (runtime.supports("dockerHost") === false || planServiceResources(limits) === null) return;
   for (const container of containers) {
@@ -457,7 +466,7 @@ export async function assertRunningServiceQuota(
   workspaceId?: CloudWorkspaceScope,
   serverId?: string | null,
 ): Promise<void> {
-  if (!env.CLOUD_MODE || await isCustomerServer(organizationId, serverId)) return;
+  if (!(await serverUsesCloudPlan(organizationId, serverId))) return;
 
   const { tier, limits } = await planFor(organizationId, workspaceId);
   const limit = limits.runningServices;
@@ -588,7 +597,7 @@ export async function getBuildMinuteUsage(
  * builds also consume resources and require a paid build allowance.
  */
 export async function assertBuildMinutesAvailable(organizationId: string, workspaceId?: CloudWorkspaceScope, serverId?: string | null): Promise<void> {
-  if (!env.CLOUD_MODE || await isCustomerServer(organizationId, serverId)) return;
+  if (!(await serverUsesCloudPlan(organizationId, serverId))) return;
 
   const usage = await getBuildMinuteUsage(organizationId, undefined, workspaceId);
   if (!usage.exhausted) return;
