@@ -257,6 +257,8 @@ export interface HealthWatchSummary {
 
 /** Per-workload memory between observations. Lives in this process only, by design. */
 interface WatchMemory {
+  /** Keep even an expired deadline until the contradictory evidence changes. */
+  probeDeadlineMs?: number;
   /** The container this baseline belongs to — a recreate invalidates the counts. */
   containerId: string;
   restartCount: number | null;
@@ -1702,7 +1704,7 @@ async function evaluate(args: {
     nowMs,
   });
 
-  const verdict =
+  let verdict =
     container && sample
       ? classifySteadyState(sample, {
           prevRestartCount: baseline.prev,
@@ -1711,6 +1713,15 @@ async function evaluate(args: {
           createdTicks: sameContainer ? (previous?.createdTicks ?? 0) : 0,
         })
       : missingContainerVerdict(workload);
+
+  // Only defer a health fault, never exits or restart loops. Use the watcher's
+  // clock rather than comparing Docker timestamps across remote hosts.
+  let probeDeadlineMs: number | undefined;
+  if (verdict.kind === "unhealthy" && sample?.pendingProbeMs !== undefined) {
+    const deadline = sameContainer ? previous?.probeDeadlineMs : undefined;
+    probeDeadlineMs = deadline ?? nowMs + Math.min(sample.pendingProbeMs + 5_000, 300_000);
+    if (nowMs < probeDeadlineMs) verdict = { kind: null, reason: "", clear: "unknown" };
+  }
 
   publishHealthSnapshot(
     candidate,
@@ -1751,6 +1762,7 @@ async function evaluate(args: {
     MEMORY.set(key, {
       ...carried,
       containerId: workload.containerId,
+      probeDeadlineMs: probeDeadlineMs ?? carried.probeDeadlineMs,
       // The one thing a `created` sample does establish. Two consecutive ticks of it
       // is the "created but never started" rule, so this counter has to survive an
       // otherwise-uninformative observation or that rule can never fire.
@@ -1768,6 +1780,7 @@ async function evaluate(args: {
   const agreed = !verdict.kind ? 0 : repeat ? (held ? previous!.agreed : previous!.agreed + 1) : 1;
 
   const memory: WatchMemory = {
+    probeDeadlineMs,
     containerId: workload.containerId,
     restartCount: baseline.count,
     restartCountAtMs: baseline.atMs,

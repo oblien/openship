@@ -45,6 +45,8 @@ export interface ContainerStabilitySample {
   restartCount: number;
   /** The container's own healthcheck verdict; null when it declares none. */
   health: "starting" | "healthy" | "unhealthy" | null;
+  /** Expected wait for fresh evidence when Docker stopped monitoring after a success. */
+  pendingProbeMs?: number;
   /** `State.Error` — set for OOM / OCI start failures. */
   errorLine: string | null;
   oomKilled: boolean;
