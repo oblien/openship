@@ -349,9 +349,9 @@ function buildDeployEnvironment(
   const { runtime, system, targetExecutor, routeState, logger, effectiveTarget, project } = phase;
   const { serve, previousRuntime, plannedDomains, readinessGate, onReadinessWarning } = deps;
 
-  // Keep the previous release available throughout the Docker startup watch.
-  // Cloud publishes its preview URLs first and retains its own recovery path.
-  const beforeRouting = readinessGate.stabilization.required && effectiveTarget !== "cloud";
+  // Verify a candidate before publishing its hostname, including the first
+  // release where no previous route exists to restore on startup failure.
+  const beforeRouting = readinessGate.stabilization.required && runtime.supports("stabilityProbe");
   const log = (message: string, level?: "info" | "warn") => logger.log(`${message}\n`, level ?? "info");
   const stabilize = async (containerId: string, windowMs: number, stage: "before-routing" | "published") => {
     let unverified: string | undefined;
