@@ -5874,6 +5874,26 @@
       "section": "Managed sending",
       "description": "Read a sending domain and its DNS verification state."
     },
+    "GET /api/mail/sending/domains/:id/deliverability": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Check a ready sender’s return path and published DMARC policy."
+    },
+    "POST /api/mail/sending/domains/:id/return-path": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Enable a ready sender’s optional return path after its MX and SPF records verify."
+    },
+    "POST /api/mail/sending/domains/:id/return-path/dns/plan": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Preview the optional return path’s MX and SPF records."
+    },
+    "POST /api/mail/sending/domains/:id/return-path/dns/apply": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Apply a reviewed return path DNS plan without replacing existing mail records."
+    },
     "POST /api/mail/sending/domains/:id/key": {
       "page": "mail",
       "section": "Managed sending",

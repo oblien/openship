@@ -50,6 +50,8 @@ export interface DnsRecordInput {
   content: string;
   /** Add this TXT value without replacing other values at the same name. */
   append?: true;
+  /** A dedicated return path must never take over an existing MX or SPF policy. */
+  createOnly?: true;
   /** TTL in seconds; omit for provider-automatic. */
   ttl?: number;
   /** Provider-specific proxying (Cloudflare's orange cloud). */
@@ -259,9 +261,14 @@ export function selectDnsRecord(existing: DnsRecord[], content: string, input: D
     const target = matches[0];
     return {
       target,
-      conflict: matches.length > 1 || (!!target && target.content !== content && !isOpenshipManaged(target)),
+      conflict: matches.length > 1 || (!!target && target.content !== content && (input.createOnly || !isOpenshipManaged(target))),
       policyRecords: matches,
     };
+  }
+  if (input.createOnly) {
+    const target = existing[0];
+    return { target, conflict: existing.length > 1 || (!!target &&
+      (target.content !== content || target.priority !== input.priority)) };
   }
   if (existing.length <= 1) return { target: existing[0], conflict: false };
   // The preview and the provider write must select the same managed record

@@ -17,6 +17,14 @@ For newsletters, enable mailbox sending for the domain here, then open **Newslet
 See [Email newsletters and campaigns](/docs/guides/email-webmail/newsletters) for marketing access,
 subscriber groups and the campaign queue.
 
+### Set up a return path for bounces
+
+In **Emails → Domains**, open the sender’s DNS records. Verify the ownership TXT first. Then copy the signing records and the MX and SPF TXT values shown for the bounce subdomain. For example, a new sender at `example.com` can use `openship-bounce.example.com`. Use the exact hostname, MX priority and exchange in your dashboard. The exchange depends on the sending region.
+
+Keep the MX that receives mail for `example.com` in place. Use a dedicated bounce subdomain with one MX and one SPF policy. If another mail service already uses that subdomain, leave its records in place and contact support. When using a connected DNS provider, review changes before applying them. Verify DNS again after publishing the records.
+
+Older domains can keep sending while you set up an **Optional return path**. Select **Check return path**, then **Enable return path** once both records verify. Check again until you see **Return path active**. OpenShip also checks for a DMARC policy, including one inherited from a parent domain. Review any existing policy with your mail administrator before editing it. A monitoring policy (`p=none`) lets you start checking authentication without asking receivers to reject mail.
+
 ## Sender names in webmail
 
 In **Settings → General → Sender name**, enter the name recipients should see and choose **Save changes**. For example, the composer shows `Alex from Support <alex@example.com>`. Leave the field blank to use just the address. Each mailbox has its own setting on shared, dedicated, and self-hosted webmail. To change the name for one message, click the pen beside **From** in Compose. **Recipients will see** previews the result. Choose **Use mailbox default** to restore your usual name. A one-message edit leaves your default in place for the next message. Scheduled messages keep the name chosen when they were queued.

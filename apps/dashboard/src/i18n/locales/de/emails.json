@@ -51,6 +51,24 @@
         "failed": "Versand fehlgeschlagen"
       }
     },
+    "returnPath": {
+      "title": "Optionaler Rückpfad",
+      "check": "Rückpfad prüfen",
+      "enable": "Rückpfad aktivieren",
+      "pending_dns": "Verwenden Sie für den SPF-Abgleich eine eigene Subdomain. Veröffentlichen Sie hier je einen MX- und SPF-Eintrag. Falls ein anderer Dienst diesen Namen nutzt, behalten Sie dessen Einträge bei und kontaktieren Sie den Support.",
+      "available": "Beide DNS-Einträge sind bestätigt. Aktivieren Sie den Rückpfad, um diese Subdomain für Rückläufer zu verwenden.",
+      "verifying": "Der E-Mail-Anbieter prüft den Rückpfad. Prüfen Sie den Status in Kürze erneut.",
+      "active": "Rückpfad aktiv",
+      "failed": "Der Anbieter konnte den Rückpfad nicht bestätigen. Prüfen Sie die Einträge und versuchen Sie es erneut.",
+      "conflict": "Ein anderer Rückpfad ist bereits eingerichtet. Behalten Sie die Einträge bei und kontaktieren Sie den Support.",
+      "lookup_error": "DNS-Abfrage fehlgeschlagen. Prüfen Sie den Status später erneut.",
+      "dmarc": {
+        "published": "DMARC veröffentlicht unter",
+        "missing": "Keine DMARC-Richtlinie gefunden. Empfohlener Eintrag zur Überwachung für",
+        "review": "Prüfen Sie die bestehende DMARC-Richtlinie unter",
+        "lookup_error": "DNS-Abfrage fehlgeschlagen. Prüfen Sie den Status später erneut."
+      }
+    },
     "verification": {
       "checking": "DNS wird geprüft…",
       "checkedAt": "Zuletzt geprüft {time}",
@@ -61,6 +79,7 @@
       "ownershipHint": "Prüfe den TXT-Eintrag für den Eigentumsnachweis bei deinem DNS-Anbieter und versuche es erneut.",
       "propagationHint": "Wenn du die Einträge gerade geändert hast, warte, bis die DNS-Änderungen wirksam werden, und prüfe erneut.",
       "records": {
+        "bounceMx": "Nur für Rückläufer. Lassen Sie den MX-Eintrag für eingehende E-Mails unverändert.",
         "pending": "Bestätigung ausstehend",
         "verified": "Verifiziert",
         "lookup_error": "DNS-Abfrage fehlgeschlagen"

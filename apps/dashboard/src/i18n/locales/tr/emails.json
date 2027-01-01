@@ -51,6 +51,24 @@
         "failed": "Gönderilemedi"
       }
     },
+    "returnPath": {
+      "title": "İsteğe bağlı dönüş yolu",
+      "check": "Dönüş yolunu kontrol et",
+      "enable": "Dönüş yolunu etkinleştir",
+      "pending_dns": "SPF uyumu için özel bir alt alan adı kullanın. Buraya bir MX ve bir SPF kaydı ekleyin. Bu adı başka bir hizmet kullanıyorsa mevcut kayıtları koruyun ve destek ekibiyle iletişime geçin.",
+      "available": "Her iki DNS kaydı da doğrulandı. Geri dönen iletiler için bu alt alan adını kullanmak üzere dönüş yolunu etkinleştirin.",
+      "verifying": "Posta sağlayıcısı dönüş yolunu kontrol ediyor. Biraz sonra tekrar kontrol edin.",
+      "active": "Dönüş yolu etkin",
+      "failed": "Sağlayıcı dönüş yolunu doğrulayamadı. Kayıtları kontrol edip tekrar deneyin.",
+      "conflict": "Farklı bir dönüş yolu zaten yapılandırılmış. Mevcut kayıtları koruyun ve destek ekibiyle iletişime geçin.",
+      "lookup_error": "DNS sorgusu başarısız oldu. Daha sonra tekrar kontrol edin.",
+      "dmarc": {
+        "published": "DMARC kaydının yayımlandığı ad",
+        "missing": "DMARC politikası bulunamadı. Önerilen izleme kaydının adı",
+        "review": "Şu addaki mevcut DMARC politikasını inceleyin",
+        "lookup_error": "DNS sorgusu başarısız oldu. Daha sonra tekrar kontrol edin."
+      }
+    },
     "verification": {
       "checking": "DNS kontrol ediliyor…",
       "checkedAt": "Son kontrol {time}",
@@ -61,6 +79,7 @@
       "ownershipHint": "DNS sağlayıcınızda sahiplik için kullanılan TXT kaydını kontrol edip tekrar doğrulayın.",
       "propagationHint": "Kayıtları yeni güncellediyseniz DNS değişikliklerinin yayılmasını bekleyip tekrar doğrulayın.",
       "records": {
+        "bounceMx": "Yalnızca geri dönen iletiler içindir. Gelen posta için kullanılan MX kaydını değiştirmeyin.",
         "pending": "Onay bekleniyor",
         "verified": "Doğrulandı",
         "lookup_error": "DNS sorgusu başarısız"

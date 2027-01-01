@@ -8,11 +8,11 @@ import {
 import { configureInboxDomain, inboxDnsRecords } from "./inbox-domain";
 import { requireMailboxSmtpAdmin, listMailboxPasswords, createMailboxPassword, revokeMailboxPassword } from "./mailbox-smtp.controller";
 import { openCustomerWebmail } from "@repo/platform/engine/modules/managed-mail/customer-webmail";
-import { senderDnsRecords } from "./sender-dns";
+import { returnPathDnsRecords, senderDnsRecords } from "./sender-dns";
 import { mailDnsRequest } from "../mail/dns-request";
 import { reviewMailRecords } from "../mail/admin/domain-dns-provider.service";
 import type { DnsRecordInput } from "@repo/platform/engine/modules/dns/types";
-import type { SendingDomainStatus } from "@repo/contracts/managed-mail";
+import type { SenderDeliverability, SendingDomainStatus } from "@repo/contracts/managed-mail";
 import { discoverMailbox } from "./discovery";
 import { connectHostedSending } from "@repo/platform/engine/modules/managed-mail/hosted-sending";
 import { Hono, type Context } from "hono";
@@ -41,7 +41,7 @@ import {
 import type { Static } from "@sinclair/typebox";
 import { AppError, PRICING } from "@repo/core";
 import { repos } from "@repo/db";
-import { sendingOwner } from "@repo/platform/engine/modules/managed-mail/sending-owner";
+import { sendingOwner, type SendingOwner } from "@repo/platform/engine/modules/managed-mail/sending-owner";
 import { receiveMarketingPause } from "@repo/platform/engine/modules/managed-mail/marketing-webhook";
 import { sendingUsage, sendingReceipt, sendingQueue } from "@repo/platform/engine/modules/managed-mail/sending-quota";
 import { env } from "@repo/platform/engine/config/env";
@@ -62,6 +62,8 @@ import {
   getSendingDomain,
   ownedSendingDomains,
   verifySendingDomain,
+  senderDeliverability,
+  enableSenderReturnPath,
   prepareSendingDomain,
   verifiedSendingKey,
   sendManagedTestEmail,
@@ -347,24 +349,45 @@ cloudRoute(
     return prepareSendingDomain(await requestSendingOwner(org, c), domain.trim().toLowerCase());
   },
 );
-const senderRoute = "/sending/domains/:id";
-async function readSender(org: string, c: Context): Promise<SendingDomainStatus> {
-  const id = providerId(c);
-  if (env.CLOUD_MODE) return getSendingDomain(await requestSendingOwner(org, c), id);
-  const request = await linkedMailRequest(getRequestContext(c), c.req.query("serviceId"));
-  return request<SendingDomainStatus>(mailRoutePath(senderRoute, { id }));
+// DNS review runs on the instance that holds the DNS credential. Fetch the
+// sender state from its owner in both the direct and linked mail flows.
+function senderReader<T extends object>(path: string, read: (owner: SendingOwner, id: string) => Promise<T>) {
+  return async (org: string, c: Context): Promise<T> => {
+    const id = providerId(c);
+    if (env.CLOUD_MODE) return read(await requestSendingOwner(org, c), id);
+    const request = await linkedMailRequest(getRequestContext(c), c.req.query("serviceId"));
+    return request<T>(mailRoutePath(path, { id }));
+  };
 }
+
+const senderRoute = "/sending/domains/:id";
+const deliverabilityRoute = senderRoute + "/deliverability";
+const readSender = senderReader<SendingDomainStatus>(senderRoute, getSendingDomain);
+const readDeliverability = senderReader<SenderDeliverability>(deliverabilityRoute, senderDeliverability);
 cloudRoute("get", senderRoute, senderAdmin, readSender);
-async function senderDns(c: Context, action: "plan" | "apply") {
+cloudRoute("get", deliverabilityRoute, senderAdmin, readDeliverability);
+cloudRoute("post", senderRoute + "/return-path", { ...senderAdmin, rateLimit: "billing-portal" }, async (org, c) =>
+  enableSenderReturnPath(await requestSendingOwner(org, c), providerId(c)),
+);
+async function senderDns(c: Context, action: "plan" | "apply", source: "sender" | "return-path") {
   const request = await mailDnsRequest(c, action);
-  const sender = await readSender(request.organizationId, c);
+  const id = providerId(c);
+  const sender = source === "sender"
+    ? { source, info: await readSender(request.organizationId, c) } as const
+    : { source, info: await readDeliverability(request.organizationId, c) } as const;
+  if (sender.info.id !== id) throw new AppError("Sender domain not found.", 404);
+  const records = sender.source === "return-path" ? returnPathDnsRecords(sender.info) : senderDnsRecords(sender.info);
   const data = await reviewMailRecords(
-    { ...request, serverId: c.req.query("serviceId") }, ["sender", providerId(c)], sender.domain, senderDnsRecords(sender),
+    { ...request, serverId: c.req.query("serviceId") }, [source, id], sender.info.domain, records,
   );
   return c.json({ data });
 }
-r.post(senderRoute + "/dns/plan", { ...senderAdmin, readOnly: true, query: DnsPlanSelectionSchema }, c => senderDns(c, "plan"));
-r.post(senderRoute + "/dns/apply", { ...senderAdmin, body: DnsReviewInputSchema }, c => senderDns(c, "apply"));
+const planSenderDns = { ...senderAdmin, readOnly: true, query: DnsPlanSelectionSchema } as const;
+const applySenderDns = { ...senderAdmin, body: DnsReviewInputSchema } as const;
+r.post(senderRoute + "/dns/plan", planSenderDns, c => senderDns(c, "plan", "sender"));
+r.post(senderRoute + "/dns/apply", applySenderDns, c => senderDns(c, "apply", "sender"));
+r.post(senderRoute + "/return-path/dns/plan", planSenderDns, c => senderDns(c, "plan", "return-path"));
+r.post(senderRoute + "/return-path/dns/apply", applySenderDns, c => senderDns(c, "apply", "return-path"));
 cloudRoute("post", "/sending/domains/:id/verify", senderAdmin, async (org, c) =>
   verifySendingDomain(await requestSendingOwner(org, c), providerId(c)),
 );

@@ -15,6 +15,7 @@ import type {
   MailPricing,
   PaidMailPlan,
   SendingDomainStatus,
+  SenderDeliverability,
   SendingIdentityKind,
   MailQueueSnapshot,
   SendingUsageSnapshot,
@@ -91,6 +92,14 @@ export function createManagedMailApi(serviceId?: string) {
     domain: (domain: string) => api.post<SendingDomainStatus>(scoped("mail/sending/domains"), { domain }),
     sender: (id: string) =>
       api.get<SendingDomainStatus>(scoped(senderPath(id))),
+    deliverability: (id: string) =>
+      api.get<SenderDeliverability>(scoped(senderPath(id) + "/deliverability")),
+    enableReturnPath: (id: string) =>
+      api.post<SenderDeliverability["returnPath"]>(scoped(senderPath(id) + "/return-path")),
+    returnPathDnsPlan: (id: string, credentialId: string) =>
+      api.post<{ data: DnsPlanResult }>(scoped(senderPath(id) + "/return-path/dns/plan"), undefined, { params: { credentialId } }),
+    returnPathDnsApply: (id: string, planId: string) =>
+      api.post<{ data: DnsProvisionResult }>(scoped(senderPath(id) + "/return-path/dns/apply"), { planId }),
     senderDnsPlan: (id: string, credentialId: string) =>
       api.post<{ data: DnsPlanResult }>(scoped(senderPath(id) + "/dns/plan"), undefined, { params: { credentialId } }),
     senderDnsApply: (id: string, planId: string) =>

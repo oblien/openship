@@ -374,6 +374,23 @@ export interface SendingDomainStatus {
   records: Array<{ type: string; name: string; value: string; status: "pending" | "verified" | "lookup_error" }>;
 }
 
+/** Optional guidance is independent of the records that gate sending. */
+export interface SenderDeliverability {
+  id: string;
+  domain: string;
+  dmarc: {
+    name: string;
+    status: "published" | "missing" | "review" | "lookup_error";
+    suggestedValue: string | null;
+  };
+  returnPath: {
+    host: string;
+    required: boolean;
+    status: "pending_dns" | "available" | "verifying" | "active" | "failed" | "conflict" | "lookup_error";
+    records: SendingDomainStatus["records"];
+  };
+}
+
 /** The sending API encodes MX preference and exchange in one DNS value. */
 export function senderMxValue(value: string) {
   const match = /^(?:(\d{1,5})\s+)?([^\s]+)$/.exec(value.trim());

@@ -45,6 +45,7 @@ function DomainDnsGuide({ mode, sending }: { mode: DomainMode; sending: boolean 
     { label: "TXT", purpose: copy.ownership, visible: mode !== "self-hosted" },
     { label: "MX", purpose: copy.receiving, visible: mode !== "sending" },
     { label: "DKIM", purpose: copy.signing, visible: sending },
+    { label: "MX + SPF", purpose: t.emails.cloudClient.verification.records.bounceMx, visible: sending && mode !== "self-hosted" },
   ];
   return (
     <aside aria-labelledby={guideId} className="min-w-0 rounded-2xl border border-border/60 p-6">
@@ -52,7 +53,7 @@ function DomainDnsGuide({ mode, sending }: { mode: DomainMode; sending: boolean 
       <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{copy.intro}</p>
       <dl className="mt-4 divide-y divide-border/60">
         {records.filter(record => record.visible).map(({ label, purpose }) => (
-          <div key={label} className="grid grid-cols-[3rem_1fr] items-baseline gap-3 py-2.5 first:pt-0 last:pb-0">
+          <div key={label} className="grid grid-cols-[4.75rem_1fr] items-baseline gap-3 py-2.5 first:pt-0 last:pb-0">
             <dt dir="ltr" className="w-fit rounded-md bg-muted px-2 py-1 font-mono text-xs">{label}</dt>
             <dd className="text-sm leading-relaxed text-muted-foreground">{purpose}</dd>
           </div>

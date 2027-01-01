@@ -51,6 +51,24 @@
         "failed": "发送失败"
       }
     },
+    "returnPath": {
+      "title": "可选退信路径",
+      "check": "检查退信路径",
+      "enable": "启用退信路径",
+      "pending_dns": "请使用专用子域名实现 SPF 对齐。在此发布一条 MX 记录和一条 SPF 记录。如果其他服务已使用该名称，请保留现有记录并联系支持团队。",
+      "available": "两条 DNS 记录均已验证。启用退信路径后，此子域名将用于处理退信。",
+      "verifying": "邮件服务商正在检查退信路径。请稍后重新检查。",
+      "active": "退信路径已启用",
+      "failed": "服务商无法验证退信路径。请检查记录后重试。",
+      "conflict": "已配置其他退信路径。请保留现有记录并联系支持团队。",
+      "lookup_error": "DNS 查询失败。请稍后重新检查。",
+      "dmarc": {
+        "published": "DMARC 发布位置",
+        "missing": "未找到 DMARC 策略。建议的监控记录位置",
+        "review": "请查看此处现有的 DMARC 策略",
+        "lookup_error": "DNS 查询失败。请稍后重新检查。"
+      }
+    },
     "verification": {
       "checking": "正在检查 DNS…",
       "checkedAt": "上次检查时间 {time}",
@@ -61,6 +79,7 @@
       "ownershipHint": "请在 DNS 服务商处检查用于验证域名所有权的 TXT 记录，然后重新验证。",
       "propagationHint": "如果刚刚更新了记录，请等待 DNS 更改生效后再试。",
       "records": {
+        "bounceMx": "仅用于退信。请保留接收邮件的 MX 记录。",
         "pending": "等待确认",
         "verified": "已验证",
         "lookup_error": "DNS 查询失败"

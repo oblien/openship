@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { senderMxValue, type SendingDomainStatus } from "@repo/contracts/managed-mail";
 import { Icon } from "@repo/ui/icons";
 import { interpolate, useI18n } from "@/components/i18n-provider";
@@ -9,7 +9,7 @@ import { DnsRecordsView, type DisplayDnsRecord } from "@/components/shared/DnsRe
 import { DnsSetup } from "@/components/shared/DnsSetup";
 import { Button } from "@/components/ui/button";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
-import { useScopedMutation } from "@/hooks/use-scoped-resource";
+import { useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
 import { managedMailApi } from "@/lib/api/managed-mail";
 import { useSendingApi } from "../mail-sending-context";
 import { DnsRecordsPanel } from "./_shared/dns-records-panel";
@@ -56,6 +56,9 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
   const { t, locale } = useI18n();
   const copy = t.emails.cloudClient.verification;
   const { busy, error, execute } = useScopedMutation();
+  const [reviewing, setReviewing] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const trackApplying = useCallback((_: string, pending: boolean) => setApplying(pending), []);
   const [verified, setVerified] = useState<SendingDomainStatus>();
   const checked = Date.parse(sender.checkedAt);
   const checkedAt = (verified === sender || dnsHref) && Number.isFinite(checked) ? new Date(checked) : undefined;
@@ -82,13 +85,17 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
 
   const dns = view === "dns";
   const verifyAction = (
-    <Button type="button" variant={dnsHref ? "ghost" : "secondary"} size="sm" disabled={busy || disabled || sender.state === "disabled"} onClick={verify}>
+    <Button type="button" variant={dnsHref ? "ghost" : "secondary"} size="sm" disabled={applying || busy || disabled || sender.state === "disabled"} onClick={verify}>
       {(busy || dnsHref) && <Icon name="refresh" className={busy ? "motion-safe:animate-spin" : undefined} />}
       {busy ? copy.checking : t.emailsAdmin.dns.verify}
     </Button>
   );
 
-  const setup = <SenderDnsSetup sender={sender} view={view} />;
+  const setup = <>
+    <SenderDnsSetup sender={sender} view={view} />
+    {sender.state === "ready" && (dns || reviewing) &&
+      <SenderDeliverabilityPanel key={sender.id} sender={sender} disabled={disabled || busy} onApplyingChange={trackApplying} />}
+  </>;
 
   return (
     <section className="flex min-w-0 flex-col gap-4">
@@ -156,7 +163,7 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
       {!dnsHref && sender.reason && !busy && !error && <p className="text-sm text-muted-foreground">{sender.reason}</p>}
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       {!dnsHref && (!dns && sender.state === "ready" ? (
-        <details>
+        <details onToggle={event => setReviewing(event.currentTarget.open)}>
           <DisclosureSummary className="text-sm text-muted-foreground">{t.emailsAdmin.dns.heading}</DisclosureSummary>
           <div className="mt-3 space-y-3">{!dns && verifyAction}{setup}</div>
         </details>
@@ -165,9 +172,13 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
   );
 }
 
-export function senderRecordRows(sender: SendingDomainStatus, labels: Record<keyof typeof recordTone, string>): DisplayDnsRecord[] {
+export function senderRecordRows(
+  sender: Pick<SendingDomainStatus, "records">,
+  labels: Record<keyof typeof recordTone | "bounceMx", string>,
+): DisplayDnsRecord[] {
   return sender.records.map(record => ({
     ...displaySenderRecord(record),
+    ...(record.type === "MX" && { note: labels.bounceMx }),
     badge: <StatusPill tone={recordTone[record.status]}>{labels[record.status]}</StatusPill>,
   }));
 }
@@ -196,4 +207,70 @@ function SenderDnsSetup({ sender, view }: { sender: SendingDomainStatus; view: "
   return complete || sender.state === "disabled" ? manual : (
     <DnsSetup layout="methods" compact hostname={sender.domain} {...senderDnsProvider(sender, sendingApi)}>{manual}</DnsSetup>
   );
+}
+
+/** Only mount on the selected domain's DNS screen. Optional records never
+ * participate in sender readiness, key issuance or the incoming MX cutover. */
+export function SenderDeliverabilityPanel({ sender, disabled, onApplyingChange }: {
+  sender: SendingDomainStatus;
+  disabled: boolean;
+  onApplyingChange(hostname: string, applying: boolean): void;
+}) {
+  const api = useSendingApi();
+  const { t } = useI18n();
+  const copy = t.emails.cloudClient.returnPath;
+  const labels = t.emails.cloudClient.verification.records;
+  const { id, domain } = sender;
+  const check = useScopedResource(useCallback(() => api.deliverability(sender.id), [api, sender]));
+  const enable = useScopedMutation();
+  const [applying, setApplying] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const reportApplying = useCallback((host: string, pending: boolean) => {
+    setApplying(pending);
+    onApplyingChange(host, pending);
+  }, [onApplyingChange]);
+  const data = check.data;
+  if (check.loading) return <p role="status" className="text-sm text-muted-foreground">{t.emails.cloudClient.verification.checking}</p>;
+  if (check.error) return <p role="alert" className="text-sm text-danger">
+    {check.error} <Button size="sm" variant="ghost" onClick={check.refresh}>{t.actions.retry}</Button>
+  </p>;
+  if (!data || data.id !== id || data.domain !== domain) return null;
+  const { returnPath: path, dmarc } = data;
+  const busy = applying || check.refreshing || enable.busy || disabled;
+  const suggestion = dmarc.status === "missing" && dmarc.name === "_dmarc." + domain && dmarc.suggestedValue;
+  const canEnable = path.status === "available" || path.status === "failed";
+  const canPublish = path.status === "pending_dns";
+  const showRecords = path.status !== "conflict" && path.status !== "lookup_error";
+  const records = showRecords && <DnsRecordsPanel domain={path.host} records={senderRecordRows(path, labels)}
+    complete={path.records.every(r => r.status === "verified")} />;
+  async function activate() {
+    const result = await enable.execute(() => api.enableReturnPath(id));
+    if (result) check.refresh();
+  }
+  return <section className="min-w-0 space-y-3 border-t border-border/60 pt-4 text-sm">
+    {!path.required && <>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-medium">{copy.title}</h3>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => { enable.setError(null); check.refresh(); setRevision(value => value + 1); }}>
+            {check.refreshing ? t.emails.cloudClient.verification.checking : copy.check}
+          </Button>
+          {canEnable && <Button size="sm" disabled={busy} onClick={activate}>{copy.enable}</Button>}
+        </div>
+      </div>
+      <p role="status" className="text-muted-foreground">{copy[path.status]}</p>
+      {enable.error && <p role="alert" className="text-danger">{enable.error}</p>}
+      {canPublish ? <fieldset className="min-w-0" disabled={busy}>
+        <DnsSetup layout="methods" compact hostname={domain} reloadKey={id + ":return-path"} refreshKey={revision} onApplyingChange={reportApplying}
+          plan={credentialId => api.returnPathDnsPlan(id, credentialId).then(r => r.data)}
+          apply={planId => api.returnPathDnsApply(id, planId).then(r => r.data)}>
+          {records}
+        </DnsSetup>
+      </fieldset> : records}
+    </>}
+    <p className="break-words text-muted-foreground">
+      {copy.dmarc[dmarc.status]} <bdi dir="ltr" className="font-mono">{dmarc.name}</bdi>
+    </p>
+    {suggestion && <DnsRecordsView columns={1} records={[{ name: dmarc.name, type: "TXT", value: suggestion }]} />}
+  </section>;
 }

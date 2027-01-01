@@ -57,7 +57,7 @@ const h = vi.hoisted(() => ({
     usage: { get: vi.fn() },
     tenants: { get: vi.fn(), ensure: vi.fn(), getPolicy: vi.fn(), updatePolicy: vi.fn(), resume: vi.fn(), pause: vi.fn() },
     senders: { listUsage: vi.fn(), setCap: vi.fn(), clearCap: vi.fn() },
-    domains: { listUsage: vi.fn(), setCap: vi.fn(), clearCap: vi.fn(), add: vi.fn(), list: vi.fn(), verify: vi.fn(), remove: vi.fn(), get: vi.fn() },
+    domains: { getDeliverability: vi.fn(), enableReturnPath: vi.fn(), listUsage: vi.fn(), setCap: vi.fn(), clearCap: vi.fn(), add: vi.fn(), list: vi.fn(), verify: vi.fn(), remove: vi.fn(), get: vi.fn() },
     keys: { list: vi.fn(), create: vi.fn(), revoke: vi.fn() },
     messages: { send: vi.fn(), get: vi.fn(), list: vi.fn() },
   },
@@ -194,6 +194,91 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+const bounceHost = "bounce.sender.test";
+const senderGuidance = {
+  id: "sender", domain: "sender.test",
+  dmarc: { name: "_dmarc.sender.test", status: "published", suggestedValue: null },
+  returnPath: { host: bounceHost, required: false, status: "pending_dns", records: [
+    { type: "MX", name: bounceHost, value: "15 feedback.provider.test.", status: "pending" },
+    { type: "TXT", name: bounceHost, value: "v=spf1 include:provider.test ~all", status: "verified" },
+  ] },
+};
+
+it.each([true, false])("keeps optional return-path DNS separate from receiving mail and activation, cloud=%s", async cloud => {
+  h.cloud = cloud;
+  const owner = await seedOwner({ instanceAdmin: true });
+  const org = owner.orgId;
+  const namespace = sendingNamespace(org);
+  await repos.managedMail.ensureAccount(org, namespace);
+  await repos.managedMail.updateAccount(org, { sendingEnabled: true, namespaceReady: true });
+  const path = "/sending/domains/sender";
+  const { domain, id, dmarc, returnPath } = senderGuidance;
+  const identity = { id, domain, state: "ready", ownership: "verified", records: [] };
+  h.mail.domains.get.mockResolvedValue(identity);
+  h.mail.domains.getDeliverability.mockResolvedValue({ dmarc, returnPath });
+  h.forward.mockResolvedValue(senderGuidance);
+  if (cloud) {
+    await call(owner, path);
+    expect(h.mail.domains.getDeliverability).not.toHaveBeenCalled();
+    h.mail.domains.get.mockResolvedValueOnce({ ...identity, state: "pending_dns" });
+    expect((await call(owner, path + "/deliverability")).status).toBe(409);
+    expect(h.mail.domains.getDeliverability).not.toHaveBeenCalled();
+  }
+  const read = await call(owner, path + "/deliverability");
+  expect(read.status).toBe(200);
+  expect(await read.json()).toEqual(senderGuidance);
+  expect(read.headers.get("cache-control")).toBe("no-store");
+  if (cloud) expect(h.mail.domains.getDeliverability).toHaveBeenCalledExactlyOnceWith(namespace, id);
+  else expect(h.forward).toHaveBeenCalledWith(org, "/api/mail" + path + "/deliverability", { method: "GET" }, { organizationId: org });
+  const dns = path + "/return-path/dns";
+  const plan = () => call(owner, dns + "/plan?credentialId=cred_1", undefined, "POST");
+  const apply = () => call(owner, dns + "/apply", { planId: "review_1" });
+  h.dnsPlan.mockResolvedValue({ status: "matched", records: [] });
+  h.dnsApply.mockResolvedValue({ provisioned: true, records: [] });
+  expect((await plan()).status).toBe(200);
+  const scope = { domainId: JSON.stringify(["mail", "return-path", id, domain]), userId: owner.userId };
+  const expected = [
+    { type: "MX", name: bounceHost, content: "feedback.provider.test", priority: 15, createOnly: true },
+    { type: "TXT", name: bounceHost, content: "v=spf1 include:provider.test ~all", createOnly: true },
+  ];
+  expect(h.dnsPlan).toHaveBeenCalledExactlyOnceWith(org, domain, expected, expect.objectContaining(scope), "cred_1");
+  expect(h.dnsApply).not.toHaveBeenCalled();
+  expect((await apply()).status).toBe(200);
+  expect(h.dnsApply).toHaveBeenCalledExactlyOnceWith(org, domain, expected, expect.objectContaining(scope), "review_1");
+  for (const change of [
+    { status: "conflict" }, { required: true }, { status: "active" }, { host: domain },
+    { records: [{ type: "MX", name: domain, value: "10 attacker.test" }, returnPath.records[1]] },
+    { records: [{ type: "TXT", name: "unrelated.test", value: "verify=outside" }, returnPath.records[0]] },
+  ]) {
+    const bad = { ...senderGuidance, returnPath: { ...returnPath, ...change } };
+    if (cloud) h.mail.domains.getDeliverability.mockResolvedValueOnce(bad);
+    else h.forward.mockResolvedValueOnce(bad);
+    expect((await apply()).ok).toBe(false);
+  }
+  expect(h.dnsApply).toHaveBeenCalledTimes(1);
+  expect(h.mail.domains.enableReturnPath).not.toHaveBeenCalled();
+  const active = { ...returnPath, status: "verifying" };
+  h.mail.domains.enableReturnPath.mockResolvedValue(active);
+  h.forward.mockResolvedValue(active);
+  const activate = () => call(owner, path + "/return-path", {});
+  if (cloud) {
+    h.mail.domains.get.mockResolvedValueOnce({ ...identity, state: "disabled" });
+    expect((await activate()).status).toBe(409);
+    h.mail.domains.get.mockResolvedValueOnce({ ...identity, records: returnPath.records });
+    expect((await activate()).status).toBe(409);
+    expect(h.mail.domains.enableReturnPath).not.toHaveBeenCalled();
+    h.grants = JSON.stringify({ [org]: { plan: "solo", until: new Date(Date.now() + 3600000).toISOString() } });
+  }
+  const enabled = await activate();
+  expect(enabled.status, await enabled.clone().text()).toBe(200);
+  expect(await enabled.json()).toEqual(active);
+  if (cloud) expect(h.mail.domains.enableReturnPath).toHaveBeenCalledExactlyOnceWith(namespace, id);
+  else {
+    expect(h.forward).toHaveBeenLastCalledWith(org, "/api/mail" + path + "/return-path", { method: "POST" }, { organizationId: org });
+    expect(h.mail.domains.enableReturnPath).not.toHaveBeenCalled();
+  }
+});
+
 it.each([true, false])("uses the workspace DNS provider for authoritative sender records, cloud=%s", async cloud => {
   h.cloud = cloud;
   const owner = await seedOwner({ instanceAdmin: true });
@@ -212,8 +297,8 @@ it.each([true, false])("uses the workspace DNS provider for authoritative sender
   const records = [
     { type: "TXT", name: domain, content: "verify=sending", append: true },
     { type: "CNAME", name: "key._domainkey." + domain, content: "dkim.provider.test", proxied: false },
-    { type: "MX", name: "openship-bounce." + domain, content: "feedback.provider.test", priority: 15 },
-    { type: "TXT", name: "openship-bounce." + domain, content: "v=spf1 include:provider.test ~all" },
+    { type: "MX", name: "openship-bounce." + domain, content: "feedback.provider.test", priority: 15, createOnly: true },
+    { type: "TXT", name: "openship-bounce." + domain, content: "v=spf1 include:provider.test ~all", createOnly: true },
   ];
   expect((await call(owner, path + "/plan?credentialId=cred_1", undefined, "POST")).status).toBe(200);
   if (cloud) expect(source).toHaveBeenCalledWith(sendingNamespace(owner.orgId), "sender");
@@ -752,6 +837,10 @@ it("scopes an OpenShip application key to submission, its workspace and one veri
   expect((await call(owner, "/send", input)).status).toBe(401);
   expect((await call({ ...owner, auth }, "/sending/keys")).status).toBe(401);
   expect((await call({ ...owner, auth }, path, {})).status).toBe(401);
+  expect((await call({ ...owner, auth }, "/sending/domains/sender1/deliverability")).status).toBe(401);
+  expect((await call({ ...owner, auth }, "/sending/domains/sender1/return-path", {})).status).toBe(401);
+  expect(h.mail.domains.getDeliverability).not.toHaveBeenCalled();
+  expect(h.mail.domains.enableReturnPath).not.toHaveBeenCalled();
   expect((await call({ ...other, auth }, "/send", input)).status).toBe(403);
   expect((await call(other, "/sending/keys/" + issued.id, undefined, "DELETE")).status).toBe(404);
   expect((await submit({ ...input, from: "hello@sub.team.test" })).status).toBe(403);
@@ -3603,6 +3692,11 @@ it.each(["cloud", "linked"])("isolates Shared and Dedicated in one namespace thr
   expect((await control(other, "/sending/domains" + business)).status).toBe(404);
   expect((await control(owner, "/sending/domains/shared" + business)).status).toBe(404);
   expect((await control(owner, "/sending/domains/shared/verify" + business, {})).status).toBe(404);
+  expect((await control(owner, "/sending/domains/shared/deliverability" + business)).status).toBe(404);
+  expect((await control(owner, "/sending/domains/dedicated/return-path" + shared, {})).status).toBe(404);
+  expect((await control(owner, "/sending/domains/dedicated/return-path/dns/apply", { planId: "review_1" })).status).toBe(404);
+  expect(h.mail.domains.getDeliverability).not.toHaveBeenCalled();
+  expect(h.mail.domains.enableReturnPath).not.toHaveBeenCalled();
   expect((await control(owner, "/sending/domains/shared" + business, undefined, "DELETE")).status).toBe(404);
   expect((await control(owner, "/sending/domains" + business, { domain: sharedDomain.domain })).status).toBe(404);
   expect((await control(owner, "/sending/domains/dedicated/dns/apply", { planId: "review_1" })).status).toBe(404);

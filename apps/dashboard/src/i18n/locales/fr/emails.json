@@ -51,6 +51,24 @@
         "failed": "Échec de l’envoi"
       }
     },
+    "returnPath": {
+      "title": "Chemin de retour facultatif",
+      "check": "Vérifier le chemin de retour",
+      "enable": "Activer le chemin de retour",
+      "pending_dns": "Utilisez un sous-domaine dédié à l’alignement SPF. Publiez ici un seul MX et un seul SPF. Si un autre service utilise ce nom, conservez ses enregistrements et contactez l’assistance.",
+      "available": "Les deux enregistrements DNS sont vérifiés. Activez le chemin de retour pour utiliser ce sous-domaine pour les retours en erreur.",
+      "verifying": "Le fournisseur de messagerie vérifie le chemin de retour. Vérifiez à nouveau dans un instant.",
+      "active": "Chemin de retour actif",
+      "failed": "Le fournisseur n’a pas pu vérifier le chemin de retour. Vérifiez les enregistrements et réessayez.",
+      "conflict": "Un autre chemin de retour est déjà configuré. Conservez les enregistrements existants et contactez l’assistance.",
+      "lookup_error": "Échec de la requête DNS. Réessayez plus tard.",
+      "dmarc": {
+        "published": "DMARC publié sur",
+        "missing": "Aucune politique DMARC trouvée. Enregistrement de suivi suggéré pour",
+        "review": "Vérifiez la politique DMARC en place sur",
+        "lookup_error": "Échec de la requête DNS. Réessayez plus tard."
+      }
+    },
     "verification": {
       "checking": "Vérification DNS en cours…",
       "checkedAt": "Dernière vérification le {time}",
@@ -61,6 +79,7 @@
       "ownershipHint": "Vérifiez l’enregistrement TXT de propriété chez votre fournisseur DNS, puis relancez la vérification.",
       "propagationHint": "Si vous venez de modifier les enregistrements, attendez que les changements DNS se propagent, puis réessayez.",
       "records": {
+        "bounceMx": "Réservé aux retours en erreur. Conservez le MX des messages entrants.",
         "pending": "En attente de confirmation",
         "verified": "Vérifié",
         "lookup_error": "Échec de la recherche DNS"
