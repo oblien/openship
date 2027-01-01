@@ -9,6 +9,7 @@ import {
   SINGLE_APP_SERVICE_KEY,
   RESOURCE_BUCKET_MINUTES,
   type NewResourceUsage,
+  type Project,
 } from "@repo/db";
 import { safeErrorMessage } from "@repo/core";
 import type { RuntimeAdapter } from "@repo/adapters";
@@ -121,30 +122,14 @@ async function targetsForGroup(
   return targets;
 }
 
-interface LocalBindingLike {
-  serverId?: string | null;
-  workspaceId?: string | null;
-  clusterId?: string | null;
-  awsRelease?: unknown;
-  cloudflareRelease?: unknown;
-  providerImport?: unknown;
-  staticPublisherKey?: string | null;
-}
-
-/**
- * Whether a deployment with no explicit `meta.serverId` actually runs on this
- * box's local host (and should therefore be attributed to the org's `isLocal`
- * "This Server" row rather than stored as `server_id = NULL`). Cloud, cluster,
- * and hosted-provider deployments must stay `null`.
- */
-function isLocalSampleTarget(project: LocalBindingLike, meta: DeploymentMeta): boolean {
+/** Check non-server bindings before looking up the organization's local server. */
+function isLocalSampleCandidate(project: Project, meta: DeploymentMeta): boolean {
   if (env.CLOUD_MODE) return false;
-  if (meta.serverId || meta.clusterId || meta.managedWorkspaceId || meta.managedServer) return false;
+  if (meta.clusterId || meta.managedWorkspaceId || meta.managedServer) return false;
   if (meta.deployTarget && meta.deployTarget !== "local") return false;
   // A deployment may still say "local" after a project has been rebound.
   // Apply the same durable binding checks as the server Activity query.
   return !(
-    project.serverId ||
     project.workspaceId ||
     project.clusterId ||
     project.awsRelease ||
@@ -184,7 +169,7 @@ export async function runUsageSampleSweep(): Promise<UsageSampleSummary> {
       observeCaughtError(diagnosticFailure, "platform/engine/modules/monitoring/usage-sampler");
       return undefined;
     });
-    const id = local && !local.workspaceId && local.purpose !== "migration_source" ? local.id : null;
+    const id = local && local.workspaceId == null && local.purpose === "deployment" ? local.id : null;
     localServerIds.set(organizationId, id);
     return id;
   };
@@ -201,17 +186,15 @@ export async function runUsageSampleSweep(): Promise<UsageSampleSummary> {
       continue;
     }
     const config = await loadUsageServiceConfig(p.id, dep.id, serviceMap.get(p.id) ?? []);
-    for (const { part, meta } of usageRuntimeParts(
-      (dep.meta ?? {}) as DeploymentMeta,
-      config.services.length,
-    )) {
-      // Attribute default-local deployments to the org's `isLocal` "This Server"
-      // row so `resource_usage.server_id` joins `server_usage.server_id`, and so
-      // unbound local apps share one host listing and sampling budget with apps
-      // pinned to that same row.
-      const serverId =
-        meta.serverId ??
-        (isLocalSampleTarget(p, meta) ? await localServerIdFor(dep.organizationId) : null);
+    const snapshot = (dep.meta ?? {}) as DeploymentMeta;
+    // Match activeServerBinding's handling of empty snapshot IDs. A project
+    // may already be pinned to This Server, or have moved to a different host.
+    let serverId = snapshot.serverId || null;
+    if (!serverId && isLocalSampleCandidate(p, snapshot)) {
+      const localId = await localServerIdFor(dep.organizationId);
+      if (p.serverId == null || p.serverId === localId) serverId = localId;
+    }
+    for (const { part, meta } of usageRuntimeParts(snapshot, config.services.length)) {
       const key = JSON.stringify([
         watchGroupKey(serverId, dep.organizationId),
         meta.runtimeMode ?? "docker",

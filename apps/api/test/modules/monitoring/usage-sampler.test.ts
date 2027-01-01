@@ -436,6 +436,54 @@ describe("default local server attribution", () => {
     ]);
   });
 
+  it.each([
+    { label: "legacy", meta: {} },
+    { label: "explicit local", meta: { deployTarget: "local" } },
+    { label: "empty snapshot id", meta: { serverId: "" } },
+  ])("attributes a project pinned to the local row with $label metadata", async ({ meta }) => {
+    h.localServers.set("org1", { id: "srv-local", workspaceId: null, purpose: "deployment" });
+    project("local-pinned", null, "c-local", { project: { serverId: "srv-local" }, meta });
+    h.liveContainers = [{ ...container("c-local", "app"), labels: {} }];
+
+    await runUsageSampleSweep();
+
+    expect(h.inserted).toMatchObject([{ projectId: "local-pinned", serverId: "srv-local" }]);
+  });
+
+  it("resolves local server IDs separately for each organization in one sweep", async () => {
+    for (const org of ["org1", "org2"]) {
+      h.localServers.set(org, { id: `local-${org}`, workspaceId: null, purpose: "deployment" });
+      project(org, null, `c-${org}`, { project: { organizationId: org } });
+      h.deployments.get(`d-${org}`)!.organizationId = org;
+      h.liveContainers.push({ ...container(`c-${org}`, "app"), labels: {} });
+    }
+
+    const summary = await runUsageSampleSweep();
+
+    expect(summary.servers).toBe(2);
+    expect(h.inserted.map((row) => [row.projectId, row.serverId]).sort()).toEqual([
+      ["org1", "local-org1"],
+      ["org2", "local-org2"],
+    ]);
+  });
+
+  it("never infers local placement in Cloud mode even with a matching project pin", async () => {
+    const { env } = await import("@repo/platform/engine/config/env");
+    const previous = env.CLOUD_MODE;
+    try {
+      env.CLOUD_MODE = true;
+      h.localServers.set("org1", { id: "srv-local", workspaceId: null, purpose: "deployment" });
+      project("p1", null, "c-local", { project: { serverId: "srv-local" } });
+      h.liveContainers = [{ ...container("c-local", "app"), labels: {} }];
+
+      await runUsageSampleSweep();
+
+      expect(h.inserted).toMatchObject([{ projectId: "p1", serverId: null }]);
+    } finally {
+      env.CLOUD_MODE = previous;
+    }
+  });
+
   it("keeps serverId null for cloud, cluster, and hosted projects even when an isLocal server exists", async () => {
     h.localServers.set("org1", { id: "srv-local", workspaceId: null, purpose: "deployment" });
     project("p-cloud", null, "c-cloud", { meta: { deployTarget: "cloud" } });
