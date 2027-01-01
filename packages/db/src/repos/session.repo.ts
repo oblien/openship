@@ -1,5 +1,6 @@
 import { eq, and, lt, desc, count, sql } from "drizzle-orm";
 import type { Database } from "../client";
+import { affectedRows } from "../affected-rows";
 import { session, user } from "../schema";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -60,9 +61,8 @@ export function createSessionRepo(db: Database) {
     async purgeExpired(): Promise<number> {
       const result = await db
         .delete(session)
-        .where(lt(session.expiresAt, new Date()))
-        .returning();
-      return result.length;
+        .where(lt(session.expiresAt, new Date()));
+      return affectedRows(result);
     },
 
     /** Session with user info (join) */
