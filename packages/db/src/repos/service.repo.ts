@@ -929,10 +929,19 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
       );
     },
 
-    /**
-     * Batch variant of listByProject — one SQL round trip for N
-     * projects. Used by getHome to eliminate the N+1.
-     */
+    /** How many services listByProjects would return per project, without
+     *  loading or decrypting them. Projects with none are absent. */
+    async countByProjects(projectIds: string[]): Promise<Map<string, number>> {
+      if (projectIds.length === 0) return new Map();
+      const rows = await db
+        .select({ projectId: service.projectId, count: sql<number>`count(*)` })
+        .from(service)
+        .where(and(inArray(service.projectId, projectIds), isNull(service.archivedAt)))
+        .groupBy(service.projectId);
+      return new Map(rows.map((row) => [row.projectId, Number(row.count)]));
+    },
+
+    /** Batch variant of listByProject — one SQL round trip for N projects. */
     async listByProjects(projectIds: string[]): Promise<Map<string, Service[]>> {
       if (projectIds.length === 0) return new Map();
       const rows = (await db.query.service.findMany({

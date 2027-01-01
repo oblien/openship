@@ -3,7 +3,7 @@ import type { ExecutionContext } from "@repo/platform";
 import { projectFixture } from "../../../../../packages/contracts/test/fixtures";
 
 const h = vi.hoisted(() => ({
-  list: vi.fn(), enrich: vi.fn(), cloudProjects: vi.fn(), members: vi.fn(), stats: vi.fn(),
+  list: vi.fn(), enrich: vi.fn(), cloudProjects: vi.fn(), members: vi.fn(), stats: vi.fn(), serviceCounts: vi.fn(),
   canRead: vi.fn(), source: vi.fn(), sources: vi.fn(), fetchMgmt: vi.fn(),
   streamToken: vi.fn(), requests: vi.fn(), server: vi.fn(),
   env: { CLOUD_MODE: false },
@@ -12,7 +12,7 @@ vi.mock("@repo/db", () => ({ repos: {
   project: { findById: async (id: string) => ({ id, organizationId: "org-a" }) },
   deployment: { findLatestByProjects: async () => new Map(), statsByProjects: h.stats },
   domain: { getPrimariesByProjects: async () => new Map() },
-  service: { listByProjects: async () => new Map() },
+  service: { countByProjects: h.serviceCounts },
   member: { listByUser: h.members }, organization: { findManyById: async () => [] },
   server: { get: h.server },
 } }));
@@ -42,6 +42,7 @@ beforeEach(() => {
   h.cloudProjects.mockResolvedValue({ state: "not-connected" });
   h.members.mockResolvedValue([]);
   h.stats.mockResolvedValue({ total: 0, success: 0 });
+  h.serviceCounts.mockResolvedValue(new Map());
   h.server.mockResolvedValue({ id: "server-a", organizationId: "org-a", isLocal: false });
   h.canRead.mockImplementation(async (_ctx, input) => input.resourceId === "visible");
 });
@@ -72,6 +73,23 @@ describe("shared project home", () => {
     const legacy = await getProjectHome({ ...context, scopeMode: "resource" });
     expect(legacy.projects).toEqual([expect.objectContaining({ id: "cloud", source: "cloud" })]);
     expect(legacy.numbers).toEqual({ total_projects: 1, total_active_projects: 1, total_deployments: 4, total_success_deployments: 3 });
+  });
+  it("reports each project's service count, zero when it has none", async () => {
+    h.list.mockResolvedValue({
+      rows: ["stack", "single", "empty"].map((id) => projectFixture(id)),
+      total: 3,
+    });
+    h.serviceCounts.mockResolvedValue(
+      new Map([
+        ["stack", 3],
+        ["single", 1],
+      ]),
+    );
+    expect((await getProjectHome(context)).projects).toEqual([
+      expect.objectContaining({ id: "stack", serviceCount: 3, hasMultipleServices: true }),
+      expect.objectContaining({ id: "single", serviceCount: 1, hasMultipleServices: false }),
+      expect.objectContaining({ id: "empty", serviceCount: 0, hasMultipleServices: false }),
+    ]);
   });
   it("retains first-boot empty state and reports other storage failures", async () => {
     h.list.mockRejectedValueOnce(new Error('relation "project" does not exist'));

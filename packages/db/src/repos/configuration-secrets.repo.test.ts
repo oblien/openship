@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createDatabase, createRepositories, schema, type DatabaseConnection } from "../factory";
 import { createEncryption } from "../encryption";
@@ -7,7 +7,7 @@ import {
   createConfigurationSecrets,
   SERVICE_SECRET_FIELDS,
 } from "../configuration-secrets";
-import { toComposeSpec } from "./service.repo";
+import { createServiceRepo, toComposeSpec } from "./service.repo";
 
 describe("service configuration at rest (GH-844)", () => {
   const encryption = createEncryption("configuration-test-installation-a");
@@ -74,6 +74,23 @@ describe("service configuration at rest (GH-844)", () => {
     });
     expect((await repos.service.findById(created.id))?.buildArgs).toEqual(config.buildArgs);
     expect(JSON.stringify(await storedService(created.id))).not.toContain("rotated-844");
+  });
+
+  it("counts live services per project without decrypting their configuration", async () => {
+    const [stack, archived, empty] = [await project(), await project(), await project()];
+    for (const name of ["web", "worker"])
+      await repos.service.create({ projectId: stack.id, name, ...config });
+    await repos.service.create({ projectId: archived.id, name: "web", archivedAt: new Date() });
+    const ids = [stack.id, archived.id, empty.id];
+    const decrypt = vi.fn(encryption.decrypt);
+    const services = createServiceRepo(connection.db, { ...encryption, decrypt });
+    const counts = await services.countByProjects(ids);
+    expect(decrypt).not.toHaveBeenCalled();
+    expect(counts).toEqual(new Map([[stack.id, 2]]));
+    // The same visibility rule as the list it stands in for.
+    const listed = await services.listByProjects(ids);
+    for (const id of ids) expect(counts.get(id) ?? 0).toBe(listed.get(id)!.length);
+    expect(await services.countByProjects([])).toEqual(new Map());
   });
 
   it("compares decrypted baselines when Compose changes and preserves the original frozen release", async () => {
