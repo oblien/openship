@@ -35,7 +35,11 @@ export async function* parseSSEChunks(
 ): AsyncGenerator<SSEEvent, void, unknown> {
   const reader = stream[Symbol.asyncIterator]();
   const decoder = new TextDecoder();
-  let buffer = "";
+  const terminator = /[\r\n]/g;
+  // Pieces of the line still being received. They were already searched, so a
+  // large event spanning many chunks is scanned and joined once, not per chunk.
+  let partial: string[] = [];
+  let heldCarriageReturn = false;
   let event = "message";
   let data: string[] = [];
   let id: string | undefined;
@@ -58,20 +62,34 @@ export async function* parseSSEChunks(
   try {
     for (;;) {
       const chunk = await reader.next();
+      let text: string;
       if (chunk.done) {
         ended = true;
-        if (!buffer.endsWith("\r")) break;
-        buffer += "\n";
+        if (!heldCarriageReturn) break;
+        text = "\n";
       } else {
-        buffer += decoder.decode(chunk.value, { stream: true });
+        text = decoder.decode(chunk.value, { stream: true });
+        if (!text) continue;
       }
+      if (heldCarriageReturn) {
+        text = "\r" + text;
+        heldCarriageReturn = false;
+      }
+      let start = 0;
       for (;;) {
-        const index = buffer.search(/[\r\n]/);
-        if (index < 0) break;
+        terminator.lastIndex = start;
+        const index = terminator.exec(text)?.index ?? -1;
         // A CR at a chunk boundary may be the start of CRLF.
-        if (buffer[index] === "\r" && index === buffer.length - 1) break;
-        const line = buffer.slice(0, index);
-        buffer = buffer.slice(index + (buffer.slice(index, index + 2) === "\r\n" ? 2 : 1));
+        heldCarriageReturn = index === text.length - 1 && text[index] === "\r";
+        if (index < 0 || heldCarriageReturn) {
+          const rest = text.slice(start, heldCarriageReturn ? index : undefined);
+          if (rest) partial.push(rest);
+          break;
+        }
+        partial.push(text.slice(start, index));
+        const line = partial.join("");
+        partial = [];
+        start = index + (text.startsWith("\r\n", index) ? 2 : 1);
         if (!line) {
           const result = flush();
           if (result) yield result;
