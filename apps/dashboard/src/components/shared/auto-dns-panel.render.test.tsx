@@ -128,16 +128,24 @@ describe("AutoDnsView", () => {
     expect(out).not.toContain("Auto-configure DNS");
   });
 
-  it("flags a conflict with the do-not-clobber note", () => {
-    const out = text(
-      render({
-        plan: matched([
-          { name: "example.com", type: "A", action: "conflict", desired: "192.0.2.1" },
-        ]),
-      }),
-    );
+  it("gives the operator a manual resolution without offering to overwrite a conflict", () => {
+    const plan = matched([
+      { name: "example.com", type: "MX", priority: 10, action: "conflict",
+        current: "10 mx1.example.com\n20 mx2.example.com", desired: "mail.example.com" },
+    ]);
+    const html = render({ plan });
+    const out = text(html);
     expect(out).toContain("Conflict");
-    expect(out).toContain("Not managed by OpenShip");
+    expect(out).toContain("OpenShip leaves these records unchanged");
+    expect(out).toContain("10 mx1.example.com 20 mx2.example.com");
+    expect(out).toContain("priority 10");
+    expect(out).toContain("Required value mail.example.com");
+    expect(out).toContain("Check again");
+    expect(out).not.toContain("Auto-configure DNS");
+    expect(out).not.toContain("Apply other changes");
+    expect(html).toContain('href="https://dash.cloudflare.com/?to=/:account/:zone/dns/records"');
+    expect(html).not.toContain('role="dialog"');
+    expect(render({ plan: { ...plan, provider: "digitalocean" } })).not.toContain("dash.cloudflare.com");
   });
 
   it("renders the outcome log after apply, not the plan", () => {

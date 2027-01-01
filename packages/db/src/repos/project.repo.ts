@@ -252,6 +252,16 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       });
     },
 
+    /** {@link findById} for many ids in one query. Missing and deleted projects are absent. */
+    async findManyById(ids: string[]): Promise<Map<string, Project>> {
+      if (ids.length === 0) return new Map();
+      const rows = await db
+        .select()
+        .from(project)
+        .where(and(inArray(project.id, [...new Set(ids)]), isNull(project.deletedAt)));
+      return new Map(rows.map((row) => [row.id, row]));
+    },
+
     /**
      * Batch id → display name. Lets a list response (the audit feed) show
      * "api-gateway" instead of "prj_8fk2abc" with one query per page.

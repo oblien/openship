@@ -809,7 +809,8 @@ export function InstanceMoveDialog({
               </>
             )}
             {needsConfirmation && !needsAccount && !generated && (
-              <div className="flex items-start gap-2.5 text-sm leading-relaxed text-muted-foreground">
+              <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5 text-sm leading-relaxed text-muted-foreground">
+                <p className="col-span-full wrap-anywhere">{transfer.encryptedBackupRecovery}</p>
                 <Checkbox
                   id={confirmationId}
                   checked={confirmed}

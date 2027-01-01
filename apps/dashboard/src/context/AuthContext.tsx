@@ -48,9 +48,12 @@ const AuthContext = createContext<AuthState | undefined>(undefined);
 export function AuthProvider({
   children,
   initialUser = null,
+  onSessionEnd,
 }: {
   children: ReactNode;
   initialUser?: AuthUser | null;
+  /** Protected layouts release account-owned state before navigating to login. */
+  onSessionEnd?: () => void;
 }) {
   const router = useRouter();
   const [hasHydrated, setHasHydrated] = useState(false);
@@ -62,11 +65,14 @@ export function AuthProvider({
    *   isPending – true while the request is in flight
    *   error – set if the request failed
    */
-  const { data: session, isPending } = useSession();
+  const { data: session, isPending, error } = useSession();
+  const [hadSession, setHadSession] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
 
   useEffect(() => {
     setHasHydrated(true);
-  }, []);
+    if (session) setHadSession(true);
+  }, [session]);
 
   const sessionUser: AuthUser | null = session?.user ?? null;
   const user: AuthUser | null =
@@ -75,9 +81,23 @@ export function AuthProvider({
   const isLoggedIn = !!user;
 
   const logout = useCallback(async () => {
-    await signOut();
-    router.push("/login");
-  }, [router]);
+    const result = await signOut();
+    if (result.error) throw result.error;
+    if (onSessionEnd) setSignedOut(true);
+    else router.replace("/login");
+  }, [onSessionEnd, router]);
+
+  // A missing client session during hydration or a failed network probe is
+  // inconclusive. Only act on a successful logout or loss of a known session.
+  const sessionEnded = signedOut || (hadSession && !isPending && !session && (!error || error.status === 401));
+  useEffect(() => {
+    if (!onSessionEnd || !sessionEnded) return;
+    onSessionEnd();
+    router.replace("/login");
+  }, [onSessionEnd, sessionEnded, router]);
+
+  // Stop account-scoped effects before they see an anonymous workspace.
+  if (onSessionEnd && sessionEnded) return null;
 
   return (
     <AuthContext.Provider value={{ user, isLoading, isLoggedIn, logout }}>

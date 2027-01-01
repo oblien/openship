@@ -127,7 +127,7 @@ export const domain = pgTable(
     manualSsl: boolean("manual_ssl").notNull().default(false),
 
     /* ── Verification ───────────────────────────────────────────────────── */
-    /** pending (not checked yet) | active | failed (last check failed) | removing */
+    /** pending | dns_unconfirmed (live HTTPS, opaque DNS target) | active | failed | removing */
     status: text("status").notNull().default("pending"),
     /** DNS TXT verification value (e.g. "openship-verify=abc123") */
     verificationToken: text("verification_token"),

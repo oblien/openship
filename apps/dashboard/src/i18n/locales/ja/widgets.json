@@ -232,7 +232,10 @@
         "invalidRetention": "0 より大きい整数を入力してください。すべて保持する場合は空欄にしてください。"
       },
       "incrementalLabel": "増分バックアップ",
-      "incrementalHint": "変更されたブロックのみをアップロードします。各バックアップは完全に復元できます。データベースのエクスポートでは容量の削減が少ない場合があります。"
+      "incrementalHint": "変更されたブロックのみをアップロードします。各バックアップは完全に復元できます。データベースのエクスポートでは容量の削減が少ない場合があります。",
+      "encryptionLabel": "バックアップを暗号化",
+      "encryptionHint": "元の organizationId とオブジェクトキーを含む各実行のメタデータをサーバー外に保存してください。Cloud バックアップのシークレットは OpenShip Cloud が管理します。元の Cloud 組織から復元してください。",
+      "encryptionSelfHostedHint": "セルフホストの場合、管理者は元の BETTER_AUTH_SECRET を別途保管し、誰にも共有しないでください。"
     }
   },
   "cloud": {
@@ -511,6 +514,13 @@
       "dnsPropagation": "DNS の変更が反映されるまで最大 48 時間かかることがあります。"
     },
     "protection": {
+      "cloudflareOnly": "Cloudflare 経由のアクセスのみ許可",
+      "cloudflareHint": "まずこのホスト名で Cloudflare プロキシを有効にしてください。HTTP 証明書の検証を除き、直接のリクエストには 403 を返します。",
+      "cloudflareActive": "Cloudflare のオリジン保護が有効です",
+      "allowDirect": "直接接続を許可",
+      "allowDirectConfirm": "直接接続では Cloudflare のセキュリティチェックが行われません。パスワードの設定は変わりません。",
+      "keepCloudflare": "パスワードを削除し、Cloudflare の制限を維持しますか？",
+      "removePassword": "パスワードを削除",
       "unknown": "保護の状態を確認できませんでした。",
       "title": "パスワード保護",
       "chooseHostname": "先にホスト名を選択してください",

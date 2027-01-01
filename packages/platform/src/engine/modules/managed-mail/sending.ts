@@ -418,12 +418,13 @@ export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) 
     const domainId = await mailKeyDomain(ctx.organizationId, ctx.userId, tokenId);
     const binding = await repos.managedMail.senderById(ctx.organizationId, domainId);
     const owner = await sendingOwner(ctx.organizationId, binding?.serviceId ?? undefined);
-    const domain = await readyDomain(owner, domainId);
-    if (owner.serviceId && !(await repos.managedMail.account(owner.org))?.sendingBaseline) await activateSending(owner);
+    const domain = await getSendingDomain(owner, domainId);
     if (senderDomain !== domain.domain.toLowerCase())
       throw new AppError("The From address must belong to this key’s domain.", 403, "MAIL_KEY_SCOPE");
+    if (domain.state === "ready" && owner.serviceId && !(await repos.managedMail.account(owner.org))?.sendingBaseline)
+      await activateSending(owner);
     const requestId = createHash("sha256").update(JSON.stringify([domain.id, idempotencyKey])).digest("hex");
-    const receipt = await submitForPlan(owner, message, "openship-api-" + requestId, { domainId, userId: ctx.userId, tokenId });
+    const receipt = await submitForPlan(owner, message, "openship-api-" + requestId, { domain, userId: ctx.userId, tokenId });
     return { context: ctx, data: publicReceipt(receipt) };
   } catch (error) {
     if (!(error instanceof OblienError)) throw error;
@@ -474,11 +475,11 @@ export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) 
 
 export async function sendManagedTestEmail(owner: SendingOwner, domainId: string, input: ManagedTestEmailRequest, userId: string) {
   await activateSending(owner);
-  const domain = await readyDomain(owner, domainId);
+  const domain = await getSendingDomain(owner, domainId);
   const from = "openship@" + domain.domain;
   const receipt = await submitForPlan(owner, {
     from, to: [input.to], subject: "OpenShip Mail test",
     text: `This test email was sent from ${from} through the OpenShip Mail dashboard.`,
-  }, "openship-test-" + input.idempotencyKey, { domainId, userId });
+  }, "openship-test-" + input.idempotencyKey, { domain, userId });
   return { from, to: input.to, receipt: publicReceipt(receipt) };
 }

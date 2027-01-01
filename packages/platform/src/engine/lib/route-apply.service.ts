@@ -130,6 +130,7 @@ export interface WebhookRouteEdit {
 /** Only a completed edge write counts. A skipped or failed vhost is absent. */
 export interface AppliedRoutes {
   appliedHostnames: ReadonlySet<string>;
+  removedHostnames?: ReadonlySet<string>;
 }
 
 export interface RouteRemove {
@@ -182,7 +183,10 @@ export async function reconcileProjectRoutes(
   // Cloud: page/workspace primitives. The webhook proxy is an nginx concern, so
   // it does not apply here (cloud webhook delivery uses a different path).
   if (target.deployTarget === "cloud") {
-    for (const r of dropped) await removeCloudProjectRoute(project, r);
+    const removedHostnames = new Set<string>();
+    for (const r of dropped) {
+      if (await removeCloudProjectRoute(project, r)) removedHostnames.add(r.hostname.toLowerCase());
+    }
     if (requested.length) {
       // Recompile the desired project table once. A per-domain root-only write
       // would erase rewrites, headers and composite service routes during retry.
@@ -190,6 +194,7 @@ export async function reconcileProjectRoutes(
       await applyProjectRouting(project.id, { onWarning: opts.onWarning, onLog: opts.onLog });
       for (const route of requested) opts.onLog?.(`Applied route ${route.hostname}.`);
     }
+    if (removedHostnames.size) return { appliedHostnames: new Set<string>(), removedHostnames };
     return;
   }
 

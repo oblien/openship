@@ -43,9 +43,12 @@ beforeEach(() => {
     if (url.pathname === "/pages/app/enable" && method === "POST")
       return Response.json({ success: true });
     if (url.pathname === `/vms/${h.workspaceId}/network` && method === "GET")
-      return Response.json({ ingress_ports: [443] });
-    if (url.pathname === `/vms/${h.workspaceId}/network` && method === "PATCH")
-      return Response.json({ success: true });
+      return Response.json(await h.workspace.network.get());
+    const policy = `/vms/${h.workspaceId}/network/firewall`;
+    if (url.pathname === policy && method === "GET")
+      return Response.json(await h.workspace.network.getFirewall());
+    if (url.pathname === `${policy}/rules` && method === "POST")
+      return Response.json(await h.workspace.network.addFirewallRule(body));
     if (url.pathname === `/domain/routes/${hostname}` && method === "PUT")
       return Response.json({ success: true, hostname, version: writes.length,
         config: { v: 1, rules: [{ action: { k: "proxy", backend: "http://10.0.0.9:3000", vm: h.workspaceId } }] } });
@@ -69,6 +72,14 @@ it.each([301, 302, 307, 308])("sends canonical redirect intent through the real 
   expect(requests.some(url => url.pathname === "/workspace")).toBe(false);
 });
 
+it("rejects a blocked host through the SDK before any provider mutation", async () => {
+  h.workspace.network.get.mockResolvedValueOnce({ public_access: false, ingress_ports: [3000] });
+  await expect(
+    provider.registerRoute({ domain: hostname, targetUrl: "http://127.0.0.1:3000", tls: true }),
+  ).rejects.toMatchObject({ code: "CLOUD_EDGE_INGRESS_UNAVAILABLE" });
+  expect(writes).toEqual([]);
+});
+
 it("reuses the owned Page through the SDK after routes become a compiled table", async () => {
   for (let i = 0; i < 2; i++)
     await provider.registerRoute({ domain: hostname, targetUrl: "http://127.0.0.1:3000", tls: true });
@@ -78,7 +89,15 @@ it("reuses the owned Page through the SDK after routes become a compiled table",
   expect(routes[1]).toEqual({ method: "PUT", path: `/domain/routes/${hostname}`, body: {
     routes: [{ match: { path: "/", type: "prefix" }, action: { kind: "proxy", vm: h.workspaceId, port: 3000 } }],
   } });
-  expect(writes).toContainEqual({ method: "PATCH", path: `/vms/${h.workspaceId}/network`, body: { ingress_ports: [443, 3000] } });
+  const changes = writes.filter((request) => request.path.startsWith("/vms/"));
+  expect(changes).toEqual([
+    {
+      method: "POST",
+      path: `/vms/${h.workspaceId}/network/firewall/rules`,
+      body: { expected_revision: 1, port: 3000, exposure: ["edge"] },
+    },
+  ]);
+  expect(writes.indexOf(changes[0])).toBeLessThan(writes.indexOf(routes[0]));
   expect(requests.some(url => url.pathname === "/workspace")).toBe(false);
 });
 

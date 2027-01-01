@@ -27,8 +27,7 @@ export function resolvePlatformConfig(): PlatformConfig {
   if (isOblienConfigured()) {
     return {
       target: "cloud",
-      cloudClientId: env.OBLIEN_CLIENT_ID,
-      cloudClientSecret: env.OBLIEN_CLIENT_SECRET,
+      cloudOwnerToken: env.OBLIEN_TOKEN,
       cloudApiUrl: env.OBLIEN_API_URL,
       allowHostBuild: !env.CLOUD_MODE && (process.env.OPENSHIP_NATIVE !== "true" || process.env.OPENSHIP_NATIVE_ALLOW_HOST_EXECUTION === "true"),
     };

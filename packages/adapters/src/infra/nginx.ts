@@ -58,6 +58,7 @@ import {
   ACME_HTTP01_ADDRESS,
   ACME_HTTP01_PORT,
   ACME_CHALLENGE_LOCATION,
+  ACME_CHALLENGE_URL_PREFIX,
   WEBHOOK_LOCATION_PREFIX,
   EDGE_CHALLENGE_DIR,
   EDGE_CHALLENGE_LOCATION,
@@ -88,7 +89,9 @@ import {
 import {
   CLOUD_EDGE_PEERS_FILE,
   CLOUD_EDGE_TRUST_FILE,
+  CLOUDFLARE_ORIGIN_FILE,
   cloudEdgeRealIpConf,
+  cloudflareOriginConf,
   cloudEdgeTrustedProxyConf,
   edgeContainerRealIpFiles,
   isCloudFrontedHost,
@@ -1984,7 +1987,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
    * them private on publication and rollback; the nginx master reads them before
    * workers drop privileges.
    */
-  private async updateConfig(changes: ConfigChange[]): Promise<void> {
+  private async updateConfig(changes: ConfigChange[], options?: { cloudflareOnly?: boolean }): Promise<void> {
     const inspected = await Promise.all(
       changes.map(async (change) => {
         // A successful lstat answers the existence probe too, so an unchanged file
@@ -2011,7 +2014,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
         if (content === null) await this._rm(path);
         else await this._writeFile(path, content, ROUTE_FILE_MODE);
       }
-      await this.reload();
+      await this.reload(options);
     } catch (error) {
       const failures: string[] = [];
       // One failed restore must not prevent restoration of the other files.
@@ -2078,16 +2081,32 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     return this.withConfigLock(() => this.writeRoute(route));
   }
 
-  async setRouteProtection(domain: string, protection: RouteProtection | null): Promise<boolean> {
+  private async savedRoute(domain: string) {
     assertValidDomain(domain);
-    if (protection) assertRouteProtection(protection);
+    const path = this.routeStatePath(await this.resolveSlug(domain));
+    if (!(await this._exists(path))) return;
+    const route = this.parseRouteState(await this._readFile(path));
+    if (route.domain !== domain) throw new Error("Stored route hostname does not match.");
+    return route;
+  }
+
+  private async updateSavedRoute(
+    domain: string,
+    changes: Pick<RouteConfig, "protection" | "cloudflareOnly" | "edgePages">,
+  ): Promise<boolean> {
     return this.withConfigLock(async () => {
-      const statePath = this.routeStatePath(await this.resolveSlug(domain));
-      if (!(await this._exists(statePath))) return false;
-      const route = this.parseRouteState(await this._readFile(statePath));
-      if (route.domain !== domain) throw new Error("Stored route hostname does not match.");
-      await this.writeRoute({ ...route, protection });
+      const route = await this.savedRoute(domain);
+      if (!route) return false;
+      await this.writeRoute({ ...route, ...changes });
       return true;
+    });
+  }
+
+  async setRouteProtection(domain: string, protection: RouteProtection | null, cloudflareOnly?: boolean): Promise<boolean> {
+    if (protection) assertRouteProtection(protection);
+    return this.updateSavedRoute(domain, {
+      protection,
+      ...(cloudflareOnly !== undefined && { cloudflareOnly }),
     });
   }
 
@@ -2097,24 +2116,12 @@ export class NginxProvider implements RoutingProvider, SslProvider {
   }
 
   async getRouteEdgePages(domain: string) {
-    assertValidDomain(domain);
-    const path = this.routeStatePath(await this.resolveSlug(domain));
-    if (!await this._exists(path)) return undefined;
-    const route = this.parseRouteState(await this._readFile(path));
-    if (route.domain !== domain) throw new Error("Stored route hostname does not match.");
-    return route.edgePages ?? null;
+    const route = await this.savedRoute(domain);
+    return route ? route.edgePages ?? null : undefined;
   }
 
   async setRouteEdgePages(domain: string, edgePages: RouteConfig["edgePages"]): Promise<boolean> {
-    assertValidDomain(domain);
-    return this.withConfigLock(async () => {
-      const path = this.routeStatePath(await this.resolveSlug(domain));
-      if (!await this._exists(path)) return false;
-      const route = this.parseRouteState(await this._readFile(path));
-      if (route.domain !== domain) throw new Error("Stored route hostname does not match.");
-      await this.writeRoute({ ...route, edgePages });
-      return true;
-    });
+    return this.updateSavedRoute(domain, { edgePages });
   }
 
   async setEdgePages(config: EdgePages): Promise<void> {
@@ -2145,7 +2152,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     const slug = await this.resolveSlug(route.domain);
     const configPath = join(this.sitesDir, `${slug}.conf`);
     const statePath = this.routeStatePath(slug);
-    if (route.protection === undefined || route.edgePages === undefined) {
+    if (route.protection === undefined || route.edgePages === undefined || route.cloudflareOnly === undefined) {
       let saved: RouteConfig | undefined;
       if (await this._exists(statePath)) {
         const state = await this._readFile(statePath);
@@ -2163,6 +2170,11 @@ export class NginxProvider implements RoutingProvider, SslProvider {
           throw new Error("Cannot recover this route's saved pages. Reapply its page settings before updating the route.");
         route = { ...route, edgePages: saved?.edgePages };
       }
+      if (route.cloudflareOnly === undefined) {
+        if (!saved?.cloudflareOnly && previousConfig.includes("$openship_direct_http"))
+          throw new Error("Cannot recover this route's Cloudflare origin policy. Reapply protection first.");
+        route = { ...route, cloudflareOnly: saved?.cloudflareOnly };
+      }
       if (route.protection === undefined && saved?.protection) route = { ...route, protection: saved.protection };
       if (route.protection === undefined && !saved?.protection && previousConfig.includes("$openship_route_auth")) {
         throw new Error("Cannot recover this protected route's policy. Reapply its saved password protection before updating the route.");
@@ -2170,6 +2182,8 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     }
     if (route.edgePages) await this.assertEdgePagesRuntime();
     const runtimeChanges: { path: string; content: string }[] = [];
+    if (route.cloudflareOnly && (route.domain.startsWith("*.") || isCloudFrontedHost(route.domain)))
+      throw new Error("Cloudflare origin protection requires an exact custom hostname.");
     if (route.protection) {
       assertRouteProtection(route.protection);
       if (!route.tls || !route.terminatesTlsLocally || route.domain.startsWith("*."))
@@ -2281,6 +2295,11 @@ export class NginxProvider implements RoutingProvider, SslProvider {
       ? `${cloudEdgeRealIpConf()}\n${FORWARD_VARS}`
       : FORWARD_VARS;
 
+    // Server rewrite runs before the application's locations and access rules.
+    // Only the HTTP listener owns the reserved ACME token location.
+    const httpPreamble = route.cloudflareOnly ? `    if ($openship_direct_http) { return 403; }\n${preamble}` : preamble;
+    const tlsPreamble = route.cloudflareOnly ? `    if ($openship_direct_peer) { return 403; }\n${preamble}` : preamble;
+
     // Optional: webhook proxy location for GitHub push delivery. Never on a
     // redirecting host — a 30x would drop the delivery's POST body.
     //
@@ -2376,7 +2395,7 @@ server {
     ${edgeIpv6Include("http")}
     server_name ${route.domain};
 
-${preamble}
+${httpPreamble}
 
 ${luaProxy}
 
@@ -2409,7 +2428,7 @@ server {
     ${edgeIpv6Include("http")}
     server_name ${route.domain};
 
-${preamble}
+${httpPreamble}
 
 ${luaProxy}
 
@@ -2425,7 +2444,7 @@ server {
     ${edgeIpv6Include("https")}
     server_name ${route.domain};
 
-${preamble}
+${tlsPreamble}
 
 ${luaProxy}
 
@@ -2455,7 +2474,7 @@ server {
     ${edgeIpv6Include("http")}
     server_name ${route.domain};
 
-${preamble}
+${httpPreamble}
 
 ${luaProxy}
 
@@ -2471,7 +2490,7 @@ server {
     ${edgeIpv6Include("https")}
     server_name ${route.domain};
 
-${preamble}
+${tlsPreamble}
 
 ${luaProxy}
 
@@ -2503,7 +2522,7 @@ ${serveLocation}
       { path: configPath, content: `${prelude}${serverBlock}` },
       { path: this.routeStatePath(slug), content: JSON.stringify(route) },
       ...challenges.map((path) => ({ path, content: null })),
-    ]);
+    ], { cloudflareOnly: route.cloudflareOnly });
 
     // The conf we just loaded doesn't reference the placeholder, so nothing is
     // serving it — drop it. Keyed on what was EMITTED rather than on "a real cert
@@ -3557,13 +3576,17 @@ ${serveLocation}
    * config may move). Re-detecting on every reload keeps the provider
    * in sync without requiring an API restart.
    */
-  private async reload(opts: { allowStopped?: boolean } = {}): Promise<void> {
+  private async reload(opts: { allowStopped?: boolean; cloudflareOnly?: boolean } = {}): Promise<void> {
     return this.withConfigLock(async () => {
       // Trust belongs to the origin. A shared control plane must never copy a
       // fleet-wide proxy list onto a different customer's connected server.
       const peers = await this._captureFile(join(this.sitesDir, CLOUD_EDGE_PEERS_FILE));
       const files: Array<readonly [string, string]> = [[CLOUD_EDGE_TRUST_FILE, cloudEdgeTrustedProxyConf(peers.content)]];
       if (this.containerEdge) files.push(...edgeContainerRealIpFiles());
+      // Refresh the shared classifier on edge updates even if the next host
+      // being published is DNS-only. Leave older, unconfigured edges untouched.
+      if (opts.cloudflareOnly || await this._exists(join(this.sitesDir, CLOUDFLARE_ORIGIN_FILE)))
+        files.push([CLOUDFLARE_ORIGIN_FILE, cloudflareOriginConf(ACME_CHALLENGE_URL_PREFIX)]);
       // Recovery calls reloadConfig directly to preserve the last validated policy.
       const published: { path: string; previous: FileSnapshot }[] = [];
       try {

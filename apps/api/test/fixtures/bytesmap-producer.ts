@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { Hono } from "hono";
 import { errorReporter, type ErrorEvent } from "@repo/core/diagnostics";
-import { currentErrorContext, enrichErrorContext } from "@repo/core/diagnostics/node";
+import {
+  currentErrorContext,
+  enrichErrorContext,
+  observeBackground,
+  withDiagnosticSpan,
+} from "@repo/core/diagnostics/node";
 import { observePlatformOperations } from "../../../../packages/platform/src/diagnostics";
 import { startCloudTelemetry, stopCloudTelemetry } from "../../src/lib/cloud-telemetry";
 import { noteApiError, observeRequestErrors } from "../../src/middleware/error-observation";
@@ -32,7 +37,7 @@ try {
   errorReporter.setSink((events) => {
     observations.push(...events);
   });
-  await startCloudTelemetry();
+  const telemetry = await startCloudTelemetry();
   const ids: string[] = [];
   const operations = observePlatformOperations("deployments", {
     async deploy(
@@ -77,11 +82,18 @@ try {
   assert.equal(responses.filter((response) => response.status === 200).length, 36);
   const audits = await db.select({ id: schema.auditEvent.id }).from(schema.auditEvent);
   assert.equal(audits.length, 36);
+  await observeBackground({ component: "job-runner", jobId: "fixture-job" }, async () => {
+    for (let i = 0; i < 80; i++)
+      await withDiagnosticSpan({ operation: "oblien.request", method: "GET" }, async () => i, {
+        kind: "client",
+      });
+  });
   await errorReporter.flush();
   await stopCloudTelemetry();
   await writeFile(
     process.argv[2]!,
     JSON.stringify({
+      telemetryStarted: !!telemetry,
       traces: ids,
       requests: 40,
       failed: 4,

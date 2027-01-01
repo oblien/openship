@@ -3,8 +3,7 @@ import { repos } from "@repo/db";
 import { env } from "../../config/env";
 import { encrypt, decrypt } from "../../lib/encryption";
 import { resolveExecutionAuthority } from "../../lib/execution-authority";
-import { authorizeActionRun } from "./access";
-import { refreshActionRunAdmission } from "./run-access";
+import { authorizeActionExecution } from "./access";
 import { actionRuntimeUrl } from "./storage";
 import { ActionRuntimeTokens } from "./runtime-identity";
 import { ActionOidcService } from "./oidc-service";
@@ -39,9 +38,7 @@ export function actionOidcService() {
           "ACTIONS_OIDC_FORBIDDEN",
         );
       const ctx = await resolveExecutionAuthority(run.authority, `actions-oidc:${identity.jobId}`);
-      await authorizeActionRun(ctx, run, true);
-      const workflow = await repos.actions.workflow(run.organizationId, run.workflowId);
-      if (workflow?.accessPolicy) await refreshActionRunAdmission(ctx, workflow, run);
+      await authorizeActionExecution(ctx, run);
       const grant = await repos.actions.oidcGrant(
         identity.organizationId,
         identity.runId,

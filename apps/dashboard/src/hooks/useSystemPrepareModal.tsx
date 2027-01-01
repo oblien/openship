@@ -138,11 +138,13 @@ export function PrepareStreamContent({
   onClose,
   inline = false,
   closeDisabled = false,
+  retryDisabled = false,
 }: {
   opts: SystemPrepareOptions;
   onClose: () => void;
   inline?: boolean;
   closeDisabled?: boolean;
+  retryDisabled?: boolean;
 }) {
   const [logs, setLogs] = useState<Array<{ message: string; level: string }>>([]);
   const [steps, setSteps] = useState<StreamStep[]>([]);
@@ -537,6 +539,7 @@ export function PrepareStreamContent({
             <button
               type="button"
               onClick={retry}
+              disabled={retryDisabled}
               className="inline-flex items-center gap-1.5 rounded-xl border border-border px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
             >
               <UiIcon name="refresh" className="size-3.5" />

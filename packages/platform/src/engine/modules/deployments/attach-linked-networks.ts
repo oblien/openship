@@ -31,6 +31,9 @@ export async function attachLinkedNetworks(
   let hasServiceLinks = false;
   try {
     const links = await repos.projectConnection.listByTarget(projectId);
+    // A new candidate has no previous grants to prune. Keep the full
+    // reconciliation below for existing containers, even with no links.
+    if (onlyContainerIds && !links.some(usesPrivateNetwork)) return;
     hasServiceLinks = links.some(link => usesPrivateNetwork(link) && !!link.sourceServiceId);
     const nets: string[] = [];
     for (const link of links) {

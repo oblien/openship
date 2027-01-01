@@ -1,9 +1,8 @@
 /**
  * SFTP destination — backup storage on any SSH-reachable host.
  *
- * Streaming-native: ssh2's SFTP layer exposes createReadStream /
- * createWriteStream, so the orchestrator pipes artifact bytes
- * directly without buffering on the API host.
+ * Streaming-native: artifact bytes are piped directly in both
+ * directions, without staging them on the API host.
  *
  * Atomic uploads: write to `<path>.uploading`, then sftp.rename to
  * `<path>` after the stream closes. POSIX rename is atomic on the
@@ -69,6 +68,9 @@ const SFTP_CONTROL_TIMEOUT_MS = 10_000;
 // without buffering a second block or issuing an unbounded number of requests.
 const READ_RANGE_BYTES = 64 * 1024;
 const READ_CONCURRENCY = 8;
+// The OpenSSH client's own defaults: up to 64 requests of 32 KiB, so 2 MiB in flight.
+const DOWNLOAD_RANGE_BYTES = 32 * 1024;
+const DOWNLOAD_CONCURRENCY = 64;
 
 async function* sftpWriteChunks(body: Readable): AsyncGenerator<Buffer> {
   for await (const value of body) {
@@ -143,6 +145,55 @@ async function readStoredBlock(
     return bytes.subarray(0, size);
   } finally {
     await sftpRequest("block close", done => sftp.close(handle, done), signal);
+  }
+}
+
+/**
+ * Yield a whole file in order while later ranges are already on their way. The handle is
+ * not closed here: each download has its own connection, and ending that releases it.
+ */
+async function* readObject(
+  sftp: SFTPWrapper,
+  path: string,
+  signal: AbortSignal,
+): AsyncGenerator<Buffer> {
+  const handle = await sftpRequest<Buffer>(
+    "object open",
+    (done) => sftp.open(path, "r", done),
+    signal,
+  );
+  const readRange = async (start: number) => {
+    const bytes = Buffer.allocUnsafe(DOWNLOAD_RANGE_BYTES);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = await sftpRequest<number>(
+        "object read",
+        (done) => {
+          sftp.read(handle, bytes, length, bytes.length - length, start + length, done);
+        },
+        signal,
+        TRANSFER_IDLE_TIMEOUT_MS,
+      );
+      if (!count) break; // Only a reply without data is EOF. Short reads are legal.
+      length += count;
+    }
+    return bytes.subarray(0, length);
+  };
+  const inFlight: Array<Promise<Buffer>> = [];
+  let next = 0;
+  // Open the window as data arrives, so a small object does not request far past its end.
+  for (let window = 1; ; window = Math.min(window * 2, DOWNLOAD_CONCURRENCY)) {
+    while (inFlight.length < window) {
+      const range = readRange(next);
+      range.catch(() => {
+        /* diagnostics-ignore: Awaiting the range in order reports its failure. */
+      });
+      inFlight.push(range);
+      next += DOWNLOAD_RANGE_BYTES;
+    }
+    const bytes = await inFlight.shift()!;
+    if (bytes.length) yield bytes;
+    if (bytes.length < DOWNLOAD_RANGE_BYTES) return;
   }
 }
 
@@ -547,13 +598,18 @@ class SftpDestinationImpl implements BackupDestination {
     // off. A dropped SSH channel must fail the reader, not leave restore waiting
     // forever for an EOF that the disconnected server can no longer send.
     void this.withSftp(async (sftp, signal) => {
-      const source = sftp.createReadStream(target);
-      const onAbort = () => source.destroy(signal.reason as Error);
+      const reads = new AbortController();
+      const source = Readable.from(readObject(sftp, target, reads.signal), { objectMode: false });
+      const stop = (error: Error) => {
+        reads.abort(error); // A reply that never comes would otherwise hold up destroy().
+        source.destroy(error);
+      };
+      const onAbort = () => stop(signal.reason as Error);
       signal.addEventListener("abort", onAbort, { once: true });
       let idle: ReturnType<typeof setTimeout> | undefined;
       const touch = () => {
         clearTimeout(idle);
-        idle = setTimeout(() => source.destroy(new Error("SFTP download stalled: no read progress for 600s")), TRANSFER_IDLE_TIMEOUT_MS);
+        idle = setTimeout(() => stop(new Error("SFTP download stalled: no read progress for 600s")), TRANSFER_IDLE_TIMEOUT_MS);
         idle.unref?.();
       };
       source.on("data", touch);
@@ -563,6 +619,7 @@ class SftpDestinationImpl implements BackupDestination {
         await pipeline(source, out);
       } finally {
         clearTimeout(idle);
+        reads.abort(); // Settles the ranges requested past the end.
         source.off("data", touch);
         out.off("drain", touch);
         signal.removeEventListener("abort", onAbort);

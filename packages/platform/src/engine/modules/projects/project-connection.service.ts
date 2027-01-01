@@ -155,13 +155,19 @@ export async function listConnections(
     action: "read",
   });
   const links = await repos.projectConnection.listByTarget(targetProjectId);
-  const out: ConnectionView[] = [];
-  for (const l of links) {
-    const src = await repos.project.findById(l.sourceProjectId);
-    const service = l.sourceServiceId ? await repos.service.findById(l.sourceServiceId) : null;
-    out.push(toConnectionView(l, src, service?.name ?? null));
-  }
-  return out;
+  const serviceIds = links.flatMap((l) => l.sourceServiceId ?? []);
+  const [sources, services] = await Promise.all([
+    repos.project.findManyById(links.map((l) => l.sourceProjectId)),
+    repos.service.listNamesByIds([...new Set(serviceIds)]),
+  ]);
+  const serviceNames = new Map(services.map((s) => [s.id, s.name]));
+  return links.map((l) =>
+    toConnectionView(
+      l,
+      sources.get(l.sourceProjectId),
+      l.sourceServiceId ? serviceNames.get(l.sourceServiceId) : null,
+    ),
+  );
 }
 
 /** One project consuming THIS app — the reverse of {@link listConnections}. */
@@ -202,9 +208,15 @@ export async function listConsumers(
   assertResourceInOrg(source, "Project", ctx.organizationId, sourceProjectId);
 
   const links = await repos.projectConnection.listBySource(sourceProjectId);
+  const targets = await repos.project
+    .findManyById(links.map((l) => l.targetProjectId))
+    .catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-connection.service");
+      return null;
+    });
   const out: ConnectionConsumerView[] = [];
   for (const l of links) {
-    const target = await repos.project.findById(l.targetProjectId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-connection.service"); return null; });
+    const target = targets?.get(l.targetProjectId);
     // Same-org only. A link can't be cross-org (createConnection enforces it), so
     // a mismatch here means data drift — skip rather than leak a foreign name.
     if (target && target.organizationId !== ctx.organizationId) continue;

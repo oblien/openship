@@ -110,6 +110,7 @@ function context(query?: Record<string, string>) {
     req: {
       param: (k: string) => (k === "serverId" ? SERVER : undefined),
       query: (k: string) => query?.[k],
+      header: () => undefined,
     },
     json: (body: unknown) => body,
   } as never;

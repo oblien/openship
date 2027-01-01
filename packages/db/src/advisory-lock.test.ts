@@ -152,3 +152,30 @@ describe("withAdvisoryLock", () => {
     await expect(withAdvisoryLock("second", async () => "ok")).resolves.toBe("ok");
   });
 });
+
+describe("nonblocking nested advisory locks", () => {
+  test("shares one checkout, skips a busy key and unlocks only acquired keys", async () => {
+    mocks.getDriver.mockReturnValue("pg");
+    const client = {
+      query: vi.fn()
+        .mockResolvedValueOnce({ rows: [{ acquired: true }] })
+        .mockResolvedValueOnce({ rows: [{ acquired: false }] })
+        .mockResolvedValueOnce({ rows: [{ acquired: true }] })
+        .mockResolvedValue({ rows: [{ pg_advisory_unlock: true }] }),
+      release: vi.fn(),
+    };
+    mocks.connect.mockClear().mockResolvedValue(client);
+    const busy = () => "busy";
+    const run = vi.fn(async () => "ok");
+    await withAdvisoryLock("domain", async () => {
+      expect(await withAdvisoryLock("domain", run, busy)).toBe("busy");
+      expect(await withAdvisoryLock("user-0", run, busy)).toBe("busy");
+      expect(await withAdvisoryLock("user-1", run, busy)).toBe("ok");
+      return "done";
+    }, busy);
+    expect(run).toHaveBeenCalledOnce();
+    expect(mocks.connect).toHaveBeenCalledOnce();
+    expect(client.query).toHaveBeenCalledTimes(5);
+    expect(client.release).toHaveBeenCalledOnce();
+  });
+});

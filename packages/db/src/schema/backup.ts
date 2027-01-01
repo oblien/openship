@@ -187,8 +187,7 @@ export const backupPolicy = pgTable(
 
     /* ── Encoding ───────────────────────────────────────────────────── */
     compressionAlgo: text("compression_algo").notNull().default("zstd"),
-    /** Extra client-side AES on top of TLS. Per-run DEK derived from
-     *  BETTER_AUTH_SECRET + runId. */
+    /** Encrypt objects before upload with a key derived from BETTER_AUTH_SECRET. */
     encryptionAtRest: boolean("encryption_at_rest").notNull().default(false),
 
     /* ── Audit ──────────────────────────────────────────────────────── */

@@ -18,9 +18,10 @@
 
 import { diagnosticTraceparent, observedAllSettled, reportError, reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { observeBackground } from "@repo/core/diagnostics/node";
-import { Queue, Worker, type ConnectionOptions } from "bullmq";
+import { getNextMillis, Queue, Worker, type ConnectionOptions } from "bullmq";
 import IORedis from "ioredis";
 import { env } from "../../config/env";
+import { parseCron } from "../cron";
 import type { JobRunner, JobRunnerStartOptions } from "./types";
 
 const Q_RUN = "backup-run";
@@ -109,7 +110,18 @@ export class BullMQJobRunner implements JobRunner {
         }
         await observeBackground({ component: "job-runner", jobId, attempt: job.attemptsMade + 1 }, cb);
       },
-      { connection: conn, concurrency: 4, ...queueScope },
+      {
+        connection: conn,
+        concurrency: 4,
+        ...queueScope,
+        settings: {
+          // Redis can still contain schedules written by v4 of cron-parser.
+          // Normalize them before BullMQ calculates the next repeat on a worker.
+          repeatStrategy: (millis, opts) => getNextMillis(millis, opts.pattern
+            ? { ...opts, pattern: parseCron(opts.pattern).toString() }
+            : opts),
+        },
+      },
     );
 
     this.runWorker.on("failed", (job, err) =>
@@ -161,6 +173,8 @@ export class BullMQJobRunner implements JobRunner {
     onTick: () => Promise<void>;
   }): Promise<void> {
     if (!this.recurringQueue) throw new Error("BullMQJobRunner not started");
+    // Validate before replacing a working schedule or its callback.
+    const pattern = parseCron(opts.cronExpression).toString();
     this.recurringCallbacks.set(opts.jobId, opts.onTick);
 
     // Remove any existing repeatable with the same jobId so cron edits
@@ -180,7 +194,7 @@ export class BullMQJobRunner implements JobRunner {
       { jobId: opts.jobId },
       {
         jobId: opts.jobId,
-        repeat: { pattern: opts.cronExpression },
+        repeat: { pattern },
         attempts: 1,
       },
     );
@@ -196,6 +210,6 @@ export class BullMQJobRunner implements JobRunner {
   }
 
   describe(): string {
-    return `bullmq (Redis @ ${env.REDIS_URL})`;
+    return "bullmq (Redis)";
   }
 }

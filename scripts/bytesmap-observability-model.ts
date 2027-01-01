@@ -42,6 +42,13 @@ export const bytesmapOperationalDimensions = [
     "cpu_percent",
     "event_loop_p95_ms",
     "export_failures",
+    "poll_count",
+    "poll_errors",
+    "poll_detailed",
+    "poll_slow",
+    "poll_total_ms",
+    "poll_max_ms",
+    "poll_ms",
   ].map((name) => ({ name, type: "number" as const })),
   ...["handled", "retryable"].map((name) => ({ name, type: "boolean" as const })),
 ];

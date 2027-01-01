@@ -1,4 +1,4 @@
-import type { DockerMigrationRun } from "@repo/db";
+import type { DockerMigrationRunSummary } from "@repo/db";
 
 /**
  * The live migration a project payload is allowed to carry.
@@ -30,7 +30,7 @@ export type ActiveMigrationSummary = {
  * is none, which is the overwhelmingly common answer.
  */
 export function readActiveMigration(
-  run: DockerMigrationRun | null | undefined,
+  run: DockerMigrationRunSummary | null | undefined,
 ): ActiveMigrationSummary | null {
   if (!run) return null;
   return {

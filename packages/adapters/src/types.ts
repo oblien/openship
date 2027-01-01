@@ -609,6 +609,8 @@ interface BaseRouteConfig {
   edgePages?: import("@repo/core").CompiledEdgePages | null;
   /** Private edge material. null explicitly unlocks; omission preserves an existing lock. */
   protection?: RouteProtection | null;
+  /** Only accept Cloudflare TCP peers. Undefined preserves an existing gate during repairs. */
+  cloudflareOnly?: boolean;
   /** External domain (e.g. "my-app.example.com") */
   domain: string;
   /** Whether TLS is enabled */
@@ -1074,6 +1076,8 @@ export interface ShellOptions {
   cols?: number;
   /** Initial terminal row count (default 24). */
   rows?: number;
+  /** Bound a managed Docker service shell even if its controller disappears. */
+  hardCapMs?: number;
   /** TERM env value advertised to the remote shell (default "xterm-256color"). */
   term?: string;
 }

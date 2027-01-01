@@ -91,6 +91,7 @@ function ManagementPlanDetails({
       onBusyChange={onBusyChange}
       detailView
       initialInterval={query.get("interval") === "annual" ? "annual" : "monthly"}
+      checkoutReturned={query.get("checkout") === "success"}
       detailTab={
         query.get("tab") === "overview"
           ? "overview"
@@ -117,10 +118,13 @@ export function ManagementPlan({
   detailView = false,
   detailTab = "overview",
   onDetailTabChange,
+  checkoutReturned = false,
 }: {
   detailView?: boolean;
   detailTab?: "overview" | "payment";
   onDetailTabChange?: (tab: "overview" | "payment") => void;
+  /** Back from a completed checkout whose payment may still be settling. */
+  checkoutReturned?: boolean;
   resource: ManagementPlanResource;
   initialPlan?: ManagementPlanId;
   initialInterval?: "monthly" | "annual";
@@ -506,8 +510,30 @@ export function ManagementPlan({
       }}
     />
   );
-  const trialMatchesSelection = plan === "basic" && count === included("basic");
-  const trialNotice = data.trial && (data.trial.status !== "eligible" || trialMatchesSelection) && (
+  // The trial is free and never opens checkout. While it is on offer it replaces
+  // the paid action; choosing Priority or more servers brings checkout back.
+  const offerTrial =
+    data.trial?.status === "eligible" &&
+    plan === "basic" &&
+    count === included("basic") &&
+    !(checkoutReturned && data.pendingCheckout);
+  const startTrial = () =>
+    run(async () => {
+      // An unpaid checkout blocks the trial. The provider confirms it is closed
+      // first, so a payment that already went through is kept.
+      if (data.pendingCheckout) {
+        const canceled = await managementApi.cancelCheckout();
+        setRequestKey(crypto.randomUUID());
+        if (canceled.pendingCheckout || canceled.active) return canceled;
+      }
+      return managementApi.startTrial();
+    });
+  const trialAction = (className?: string) => (
+    <Button className={className} disabled={action.busy} onClick={() => void startTrial()}>
+      {copy.startTrial}
+    </Button>
+  );
+  const trialNotice = data.trial && (data.trial.status !== "eligible" || offerTrial) && (
     <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-card p-5">
       <div className="min-w-0 flex-1 basis-72" role="status">
         <h3 className="font-medium text-foreground">
@@ -519,11 +545,7 @@ export function ManagementPlan({
             : copy.trialHint}
         </p>
       </div>
-      {data.trial.status === "eligible" && (
-        <Button disabled={selectionDisabled || refreshing} onClick={() => void run(managementApi.startTrial)}>
-          {copy.startTrial}
-        </Button>
-      )}
+      {offerTrial && showingDetails && trialAction()}
       {data.trial.status === "active" && !embedded && data.connectedServers < data.serverLimit && (
         <Button asChild>
           <Link href="/servers/new">{t.servers.list.addServer}</Link>
@@ -738,7 +760,14 @@ export function ManagementPlan({
               {data.trial?.status === "active" && data.purchasesAvailable && !selectionDisabled && !quote && (
                 <p className="text-xs leading-5 text-muted-foreground">{copy.trialPayment}</p>
               )}
-              {!quote &&
+              {offerTrial && (
+                <>
+                  <p className="text-xs leading-5 text-muted-foreground">{copy.trialOffer}</p>
+                  {trialAction("w-full")}
+                </>
+              )}
+              {!offerTrial &&
+                !quote &&
                 !data.pendingCheckout &&
                 !data.change &&
                 (total === null || total > 0) && (
@@ -851,7 +880,7 @@ export function ManagementPlan({
           )}
         </ServiceRenewalNotice>
       )}
-      {(data.pendingCheckout ||
+      {((data.pendingCheckout && !offerTrial) ||
         data.change?.paymentUrl ||
         (!renewal && subscriptionNeedsPayment(saved?.status))) && (
         <section

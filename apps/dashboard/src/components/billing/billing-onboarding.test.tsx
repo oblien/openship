@@ -25,7 +25,7 @@ import { BillingUsage } from "./BillingUsage";
 import { CloudPlanPicker } from "./CloudPlanPicker";
 import { BillingWorkspaceProvider } from "./BillingWorkspaceContext";
 import { SubscriptionChangeStatus } from "./SubscriptionChangeStatus";
-import type { ApiPlan } from "./PricingCards";
+import { PricingCards, type ApiPlan } from "./PricingCards";
 import { monthlyCompute } from "../../../test/helpers/monthly-billing";
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), usage: vi.fn() }));
@@ -103,6 +103,17 @@ afterEach(async () => {
 });
 
 describe("Cloud billing before the first subscription", () => {
+  it("ignores an unbacked campaign in an older catalog response", async () => {
+    const offer = {
+      ...hobby, effectivePrice: { monthly: 750 },
+      campaign: { id: "legacy", percentOff: 50, durationMonths: 1, endsAt: "2099-01-01T00:00:00Z" },
+    };
+    await render(<PricingCards plans={[offer]} ui={pricingUi("en")} />);
+    expect(visibleText()).toContain("$15");
+    expect(visibleText()).not.toContain("50%");
+    expect(container.querySelector("s")).toBeNull();
+  });
+
   it.each([0, null])("shows no included compute and a live subscription offer for quota %s", async quota => {
     const state = { ...free, balance: { ...free.balance, quotaLimit: quota, total: quota, quotaRemaining: quota } };
     await render(<><BillingOverview state={state} /><BillingSidebar state={state} /></>);

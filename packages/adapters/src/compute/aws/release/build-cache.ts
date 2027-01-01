@@ -24,7 +24,7 @@ export function buildCachePrefix(
 // Only package downloads and incremental compiler inputs cross builds. Neither installed
 // dependencies nor Next's runtime data/ISR caches are restored into a release.
 export const buildCacheScript = String.raw`
-import hashlib, stat, zlib
+import errno, hashlib, shutil, stat, zlib
 cache_errors = (OSError, ValueError, KeyError, EOFError, RuntimeError, zipfile.BadZipFile, zlib.error, subprocess.SubprocessError)
 
 def build_cache(root, checkout, bucket, prefix, recipe, scratch, write_prefix):
@@ -83,7 +83,18 @@ def prepare_cache(root, checkout, bucket, prefix, recipe, scratch, write_prefix)
             for name, dest in dirs.items():
                 if (restored/name).is_dir() and dest.resolve() == dest and not dest.exists():
                     dest.parent.mkdir(parents=True, exist_ok=True)
-                    (restored/name).rename(dest)
+                    source = restored/name
+                    try:
+                        source.rename(dest)
+                    except OSError as err:
+                        if err.errno != errno.EXDEV:
+                            raise
+                        # Scratch and checkout may use different mounts. Keep
+                        # partial copies out of the compiler's cache directory.
+                        with tempfile.TemporaryDirectory(dir=dest.parent) as stage:
+                            copy = Path(stage) / "cache"
+                            shutil.copytree(source, copy)
+                            copy.rename(dest)
             print("Restored build cache", flush=True)
         else:
             print("Starting with a cold build cache", flush=True)

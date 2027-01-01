@@ -457,6 +457,7 @@ export {
   isRuntimeNotFoundError,
   isSshDisconnectedError,
   SshDisconnectedError,
+  SshCooldownError,
   HostChannelUnavailableError,
   isHostChannelUnavailableError,
 } from "./system/errors";
@@ -612,10 +613,11 @@ export {
 
 // ─── Oblien SDK (re-export for single source of truth) ───────────────────────
 export { withOblienThrottleRetry } from "./oblien-throttle";
-export { Runtime as OblienRuntime } from "oblien";
+export { Billing as OblienBilling, Runtime as OblienRuntime, type RequestOptions as OblienRequestOptions } from "oblien";
 export { Oblien, OblienError, cloudWorkspaceCreationFailure } from "./oblien";
 export { oblienApiBaseUrl, oblienApiUrl, toOblienVmLimits, toOblienVmCapacity, toOblienVmPolicy, toOblienVmOffer, cloudBillingContract } from "./oblien-contract";
 export type {
+  FirewallReadState,
   NamespaceResourceLimits,
   NamespaceUsageUnits,
   NamespaceUsageUnitBucket,

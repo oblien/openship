@@ -1,7 +1,7 @@
 import { repos } from "@repo/db";
 import { canReceiveNotification } from "../../lib/notification-access";
 import { resolveDashboardPublicUrl } from "../../lib/public-url";
-import { applicationFailureSubscription } from "../../lib/notification-categories";
+import { projectSubscription } from "../../lib/notification-categories";
 import { notification } from "../../lib/notification-dispatcher";
 
 const category = "application.failure";
@@ -35,7 +35,7 @@ export function applicationFailureCheck(projectIds: string[]) {
     const [subscriptions, defaults] = await Promise.all([
       repos.notificationSubscription.listEnabledForDispatch(org, [
         category,
-        ...projectIds.map(applicationFailureSubscription),
+        ...projectIds.map((projectId) => projectSubscription(category, projectId)),
       ]),
       repos.notificationDefault.listByOrganization(org),
     ]);
@@ -56,7 +56,7 @@ export function applicationFailureCheck(projectIds: string[]) {
     lookups.set(organizationId, lookup);
     const { users, byDefault } = await lookup;
     if (byDefault) return true;
-    for (const key of [category, applicationFailureSubscription(projectId)]) {
+    for (const key of [category, projectSubscription(category, projectId)]) {
       for (const userId of users.get(key) ?? []) {
         if (
           await canReceiveNotification(userId, organizationId, {

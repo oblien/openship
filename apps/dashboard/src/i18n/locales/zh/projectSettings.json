@@ -962,6 +962,7 @@
   },
   "domains": {
     "status": {
+      "dnsUnconfirmed": "DNS 目标未确认",
       "verified": "已验证",
       "active": "活跃",
       "failed": "失败",

@@ -44,7 +44,10 @@ vi.mock("@repo/platform/engine/lib/cloud-workspace-lock", () => ({
   withCloudWorkspaceActivity: async (_id: unknown, work: () => Promise<unknown>) => work(),
 }));
 vi.mock("@repo/platform/engine/lib/cloud-route.service", () => ({
-  removeCloudProjectRoute: async (_project: unknown, route: { hostname: string }) => h.fixture.infra.removeRoute(route.hostname),
+  removeCloudProjectRoute: async (_project: unknown, route: { hostname: string }) => {
+    await h.fixture.infra.removeRoute(route.hostname);
+    return true;
+  },
 }));
 vi.mock("@repo/platform/engine/lib/platform-config", () => ({
   platform: () => ({ target: "cloud", runtime: h.runtime }),
@@ -125,11 +128,22 @@ describe("managed Cloud route port edits and repair", () => {
     expect(h.syncManagedEdge).not.toHaveBeenCalled();
   });
 
-  it("keeps a custom domain on the same provider anchor and preserves existing ingress ports", async () => {
+  it("keeps the custom domain anchor and adds only the missing Edge port on reapply", async () => {
     h.domains[0] = { ...h.domains[0]!, hostname: "app.example.com", domainType: "custom" };
+    const { network } = h.fixture.workspace;
+    const before = await network.getFirewall();
     await editRoutes(["app.example.com"]);
     expect(h.fixture.pages.connectDomain).toHaveBeenCalledWith(expect.any(String), { domain: "app.example.com" });
-    expect(h.fixture.workspace.network.update).toHaveBeenCalledWith(expect.objectContaining({ ingress_ports: [443, 32000] }));
+    expect(network.addFirewallRule).toHaveBeenCalledOnce();
+    expect(network.addFirewallRule).toHaveBeenCalledWith({
+      expected_revision: before.revision,
+      port: 32000,
+      exposure: ["edge"],
+    });
+    expect((await network.getFirewall()).edge_port_ranges).toEqual([
+      ...before.edge_port_ranges,
+      { start: 32000, end: 32000 },
+    ]);
     expect(h.fixture.routes.set).toHaveBeenCalledWith("app.example.com", expect.objectContaining({
       routes: expect.arrayContaining([expect.objectContaining({ action: { kind: "proxy", vm: h.fixture.workspaceId, port: 32000 } })]),
     }));
@@ -177,6 +191,13 @@ describe("managed Cloud route port edits and repair", () => {
       ["app.opsh.io", { kind: "proxy", vm: h.fixture.workspaceId, port: 32000 }],
       ["console.opsh.io", { kind: "proxy", vm: h.fixture.workspaceId, port: 32001 }],
     ]);
+  });
+
+  it("returns confirmed Cloud hostname releases to the service editor", async () => {
+    const applied = await reconcileProjectRoutes(h.project, {
+      deployment: h.deployment, removes: [{ hostname: "old.opsh.io", isCustomDomain: false }],
+    });
+    expect(applied?.removedHostnames).toEqual(new Set(["old.opsh.io"]));
   });
 
   it("refuses a deployment from another project before any provider write", async () => {

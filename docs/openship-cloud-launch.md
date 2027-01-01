@@ -1,5 +1,54 @@
 # Openship Cloud release gate
 
+## Verify the protected builder before rollout
+
+Run `bun run --cwd apps/api cloud:check` from the candidate checkout with
+the Cloud environment configured. The **Protected BuildKit manifest** check
+looks up the published worker anonymously, bypassing the development tag
+and local caches. For a pinned image, the registry must return the exact
+digest, including when the reference also contains a tag.
+
+Keep the current API live until the check passes and the publication job
+has verified the worker policy on both architectures. If the worker is
+missing, publish it and repeat the check with build protection enabled.
+
+## Optional workload delegation
+
+OpenShip Cloud can use its own Oblien service account to issue short-lived
+workload credentials for selected existing namespaces. Leave all three settings
+unset to keep the current issuer. This feature does not move customers, change
+resource limits or remove the owner credential from the Cloud control plane.
+
+1. In Oblien, assign the exact Cloud namespace to a service account dedicated
+   to this OpenShip environment. A service key can reach every namespace
+   assigned to its service. Keep other products and environments separate.
+2. Keep the existing `OBLIEN_TOKEN` for account operations. Set
+   `OBLIEN_SERVICE_ID`, `OBLIEN_SERVICE_TOKEN` and `OBLIEN_SERVICE_NAMESPACES`
+   together on the API and every worker. Use the default Oblien API endpoint.
+   Supply the exact comma-separated slugs stored by OpenShip. Wildcards are
+   invalid. Keep both keys out of client builds, projects and runner environments.
+3. Restart the API and workers together. Check a scoped VM read and a deployment
+   for the assigned workspace. Confirm an unassigned workspace is still served
+   by its original issuer. Membership and permissions are enforced by Oblien.
+   An unavailable service or rejected grant fails the selected operation.
+4. New namespaces use the owner path until explicitly assigned and added to
+   the selection. Quota, billing, webhook and namespace administration keep
+   their existing authorization. Selection does not constrain an owner key.
+   To revoke service access, revoke the key at Oblien. Removing a slug from
+   the selection deliberately restores owner issuance for that namespace.
+
+## Managed service terminals
+
+Managed service terminals start a timer inside the Docker exec. At
+`TERMINAL_HARD_CAP_MS` the timer interrupts the active command even if the
+API has exited. A busy shell gets up to two additional seconds to collect
+its children before closing. This avoids handing terminated jobs to a
+database running as PID 1. The timer requires `sleep`, shell job control
+and Linux procfs inside the container. If these are unavailable, the managed
+terminal exits with an error. Unmanaged terminals have no new requirements.
+Workspace recovery still requires the controller lock and confirmation from
+Docker that the execs have exited. A timeout alone never releases a server claim.
+
 ## Free static hosting
 
 A verified member with permission to deploy can publish a prebuilt folder from
@@ -35,7 +84,7 @@ Self-hosted folder deployments keep their existing path.
 
 1. Apply migration `0270_project_static_publisher`. Check the Oblien account’s
    access to `opsh.io`, private uploads and namespace publishing limits with
-   SDK 5.6.0. Allow browser uploads to `https://cdn.oblien.com`. Reconcile any
+   the installed SDK. Allow browser uploads to `https://cdn.oblien.com`. Reconcile any
    test sites from the earlier shared publisher before switching. An existing
    binding cannot automatically move to another namespace, hostname or API origin.
 2. Set `OPENSHIP_STATIC_UPLOADS_ENABLED=true` on the Cloud API. The feature is
@@ -74,7 +123,7 @@ exceeds Hobby, Starter and Pro retail prices. The product decision is to keep
 retail unchanged and have Oblien configure the agreed tariff or explicit subsidy.
 Do not claim those payments are verified until that configuration settles them.
 
-Openship uses SDK 2.8.0 with the existing checkout, portal, plan-change and signed
+OpenShip uses the Oblien SDK for checkout, portal, plan changes and the signed
 webhook flow. Monthly offers carry `billingMode: "monthly"`, an explicit pool,
 zero credits and no credit policy. Oblien owns metering, proration, paid coverage
 and resource admission. The namespace's embedded capacity is checked against its
@@ -191,7 +240,7 @@ browser return URL.
 
 ## What is connected
 
-- `oblien@2.7.0` supplies the official billing module. Openship validates the
+- The Oblien SDK supplies the billing module. Openship validates the
   returned namespace, subscription shape, hosted URL, and agreement between the
   namespace subscription and its entitlement. Its JSON transport rejects
   credential redirects, bounds request time, checks both HTTP and body failures,
@@ -391,7 +440,7 @@ label: Docker + Compose). The entry advertises Docker Engine 29 running at boot,
 Compose, Buildx/BuildKit, and persistent containers and volumes. Its current
 `vm_defaults` are 2 vCPUs, 4096 MiB RAM, 32768 MiB disk, a Docker-capable kernel,
 and a `docker-ready` readiness check. These are catalog defaults, not verified
-minimum resource requirements. Openship now uses the published SDK 2.4.0.
+minimum resource requirements.
 
 New Compose and multi-application projects now use this model:
 
@@ -641,8 +690,7 @@ assuming the `.env.saas` filename indicates production provider credentials.
    ```dotenv
    CLOUD_MODE=true
    OPENSHIP_TARGET=cloud-saas
-   OBLIEN_CLIENT_ID=<server-only key>
-   OBLIEN_CLIENT_SECRET=<server-only secret>
+   OBLIEN_TOKEN=<server-only bearer token without the Bearer prefix>
    OBLIEN_WEBHOOK_SECRET=<shared signing secret>
    # Optional when the deployed runtime API origin is already correct:
    # OBLIEN_WEBHOOK_URL=https://<deployed-api>/api/billing/oblien-webhook
@@ -682,8 +730,12 @@ Both Compose stacks read the repository's root `.env`. The
 `apps/api/.env.saas` file is loaded by `dev:saas`; copying credentials there does
 not configure a deployed container. The normal API `start` command loads `.env`
 in its working directory. Deployment platforms should supply the flags and
-`OBLIEN_CLIENT_ID`, `OBLIEN_CLIENT_SECRET`, and `OBLIEN_WEBHOOK_SECRET` directly to
-the API service. Use the production Oblien account for production. No Openship
+`OBLIEN_TOKEN` and `OBLIEN_WEBHOOK_SECRET` directly to
+the API service. Supply the raw account bearer token from the intended Oblien account.
+The server uses this token for reseller operations and obtains separate scoped
+tokens for managed workloads. Configure every API and worker before switching
+traffic. Remove the old API key pair from deployment configuration. OAuth app
+credentials for connected servers remain separate. No Openship
 Stripe keys or price IDs are required for this flow.
 
 For the root SaaS Compose stack, apply changed environment values with:
@@ -910,34 +962,26 @@ and database migration `0153_durable_credit_alerts` before rolling out the API a
 [Namespace credit alerts](namespace-credit-alerts.md) is the reference for delivery guarantees,
 provider requirements, organization isolation, and verification.
 
-## Oblien SDK 3 and versioned API activation
+## Oblien provider setup
 
-Cloud uses the native VM contract from Oblien SDK 3.0.2. The SDK owns its default
-control-plane base URL and API version; leave `OBLIEN_API_URL` unset. If an
-operator needs a proxy, the override must be the complete API mount including
-its version. Remove a previously configured unversioned provider origin during
-the coordinated cutover.
+OpenShip uses Oblien SDK 7 with the v2 control plane. Leave
+`OBLIEN_API_URL` unset to use `https://api.oblien.com/v2`. For an operator
+proxy, configure the complete HTTPS mount, for example
+`https://proxy.example.org/api/v2`. The client rejects an obsolete version
+before issuing a request.
 
-The custom checkout browser page remains `https://api.oblien.com/billing/pay`.
-Only its control-plane creation/status requests use `/v1`; do not rewrite the
-returned payment URL or apply the API mount to Runtime/CDN URLs.
+Use the checkout URL returned by Oblien as supplied. The control-plane mount
+applies only to API operations. Runtime, CDN upload and browser checkout URLs
+have their own origins and paths.
 
-Activate the matching Oblien `/v1` API and migrated database before deploying
-this integration. Older SDK routes are not probed and failed writes are not
-replayed. OpenShip's organization/workspace records, managed-server IDs, paid
-offer snapshots and customer metadata retain their existing identities. The
-provider boundary maps those saved workspace counts to native VM capacity.
+Runtime defaults to `https://vm.oblien.com`. Review any `OBLIEN_RUNTIME_URL`
+override. Use a Runtime credential bound to the selected `vm_id`. Keep the
+owner token on the control plane and use scoped credentials for workloads.
 
-The matching runtime gateway is `https://vm.oblien.com`; remove or update any
-old `OBLIEN_RUNTIME_URL` override. Runtime credentials must carry `type: "vm"`
-and the selected `vm_id`. Namespace/account tokens are never runtime credentials.
-
-This cutover also requires a Desktop/self-hosted release containing SDK 3 for
-installations that use Cloud servers. Those clients execute provider requests
-directly using scoped tokens; redeploying the hosted API alone cannot upgrade
-their SDK 2 transport. Coordinate that client rollout with the provider cutover,
-and obtain fresh credentials. Existing VM IDs, disks, and project data must be
-preserved. Self-hosted local/SSH-only deployments do not use this provider API.
+Deploy the API and workers from the same revision. Update linked desktop and
+self-hosted installations that access Cloud servers directly. Keep existing
+server IDs, namespaces, subscriptions, VM disks and project data in place.
+Local and SSH-only deployments can run independently.
 
 Before reopening customer operations, run `bun run --cwd apps/api cloud:check`
 with the deployed Cloud environment and both explicit staging verification

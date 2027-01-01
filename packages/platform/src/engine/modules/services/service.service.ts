@@ -1201,12 +1201,28 @@ export async function updateService(
         // A newer deployment makes every captured upstream below stale. Do not
         // overwrite its routes even though the project itself is still live.
         if (dep && liveProject.activeDeploymentId !== dep.id) return;
-        await reconcileProjectRoutes(liveProject, {
+        const applied = await reconcileProjectRoutes(liveProject, {
           deployment: dep,
           hostPortTarget,
           registers,
           removes,
         });
+        // Deployments materialize generated service aliases too. Retire only
+        // the rows observed before this edit, after the Cloud removal succeeds.
+        // Pausing a service or temporarily losing its target preserves its names.
+        if (liveProject.workspaceId && nextRoutes.length && applied?.removedHostnames?.size) {
+          const aliases = [...applied.removedHostnames].flatMap(hostname => {
+            const row = domainByHostname.get(hostname);
+            return row?.domainType === "free" && row.serviceId === serviceId
+              ? [row] : [];
+          });
+          if (aliases.length) {
+            await repos.domain.removeReleasedServiceAliases({
+              projectId: liveProject.id, workspaceId: liveProject.workspaceId,
+              serviceId, serviceUpdatedAt: updated.updatedAt, publicEndpoints: updated.publicEndpoints, aliases,
+            });
+          }
+        }
         // AFTER reconcile so installDomainCert re-registers the vhost with TLS on
         // top of the live HTTP route — adopt an existing cert for a freshly
         // published custom domain (migration / takeover) instead of ACME.

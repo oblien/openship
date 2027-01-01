@@ -12,6 +12,7 @@ const policyFields = {
   enableWebhook: Type.Optional(Type.Boolean()), retainCount: optionalRetention, retainDays: optionalRetention,
   payloadKind: Type.Optional(Type.String({ minLength: 1 })), payloadConfig: Type.Optional(object),
   preHook: Type.Optional(nullableString), postHook: Type.Optional(nullableString), enabled: Type.Optional(Type.Boolean()),
+  encryptionAtRest: Type.Optional(Type.Boolean()),
 };
 export const CreateBackupPolicySchema = Type.Object({
   ...policyFields, serviceId: Type.Optional(nullableString), destinationId: Type.String({ minLength: 1 }),
@@ -68,6 +69,12 @@ export const BackupRestoreSchema = Type.Object({
   startedAt: Type.String(), finishedAt: nullableString, lastEventAt: Type.String(), bytesRestored: nullableNumber, errorMessage: nullableString,
   clientIp: nullableString, meta: nullableObject, cancelRequested: Type.Boolean(), cancelRequestedAt: nullableString, cancelledAt: nullableString,
   confirmationToken: nullableString,
+  /** Per-phase input bytes. Only the terminal status confirms a successful restore. */
+  progress: Type.Optional(Type.Object({
+    phase: Type.Union([Type.Literal("preparing"), Type.Literal("applying")]),
+    bytesProcessed: Type.Number(), totalBytes: Type.Number(), percent: Type.Number(),
+    etaSeconds: Type.Optional(Type.Number()),
+  }, { additionalProperties: false })),
 }, { additionalProperties: false });
 export type BackupPolicy = Static<typeof BackupPolicySchema>;
 export type BackupRun = Static<typeof BackupRunSchema>;

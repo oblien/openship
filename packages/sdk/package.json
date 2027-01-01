@@ -26,7 +26,7 @@
   },
   "dependencies": {
     "@sinclair/typebox": "^0.34.48",
-    "ws": "^8.21.3",
+    "ws": "^8.23.4",
     "@repo/core": "workspace:*",
     "@repo/contracts": "workspace:*",
     "@repo/platform": "workspace:*"

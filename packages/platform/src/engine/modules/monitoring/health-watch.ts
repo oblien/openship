@@ -333,14 +333,17 @@ const HEALTH_SNAPSHOTS = new Map<string, WorkloadHealthSnapshot>();
 /** Container ids owned by each watcher group. The Docker event accelerator uses
  * this index to ignore CI/helper/unmanaged-container noise without duplicating
  * workload resolution. It is rebuilt only by the authoritative full state read. */
-const TRACKED_CONTAINERS = new Map<string, Set<string>>();
+const TRACKED_CONTAINERS = new Map<string, {
+  ids: Set<string>;
+  logCursor: { after?: string };
+}>();
 
 export function listWorkloadHealthSnapshots(organizationId: string): WorkloadHealthSnapshot[] {
   return [...HEALTH_SNAPSHOTS.values()].filter((row) => row.organizationId === organizationId);
 }
 
 export function isTrackedHealthContainer(groupKey: string, containerId: string): boolean {
-  return TRACKED_CONTAINERS.get(groupKey)?.has(containerId) ?? false;
+  return TRACKED_CONTAINERS.get(groupKey)?.ids.has(containerId) ?? false;
 }
 
 /** The fields of a `docker ps -a` row this module reads. */
@@ -543,6 +546,8 @@ export interface HealthWatchOptions {
    * or resolve incidents for the groups it actually looked at.
    */
   onlyServerKeys?: ReadonlySet<string>;
+  /** Report authoritative identities for a filtered event sweep, never event labels. */
+  onRunningContainer?: (project: Project, deploymentId: string, containerId: string) => void;
 }
 
 interface HealthSweepOptions extends HealthWatchOptions {
@@ -774,6 +779,7 @@ async function sweepOnce(opts?: HealthSweepOptions): Promise<HealthWatchSummary>
     summary,
     currentOnly: opts?.currentOnly === true,
     filtered: Boolean(filtered),
+    onRunningContainer: filtered && !opts?.currentOnly ? opts?.onRunningContainer : undefined,
     inspectedByServer: new Map<string, number>(),
     unreachableServers: new Set<string>(),
   };
@@ -922,6 +928,7 @@ interface GroupContext {
   summary: HealthWatchSummary;
   currentOnly: boolean;
   filtered: boolean;
+  onRunningContainer?: HealthWatchOptions["onRunningContainer"];
   inspectedByServer: Map<string, number>;
   unreachableServers: Set<string>;
 }
@@ -1227,6 +1234,7 @@ async function sweepServerGroup(ctx: GroupContext): Promise<void> {
       await scanServerGroupApplicationFailures({
         runtime: handle.runtime,
         targets: handle.appFailureTargets,
+        cursor: TRACKED_CONTAINERS.get(candidateWatchGroupKey(first))?.logCursor,
         remainingMs: deadline - Date.now(),
       });
     }
@@ -1354,10 +1362,11 @@ async function readServerGroup(
     // Publish the ownership index in one atomic replacement after workload
     // resolution. Event handling reads this; it never derives ownership itself.
     if (!ctx.currentOnly) {
-      TRACKED_CONTAINERS.set(
-        candidateWatchGroupKey(first),
-        new Set(pending.map((entry) => entry.workload.containerId)),
-      );
+      const key = candidateWatchGroupKey(first);
+      TRACKED_CONTAINERS.set(key, {
+        ids: new Set(pending.map((entry) => entry.workload.containerId)),
+        logCursor: TRACKED_CONTAINERS.get(key)?.logCursor ?? {},
+      });
     }
 
     // Spend the inspect budget where it decides something. The container list already
@@ -1413,33 +1422,33 @@ async function readServerGroup(
       // line at which a sample from a dead tick can be dropped instead of acted on.
       if (handle.abandoned) return;
 
+      const running = container && workload.expectRunning &&
+        (sample?.state ?? container.state ?? "").toLowerCase().trim() === "running";
+      if (running) ctx.onRunningContainer?.(candidate.project, candidate.dep.id, workload.containerId);
+
       if (
         !ctx.currentOnly &&
         !ctx.filtered &&
-        container &&
-        workload.expectRunning &&
+        running &&
         isProductionApplicationTarget({
           environmentType: candidate.project.environmentType,
           deploymentEnvironment: candidate.dep.environment,
         })
       ) {
-        const effectiveState = (sample?.state ?? container.state ?? "").toLowerCase().trim();
-        if (effectiveState === "running") {
-          const existingTarget = appFailureTargets.get(candidate.project.id);
-          if (existingTarget) {
-            existingTarget.containerIds.push(workload.containerId);
-          } else {
-            appFailureTargets.set(candidate.project.id, {
-              organizationId: candidate.dep.organizationId,
-              projectId: candidate.project.id,
-              projectSlug: candidate.project.slug,
-              projectName: candidate.project.name,
-              deploymentId: candidate.dep.id,
-              environmentType: candidate.project.environmentType,
-              deploymentEnvironment: candidate.dep.environment,
-              containerIds: [workload.containerId],
-            });
-          }
+        const existingTarget = appFailureTargets.get(candidate.project.id);
+        if (existingTarget) {
+          existingTarget.containerIds.push(workload.containerId);
+        } else {
+          appFailureTargets.set(candidate.project.id, {
+            organizationId: candidate.dep.organizationId,
+            projectId: candidate.project.id,
+            projectSlug: candidate.project.slug,
+            projectName: candidate.project.name,
+            deploymentId: candidate.dep.id,
+            environmentType: candidate.project.environmentType,
+            deploymentEnvironment: candidate.dep.environment,
+            containerIds: [workload.containerId],
+          });
         }
       }
 

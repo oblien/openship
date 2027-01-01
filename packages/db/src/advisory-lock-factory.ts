@@ -89,18 +89,30 @@ export function createAdvisoryLocks(options: {
     parent: LockFrame | undefined,
     scopeKey: string,
     fn: () => Promise<T>,
+    onBusy?: () => T,
   ): Promise<T> {
     const key = hashStringToInt(scopeKey);
     const inherited = parent?.keys.has(key) ?? false;
+    // A nonblocking sibling must not queue or reacquire a reentrant session lock.
+    if (onBusy && (inherited || session.tails.has(key))) return Promise.resolve(onBusy());
     const run = async () => {
       if (session.error) throw session.error;
       if (!inherited) {
+        let acquired = true;
         try {
-          await session.client.query("SELECT pg_advisory_lock($1)", [key]);
+          if (onBusy) {
+            const result = await session.client.query<{ acquired: boolean }>(
+              "SELECT pg_try_advisory_lock($1) AS acquired", [key],
+            );
+            acquired = result.rows[0]?.acquired === true;
+          } else {
+            await session.client.query("SELECT pg_advisory_lock($1)", [key]);
+          }
         } catch (err) {
           session.error = errorForPool(err);
           throw err;
         }
+        if (!acquired && onBusy) return onBusy();
       }
       const frame: LockFrame = {
         session,
@@ -172,16 +184,22 @@ export function createAdvisoryLocks(options: {
    * On the PGlite driver (single embedded process — desktop/dev) there is nothing
    * to coordinate across processes, so this is a passthrough; callers still layer
    * an in-process mutex on top for same-process serialization.
+   *
+   * An onBusy handler selects nonblocking admission. Child locks still use the
+   * same connection, even for callbacks that need further provisioning locks.
    */
-  async function withAdvisoryLock<T>(scopeKey: string, fn: () => Promise<T>): Promise<T> {
+  async function withAdvisoryLock<T>(
+    scopeKey: string, fn: () => Promise<T>, onBusy?: () => T,
+  ): Promise<T> {
     if (getDriver() === "pglite") {
       return fn();
     }
 
     const parent = currentFrame.getStore();
-    if (parent?.active) return runInSession(parent.session, parent, scopeKey, fn);
+    if (parent?.active) return runInSession(parent.session, parent, scopeKey, fn, onBusy);
 
-    const releasePermit = await acquirePostgresLockPermit();
+    const releasePermit = onBusy ? tryAcquirePostgresLockPermit() : await acquirePostgresLockPermit();
+    if (!releasePermit) return onBusy!();
     let client;
     try {
       client = await getPgPool().connect();
@@ -191,7 +209,7 @@ export function createAdvisoryLocks(options: {
     }
     const session: LockSession = { client, tails: new Map() };
     try {
-      const result = await runInSession(session, undefined, scopeKey, fn);
+      const result = await runInSession(session, undefined, scopeKey, fn, onBusy);
       if (session.error) throw session.error;
       return result;
     } finally {

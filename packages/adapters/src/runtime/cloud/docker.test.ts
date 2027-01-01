@@ -7,6 +7,7 @@ import { commandToArgv } from "@repo/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PassThrough } from "node:stream";
 import type { Oblien } from "oblien";
+import type { CloudAdminProxy } from "../../infra/cloud-admin";
 import { NotFoundError } from "oblien";
 import { CloudDockerRuntime } from "./docker";
 import { DockerRuntime } from "../docker";
@@ -16,6 +17,7 @@ import type { BuildConfig } from "../../types";
 import type { MultiServiceDeployConfig, MultiServiceDeployResult } from "../types";
 import { CLOUD_DOCKER_BRIDGE_VERSION } from "./docker-bridge-source";
 import * as dockerTransport from "./docker-transport";
+import { managedRouteNetwork } from "../../../test/managed-routing-fixture";
 import { CloudInfraProvider } from "../../infra/cloud";
 import { resolveExecutor } from "../../backup/registry";
 import { DockerBackupExecutor } from "../../backup/executors/docker";
@@ -26,6 +28,7 @@ const config: MultiServiceDeployConfig = { projectId: "project-a", deploymentId:
 const group = { id: "network-project-a", kind: "docker-network" } as never;
 let runtime: CloudDockerRuntime;
 let infra: CloudInfraProvider;
+const domainRoutes = vi.fn<NonNullable<CloudAdminProxy["domainRoutes"]>>();
 let status: string;
 let count: number;
 let rows: Array<{ Id: string; State: string; Names?: string[]; Labels: Record<string, string>; Ports: Array<{ PrivatePort: number; PublicPort: number; Type: string }> }>;
@@ -44,7 +47,7 @@ beforeEach(async () => {
     start: vi.fn(async () => { status = "running"; }), resume: vi.fn(async () => { status = "running"; }),
     stop: vi.fn(), delete: vi.fn(), restart: vi.fn(),
     invalidateRuntime: vi.fn(),
-    network: { get: vi.fn(async () => ({ ingress_ports: [] })), update: vi.fn(async () => ({ success: true })) },
+    network: { ...managedRouteNetwork(), update: vi.fn() },
     workloads: { list: vi.fn(async () => []), get: vi.fn(async () => { throw Object.assign(new Error("missing"), { status: 404 }); }) },
     runtime: vi.fn(async () => ({ proxy: () => ({ fetch: async () => new Response(CLOUD_DOCKER_BRIDGE_VERSION) }) })),
   };
@@ -62,7 +65,9 @@ beforeEach(async () => {
     enable: vi.fn(async () => ({ success: true })), connectDomain: vi.fn(), delete: vi.fn(async () => ({ success: true })),
   };
   provider = { vm: vi.fn(() => ws), vms: { get: ws.get, create: vi.fn(), delete: vi.fn() }, pages };
+  domainRoutes.mockReset().mockResolvedValue({ success: true, data: [] });
   runtime = await CloudDockerRuntime.forWorkspace(provider as unknown as Oblien, {
+    domainRoutes,
     projectId: "project-a", ownerWorkspaceId: "managed-a", workspaceId: "workspace-a", namespace: "namespace-a", beforeProvision: async () => { await spend(); },
     provisionLock: { run: fn => fn() }, resolveRegistryAuth: async () => undefined,
 
@@ -349,6 +354,78 @@ describe("containers on one Oblien Docker workspace", () => {
     expect(ws.workloads.create).toHaveBeenCalledOnce();
     expect(ws.restart).not.toHaveBeenCalled();
   });
+  const routedPage = {
+    id: 1, hostname: "old.opsh.io", slug: "old", domain: "opsh.io",
+    route_type: "routes", owner_type: "page", owner_id: "1",
+    namespace: "namespace-a", is_custom: false, status: "active",
+  };
+  const proxy = (port: number, vm = "workspace-a") => ({
+    a: { k: "proxy", vm, backend: `http://192.0.2.1:${port}` },
+  });
+
+  it("checks the exact Page identity once per matching Bare route and refuses changed ownership", async () => {
+    const route = { ...routedPage, target: JSON.stringify({ v: 1, rules: [proxy(30000), proxy(30001)] }) };
+    domainRoutes.mockResolvedValue({ success: true, data: [route] });
+    pageRows.set(route.slug, {
+      id: 1, slug: route.slug, domain: route.domain, namespace: route.namespace,
+      exported_path: `${runtime.routingScope().routeRoot}/${route.slug}`, source_vm_id: "workspace-a",
+    });
+    const check = (ports: number[]) => runtime.connection.publishedPorts({
+      projectId: "project-a", ports, ownsRoute: row => infra.ownsProjectRoute(row),
+    });
+    expect(await check([30002])).toEqual([]);
+    expect(pages.get).not.toHaveBeenCalled();
+    expect(await check([30000, 30001])).toEqual([]);
+    expect(pages.get).toHaveBeenCalledOnce();
+    pageRows.get(route.slug)!.id = 2;
+    expect(await check([30000, 30001])).toEqual([30000, 30001]);
+  });
+
+  it("keeps a removed container's routed ports reserved until the hostnames are retired", async () => {
+    domainRoutes.mockResolvedValueOnce({
+      success: true,
+      data: [
+        { ...routedPage, target: JSON.stringify({ v: 1, rules: [
+          { a: { k: "redirect" } }, proxy(30000), proxy(30001), proxy(30002, "another-vm"),
+        ] }) },
+        { ...routedPage, namespace: "another-namespace", target: JSON.stringify({ v: 1, rules: [proxy(30002)] }) },
+        { ...routedPage, route_type: "static", target: "static-root" },
+      ],
+    });
+    const first = await runtime.deployServiceWorkload(group, config);
+    expect(first.hostPortByContainerPort![8080]).toBe(30002);
+    expect(domainRoutes).toHaveBeenCalledOnce();
+
+    const peer = await runtime.deployServiceWorkload(group, { ...config, serviceName: "peer" });
+    expect(peer.hostPortByContainerPort![8080]).toBe(30000);
+    expect(domainRoutes).toHaveBeenCalledTimes(2);
+  });
+
+  it("fails closed on unreadable route targets without exposing their contents", async () => {
+    domainRoutes.mockResolvedValueOnce({
+      success: true,
+      data: [{
+        id: 1, hostname: "old.example.org", slug: "old", domain: "example.org",
+        route_type: "routes", owner_type: "page", owner_id: "1",
+        namespace: "namespace-a", is_custom: false, status: "active", target: "unreadable",
+      }],
+    });
+    await expect(runtime.deployServiceWorkload(group, config)).rejects.toThrow(/^Unexpected managed route configuration$/);
+    expect(captures).toHaveLength(0);
+  });
+
+  it("leaves the service untouched if managed route inventory is unavailable", async () => {
+    domainRoutes.mockRejectedValueOnce(new Error("route inventory unavailable"));
+    await expect(runtime.deployServiceWorkload(group, config)).rejects.toThrow("route inventory unavailable");
+    expect(captures).toHaveLength(0);
+  });
+
+  it("does not treat an unsuccessful inventory as an empty namespace", async () => {
+    domainRoutes.mockResolvedValueOnce({ success: false, data: [] });
+    await expect(runtime.deployServiceWorkload(group, config)).rejects.toThrow("Could not verify managed server routes");
+    expect(captures).toHaveLength(0);
+  });
+
   it("allocates distinct edge ports for services sharing a container port, and reuses them on redeploy", async () => {
     const first = await runtime.deployServiceWorkload(group, { ...config, cloudEndpoints: [...config.cloudEndpoints!, { hostname: "console.opsh.io", port: 9090, custom: false }] });
     const peer = await runtime.deployServiceWorkload(group, { ...config, serviceName: "peer", cloudEndpoints: [{ hostname: "peer.opsh.io", port: 8080, custom: false }] });
@@ -632,7 +709,7 @@ describe("containers on one Oblien Docker workspace", () => {
       Ports: [{ PrivatePort: 8080, PublicPort: 30001, Type: "tcp" }] }];
     await infra.publishRoute("project-a.opsh.io", 30001, false);
     const cleanup = new CloudInfraProvider(provider as unknown as Oblien, { namespace: "namespace-a", scope: runtime.routingScope(),
-      adminProxy: { pages: pages as never, domainRoutes: async () => ({ data: [{ hostname: "project-a.opsh.io", namespace: "namespace-a", owner_type: "page", owner_id: "project-a" }] }) as never } });
+      adminProxy: { pages: pages as never, domainRoutes: async () => ({ success: true, data: [{ hostname: "project-a.opsh.io", namespace: "namespace-a", owner_type: "page", owner_id: "project-a" }] }) as never } });
     await cleanup.removeRoute("project-a.opsh.io");
     expect(pages.delete).toHaveBeenCalledWith("project-a");
     pageRows.get("project-a")!.source_vm_id = "workspace-other";

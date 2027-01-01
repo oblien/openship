@@ -1,7 +1,7 @@
 "use client";
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from "react";
+import React, { createContext, useContext, useState, useCallback, useRef, useEffect, useLayoutEffect } from "react";
 import { GITHUB_SOURCES_CHANGED_EVENT, githubApi, settingsApi } from "@/lib/api";
 import { endpoints } from "@/lib/api/endpoints";
 import { ApiError, getApiErrorMessage, isAbortError, isNetworkError } from "@/lib/api/client";
@@ -183,7 +183,14 @@ export function GitHubProvider({ children, initialData }: GitHubProviderProps) {
   // the operation itself so a double click cannot mint two OAuth/install flows.
   const connectInFlight = useRef(false);
   const cancelConnect = useRef<(() => void) | null>(null);
-  useEffect(() => () => cancelConnect.current?.(), []);
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      cancelConnect.current?.();
+    };
+  }, []);
 
   // Convenience derived from state.primary — every existing call site
   // that read `connected` keeps working.
@@ -191,6 +198,7 @@ export function GitHubProvider({ children, initialData }: GitHubProviderProps) {
 
   /* ── Fetch connection info ──────────────────────────────────── */
   const refresh = useCallback(async (force = false) => {
+    if (!mounted.current) return;
     if (!force && inflightRefresh.current) return inflightRefresh.current;
     const request = ++refreshRequest.current;
     ++repoRequest.current;
@@ -204,7 +212,7 @@ export function GitHubProvider({ children, initialData }: GitHubProviderProps) {
       githubApi.invalidateStatus();
       try {
         const res = await githubApi.getUserHome(force);
-        if (request !== refreshRequest.current) return;
+        if (!mounted.current || request !== refreshRequest.current) return;
         const nextState: GitHubConnectionState = res?.state ?? EMPTY_STATE;
         setState(nextState);
 
@@ -237,14 +245,14 @@ export function GitHubProvider({ children, initialData }: GitHubProviderProps) {
           }
         }
       } catch (err) {
-        if (request !== refreshRequest.current) return;
+        if (!mounted.current || request !== refreshRequest.current) return;
         // Defer transient network/abort errors to the global NetworkErrorHandler;
         // only surface ApiError-shaped failures here.
         if (isAbortError(err) || isNetworkError(err)) return;
         setState(EMPTY_STATE);
         showToast(getApiErrorMessage(err, "Couldn't load GitHub data"), "error", "GitHub");
       } finally {
-        if (request === refreshRequest.current) setLoading(false);
+        if (mounted.current && request === refreshRequest.current) setLoading(false);
       }
     })();
     inflightRefresh.current = work;
@@ -525,7 +533,7 @@ export function GitHubProvider({ children, initialData }: GitHubProviderProps) {
         // Openship App still installed).
         await refresh(true);
       } catch (err) {
-        if (isAbortError(err) || isNetworkError(err)) return;
+        if (!mounted.current || isAbortError(err) || isNetworkError(err)) return;
         showToast(getApiErrorMessage(err, "Failed to disconnect from GitHub"), "error", "GitHub");
       }
     },
@@ -540,6 +548,7 @@ export function GitHubProvider({ children, initialData }: GitHubProviderProps) {
     const timer = setInterval(async () => {
       try {
         const res = await githubApi.pollConnect();
+        if (!mounted.current) return;
         if (res?.status === "complete") {
           setCliAction(null);
           refresh(true);
@@ -548,6 +557,7 @@ export function GitHubProvider({ children, initialData }: GitHubProviderProps) {
           showToast(res?.message || res?.error || "GitHub device flow failed", "error", "GitHub");
         }
       } catch (err) {
+        if (!mounted.current) return;
         // Keep polling on transient failures. Only surface a non-network
         // ApiError so the user sees terminal problems (e.g. expired code)
         // instead of an interval that silently spins forever.
@@ -581,7 +591,7 @@ export function GitHubProvider({ children, initialData }: GitHubProviderProps) {
   /* ── Fetch repos for an owner ───────────────────────────────── */
   const fetchReposForOwner = useCallback(
     async (owner: string) => {
-      if (!owner || !connected) return;
+      if (!mounted.current || !owner || !connected) return;
       const request = ++repoRequest.current;
       setLoadingRepos(true);
       try {
@@ -590,10 +600,10 @@ export function GitHubProvider({ children, initialData }: GitHubProviderProps) {
         // don't need here; this context feeds the client-side pickers). A non-2xx
         // (e.g. "not connected") throws ApiError and is handled by the catch.
         const res = await githubApi.getUserRepos(owner);
-        if (request !== repoRequest.current) return;
+        if (!mounted.current || request !== repoRequest.current) return;
         setRepos((res?.data ?? []) as GitHubRepo[]);
       } catch (err) {
-        if (request !== repoRequest.current) return;
+        if (!mounted.current || request !== repoRequest.current) return;
         setRepos([]);
         if (isAbortError(err) || isNetworkError(err)) {
           setLoadingRepos(false);
@@ -601,7 +611,7 @@ export function GitHubProvider({ children, initialData }: GitHubProviderProps) {
         }
         showToast(getApiErrorMessage(err, "Couldn't load repositories"), "error", "GitHub");
       } finally {
-        if (request === repoRequest.current) setLoadingRepos(false);
+        if (mounted.current && request === repoRequest.current) setLoadingRepos(false);
       }
     },
     [connected, showToast],

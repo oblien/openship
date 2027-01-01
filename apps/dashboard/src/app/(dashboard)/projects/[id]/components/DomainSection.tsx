@@ -1,6 +1,6 @@
 "use client";
 
-import { projectDomainCapabilities } from "@repo/core";
+import { projectDomainCapabilities, supportsCloudflareOrigin } from "@repo/core";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { useI18n } from "@/components/i18n-provider";
 import { RoutingConfigCard } from "./RoutingConfigCard";
@@ -22,11 +22,15 @@ export function DomainSection({
   const id = String(projectData.id);
   const cloud = projectData.deployTarget === "cloud" || !!projectData.workspaceId;
   const domains = (projectData.domains ?? [])
-    .map((domain) => ({
-      hostname: domain.hostname ?? domain.domain,
-      external: domain.externalIngress || domain.domainType === "free",
-    }))
-    .filter((domain): domain is { hostname: string; external: boolean } => !!domain.hostname);
+    .map((domain) => {
+      const hostname: string = domain.hostname ?? domain.domain;
+      return {
+        hostname,
+        external: domain.externalIngress || domain.domainType === "free",
+        canRestrictOrigin: supportsCloudflareOrigin({ ...domain, hostname }),
+      };
+    })
+    .filter((domain) => !!domain.hostname);
   const capabilities = projectDomainCapabilities(projectData);
   if (section === "routing" ? !capabilities.routing : !capabilities.selfHostedEdge) return null;
   if (section === "routing" || section === "proxy")
@@ -66,7 +70,7 @@ function AccessSettings({
   domains,
 }: {
   projectId: string;
-  domains: { hostname: string; external?: boolean }[];
+  domains: { hostname: string; external?: boolean; canRestrictOrigin: boolean }[];
 }) {
   const { t } = useI18n();
   const router = useRouter();
@@ -76,7 +80,7 @@ function AccessSettings({
     <section className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 className="text-lg font-medium">{t.widgets.routing.protection.title}</h2>
+          <h2 className="text-lg font-medium">{t.widgets.routing.pages.tabs.access}</h2>
           <p className="mt-1 text-sm text-muted-foreground">{t.widgets.routing.pages.accessHint}</p>
         </div>
         {selected && (
@@ -101,6 +105,7 @@ function AccessSettings({
           projectId={projectId}
           hostname={selected.hostname}
           unsupported={selected.external}
+          canRestrictOrigin={selected.canRestrictOrigin}
         />
       ) : (
         <p className="text-sm text-muted-foreground">

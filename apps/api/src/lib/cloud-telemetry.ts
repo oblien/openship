@@ -56,9 +56,8 @@ export async function stopCloudTelemetry(deadlineMs = 2000): Promise<void> {
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await active.flush(deadlineMs);
     await Promise.race([
-      active.close(),
+      active.close(deadlineMs),
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, deadlineMs);
         timer.unref();
@@ -66,9 +65,6 @@ export async function stopCloudTelemetry(deadlineMs = 2000): Promise<void> {
     ]);
   } catch {
     // diagnostics-ignore: bounded shutdown must not delay process exit or leak exporter details.
-    void active.close().catch(() => {
-      /* diagnostics-ignore: the bounded exporter shutdown is already diagnosed locally. */
-    });
   } finally {
     if (timer) clearTimeout(timer);
   }

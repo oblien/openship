@@ -1,3 +1,4 @@
+import { forwardAuthRequest } from "./auth-request";
 import { oidcEndpointAllowed } from "./oidc-endpoint";
 import { createHash } from "node:crypto";
 import {
@@ -219,7 +220,7 @@ export function oidcOAuthPlugin(provider?: ReturnType<typeof createOidcProvider>
       const url = new URL(request.url);
       if (url.pathname.endsWith("/oauth2/callback/oidc")) {
         url.pathname = url.pathname.replace("/oauth2/callback/oidc", "/callback/oidc");
-        return { request: new Request(url, request) };
+        return { request: forwardAuthRequest(request, url) };
       }
       const oldSignIn = url.pathname.endsWith("/sign-in/oauth2");
       const oldLink = url.pathname.endsWith("/oauth2/link");

@@ -295,6 +295,13 @@ export const AUDIT_EVENTS: Record<string, AuditEventDef> = {
     tone: "warning",
     description: "DNS records for this domain don't point here yet.",
   },
+  "domain.dns_unconfirmed": {
+    category: "domains",
+    action: "checked the DNS target for",
+    label: "DNS target unconfirmed",
+    tone: "warning",
+    description: "Ownership, the project route and HTTPS passed. Public DNS did not expose the target.",
+  },
   // The name the AUDIT row carries — `verify` and `verifyStream` both write it,
   // while the notification namespace uses `verification_failed` above. Both are
   // catalogued rather than renamed: the event type is a stored, queryable column,

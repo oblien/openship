@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
   listDomains: vi.fn(),
   setOrigin: vi.fn(),
+  verify: vi.fn(),
   verifySsl: vi.fn(),
   checkPorts: vi.fn(),
   edgeStatus: vi.fn(),
@@ -45,7 +46,10 @@ vi.mock("@/lib/api", async (original) => {
       listRouteProtection: async () => ({ data: [] }),
       listRouteRules: async () => ({ rules: [] }),
     },
-    domainsApi: { ...actual.domainsApi, list: mocks.listDomains, verifySsl: mocks.verifySsl, setOriginOwner: mocks.setOrigin },
+    domainsApi: {
+      ...actual.domainsApi, list: mocks.listDomains, verifySsl: mocks.verifySsl, setOriginOwner: mocks.setOrigin,
+      verify: mocks.verify, records: async () => ({ data: { records: [] } }),
+    },
     deployApi: {
       ...actual.deployApi,
       checkPorts: mocks.checkPorts,
@@ -632,6 +636,117 @@ async function openDomainDetails() {
     `[role="region"][aria-label="${detailsCopy.title}: api.example.com"]`,
   )!;
 }
+
+describe("independent domain verification", () => {
+  const copy = baseDictionary.projectSettings.domains;
+  function verifyButtons() {
+    return [...host.querySelectorAll("button")].filter(button => button.textContent?.trim() === copy.menu.verify);
+  }
+  function setup(count: number) {
+    const list = [...names, "extra"].slice(0, count);
+    mocks.settings.projectData.serviceCount = count;
+    mocks.settings.servicesData.services = list.map(name => ({
+      ...mocks.settings.servicesData.services[0], name, id: `svc-${name}`, customDomain: `${name}.example.com`,
+    }));
+    mocks.settings.domainsData.domains = list.map(name =>
+      savedDomain({ id: `dom-${name}`, hostname: `${name}.example.com`, serviceId: `svc-${name}` }));
+  }
+
+  it("disables one button per check, respects the cap and settles Cloud checks out of order", async () => {
+    setup(4);
+    mocks.settings.projectData.deployTarget = "cloud";
+    const finish = new Map<string, (result: unknown) => void>();
+    mocks.verify.mockImplementation((id: string) => new Promise(resolve => finish.set(id, resolve)));
+    await render(true);
+    const buttons = verifyButtons();
+    expect(buttons).toHaveLength(4);
+    await act(async () => { buttons[0].click(); buttons[0].click(); });
+    expect(mocks.verify).toHaveBeenCalledOnce();
+    expect(buttons.map(b => b.disabled)).toEqual([true, false, false, false]);
+    await act(async () => { buttons[1].click(); buttons[2].click(); buttons[3].click(); });
+    expect(mocks.verify).toHaveBeenCalledTimes(3);
+    expect(buttons.every(b => b.disabled)).toBe(true);
+    const ids = mocks.verify.mock.calls.map(([id]) => id);
+    const warning = { verified: false, dnsTargetUnconfirmed: true, txtVerified: true, cnameVerified: false };
+    await act(async () => finish.get(ids[1])!({ ...warning, message: "Hidden target B" }));
+    expect(buttons.map(b => b.disabled)).toEqual([true, false, true, false]);
+    expect(mocks.toast).toHaveBeenCalledWith("Hidden target B", "info", copy.status.dnsUnconfirmed);
+    await act(async () => buttons[3].click());
+    await act(async () => finish.get(ids[0])!({ ...warning, message: "Hidden target A" }));
+    expect(host.textContent).toContain("Hidden target B");
+    expect(host.textContent).toContain("Hidden target A");
+    await act(async () => {
+      finish.get(ids[2])!({ verified: true });
+      finish.get(mocks.verify.mock.calls[3][0])!({ verified: true });
+    });
+    expect(buttons.every(b => !b.disabled)).toBe(true);
+    expect(mocks.invalidate).toHaveBeenCalledTimes(4);
+  });
+
+  it("verifies the apex and its www redirect on one service independently", async () => {
+    setup(1);
+    mocks.settings.projectData.deployTarget = "cloud";
+    const endpoints = [
+      { domainType: "custom", port: 3098, customDomain: "example.com" },
+      { domainType: "custom", port: 3098, customDomain: "www.example.com", redirectTo: "example.com", redirectStatus: 301 },
+    ];
+    mocks.settings.servicesData.services[0].publicEndpoints = endpoints;
+    mocks.settings.domainsData.domains = endpoints.map(endpoint =>
+      savedDomain({ id: "dom-" + endpoint.customDomain, hostname: endpoint.customDomain, redirectTo: endpoint.redirectTo }));
+    let finish!: (value: unknown) => void;
+    mocks.verify.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ verified: true, sslStatus: "active" });
+    await render();
+    const [apex, www] = verifyButtons();
+    await act(async () => apex.click());
+    expect(www.disabled).toBe(false);
+    await act(async () => www.click());
+    expect(mocks.verify.mock.calls).toEqual([["dom-example.com"], ["dom-www.example.com"]]);
+    expect(apex.disabled).toBe(true);
+    expect(www.disabled).toBe(false);
+    await act(async () => finish({ verified: false, dnsTargetUnconfirmed: true, message: "Hidden apex" }));
+    expect(apex.disabled).toBe(false);
+  });
+
+  it("keeps self-hosted streams and their progress on separate cards", async () => {
+    setup(2);
+    await render();
+    const [first, second] = verifyButtons();
+    await act(async () => first.click());
+    const firstStream = stream;
+    await emit("log", { message: "Checking first hostname" });
+    expect(second.disabled).toBe(false);
+    await act(async () => second.click());
+    await emit("log", { message: "Checking second hostname" });
+    expect(host.querySelectorAll('section[aria-label="Routing log"]')).toHaveLength(2);
+    expect(host.textContent).toContain("Checking first hostname");
+    expect(host.textContent).toContain("Checking second hostname");
+    await emit("complete", { status: "failed" }, true);
+    expect(first.disabled).toBe(true);
+    expect(second.disabled).toBe(false);
+    stream = firstStream;
+    await emit("complete", { status: "failed" }, true);
+    expect(first.disabled).toBe(false);
+  });
+
+  it.each([true, false])("shows a hidden DNS target with active HTTPS (scheduler details %s)", async withDetails => {
+    setup(1);
+    mocks.settings.projectData.deployTarget = "cloud";
+    mocks.settings.domainsData.domains = [savedDomain({
+      status: "dns_unconfirmed", sslStatus: "active", sslExpiresAt: "2099-01-01T00:00:00Z",
+      verifyAttempts: 2, lastVerifyError: "Public DNS shows only IP addresses.",
+      diagnostics: withDetails ? savedDomain().diagnostics : undefined,
+    })];
+    await render();
+    expect(host.textContent).toContain(copy.status.dnsUnconfirmed);
+    expect(host.textContent).toContain(copy.ssl.active);
+    expect(host.textContent).not.toContain(copy.ssl.inactive);
+    expect(verifyButtons()).toHaveLength(1);
+    const details = await openDomainDetails();
+    expect(details.textContent).toContain("Public DNS shows only IP addresses.");
+    expect(details.textContent).not.toContain("failed attempt");
+  });
+});
 
 describe("origin route ownership", () => {
   const toggle = () => host.querySelector<HTMLButtonElement>(

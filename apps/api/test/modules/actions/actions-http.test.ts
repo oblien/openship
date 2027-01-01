@@ -608,6 +608,19 @@ describe("Actions HTTP, native SDK and authorization", () => {
   const reusableSource =
     "name: CI\non: [push, workflow_dispatch]\njobs:\n  gate:\n    uses: ./.github/workflows/shared.yml\n    secrets: inherit\n  release:\n    needs: gate\n    runs-on: [self-hosted, openship, macos]\n    environment: production\n    permissions:\n      contents: write\n      id-token: write\n    steps:\n      - run: echo release\n";
 
+  it("rejects an unsupported repository provider without contacting GitHub through either client", async () => {
+    const { native, remote } = await clients(await seedOwner());
+    const input = { gitProvider: "unsupported", owner: "acme", repo: "app", ref: "main" };
+    const before = traffic.requests.length;
+    for (const client of [native, remote]) {
+      await expect(client.discover(input)).rejects.toMatchObject({ statusCode: 400 });
+      await expect(
+        client.repositorySource({ ...input, path: repositoryPath }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+    }
+    expect(traffic.requests).toHaveLength(before);
+  });
+
   it("automatically previews and links reusable repository workflows through HTTP and the native SDK", async () => {
     const f = await fixture();
     const input = { ...f.input, path: repositoryPath, source: null, secrets: {} };
@@ -617,14 +630,13 @@ describe("Actions HTTP, native SDK and authorization", () => {
       for (const client of [f.native, f.remote]) {
         const preview = await client.preview({ source: reusableSource, path: repositoryPath });
         expect(preview.jobs[0]?.uses).toBe("./.github/workflows/shared.yml");
-        const read = await client.repositorySource({
-          owner: "acme",
-          repo: "app",
-          ref: "main",
-          path: repositoryPath,
-        });
+        const query = { owner: "acme", repo: "app", ref: "main", path: repositoryPath };
+        const read = await client.repositorySource(query);
         expect(read.error).toBeNull();
         expect(read.plan?.jobs[0]?.uses).toBe("./.github/workflows/shared.yml");
+        const independent = await client.repositorySource({ ...query, controller: "openship" });
+        expect(independent.error).toContain("protected environments");
+        expect(independent.plan).toBeNull();
         const approved = input; // Secure access defaults replace a blanket consent checkbox.
         const created = linked
           ? await client.update(linked, approved)

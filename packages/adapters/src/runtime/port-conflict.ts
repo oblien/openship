@@ -250,6 +250,14 @@ async function freePortOccupant(
   }
 }
 
+/** BusyBox lsof ignores these filters and lists every open file. Accept only bare PIDs. */
+function listenerCommand(port: number, prefix = ""): string {
+  return (
+    `${prefix}ss -tlnp sport = :${port} 2>/dev/null | grep LISTEN || ` +
+    `${prefix}lsof -ti tcp:${port} -sTCP:LISTEN 2>/dev/null | grep -Ex '[0-9]+' || true`
+  );
+}
+
 /**
  * Find who (if anyone) is LISTENing on `port`, via a tiered fallback so the
  * probe behaves consistently regardless of which tools a host ships:
@@ -269,10 +277,7 @@ async function resolveListener(
   executor: CommandExecutor,
   port: number,
 ): Promise<{ pid: number | null; occupied: boolean; checked: boolean }> {
-  const out = await tryExec(
-    executor,
-    `ss -tlnp sport = :${port} 2>/dev/null | grep LISTEN || lsof -ti tcp:${port} -sTCP:LISTEN 2>/dev/null || true`,
-  );
+  const out = await tryExec(executor, listenerCommand(port));
   const listenerPid = (output: string | null): number | null => {
     if (!output) return null;
     const ssMatch = output.match(/pid=(\d+)/);
@@ -295,11 +300,9 @@ async function resolveListener(
     // passwordless sudo; `-n` guarantees this read-only probe can never block on
     // a password prompt. Hosts without that permission simply fall through to
     // the presence-only result below.
-    const privilegedOut = await tryExec(
-      executor,
-      `sudo -n ss -tlnp sport = :${port} 2>/dev/null | grep LISTEN || sudo -n lsof -ti tcp:${port} -sTCP:LISTEN 2>/dev/null || true`,
-      { timeout: 5_000 },
-    );
+    const privilegedOut = await tryExec(executor, listenerCommand(port, "sudo -n "), {
+      timeout: 5_000,
+    });
     const privilegedPid = listenerPid(privilegedOut);
     if (privilegedPid) return { pid: privilegedPid, occupied: true, checked: true };
   }
@@ -369,20 +372,12 @@ export async function probeListeningPortOwners(
   executor: CommandExecutor,
   port: number,
 ): Promise<ListeningPortOwnersProbe> {
-  const command =
-    `ss -tlnp sport = :${port} 2>/dev/null | grep LISTEN || ` +
-    `lsof -ti tcp:${port} -sTCP:LISTEN 2>/dev/null || true`;
-  const ordinary = parseListenerPids(await tryExec(executor, command));
+  const ordinary = parseListenerPids(await tryExec(executor, listenerCommand(port)));
   let evidence = ordinary;
 
   if (ordinary.observed && !ordinary.complete) {
     const privileged = parseListenerPids(
-      await tryExec(
-        executor,
-        `sudo -n ss -tlnp sport = :${port} 2>/dev/null | grep LISTEN || ` +
-          `sudo -n lsof -ti tcp:${port} -sTCP:LISTEN 2>/dev/null`,
-        { timeout: 5_000 },
-      ),
+      await tryExec(executor, listenerCommand(port, "sudo -n "), { timeout: 5_000 }),
     );
     if (privileged.observed && privileged.complete) evidence = privileged;
     else {

@@ -206,6 +206,7 @@ export const backupsApi = {
       payloadConfig?: Record<string, unknown>;
       preHook?: string | null;
       postHook?: string | null;
+      encryptionAtRest?: boolean;
       enabled?: boolean;
     },
   ) =>

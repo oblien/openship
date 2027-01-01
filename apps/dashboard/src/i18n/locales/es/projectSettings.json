@@ -962,6 +962,7 @@
   },
   "domains": {
     "status": {
+      "dnsUnconfirmed": "Destino DNS sin confirmar",
       "verified": "Verificado",
       "active": "Activo",
       "failed": "Fallido",

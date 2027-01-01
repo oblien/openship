@@ -69,13 +69,13 @@ export async function getProjectHome(ctx: ExecutionContext) {
     enrichedProjectsResolved,
     latestByProject,
     primariesByProject,
-    servicesByProject,
+    serviceCounts,
     deployStats,
   ] = await Promise.all([
     projectService.enrichProjectsBatch(result.rows),
     repos.deployment.findLatestByProjects(projectIds),
     repos.domain.getPrimariesByProjects(projectIds),
-    repos.service.listByProjects(projectIds),
+    repos.service.countByProjects(projectIds),
     // Real Activity-card counts (was hardcoded 0). Scoped to the visible
     // project ids, so scoped tokens only see their own deployments.
     repos.deployment.statsByProjects(projectIds),
@@ -86,7 +86,7 @@ export async function getProjectHome(ctx: ExecutionContext) {
     const latest = latestByProject.get(original.id);
     const primary = primariesByProject.get(original.id);
     const imported = original.providerImport && providerProject(original.providerImport);
-    const serviceCount = imported?.serviceCount ?? servicesByProject.get(original.id)?.length ?? 0;
+    const serviceCount = imported?.serviceCount ?? serviceCounts.get(original.id) ?? 0;
 
     return {
       ...presentProject(enriched),

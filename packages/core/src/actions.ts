@@ -1,3 +1,6 @@
+import { z } from "zod";
+import { parseGitHubId } from "./git-providers";
+
 /** Shared Actions protocol. The controller owns scheduling; a worker executes one job. */
 export const ACTIONS_PROTOCOL_VERSION = 1;
 export const ACTIONS_ENGINE_VERSION = "0.2.89";
@@ -75,14 +78,17 @@ export function actionRunnerAdmissionKey(runner: {
   ]);
 }
 
+const githubId = z.string().refine((value) => parseGitHubId(value) !== null);
+
 /** Non-secret identity received from the official listener, before Worker starts. */
-export interface ActionGitHubAdmissionRequest {
-  id: string;
-  repository: string;
-  repositoryId: string;
-  runId: string;
-  attempt: number;
-}
+export const ActionGitHubAdmissionRequestSchema = z.object({
+  id: z.string().regex(/^[a-f0-9]{64}$/),
+  repository: z.string(),
+  repositoryId: githubId,
+  runId: githubId,
+  attempt: z.int().positive(),
+});
+export type ActionGitHubAdmissionRequest = z.infer<typeof ActionGitHubAdmissionRequestSchema>;
 
 /** Repository location selects workflow semantics, never the execution destination. */
 export function inferActionWorkflowController(
@@ -94,6 +100,8 @@ export function inferActionWorkflowController(
 
 export interface ActionGitHubRun {
   id: string;
+  /** Older mirrors predate repository ID checks on admission retries. */
+  repositoryId?: string;
   workflowId: string;
   url: string;
   status: string;
@@ -188,7 +196,7 @@ export interface ActionWorkerRequest {
     /** Older workers must reject this request instead of starting ungated. */
     requireAdmission: true;
   };
-  version: 1;
+  version: typeof ACTIONS_PROTOCOL_VERSION;
   id: string;
   workflow: string;
   workflowPath: string;
@@ -217,7 +225,7 @@ export interface ActionWorkerRequest {
 }
 
 export interface ActionWorkerEvent {
-  version: 1;
+  version: typeof ACTIONS_PROTOCOL_VERSION;
   sequence: number;
   time: string;
   type: "started" | "log" | "result";

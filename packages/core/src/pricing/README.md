@@ -80,7 +80,7 @@ Fully discounted, fulfilled purchases use the same checks. Pending, refunded,
 disputed or superseded payments never show a successful new subscription.
 
 `GET /billing/capacity/catalog` advertises deployed purchase capabilities and rates.
-Openship uses `oblien@2.10.0` and the existing SDK transport. Missing monthly Stripe
+OpenShip reads this catalog through the Oblien SDK. Missing monthly Stripe
 support stops new sales without hiding existing subscription management. Provider
 price admission stays at Oblien; Openship does not copy its affordability or
 proration calculation into another pricing engine.

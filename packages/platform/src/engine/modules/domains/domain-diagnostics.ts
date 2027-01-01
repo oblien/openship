@@ -1,5 +1,5 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import cronParser from "cron-parser";
+import { parseCron } from "../../lib/cron";
 import { domainRetryEligibleAt, SYSTEM } from "@repo/core";
 import type { DomainDiagnostics } from "@repo/contracts";
 import { repos, type Domain, type Project, type Service } from "@repo/db";
@@ -37,9 +37,9 @@ export function domainDiagnostics(
   serviceEnabled = true,
   now = new Date(),
 ): DomainDiagnostics | null {
+  const targetUnconfirmed = !domain.verified && domain.status === "dns_unconfirmed";
   const failed =
-    domain.verifyAttempts > 0 ||
-    !!domain.lastVerifyError ||
+    (!targetUnconfirmed && (domain.verifyAttempts > 0 || !!domain.lastVerifyError)) ||
     (!domain.verified && domain.status === "failed") ||
     domain.sslStatus === "error" ||
     domain.sslStatus === "expired";
@@ -96,7 +96,7 @@ export function domainDiagnostics(
       const observedAfter = schedule.healthCheckIntervalMs && domain.lastCheckedAt
         ? new Date(domain.lastCheckedAt).getTime() + schedule.healthCheckIntervalMs : 0;
       const currentDate = new Date(Math.max(now.getTime(), eligible.getTime() - 1, observedAfter - 1));
-      nextRetryAt = cronParser.parseExpression(schedule.cron, { currentDate }).next().toISOString();
+      nextRetryAt = parseCron(schedule.cron, { currentDate }).next().toISOString();
       automaticRetry = "scheduled";
     } catch (diagnosticFailure) {
       observeCaughtError(diagnosticFailure, "platform/engine/modules/domains/domain-diagnostics");

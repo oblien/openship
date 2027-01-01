@@ -53,7 +53,8 @@ const engineSchema = z
 type ConfiguredEngine = z.infer<typeof engineSchema>;
 export type MailEngine = Omit<ConfiguredEngine, "webmailUrl"> & {
   webmailUrl: string | null;
-  ensureInstallerAccess?: () => Promise<void>;
+  /** Returns the lease used for this request. Pass it back only if that request lost SSH. */
+  ensureInstallerAccess?: (signal: AbortSignal, failedLease?: string) => Promise<string>;
   customerProjectId?: string;
   customerDomain?: string;
   customerIpv6?: string;

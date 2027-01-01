@@ -13,6 +13,8 @@ import { hashStringToInt } from "../advisory-lock-factory";
 import type { DockerMigrationRecovery } from "../schema/docker-migration";
 
 export type DockerMigrationRun = typeof dockerMigrationRun.$inferSelect;
+/** A run without its session log (up to 256 KiB), for lists and status lookups. */
+export type DockerMigrationRunSummary = Omit<DockerMigrationRun, "logs">;
 export type NewDockerMigrationRun = typeof dockerMigrationRun.$inferInsert;
 
 export type DockerMigrationStatus =
@@ -75,7 +77,7 @@ function runTouchesProjects(projectIds: string[]) {
 }
 
 /** Every project id a fetched run is about — the in-memory twin of the predicate above. */
-function runProjectIds(row: DockerMigrationRun): string[] {
+function runProjectIds(row: DockerMigrationRunSummary): string[] {
   let node: unknown = row.inputSnapshot;
   for (const key of SOURCE_PROJECT_PATH_KEYS) {
     node = node && typeof node === "object" ? (node as Record<string, unknown>)[key] : undefined;
@@ -375,8 +377,9 @@ export function createDockerMigrationRunRepo(db: Database) {
       organizationId: string,
       serverId: string,
       opts?: { limit?: number },
-    ): Promise<DockerMigrationRun[]> {
+    ): Promise<DockerMigrationRunSummary[]> {
       return db.query.dockerMigrationRun.findMany({
+        columns: { logs: false },
         where: and(
           eq(dockerMigrationRun.organizationId, organizationId),
           or(
@@ -402,8 +405,9 @@ export function createDockerMigrationRunRepo(db: Database) {
       organizationId: string,
       projectId: string,
       opts?: { limit?: number },
-    ): Promise<DockerMigrationRun[]> {
+    ): Promise<DockerMigrationRunSummary[]> {
       return db.query.dockerMigrationRun.findMany({
+        columns: { logs: false },
         where: and(
           eq(dockerMigrationRun.organizationId, organizationId),
           runTouchesProjects([projectId]),
@@ -546,8 +550,9 @@ export function createDockerMigrationRunRepo(db: Database) {
      * which is the point: a run parked there is exactly the one the operator has to come
      * back to. Newest first, so a stale row can never shadow the live one.
      */
-    async findActiveForProject(projectId: string): Promise<DockerMigrationRun | null> {
+    async findActiveForProject(projectId: string): Promise<DockerMigrationRunSummary | null> {
       const rows = await db.query.dockerMigrationRun.findMany({
+        columns: { logs: false },
         where: and(runTouchesProjects([projectId]), activeMigration),
         orderBy: (t, { desc }) => [desc(t.startedAt)],
         limit: 1,
@@ -563,10 +568,11 @@ export function createDockerMigrationRunRepo(db: Database) {
      * Newest-first with a first-write-wins fill, which reproduces the single-project
      * `limit: 1`: for a project with two in-flight rows both answer the same run.
      */
-    async findActiveForProjects(projectIds: string[]): Promise<Map<string, DockerMigrationRun>> {
-      const byProject = new Map<string, DockerMigrationRun>();
+    async findActiveForProjects(projectIds: string[]): Promise<Map<string, DockerMigrationRunSummary>> {
+      const byProject = new Map<string, DockerMigrationRunSummary>();
       if (projectIds.length === 0) return byProject;
       const rows = await db.query.dockerMigrationRun.findMany({
+        columns: { logs: false },
         where: and(runTouchesProjects(projectIds), activeMigration),
         orderBy: (t, { desc }) => [desc(t.startedAt)],
       });

@@ -1,6 +1,23 @@
 import { awsComposePublic, type AwsComposeOptions } from "./providers/aws/compose";
 import { managedReleaseTarget } from "./managed-release";
 import type { DeployTarget } from "./types";
+import { isWildcardHostname } from "./utils";
+
+/** The OpenShip edge must own the exact hostname and see the connecting peer. */
+export function supportsCloudflareOrigin(domain: {
+  hostname: string;
+  domainType?: string | null;
+  externalIngress?: boolean;
+  operatorManagedOrigin?: boolean;
+}) {
+  return domain.domainType === "custom" && !isWildcardHostname(domain.hostname) &&
+    !domain.externalIngress && !domain.operatorManagedOrigin;
+}
+
+/** Password and origin restrictions can each protect a route on their own. */
+export function hasRouteProtection(policy: { enabled: boolean; cloudflareOnly?: boolean }) {
+  return policy.enabled || policy.cloudflareOnly === true;
+}
 
 const domainControls = {
   local: { hosting: "openship", customDomains: true, routing: true, selfHostedEdge: true },

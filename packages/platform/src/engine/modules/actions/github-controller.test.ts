@@ -180,6 +180,13 @@ describe("GitHub-owned workflows", () => {
     expect((await repo.run(f.org, f.run.id))?.admission?.state).toBe("allowed");
     expect(await repo.reserveRunnerSession(f.session)).toBeTruthy();
   });
+  it("checks the stored job's routing labels before reserving a runner", async () => {
+    const f = await fixture();
+    await repo.upsertGitHubRun(f.workflow, f.run, [
+      { ...f.job, spec: { ...f.job.spec, labels: ["self-hosted", "linux"] } },
+    ]);
+    expect(await repo.reserveRunnerSession(f.session)).toBeUndefined();
+  });
   it("rejects stale approvals and allocations after a policy or destination changes", async () => {
     const f = await fixture();
     await repo.upsertGitHubRun(f.workflow, f.run, [f.job]);
@@ -376,7 +383,7 @@ describe("GitHub-owned workflows", () => {
     // The label-matched registration ran (and failed) the other job instead.
     await connection.db
       .update(schema.actionRunnerSession)
-      .set({ admittedJobId: other.id })
+      .set({ admissionId: "b".repeat(64), admittedJobId: other.id })
       .where(eq(schema.actionRunnerSession.id, f.session.id));
     await repo.updateRunnerSession(f.org, f.session.id, "owner", {
       state: "finished",
@@ -448,6 +455,12 @@ describe("GitHub-owned workflows", () => {
     expect(
       await repo.reserveRunnerSession({ ...forOther, id: generateId("session") }),
     ).toBeUndefined();
+    // A worker waiting for delivery of a refusal cannot serve the other job.
+    await connection.db
+      .update(schema.actionRunnerSession)
+      .set({ admissionId: "c".repeat(64), error: "Assignment refused" })
+      .where(eq(schema.actionRunnerSession.id, f.session.id));
+    expect(await repo.reserveRunnerSession(forOther)).toBeTruthy();
   });
   it.each(["unlisted", "stale approval", "unsupported job", "eligible"] as const)(
     "uses only eligible spare registrations (%s)",
@@ -739,4 +752,48 @@ describe("GitHub-owned workflows", () => {
       repo.beginGitHubCommand({ ...command, id: generateId("cmd"), requestHash: "other-request" }),
     ).rejects.toThrow("different workflow command");
   });
+  it.each(["admitted", "refused"] as const)(
+    "replaces a registration still holding another job's %s assignment",
+    async (decision) => {
+      const f = await fixture();
+      const runner = await repo.saveRunner({
+        ...f.runner,
+        config: { ...f.runner.config, maxParallel: 3 },
+      });
+      const run = {
+        ...f.run,
+        admission: {
+          ...f.run.admission,
+          runnerKeys: { [runner.id]: actionRunnerAdmissionKey(runner) },
+        },
+      };
+      const other = {
+        ...f.job,
+        id: generateId("job"),
+        matrixIndex: 1,
+        github: { ...f.job.github, id: "51" },
+      };
+      await repo.upsertGitHubRun(f.workflow, run, [f.job, other]);
+      expect(await repo.reserveRunnerSession(f.session)).toBeTruthy();
+      await connection.db
+        .update(schema.actionRunnerSession)
+        .set({
+          state: "running",
+          admissionId: "b".repeat(64),
+          admittedJobId: decision === "admitted" ? other.id : null,
+        })
+        .where(eq(schema.actionRunnerSession.id, f.session.id));
+      const next = () => ({
+        ...f.session,
+        id: generateId("session"),
+        runnerName: `openship-${generateId("runner")}`,
+      });
+      const reservations = await Promise.all([
+        repo.reserveRunnerSession(next()),
+        repo.reserveRunnerSession(next()),
+      ]);
+      // Two slots remain, but only one may serve the waiting job.
+      expect(reservations.filter(Boolean)).toHaveLength(1);
+    },
+  );
 });

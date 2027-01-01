@@ -78,7 +78,7 @@ export async function syncActionCheck(run: ActionRun, job: ActionJob) {
             beforeCreate: async () => {
               if (!closed && !(await pullRequestMergeMatches(ctx, owner, repo, pr, run.revision)))
                 throw new AppError(
-                  "The executed merge does not contain the captured pull request base and head.",
+                  "The executed merge does not contain the captured pull request head.",
                   403,
                   "ACTIONS_CHECK_REVISION_MISMATCH",
                 );

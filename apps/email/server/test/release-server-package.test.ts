@@ -14,10 +14,53 @@ test('the shipped manifest keeps reviewed runtime overrides and excludes develop
     scripts: { postinstall: 'unshipped hook' },
   });
   expect(manifest.overrides).toEqual(source.overrides);
+  expect(manifest.patchedDependencies).toEqual(source.patchedDependencies);
   expect(manifest.overrides?.nodemailer).toBe(manifest.dependencies.nodemailer);
   expect(manifest.scripts).toEqual({ start: 'bun run src/main.ts' });
   expect(manifest).not.toHaveProperty('devDependencies');
   expect(manifest).not.toHaveProperty('trustedDependencies');
+});
+
+test('the release and both standalone installs agree on the mail and HTML parsers', async () => {
+  // Cheerio still requests parse5 7.x and css-what 6.x. The client resolves its own
+  // copy through file:../server, while the release generates a fresh server lock.
+  const manifest = createReleaseServerPackage(source);
+  const patched = {
+    'css-what': '^8.1.0',
+    domutils: '^4.1.2',
+    parse5: '^8.1.1',
+    'parse5-htmlparser2-tree-adapter': '^8.0.2',
+    'parse5-parser-stream': '^8.1.1',
+  };
+  for (const [name, range] of Object.entries(patched)) {
+    const version = manifest.dependencies[name];
+    expect(Bun.semver.satisfies(version, range)).toBe(true);
+    expect(manifest.overrides?.[name]).toBe(version);
+  }
+  for (const file of ['../bun.lock', '../../client/bun.lock']) {
+    const lock = Bun.JSONC.parse(await readFile(new URL(file, import.meta.url), 'utf8'));
+    // A fresh release install must keep Mailparser paired with the exact Nodemailer it uses.
+    for (const name of ['mailparser', 'nodemailer']) {
+      expect(lock.packages[name][0]).toBe(`${name}@${manifest.dependencies[name]}`);
+    }
+    const resolved = Object.values(lock.packages as Record<string, [string, ...unknown[]]>)
+      .map(([pkg]) => pkg);
+    for (const name of Object.keys(patched)) {
+      const version = manifest.dependencies[name];
+      expect(lock.overrides[name]).toBe(version);
+      expect(resolved.filter(pkg => pkg.startsWith(`${name}@`))).toEqual([`${name}@${version}`]);
+    }
+  }
+});
+
+test('the server release rejects missing, redirected or extra dependency patches', () => {
+  for (const patchedDependencies of [
+    undefined,
+    { 'domutils@4.1.2': '../another.patch' },
+    { ...source.patchedDependencies, 'another@1.0.0': 'patches/another.patch' },
+  ]) {
+    expect(() => createReleaseServerPackage({ ...source, patchedDependencies })).toThrow(/patch/);
+  }
 });
 
 test('an invalid or unreviewed override fails the release instead of being dropped', () => {

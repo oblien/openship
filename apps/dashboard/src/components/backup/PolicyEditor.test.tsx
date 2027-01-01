@@ -9,7 +9,8 @@ import type { BackupDestinationSummary, BackupPolicy, BackupRun } from "@/lib/ap
 import { BackupSettings } from "@/app/(dashboard)/projects/[id]/components/BackupSettings";
 import { PolicyEditor } from "./PolicyEditor";
 
-vi.mock("@/context/PlatformContext", () => ({ usePlatform: () => ({ selfHosted: true, deployMode: "docker" }) }));
+const platform = vi.hoisted(() => ({ selfHosted: true, deployMode: "docker" }));
+vi.mock("@/context/PlatformContext", () => ({ usePlatform: () => platform }));
 vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: null }) }));
 vi.mock("@/lib/api/credentials", () => ({
   credentialsApi: { providers: async () => ({ data: [] }), list: async () => ({ data: [] }) },
@@ -99,6 +100,7 @@ let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => {
   vi.resetAllMocks();
+  platform.selfHosted = true;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   api.destinations.mockResolvedValue({ data: [previousDestination] });
   api.createDestination.mockResolvedValue({ data: destination });
@@ -658,6 +660,31 @@ describe("simple backup presets", () => {
     expect(api.updatePolicy).toHaveBeenCalledWith("policy-1", expect.objectContaining({
       payloadConfig: { compression: "gzip", exclude: ["cache"], sourceIds: ["data"], quiesce: true, incremental: true },
     }));
+  });
+
+  it("explains Cloud recovery without asking customers to keep the operator secret", async () => {
+    platform.selfHosted = false;
+    await open(false, { existing: policy({ encryptionAtRest: false }) });
+    await toggleAdvanced();
+    expect(document.body.textContent).toContain(w.encryptionHint);
+    expect(w.encryptionHint).toContain("organizationId");
+    expect(w.encryptionHint).toContain("object keys");
+    expect(w.encryptionHint).toContain("OpenShip Cloud");
+    expect(document.body.textContent).not.toContain("BETTER_AUTH_SECRET");
+  });
+
+  it.each([false, true])("turns encryption on, and keeps it on, when it starts as %s", async (encryptionAtRest) => {
+    await open(false, { existing: policy({ encryptionAtRest }) });
+    if (!encryptionAtRest) {
+      await toggleAdvanced();
+      expect(document.body.textContent).toContain(w.encryptionHint);
+      expect(w.encryptionHint).toContain("organizationId");
+      expect(document.body.textContent).toContain(w.encryptionSelfHostedHint);
+      expect(w.encryptionSelfHostedHint).toContain("BETTER_AUTH_SECRET");
+      await act(async () => document.querySelector<HTMLInputElement>(`input[aria-label="${w.encryptionLabel}"]`)!.click());
+    }
+    await click(w.saveChanges);
+    expect(api.updatePolicy).toHaveBeenCalledWith("policy-1", expect.objectContaining({ encryptionAtRest: true }));
   });
 
   it("can switch back to full backups without discarding unrelated settings", async () => {

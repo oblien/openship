@@ -1012,6 +1012,7 @@
   },
   "domains": {
     "status": {
+      "dnsUnconfirmed": "Цель DNS не подтверждена",
       "verified": "Подтвержден",
       "active": "Активен",
       "failed": "Сбой",

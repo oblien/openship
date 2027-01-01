@@ -88,6 +88,15 @@ describe("self-hosted external ingress (#706)", () => {
     return { client, project, domain, handoff };
   }
 
+  it("will not transfer an origin that requires Cloudflare even without a password", async () => {
+    const hostname = "proxied.example.test";
+    const { client, project, handoff } = await originFixture(hostname, false);
+    await client.projects.changeRouteProtection(project.id, { hostname, action: "cloudflare", cloudflareOnly: true });
+    await expect(handoff()).rejects.toThrow(/Cloudflare/);
+    await client.projects.changeRouteProtection(project.id, { hostname, action: "cloudflare", cloudflareOnly: false });
+    await handoff();
+  });
+
   it("requires unlocking a protected hostname before handing it to another proxy", async () => {
     const hostname = "protected.example.test";
     const { client, project, domain, handoff } = await originFixture(hostname, false);

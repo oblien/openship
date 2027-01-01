@@ -232,7 +232,10 @@
         "invalidRetention": "Eine ganze Zahl größer als null eingeben oder leer lassen, um alle Sicherungen zu behalten."
       },
       "incrementalLabel": "Inkrementelle Sicherungen",
-      "incrementalHint": "Nur geänderte Blöcke hochladen. Jede Sicherung bleibt vollständig wiederherstellbar; Datenbankexporte sparen möglicherweise weniger Platz."
+      "incrementalHint": "Nur geänderte Blöcke hochladen. Jede Sicherung bleibt vollständig wiederherstellbar; Datenbankexporte sparen möglicherweise weniger Platz.",
+      "encryptionLabel": "Sicherungen verschlüsseln",
+      "encryptionHint": "Speichere die Metadaten jedes Laufs mit der ursprünglichen organizationId und den Objektschlüsseln außerhalb des Servers. OpenShip Cloud verwaltet das Geheimnis für Cloud-Backups. Stelle sie über die ursprüngliche Cloud-Organisation wieder her.",
+      "encryptionSelfHostedHint": "Beim Selbsthosting muss der Betreiber das ursprüngliche BETTER_AUTH_SECRET separat aufbewahren und darf es niemals weitergeben."
     }
   },
   "cloud": {
@@ -511,6 +514,13 @@
       "dnsPropagation": "DNS-Änderungen können bis zu 48 Stunden dauern."
     },
     "protection": {
+      "cloudflareOnly": "Nur Datenverkehr von Cloudflare zulassen",
+      "cloudflareHint": "Aktiviere zuerst den Cloudflare-Proxy für diesen Hostnamen. Direkte Anfragen erhalten den Status 403, außer bei der HTTP-Zertifikatsprüfung.",
+      "cloudflareActive": "Der Cloudflare-Ursprungsschutz ist aktiv",
+      "allowDirect": "Direktzugriff erlauben",
+      "allowDirectConfirm": "Direkte Verbindungen umgehen die Sicherheitsprüfungen von Cloudflare. Die Passworteinstellungen bleiben unverändert.",
+      "keepCloudflare": "Passwort entfernen und die Cloudflare-Beschränkung beibehalten?",
+      "removePassword": "Passwort entfernen",
       "unknown": "Der Schutzstatus konnte nicht geprüft werden.",
       "title": "Passwortschutz",
       "chooseHostname": "Zuerst einen Hostnamen auswählen",

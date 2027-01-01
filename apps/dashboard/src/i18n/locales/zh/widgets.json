@@ -232,7 +232,10 @@
         "invalidRetention": "请输入大于零的整数，或留空以保留所有备份。"
       },
       "incrementalLabel": "增量备份",
-      "incrementalHint": "仅上传更改的数据块。每个备份仍是完整的还原点；数据库导出节省的空间可能较少。"
+      "incrementalHint": "仅上传更改的数据块。每个备份仍是完整的还原点；数据库导出节省的空间可能较少。",
+      "encryptionLabel": "加密备份",
+      "encryptionHint": "请在服务器外保存每次备份的运行元数据，包括原始 organizationId 和对象键。OpenShip Cloud 负责管理云备份的密钥。请通过原来的 Cloud 组织恢复这些备份。",
+      "encryptionSelfHostedHint": "对于自托管备份，管理员必须单独保管原始 BETTER_AUTH_SECRET，切勿与他人分享。"
     }
   },
   "cloud": {
@@ -511,6 +514,13 @@
       "dnsPropagation": "DNS 更改最多可能需要 48 小时才能生效。"
     },
     "protection": {
+      "cloudflareOnly": "仅允许来自 Cloudflare 的流量",
+      "cloudflareHint": "请先为此主机名启用 Cloudflare 代理。除了 HTTP 证书验证请求，直接访问将返回 403。",
+      "cloudflareActive": "Cloudflare 源站保护已启用",
+      "allowDirect": "允许直接访问",
+      "allowDirectConfirm": "直接连接将绕过 Cloudflare 的安全检查。密码设置保持不变。",
+      "keepCloudflare": "移除密码并保留 Cloudflare 限制？",
+      "removePassword": "移除密码",
       "unknown": "无法检查保护状态。",
       "title": "密码保护",
       "chooseHostname": "请先选择主机名",

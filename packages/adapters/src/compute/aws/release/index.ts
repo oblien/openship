@@ -1,5 +1,5 @@
 import { CloudFormationClient } from "@aws-sdk/client-cloudformation";
-import { AppError } from "@repo/core";
+import { AppError, AWS_LAMBDA_CONNECTOR_ARN } from "@repo/core";
 import { classifyError, diagnosticError } from "@repo/core/diagnostics";
 import { CodeBuildClient } from "@aws-sdk/client-codebuild";
 import { LambdaWebClient } from "@aws-sdk/client-lambda-web";
@@ -17,7 +17,7 @@ import { withInitialSiteDomains } from "./initial-site";
 import type { ManagedReleaseRequest as AwsReleaseRequest } from "../../managed-release";
 export type { ManagedReleaseRequest as AwsReleaseRequest, ManagedPublication as AwsPublication, InitialSiteDomains } from "../../managed-release";
 
-export function awsManagedReleases(options: AwsAccountOptions) {
+export function awsManagedReleases(options: AwsAccountOptions, egress?: { projectId: string; arn: string }) {
   return async (request: AwsReleaseRequest) => {
     if (request.instructions.kind === "compose") {
       const { deployCompose } = await import("../compose");
@@ -26,6 +26,13 @@ export function awsManagedReleases(options: AwsAccountOptions) {
     const { projectId, deploymentId, instructions, progress } = request;
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(110 * 60_000)]);
     const { config, account } = awsAccountAccess(options, signal);
+    const connector = instructions.kind === "node" && egress?.projectId === projectId ? egress.arn : undefined;
+    if (connector !== undefined) {
+      const match = AWS_LAMBDA_CONNECTOR_ARN.exec(connector);
+      if (!match || match[1] !== options.region || match[2] !== account) {
+        throw new AppError("Use a versioned Lambda network connector from the deployment account and region.", 400, "COMPUTE_AWS_INPUT");
+      }
+    }
     const name = awsReleaseName(options, projectId);
     const release = releaseId(deploymentId);
     const stacks = new CloudFormationClient(config);
@@ -76,6 +83,7 @@ export function awsManagedReleases(options: AwsAccountOptions) {
           assetDistribution,
           workspace,
           initial,
+          connector,
         ),
       ));
     } catch (error) {

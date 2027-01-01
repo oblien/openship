@@ -23,7 +23,7 @@ This implements the product split agreed in #1396. The shared pricing catalog is
 
 1. Release the provider's generic `billingMode: service` subscription support.
    The reseller catalog must advertise `reseller.serviceOffers: true`. Check the
-   service entitlement fields in Oblien SDK 5.9.0 before deploying. Service
+   service entitlement fields in the installed Oblien SDK before deploying. Service
    subscriptions grant zero compute quota and no VM capacity.
 2. Apply Openship migration `0199_management_billing.sql` using the normal
    migration runner, then release the API, dashboard and public website together.

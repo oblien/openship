@@ -232,7 +232,10 @@
         "invalidRetention": "Insira um número inteiro maior que zero ou deixe em branco para manter todos os backups."
       },
       "incrementalLabel": "Backups incrementais",
-      "incrementalHint": "Envie apenas os blocos alterados. Cada backup continua sendo um ponto de restauração completo; exportações de bancos de dados podem economizar menos espaço."
+      "incrementalHint": "Envie apenas os blocos alterados. Cada backup continua sendo um ponto de restauração completo; exportações de bancos de dados podem economizar menos espaço.",
+      "encryptionLabel": "Criptografar backups",
+      "encryptionHint": "Salve fora do servidor os metadados de cada execução, incluindo o valor original de organizationId e as chaves dos objetos. O OpenShip Cloud gerencia o segredo dos backups na nuvem. Restaure-os pela organização original do Cloud.",
+      "encryptionSelfHostedHint": "Em instalações auto-hospedadas, o operador deve guardar o valor original de BETTER_AUTH_SECRET separadamente e nunca compartilhá-lo."
     }
   },
   "cloud": {
@@ -511,6 +514,13 @@
       "dnsPropagation": "As alterações de DNS podem levar até 48 horas."
     },
     "protection": {
+      "cloudflareOnly": "Aceitar apenas tráfego da Cloudflare",
+      "cloudflareHint": "Ative primeiro o proxy da Cloudflare para este domínio. Solicitações diretas receberão erro 403, exceto na validação HTTP dos certificados.",
+      "cloudflareActive": "A proteção de origem da Cloudflare está ativa",
+      "allowDirect": "Permitir tráfego direto",
+      "allowDirectConfirm": "As conexões diretas ignorarão as verificações de segurança da Cloudflare. As configurações de senha não serão alteradas.",
+      "keepCloudflare": "Remover a senha e manter a restrição da Cloudflare?",
+      "removePassword": "Remover senha",
       "unknown": "Não foi possível verificar o estado da proteção.",
       "title": "Proteção por senha",
       "chooseHostname": "Escolha primeiro um nome de host",

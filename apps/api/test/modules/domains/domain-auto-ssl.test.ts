@@ -17,6 +17,8 @@ const ssl = vi.hoisted(() => ({
 }));
 
 vi.mock("@repo/db", () => ({
+  runOutsideAdvisoryLock: <T>(run: () => T) => run(),
+  withAdvisoryLock: async <T>(_key: string, run: () => Promise<T>) => run(),
   repos: {
     domain: domainRepo,
     project: projectRepo,
@@ -60,7 +62,8 @@ vi.mock("@repo/platform/engine/lib/ssh-manager", () => ({
   },
 }));
 
-import { verifyPendingDomains, renewOrgCerts } from "@repo/platform/engine/modules/domains/domain.service";
+import { withDomainVerification } from "@repo/platform/engine/modules/domains/domain-verification-lock";
+import { verifyPendingDomains, verifyDomainSsl, renewOrgCerts } from "@repo/platform/engine/modules/domains/domain.service";
 
 describe("automatic SSL completion", () => {
   beforeEach(() => {
@@ -69,6 +72,20 @@ describe("automatic SSL completion", () => {
     projectRepo.findById.mockResolvedValue({
       id: "proj_1",
       organizationId: "org_1",
+    });
+  });
+
+  it("skips a domain already being checked without reporting a DNS failure or starting an SSL recheck", async () => {
+    const current = { id: "busy", hostname: "busy.example.com", projectId: "proj_1" };
+    domainRepo.findPendingVerification.mockResolvedValue([current]);
+    domainRepo.findPendingSsl.mockResolvedValue([]);
+    await withDomainVerification("other", current.id, async () => {
+      expect(await verifyPendingDomains()).toMatchObject({
+        total: 1, failed: 0, stillPending: 1, details: [{ hostname: current.hostname, status: "still_pending" }],
+      });
+      const ctx = { organizationId: "org_1", userId: "user_1" } as any;
+      await expect(verifyDomainSsl(ctx, current.id)).rejects.toMatchObject({ statusCode: 409 });
+      expect(ssl.manageDomainSsl).not.toHaveBeenCalled();
     });
   });
 
@@ -218,7 +235,7 @@ describe("bulk SSL renewal after a transient failure (#196)", () => {
     domainRepo.listByProject.mockResolvedValue([
       row("active", "active"), row("retry"), row("fresh", "error", 60),
       { ...row("unissued"), sslExpiresAt: null }, row("external", "external"),
-      row("manual", "active"), row("denied"),
+      row("manual", "active"), row("denied"), { ...row("observed", "active"), verified: false, status: "dns_unconfirmed" },
     ]);
     ssl.tlsIssuedElsewhere.mockImplementation((domain) => domain.id === "manual" ? "manual" : null);
     const result = await renewOrgCerts(ctx, async (id) => id === "denied" ? null : ctx);

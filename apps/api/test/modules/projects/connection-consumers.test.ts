@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   links: [] as Array<Record<string, unknown>>,
   projects: new Map<string, Record<string, unknown> | null>(),
   assertCalled: [] as Array<{ resourceId: string; action: string }>,
+  findManyById: vi.fn(),
 }));
 
 vi.mock("@repo/platform/engine/lib/project-runtime-lock", () => ({
@@ -31,7 +32,10 @@ vi.mock("@repo/db", () => ({
         h.links.filter((l) => l.sourceProjectId === sourceId),
       ),
     },
-    project: { findById: vi.fn(async (id: string) => h.projects.get(id) ?? null) },
+    project: {
+      findById: vi.fn(async (id: string) => h.projects.get(id) ?? null),
+      findManyById: h.findManyById,
+    },
   },
 }));
 
@@ -43,6 +47,7 @@ vi.mock("../../../src/lib/permission", () => ({
   },
 }));
 
+import { repos } from "@repo/db";
 import { listConsumers } from "@repo/platform/engine/modules/projects/project-connection.service";
 
 const ctx = { organizationId: "org1", userId: "u1" } as never;
@@ -61,6 +66,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.links = [];
   h.assertCalled = [];
+  h.findManyById.mockImplementation(
+    async (ids: string[]) =>
+      new Map(ids.flatMap((id) => (h.projects.get(id) ? [[id, h.projects.get(id)]] : []))),
+  );
   h.projects = new Map<string, Record<string, unknown> | null>([
     ["db-c", { id: "db-c", name: "Postgres", slug: "postgres", organizationId: "org1" }],
     ["app-a", { id: "app-a", name: "App A", slug: "app-a", organizationId: "org1" }],
@@ -129,6 +138,23 @@ describe("listConsumers — one shared database, many consumers", () => {
 
     const out = await listConsumers(ctx, "db-c");
     expect(out.map((c) => c.targetName)).toEqual(["App A"]);
+  });
+
+  it("looks up every consumer in one query", async () => {
+    h.links = Array.from({ length: 25 }, (_, i) => link({ id: `conn_${i}`, targetProjectId: `app-${i}` }));
+
+    expect(await listConsumers(ctx, "db-c")).toHaveLength(25);
+    expect(h.findManyById).toHaveBeenCalledOnce();
+    expect(repos.project.findById).toHaveBeenCalledOnce(); // the source app itself
+  });
+
+  it("still lists the links when the consumer lookup fails", async () => {
+    h.findManyById.mockRejectedValue(new Error("db down"));
+    h.links = [link()];
+
+    expect(await listConsumers(ctx, "db-c")).toMatchObject([
+      { targetName: "Unknown", targetProjectId: "app-a", envKey: "DATABASE_URL" },
+    ]);
   });
 
   it("falls back to the id when the consumer row is gone (never throws)", async () => {

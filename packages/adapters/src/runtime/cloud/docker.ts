@@ -3,11 +3,13 @@ import { managedNodeEnvironment } from "./node-listener";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import type { Oblien } from "oblien";
+import type { CloudAdminProxy } from "../../infra/cloud-admin";
 import { AppError, SYSTEM, safeErrorMessage, isHostPathSource } from "@repo/core";
 import { DockerRuntime } from "../docker";
 import { isExactContainerId } from "../docker-container-removal";
 import { imageVolumeName } from "../docker-image-volumes";
 import { BareRuntime } from "../bare";
+import { removeManagedArtifact } from "../managed-artifact";
 import { CloudServerConnection } from "./server-connection";
 import { CloudProcessSupervisor } from "./process-supervisor";
 import { managedProjectRoutingScope, type ManagedContainerRouteTargets } from "./routing-scope";
@@ -53,6 +55,7 @@ export interface CloudDockerOptions {
   /** Provider-authorized domain; production uses Openship's configured domain. */
   publicDomain?: string;
   beforeProvision?: () => Promise<void>;
+  domainRoutes?: CloudAdminProxy["domainRoutes"];
   /** Explicit opt-in for a desktop/self-hosted source transfer; SaaS denies it. */
   allowHostSource?: boolean;
   provisionLock: ProvisionLock;
@@ -456,17 +459,43 @@ export class CloudDockerRuntime extends DockerRuntime {
       throw new Error("Static build output must belong to this project's build session");
     const result = await super.buildStaticToHost(config, hostOutDir, logger);
     if (result.status !== "deploying") {
-      const files = this.staticServeRuntime();
       try {
-        await files.destroy(hostOutDir);
+        await this.destroyStaticArtifact(hostOutDir);
       } catch (error) {
         observeCaughtError(error, "adapters/runtime/cloud/docker");
         logger?.log(`Static build cleanup deferred: ${safeErrorMessage(error)}\n`, "warn");
-      } finally {
-        await files.dispose();
       }
     }
     return result;
+  }
+
+  /** Check every leaf. Only preflight may reuse a parent check within one workspace. */
+  async assertStaticArtifact(
+    projectId: string,
+    ref: string,
+    verifiedParents?: Set<string>,
+  ): Promise<void> {
+    this.assertProject(projectId);
+    const root = this.projectPaths.bare;
+    const parent = posix.dirname(ref);
+    const leaf = posix.basename(ref);
+    if (
+      (parent !== `${root}/.builds` && parent !== `${root}/releases`) ||
+      !/^[a-zA-Z0-9_-]+$/.test(leaf) ||
+      ref !== `${parent}/${leaf}`
+    )
+      throw new Error("Static artifact must belong to this project's build or release directory");
+    if (verifiedParents?.has(parent)) return;
+    // Missing output is normal after a failed deployment. Refuse redirected parents.
+    if ((await this.executor.exec(`readlink -m -- ${sq(parent)}`)).trim() !== parent)
+      throw new Error("Static artifact directory resolves outside its expected location");
+    verifiedParents?.add(parent);
+  }
+
+  async destroyStaticArtifact(ref: string): Promise<void> {
+    // The workspace can change between preflight and the artifact phase.
+    await this.assertStaticArtifact(this.projectId, ref);
+    await removeManagedArtifact(this.executor, ref, this.projectPaths.bare);
   }
 
   staticServeRuntime(): BareRuntime {
@@ -504,6 +533,7 @@ export class CloudDockerRuntime extends DockerRuntime {
         ];
     if (ports.some((port) => !Number.isInteger(port) || port < 1 || port > 65535))
       throw new Error("Invalid cloud service port");
+    if (!ports.length) return [];
     const reserved = await this.occupiedHostPorts();
     const bindings: Array<{
       port: number;
@@ -652,7 +682,7 @@ export class CloudDockerRuntime extends DockerRuntime {
       if (ports.some((port) => !Number.isInteger(port) || port < 1 || port > 65535))
         throw new Error("Invalid cloud service port");
       const reserved = await this.publishedContainers();
-      const used = await this.occupiedHostPorts();
+      const used = ports.length ? await this.occupiedHostPorts() : new Set<number>();
       const previous = reserved.find(
         (container) =>
           container.Labels["openship.project"] === this.projectId &&

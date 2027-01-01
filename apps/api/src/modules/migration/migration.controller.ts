@@ -8,7 +8,7 @@
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { Context } from "hono";
-import { repos } from "@repo/db";
+import { repos, type DockerMigrationRunSummary } from "@repo/db";
 import type { MigrationSourceInput } from "@repo/contracts";
 import { AppError, NotFoundError, safeErrorMessage, type StackRole } from "@repo/core";
 import { getRequestContext } from "../../lib/request-context";
@@ -138,7 +138,7 @@ export async function deleteSource(c: Context) {
 
 const TERMINAL_MIGRATION = ["succeeded", "failed", "rolled_back"];
 
-async function assertRunAccess(c: Context, run: NonNullable<Awaited<ReturnType<typeof repos.dockerMigrationRun.findById>>>, action: "read" | "write") {
+async function assertRunAccess(c: Context, run: DockerMigrationRunSummary, action: "read" | "write") {
   const ctx = getRequestContext(c);
   if (run.organizationId !== ctx.organizationId) throw new NotFoundError("Migration", run.id);
   for (const id of new Set([run.sourceServerId, run.targetServerId].filter((id): id is string => !!id)))
@@ -854,15 +854,15 @@ export async function getMigrationRuns(c: Context) {
       limit: 50,
     });
   }
-  // Summary rows only: the 256 KiB session log, the input snapshot, and the
-  // cutover token belong to the per-run detail fetch, not a 50-row list.
+  // Summary rows only: the 256 KiB session log (never read from the database
+  // here), the input snapshot, and the cutover token belong to the per-run detail fetch, not a 50-row list.
   const visible = [];
   for (const run of runs) {
     try { await assertRunAccess(c, run, "read"); visible.push(run); }
     catch (error) { if (!(error instanceof AppError) || ![403, 404].includes(error.statusCode)) throw error; }
   }
   const lite = visible.map(
-    ({ logs: _logs, confirmationToken: _t, inputSnapshot: _in, recovery: _recovery, ...rest }) => rest,
+    ({ confirmationToken: _t, inputSnapshot: _in, recovery: _recovery, ...rest }) => rest,
   );
   return c.json({ success: true, runs: lite });
 }
