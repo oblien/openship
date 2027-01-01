@@ -252,6 +252,7 @@ import {
   type DockerConnectionOptions as DockerTransportOptions,
   type DockerTransport,
   resolveDockerTransport,
+  usesRemoteDockerCommands,
 } from "./docker-transport";
 import {
   chooseDockerBuildFailureHint,
@@ -1197,7 +1198,6 @@ export class DockerRuntime implements RuntimeAdapter {
   }
   /** Connection config this runtime was created with */
   readonly connectionOptions?: DockerConnectionOptions;
-  /** Resolved transport - single switch point for socket / ssh / tcp */
   readonly transport: DockerTransport;
   private readonly systemManager: DockerSystemManager | null;
   private readonly provisionLock?: ProvisionLock;
@@ -1684,9 +1684,14 @@ export class DockerRuntime implements RuntimeAdapter {
       withKeyedMutex(`docker-build-cache:${this.transport.description}`, work);
   }
 
+  /** Shared command path for ordinary builds and image operations. Binary exports have their own transport. */
+  private get remoteExecutor(): CommandExecutor | undefined {
+    return usesRemoteDockerCommands(this.transport.kind) ? this.connectionOptions?.executor : undefined;
+  }
+
   private managedBuildCacheExecutor(): CommandExecutor | undefined {
     const target = this.connectionOptions?.transport;
-    if (target !== "cloud" && target !== "ssh" && this.transport?.kind !== "cloud" && this.transport?.kind !== "ssh")
+    if (!usesRemoteDockerCommands(target) && !usesRemoteDockerCommands(this.transport?.kind))
       return undefined;
     const executor = this.connectionOptions?.executor;
     if (!executor) {
@@ -2865,7 +2870,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
    * and stays as the fallback.
    */
   private async verifyImageBuilt(tag: string): Promise<void> {
-    const executor = (this.transport.kind === "ssh" || this.transport.kind === "cloud") ? this.connectionOptions?.executor : null;
+    const executor = this.remoteExecutor;
     try {
       if (executor) {
         await executor.exec(`docker image inspect ${sq(tag)} >/dev/null`);
@@ -2882,7 +2887,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     const summary = log.cacheSummary();
     if (summary) log.log(`${summary}\n`);
     try {
-      const executor = (this.transport.kind === "ssh" || this.transport.kind === "cloud") ? this.connectionOptions?.executor : null;
+      const executor = this.remoteExecutor;
       const labels = executor
         ? JSON.parse(await executor.exec(`docker image inspect --format '{{json .Config.Labels}}' ${sq(tag)}`))
         : (await this.docker.getImage(tag).inspect())?.Config?.Labels;
@@ -2929,12 +2934,12 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
 
       config = await this.cachedBuildConfig(config);
 
-      const sshExecutor = (this.transport.kind === "ssh" || this.transport.kind === "cloud") ? this.connectionOptions?.executor : null;
+      const remoteExecutor = this.remoteExecutor;
 
       // ── Clone-on-server path ───────────────────────────────────────────
       // Clone the repo ON the remote host and build there — no local clone and
       // no context transfer. Only for SSH server builds that opted in.
-      if (sshExecutor && config.cloneOnServer) {
+      if (remoteExecutor && config.cloneOnServer) {
         const remoteContextDir = `/tmp/openship-build-${config.sessionId}`;
         let baseImages: BaseImageReceipt[] | undefined;
         try {
@@ -2953,7 +2958,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
             signal: abort.signal, usesRepositoryDockerfile,
           });
         } finally {
-          await sshExecutor.exec(`rm -rf ${sq(remoteContextDir)}`, { timeout: 10_000 }).catch((diagnosticFailure) => {
+          await remoteExecutor.exec(`rm -rf ${sq(remoteContextDir)}`, { timeout: 10_000 }).catch((diagnosticFailure) => {
             observeCaughtError(diagnosticFailure, "adapters/runtime/docker");
             /* best effort */
           });
@@ -3027,7 +3032,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
       }
 
       let baseImages: BaseImageReceipt[] | undefined;
-      if (sshExecutor) {
+      if (remoteExecutor) {
         // ── Fast SSH path ──────────────────────────────────────────────
         // Bypass dockerode for the upload - it tars and POSTs the context
         // as one HTTP body through SSH-tunneled-HTTP, which is ~1-2 MB/s.
@@ -3173,13 +3178,13 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     // The builder's own output dir, resolved by the SAME helper the recipe used, so
     // the extractor can never read a different path than the build wrote.
     const docRoot = staticBuilderOutputPath(config);
-    const sshExecutor = (this.transport.kind === "ssh" || this.transport.kind === "cloud") ? this.connectionOptions?.executor : null;
+    const remoteExecutor = this.remoteExecutor;
     // Name the path: when extraction fails, "which directory was it reading" is the
     // first question, and it's the one thing the old failure never said.
     log.log(`Moving built files out of the build container (${docRoot})...\n`);
     try {
-      if (sshExecutor) {
-        await this.extractDocRootOverSsh(sshExecutor, tag, docRoot, hostOutDir);
+      if (remoteExecutor) {
+        await this.extractDocRootOverSsh(remoteExecutor, tag, docRoot, hostOutDir);
       } else {
         assertLocalHostExecutionAllowed();
         // A local daemon shares our disk, so let it copy in place. It reports back
@@ -3193,7 +3198,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
           await this.extractDocRootViaDaemon(tag, docRoot, hostOutDir);
         }
       }
-      await this.pruneBuildFilesFromDocRoot(config, hostOutDir, sshExecutor ?? null, log);
+      await this.pruneBuildFilesFromDocRoot(config, hostOutDir, remoteExecutor ?? null, log);
       log.log(`Static files ready at ${hostOutDir}\n`);
     } finally {
       // Files are on the host now; the builder image is dead weight. Best-effort —
@@ -3340,25 +3345,25 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
   private async pruneBuildFilesFromDocRoot(
     config: BuildConfig,
     hostOutDir: string,
-    sshExecutor: CommandExecutor | null,
+    remoteExecutor: CommandExecutor | null,
     log: BuildLogger,
   ): Promise<void> {
     if (staticBuilderOutputPath(config) !== builderContextRoot(config)) return;
 
-    if (sshExecutor) {
+    if (remoteExecutor) {
       const globs = DockerRuntime.DOC_ROOT_EXCLUDED.map((name) => `${sq(hostOutDir)}/${name}`).join(
         " ",
       );
       // Unquoted globs on purpose (the DIRECTORY is quoted): `Dockerfile.*` has to
       // expand on the remote shell. A glob that matches nothing expands to itself,
       // which `rm -rf` treats as an absent path — exit 0, nothing removed.
-      await sshExecutor.exec(`rm -rf ${globs}`).catch((diagnosticFailure) => {
+      await remoteExecutor.exec(`rm -rf ${globs}`).catch((diagnosticFailure) => {
         observeCaughtError(diagnosticFailure, "adapters/runtime/docker");
         /* best effort */
       });
       log.log(`Excluded build files from the published output (${hostOutDir}).\n`);
       const listing = (
-        await sshExecutor.exec(`ls -A ${sq(hostOutDir)} | head -1`).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/runtime/docker"); return "x"; })
+        await remoteExecutor.exec(`ls -A ${sq(hostOutDir)} | head -1`).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/runtime/docker"); return "x"; })
       ).trim();
       this.assertDocRootServable(!listing, hostOutDir);
       return;
@@ -3403,28 +3408,28 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
   /** Remote host: disk-to-disk via the host's own docker CLI — never stream a
    *  large tar over the SSH dockerode bridge (same rationale as saveImage/pullImage). */
   private async extractDocRootOverSsh(
-    sshExecutor: CommandExecutor,
+    remoteExecutor: CommandExecutor,
     tag: string,
     docRoot: string,
     hostOutDir: string,
   ): Promise<void> {
-    const cid = (await sshExecutor.exec(`docker create ${sq(tag)}`)).trim();
+    const cid = (await remoteExecutor.exec(`docker create ${sq(tag)}`)).trim();
     try {
       // The PARENT, not `hostOutDir` itself: promote renames this dir into
       // releases/, and rename(2) needs write permission on the source's parent.
       // Ensuring `.builds` covers the dir it will create here too, so the leaf
       // comes out user-owned from a plain mkdir.
-      await ensureOwnedDir(sshExecutor, dirOf(hostOutDir));
-      await sshExecutor.exec(`mkdir -p ${sq(hostOutDir)}`);
+      await ensureOwnedDir(remoteExecutor, dirOf(hostOutDir));
+      await remoteExecutor.exec(`mkdir -p ${sq(hostOutDir)}`);
       // `/.` → contents, so no strip step (see the contract above).
-      await sshExecutor.exec(`docker cp ${sq(`${cid}:${docRoot}/.`)} ${sq(hostOutDir)}`);
+      await remoteExecutor.exec(`docker cp ${sq(`${cid}:${docRoot}/.`)} ${sq(hostOutDir)}`);
       // `docker cp` of an empty dir exits 0, so the contract is checked here.
       const listing = (
-        await sshExecutor.exec(`ls -A ${sq(hostOutDir)} | head -1`).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/runtime/docker"); return ""; })
+        await remoteExecutor.exec(`ls -A ${sq(hostOutDir)} | head -1`).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/runtime/docker"); return ""; })
       ).trim();
       this.assertDocRootFilled(!listing, docRoot);
     } finally {
-      await sshExecutor.exec(`docker rm ${sq(cid)}`).catch((diagnosticFailure) => {
+      await remoteExecutor.exec(`docker rm ${sq(cid)}`).catch((diagnosticFailure) => {
         observeCaughtError(diagnosticFailure, "adapters/runtime/docker");
         /* best effort */
       });
@@ -3639,8 +3644,8 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     // Every service in a compose/monorepo build shares ONE repo+branch+commit,
     // so the first spec's source config drives the single clone.
     const source = specs[0]!.config;
-    const isSsh = (this.transport.kind === "ssh" || this.transport.kind === "cloud") && !!this.connectionOptions?.executor;
-    const cloneOnServer = isSsh && !!source.cloneOnServer;
+    const remote = this.remoteExecutor;
+    const cloneOnServer = !!remote && !!source.cloneOnServer;
     const remoteContextDir = `/tmp/openship-build-${source.sessionId}`;
 
     // Register EVERY service's build up front, before the shared clone/transfer:
@@ -3815,7 +3820,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
           prepareLogger.step("clone", "completed", "Shared build context ready");
         }
         // Don't push megabytes at a host whose build the user already cancelled.
-        if (isSsh && !allCancelled()) {
+        if (remote && !allCancelled()) {
           await this.transferBuildContext(tree.contextDir, remoteContextDir, prepareLogger);
         }
       }
@@ -3825,10 +3830,10 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
       const sameBudget = specs.every(spec => spec.config.projectId === source.projectId &&
         JSON.stringify(dockerBuildResourceLimits(spec.config.resources)) ===
           JSON.stringify(dockerBuildResourceLimits(source.resources)));
-      const concurrency = isSsh && sameBudget ? await this.batchBuildConcurrency(source, specs.length) : 1;
+      const concurrency = remote && sameBudget ? await this.batchBuildConcurrency(source, specs.length) : 1;
       const refreshedDockerfiles = new Set(resolvedList.filter(item => shouldPinDockerfileBaseImages(item.spec.config))
         .map(item => `${item.remoteBuildDir}/${item.dockerfileName}`));
-      if (isSsh && sameBudget && !allCancelled() && resolvedList.some(item => !item.error && item.dockerfileName)) {
+      if (remote && sameBudget && !allCancelled() && resolvedList.some(item => !item.error && item.dockerfileName)) {
         sharedWorker = true;
         protectedBatch = !this.usesNativeBuild(source);
         if (protectedBatch) await this.startProtectedBuildWorker(source, prepareLogger, sourceAbort.signal);
@@ -3837,7 +3842,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
       // Cloud worker setup checks for unsettled host commands. Start pulls only
       // after setup, and drain them before cleanup makes the same safety check.
       // Separate per-service workers (different budgets) keep their serial setup.
-      if (sharedWorker || !isSsh) prepareImages();
+      if (sharedWorker || !remote) prepareImages();
       const results = await mapConcurrent(resolvedList, concurrency, async ({
 
         spec,
@@ -3884,7 +3889,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
           }
 
           let baseImages: BaseImageReceipt[] | undefined;
-          if (isSsh) {
+          if (remote) {
             const build = () => this.buildImageOnRemote(
               spec.config, remoteBuildDir, dockerfileName, tag, spec.logger,
               { signal, requiresBuildKit, usesRepositoryDockerfile, sharedWorker },
@@ -4005,8 +4010,8 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
         for (const spec of specs) spec.logger.flush();
         prepareLogger.flush();
       }
-      if (isSsh) {
-        await this.connectionOptions?.executor?.exec(`rm -rf ${sq(remoteContextDir)}`, { timeout: 10_000 }).catch((diagnosticFailure) => {
+      if (remote) {
+        await remote.exec(`rm -rf ${sq(remoteContextDir)}`, { timeout: 10_000 }).catch((diagnosticFailure) => {
           observeCaughtError(diagnosticFailure, "adapters/runtime/docker");
           /* best effort */
         });
@@ -4031,7 +4036,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     // working. Kill whatever is running in this session's private context dirs,
     // sharing BareRuntime's sweep. A no-op for local/TCP runtimes and when the
     // command has already exited.
-    const executor = (this.transport.kind === "ssh" || this.transport.kind === "cloud") ? this.connectionOptions?.executor : undefined;
+    const executor = this.remoteExecutor;
     if (executor) {
       await killProcessesUnderDir(executor, `/tmp/openship-build-${sessionId}`, {
         includeSuffixed: true,
@@ -4862,7 +4867,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     // most — the old `.catch(() => {})` made an artifact destroy incapable of
     // failing, so teardown reported success over a directory still on disk.
     if (isArtifactPathRef(containerId)) {
-      if ((this.transport.kind === "ssh" || this.transport.kind === "cloud")) {
+      if (usesRemoteDockerCommands(this.transport.kind)) {
         const executor = this.connectionOptions?.executor;
         // Falling through to node:fs on an SSH transport removed the path on the
         // ORCHESTRATOR's filesystem — the wrong machine — and reported success.
@@ -5380,7 +5385,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
    *  image (must be transferred cross-server) from a registry tag (the target
    *  just pulls it). */
   async imageExistsLocally(ref: string): Promise<boolean> {
-    const executor = (this.transport.kind === "ssh" || this.transport.kind === "cloud") ? this.connectionOptions?.executor : null;
+    const executor = this.remoteExecutor;
     if (executor) {
       const out = await executor
         .exec(`docker image inspect ${sq(ref)} >/dev/null 2>&1 && echo yes || true`)
@@ -5439,7 +5444,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
    * differs from the source ref — tagging by the source id would fail.
    */
   async loadImage(body: Readable): Promise<string | undefined> {
-    const executor = (this.transport.kind === "ssh" || this.transport.kind === "cloud") ? this.connectionOptions?.executor : null;
+    const executor = this.remoteExecutor;
     if (executor?.execWithInput) {
       const { code, stderr, stdout } = await executor.execWithInput(`docker load`, body);
       if (code !== 0)
@@ -5468,7 +5473,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
    */
   async tagImage(source: string, target: string): Promise<void> {
     if (source === target) return;
-    const executor = (this.transport.kind === "ssh" || this.transport.kind === "cloud") ? this.connectionOptions?.executor : null;
+    const executor = this.remoteExecutor;
     if (executor) {
       await executor.exec(`docker tag ${sq(source)} ${sq(target)}`);
       return;
