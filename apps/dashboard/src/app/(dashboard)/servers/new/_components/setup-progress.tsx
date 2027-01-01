@@ -39,7 +39,8 @@ export function SetupProgressRows({ components }: { components: SetupComponentPr
   return (
     <div className="p-5 pt-3 space-y-0.5">
       {components.map(({ name, status, label }) => {
-        const state = status === "removing" || status === "removed" ? states.pending : states[status];
+        // A running server can stream a newer status than this dashboard knows.
+        const state = Object.hasOwn(states, status) ? states[status as keyof typeof states] : states.pending;
         return (
           <div key={name} className="flex items-center gap-3 py-2 px-3 rounded-lg">
             <div className="shrink-0">{state.icon}</div>

@@ -4,7 +4,7 @@ import { I18nProvider } from "@/components/i18n-provider";
 import type { SetupComponentProgress, SetupLogEvent } from "@/lib/api/system";
 import { AutoSetupFlow } from "./auto-setup-flow";
 import { InstallingPanel } from "./installing-panel";
-import { setupProgress } from "./setup-progress";
+import { setupProgress, SetupProgressRows } from "./setup-progress";
 
 const components: SetupComponentProgress[] = [
   { name: "docker", label: "Docker engine", status: "installed" },
@@ -20,6 +20,14 @@ describe("server setup progress", () => {
   it("counts failures as finished work while keeping the installed count separate", () => {
     expect(setupProgress([])).toEqual({ total: 0, installed: 0, failedCount: 0, percent: 0 });
     expect(setupProgress(components)).toEqual({ total: 3, installed: 1, failedCount: 1, percent: 67 });
+  });
+
+  it("keeps the waiting row when a newer server streams an unfamiliar status", () => {
+    const incoming = { ...components[0], status: "queued" as SetupComponentProgress["status"] };
+    const render = (component: SetupComponentProgress) => renderToStaticMarkup(
+      <I18nProvider><SetupProgressRows components={[component]} /></I18nProvider>,
+    );
+    expect(render(incoming)).toBe(render({ ...incoming, status: "pending" }));
   });
 
   it("shows the same status rows with different initial log states", () => {
