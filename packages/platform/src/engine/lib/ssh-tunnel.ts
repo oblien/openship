@@ -80,25 +80,43 @@ function isChunkedEncoding(value: string | string[] | undefined): boolean {
 }
 
 /**
- * Parse a chunked-transfer-encoded body out of an accumulated buffer.
- * Returns the decoded body, or `null` if the buffer doesn't yet contain a
- * complete terminating chunk (0-length chunk + trailing CRLF).
+ * Incremental chunked-transfer decoder. `push` consumes each network chunk once
+ * and returns `true` when the terminating 0-length chunk arrives. A malformed
+ * chunk size never completes.
  */
-function decodeChunkedBody(buf: Buffer): Buffer | null {
-  const out: Buffer[] = [];
-  let offset = 0;
-  for (;;) {
-    const lineEnd = buf.indexOf("\r\n", offset);
-    if (lineEnd === -1) return null;
-    const sizeLine = buf.slice(offset, lineEnd).toString().split(";")[0].trim();
-    const size = parseInt(sizeLine, 16);
-    if (Number.isNaN(size)) return null;
-    const chunkStart = lineEnd + 2;
-    if (size === 0) return Buffer.concat(out);
-    const chunkEnd = chunkStart + size;
-    if (buf.length < chunkEnd + 2) return null; // chunk data + trailing CRLF not fully buffered yet
-    out.push(buf.slice(chunkStart, chunkEnd));
-    offset = chunkEnd + 2;
+class ChunkedBodyDecoder {
+  readonly body: Buffer[] = [];
+  private sizeLine = "";
+  private dataLeft = 0;
+  private crlfLeft = 0;
+  private malformed = false;
+
+  push(bytes: Buffer): boolean {
+    let offset = 0;
+    while (offset < bytes.length && !this.malformed) {
+      if (this.dataLeft > 0) {
+        const data = bytes.subarray(offset, offset + this.dataLeft);
+        this.body.push(data);
+        this.dataLeft -= data.length;
+        offset += data.length;
+      } else if (this.crlfLeft > 0) {
+        this.crlfLeft--;
+        offset++;
+      } else {
+        const newline = bytes.indexOf(10, offset);
+        const end = newline === -1 ? bytes.length : newline + 1;
+        this.sizeLine += bytes.toString("latin1", offset, end);
+        offset = end;
+        if (!this.sizeLine.endsWith("\r\n")) continue;
+        const size = parseInt(this.sizeLine, 16);
+        this.sizeLine = "";
+        if (size === 0) return true;
+        this.malformed = !(size > 0);
+        this.dataLeft = size;
+        this.crlfLeft = 2;
+      }
+    }
+    return false;
   }
 }
 
@@ -168,21 +186,35 @@ export async function tunnelRequest(
 
     const timer = setTimeout(() => finish(null), timeoutMs);
 
-    let buffer = Buffer.alloc(0);
-    let headerEnd = -1;
+    let head = Buffer.alloc(0);
+    let headReceived = false;
     let statusCode = 0;
     let parsedHeaders: http.IncomingHttpHeaders = {};
     let contentLength: number | null = null;
     let isChunked = false;
+    const decoder = new ChunkedBodyDecoder();
+    // Joined once, when the response completes: re-joining on every network
+    // chunk makes a large response cost its size times its chunk count.
+    const received: Buffer[] = [];
+    let receivedBytes = 0;
+    const respond = (parts: Buffer[], length?: number) =>
+      finish({
+        statusCode,
+        headers: parsedHeaders,
+        body: Buffer.concat(parts, length).toString(),
+      });
 
     tunnel.on("data", (chunk: Buffer) => {
-      buffer = Buffer.concat([buffer, chunk]);
+      let bodyBytes = chunk;
 
-      if (headerEnd === -1) {
-        headerEnd = buffer.indexOf("\r\n\r\n");
+      if (!headReceived) {
+        head = Buffer.concat([head, chunk]);
+        const headerEnd = head.indexOf("\r\n\r\n");
         if (headerEnd === -1) return;
+        headReceived = true;
+        bodyBytes = head.subarray(headerEnd + 4);
 
-        const rawHead = buffer.slice(0, headerEnd).toString();
+        const rawHead = head.subarray(0, headerEnd).toString();
         const [statusLine, ...headerLinesRaw] = rawHead.split("\r\n");
         statusCode = parseInt(statusLine.split(" ")[1] ?? "0", 10);
         for (const line of headerLinesRaw) {
@@ -197,21 +229,14 @@ export async function tunnelRequest(
         isChunked = isChunkedEncoding(parsedHeaders["transfer-encoding"]);
       }
 
-      const bodyBytes = buffer.slice(headerEnd + 4);
-
       if (isChunked) {
-        const decoded = decodeChunkedBody(bodyBytes);
-        if (decoded !== null) {
-          finish({ statusCode, headers: parsedHeaders, body: decoded.toString() });
-        }
-      } else if (contentLength !== null) {
-        if (bodyBytes.length >= contentLength) {
-          finish({
-            statusCode,
-            headers: parsedHeaders,
-            body: bodyBytes.slice(0, contentLength).toString(),
-          });
-        }
+        if (decoder.push(bodyBytes)) respond(decoder.body);
+        return;
+      }
+      received.push(bodyBytes);
+      receivedBytes += bodyBytes.length;
+      if (contentLength !== null && receivedBytes >= contentLength) {
+        respond(received, contentLength);
       }
       // Neither content-length nor chunked: wait for the remote to close
       // the connection (handled by the "close"/"end" listener below).
@@ -224,12 +249,8 @@ export async function tunnelRequest(
       // close itself ("Connection: close" with no Content-Length) — any other
       // framing would already have resolved above, so reaching here means the
       // remote hung up mid-response.
-      if (headerEnd !== -1 && !isChunked && contentLength === null) {
-        finish({
-          statusCode,
-          headers: parsedHeaders,
-          body: buffer.slice(headerEnd + 4).toString(),
-        });
+      if (headReceived && !isChunked && contentLength === null) {
+        respond(received);
       } else {
         finish(null);
       }
