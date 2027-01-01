@@ -629,6 +629,64 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
       expect(
         (await local.docker.getContainer(bId).inspect()).NetworkSettings.Networks,
       ).not.toHaveProperty(`openship-${alias}`);
+
+      // An application that needs its dependency at process startup gets no retry.
+      const linked: MultiServiceDeployConfig = {
+        ...configA,
+        projectId: b.projectId,
+        slug: b.projectId,
+        serviceName: "startup-consumer",
+        volumes: [],
+        publicPort: undefined,
+        cloudEndpoints: [],
+        restart: "no",
+        commandArgv: [
+          "sh",
+          "-ec",
+          `wget -T 2 -qO- http://${alias}:8080 > /startup && exec sleep 60`,
+        ],
+        beforeStart: async (id) => {
+          await b.attachToExternalNetworks(b.projectId, [`openship-${alias}`], [], {
+            onlyContainerIds: [id],
+            strict: true,
+          });
+        },
+      };
+      const consumer = await b.deployServiceWorkload(groupB, linked);
+      const candidate = local.docker.getContainer(consumer.containerId);
+      try {
+        await expect
+          .poll(() => exec(consumer.containerId, "cat /startup").catch(() => ""), { timeout: 3500 })
+          .toBe("one");
+        const info = await candidate.inspect();
+        expect(info.RestartCount).toBe(0);
+        const primary = Object.values(info.NetworkSettings.Networks)
+          .find((net) => net.NetworkID === groupB.id);
+        expect(primary?.IPAddress).toBeTruthy();
+        expect(consumer.ip).toBe(primary?.IPAddress);
+        expect(await b.getContainerIp(consumer.containerId)).toBe(primary?.IPAddress);
+        expect(
+          (await local.docker.getContainer(bId).inspect()).NetworkSettings.Networks,
+        ).not.toHaveProperty(`openship-${alias}`);
+      } finally {
+        await candidate.remove({ force: true });
+      }
+
+      let refusedId = "";
+      await expect(
+        b.deployServiceWorkload(groupB, {
+          ...linked,
+          serviceName: "denied-consumer",
+          beforeStart: async (id) => {
+            refusedId = id;
+            throw new Error("Cannot attach private service");
+          },
+        }),
+      ).rejects.toThrow("Cannot attach private service");
+      expect(refusedId).not.toBe("");
+      await expect(local.docker.getContainer(refusedId).inspect()).rejects.toMatchObject({
+        statusCode: 404,
+      });
     } finally {
       await a.leaveServiceGroupContainers(alias, [aId]);
       await a.removeNetwork(alias);

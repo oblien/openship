@@ -3525,7 +3525,11 @@ async function deployComposeServicesCore(
             opts?.onArtifactActivationStart?.(svc.id);
             const result = await runtime.deployServiceWorkload(
               group,
-              plan?.config ?? serviceRuntimeConfig,
+              {
+                ...(plan?.config ?? serviceRuntimeConfig),
+                // A consumer may exit on its very first DNS lookup.
+                beforeStart: (id) => attachLinkedNetworks(project.id, runtime, undefined, dep.id, [id]),
+              },
               (entry: LogEntry) =>
                 onLog({
                   ...entry,
@@ -4087,9 +4091,8 @@ async function deployComposeServicesCore(
   }
 
   // ── Cross-project service links (internal / shared-network mode) ────────────
-  // Attach this consumer's containers to each internally-linked source app's
-  // `openship-<slug>` network so injected internal hosts resolve (see the shared
-  // helper). Service links require successful networking before stabilization.
+  // Reconcile carried or adopted containers, outgoing links and revocations
+  // as well as the new consumers prepared before start.
   await attachLinkedNetworks(project.id, runtime, (m, level) => logger.log(`${m}\n`, level), dep.id);
 
   // ── Stabilization: did the containers we just created STAY up? ───────────────
