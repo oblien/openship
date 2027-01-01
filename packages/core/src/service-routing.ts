@@ -2,6 +2,8 @@
  * Shared service routing helpers used by both the dashboard and API.
  */
 
+import { slugify } from "./utils";
+
 /**
  * Catalog-app templates can declare env values referencing another service's
  * assigned public URL — e.g. `CONVEX_CLOUD_ORIGIN: "{{publicUrl:backend}}"`, or a
@@ -213,6 +215,24 @@ function clampServiceLabel(label: string): string {
   const suffix = `-${labelHash(label)}`;
   const head = label.slice(0, MAX_SERVICE_LABEL_LENGTH - suffix.length).replace(/-+$/, "");
   return `${head}${suffix}`;
+}
+
+/**
+ * Slug for a project name. It has to tell projects apart, so a name with letters outside
+ * ASCII also gets a hash: "東京 Docs" and "大阪 Docs" can't both be `docs`, and "Café" can't
+ * take `cafe` from "Cafe". Any other name keeps its `slugify` result, unless that is empty.
+ */
+export function slugifyProjectName(name: string): string {
+  const slug = slugify(name);
+  // Case, punctuation and emoji don't count, same as in `slugify`.
+  const text = name.normalize().toLowerCase();
+  const key = text.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu)?.join("-") ?? text;
+  if (slug && !/\P{ASCII}/u.test(key)) return slug;
+  const suffix = `-${labelHash(key)}`;
+  const head = slugify(key.normalize("NFKD"))
+    .slice(0, MAX_SERVICE_LABEL_LENGTH - suffix.length)
+    .replace(/-+$/, "");
+  return `${head || "project"}${suffix}`;
 }
 
 /**

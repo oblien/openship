@@ -17,7 +17,7 @@
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
 import { repos, restoreSubgraph, PkCollisionError, type Service } from "@repo/db";
-import { COMPOSE_FILES, DEFAULT_GIT_PROVIDER, slugify, safeErrorMessage, mergeAdvanced, looksLikeSecretKey, ValidationError } from "@repo/core";
+import { COMPOSE_FILES, DEFAULT_GIT_PROVIDER, slugifyProjectName, safeErrorMessage, mergeAdvanced, looksLikeSecretKey, ValidationError } from "@repo/core";
 import { buildNetworkAliases, type ContainerInfo, type ContainerStatus } from "@repo/adapters";
 import { serviceAliasExtras } from "../../lib/deployable-service";
 import { COMPOSE_SENTINEL } from "../../lib/container-ref";
@@ -1211,7 +1211,7 @@ export async function reimportOpenshipProject(opts: {
   const created = await createServicesProjectWithId({
     id: projectId,
     name,
-    slug: group.slug || slugify(name),
+    slug: group.slug || slugifyProjectName(name),
     organizationId,
     hasBuild: anyBuild,
     runtimeMode: group.runtimeMode === "bare" ? "bare" : "docker",

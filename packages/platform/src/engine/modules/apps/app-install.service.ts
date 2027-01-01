@@ -30,7 +30,7 @@ import {
   normalizeCustomHostname,
   isValidCustomHostname,
   resolveServiceHostnameLabel,
-  slugify,
+  slugifyProjectName,
   ConflictError,
   AppError,
   UNKNOWN_CAPACITY,
@@ -493,7 +493,7 @@ export async function installApp(
   const existingDraft = await repos.project.findDraftByAppTemplate(
     ctx.organizationId,
     template.id,
-    slugify(baseName),
+    slugifyProjectName(baseName),
     workspaceId ?? null,
   );
   if (existingDraft && input.serverId && existingDraft.serverId !== input.serverId)

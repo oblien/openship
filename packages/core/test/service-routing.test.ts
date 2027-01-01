@@ -11,6 +11,7 @@ import {
   resolvePublicUrlTemplate,
   resolveServiceHostnameLabel,
   servicePortPairs,
+  slugifyProjectName,
   MAX_SERVICE_LABEL_LENGTH,
 } from "../src/service-routing";
 
@@ -303,5 +304,17 @@ describe("free-subdomain length limit", () => {
   it("does not silently rewrite an explicit subdomain", () => {
     const explicit = "a".repeat(60);
     expect(resolveServiceHostnameLabel(longProject, "zero-server", explicit)).toBe(explicit);
+  });
+});
+
+describe("slugifyProjectName", () => {
+  it("gives every name its own valid label, however the name is typed", () => {
+    const names = ["Docs", "東京 Docs", "大阪 Docs", "Cafe", "Café", "Cafè", "Москва", "🚀", "!!!"];
+    const slugs = [...names, "é".repeat(100)].map(slugifyProjectName);
+    expect(new Set(slugs).size).toBe(slugs.length);
+    for (const slug of slugs) expect(slug).toMatch(/^[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?$/);
+
+    expect(slugifyProjectName("CAFE\u0301 🚀")).toBe(slugifyProjectName("Café"));
+    expect(slugifyProjectName("My App ❤️")).toBe("my-app");
   });
 });
