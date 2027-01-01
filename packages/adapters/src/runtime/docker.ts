@@ -39,6 +39,7 @@ import Dockerode from "dockerode";
 import { buildSecretValues } from "./build-log-redactor";
 import { dockerBuildSecrets, withDockerBuildSecrets } from "./docker-build-secrets";
 import { buildDockerImage } from "./docker-buildkit-session";
+import { dockerImageExists, loadDockerImage, saveDockerImage, tagDockerImage } from "./docker-image-io";
 import { matchingRegistryDigest, prepareDockerImage, type DockerImagePreparationOptions } from "./docker-image-preparation";
 import * as tarFs from "tar-fs";
 import { randomUUID } from "node:crypto";
@@ -52,7 +53,7 @@ import {
   ensureProjectBuildCache, pruneManagedBuildCaches, touchProjectBuildCache,
   type BuildCacheFilesystem, type BuildStorage,
 } from "./docker-build-cache";
-import { AppError, canonicalRegistryDigest, assertLocalHostExecutionAllowed, withKeyedMutex, parseVolumeMount, formatVolumeMount, mapConcurrent } from "@repo/core";
+import { AppError, canonicalRegistryDigest, splitImageTag, assertLocalHostExecutionAllowed, withKeyedMutex, parseVolumeMount, formatVolumeMount, mapConcurrent } from "@repo/core";
 import { readServerStats } from "../system/server-stats";
 import { CUTOVER_SHARED_VOLUMES_ENV, decideCutover, newcomerName, parseSharedVolumeOptIn } from "./cutover";
 import { dockerServiceCutover, type DockerServiceCutover } from "./docker-service-cutover";
@@ -978,18 +979,6 @@ function extractNetworkInfo(data: { NetworkSettings?: any; HostConfig?: any }): 
     hostPort,
     ...(hostPortByContainerPort ? { hostPortByContainerPort } : {}),
   };
-}
-
-/**
- * Parse the reference `docker load` printed. It emits either
- * "Loaded image: <repo:tag>" (the tar carried RepoTags) or "Loaded image ID:
- * sha256:<configId>" (a save-by-id tar is untagged). Returns the last such ref
- * — that's the loadable handle on THIS daemon (the config id, not the source's
- * possibly-a-RepoDigest id), which the caller retags.
- */
-function parseLoadedImageRef(output: string): string | undefined {
-  const matches = [...(output || "").matchAll(/Loaded image(?: ID)?:\s*(\S+)/gi)];
-  return matches.length ? matches[matches.length - 1][1].trim() : undefined;
 }
 
 /**
@@ -5371,108 +5360,24 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     });
   }
 
-  /** Is this image tag present on THIS daemon? Distinguishes a locally-built
-   *  image (must be transferred cross-server) from a registry tag (the target
-   *  just pulls it). */
-  async imageExistsLocally(ref: string): Promise<boolean> {
-    const executor = this.remoteExecutor;
-    if (executor) {
-      const out = await executor
-        .exec(`docker image inspect ${sq(ref)} >/dev/null 2>&1 && echo yes || true`)
-        .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/runtime/docker"); return ""; });
-      return out.trim() === "yes";
-    }
-    try {
-      await this.docker.getImage(ref).inspect();
-      return true;
-    } catch (diagnosticFailure) {
-      observeCaughtError(diagnosticFailure, "adapters/runtime/docker");
-      return false;
-    }
+  private get imageHost() {
+    return { docker: this.docker, kind: this.transport.kind, executor: this.remoteExecutor };
   }
 
-  /**
-   * Stream `docker save <ref>` OUT of this daemon as a Readable — the source
-   * half of a cross-server image move. No extra compression: image layers are
-   * already gzip-compressed, so re-compressing burns CPU for ~nothing.
-   *
-   * Over SSH the save runs as a native `docker save` through the raw command
-   * channel (rawExec) — the same reason pullImage/build avoid dockerode over the
-   * tunnel: a streamed dockerode body over the streamlocal bridge is unreliable.
-   * Cloud uses the flow-controlled Docker binary bridge: command-output SSE can
-   * disconnect during a slow transfer. Local socket / TCP use the same API.
-   */
-  async saveImage(
-    ref: string,
-  ): Promise<{ stdout: Readable; awaitExit: Promise<{ code: number; stderr: string }> }> {
-    const executor = this.transport.kind === "ssh" ? this.connectionOptions?.executor : null;
-    if (executor?.rawExec) {
-      const { stdout, stderr, onClose } = await executor.rawExec(`docker save ${sq(ref)}`);
-      let stderrBuf = "";
-      stderr.on("data", (c: Buffer) => {
-        stderrBuf += c.toString();
-        if (stderrBuf.length > 16 * 1024) stderrBuf = stderrBuf.slice(-16 * 1024);
-      });
-      stderr.resume();
-      return { stdout, awaitExit: onClose.then((code) => ({ code, stderr: stderrBuf.trim() })) };
-    }
-    const stdout = (await this.docker.getImage(ref).get()) as unknown as Readable;
-    const awaitExit = new Promise<{ code: number; stderr: string }>((resolve, reject) => {
-      stdout.on("end", () => resolve({ code: 0, stderr: "" }));
-      stdout.on("error", reject);
-    });
-    return { stdout, awaitExit };
+  imageExistsLocally(ref: string): Promise<boolean> {
+    return dockerImageExists(this.imageHost, ref);
   }
 
-  /**
-   * Load an image tar (a `docker save` stream) INTO this daemon — the target
-   * half of a cross-server image move. Over SSH the tar streams into a native
-   * `docker load` stdin (execWithInput); local socket / TCP use dockerode's
-   * loadImage. Throws on a non-zero load. Returns the reference `docker load`
-   * reported ("Loaded image( ID)?: <ref>") so the caller can retag: a
-   * save-by-id load is untagged AND restores under the CONFIG image id, which
-   * differs from the source ref — tagging by the source id would fail.
-   */
-  async loadImage(body: Readable): Promise<string | undefined> {
-    const executor = this.remoteExecutor;
-    if (executor?.execWithInput) {
-      const { code, stderr, stdout } = await executor.execWithInput(`docker load`, body);
-      if (code !== 0)
-        throw new Error(`docker load exited ${code}${stderr ? `: ${stderr.slice(0, 500)}` : ""}`);
-      return parseLoadedImageRef(stdout);
-    }
-    const stream = await this.docker.loadImage(body);
-    let loadOutput = "";
-    await new Promise<void>((resolve, reject) => {
-      this.docker.modem.followProgress(
-        stream as NodeJS.ReadableStream,
-        (err) => (err ? reject(err) : resolve()),
-        (ev: { stream?: string }) => {
-          if (ev?.stream) loadOutput += ev.stream;
-        },
-      );
-    });
-    return parseLoadedImageRef(loadOutput);
+  saveImage(ref: string): Promise<{ stdout: Readable; awaitExit: Promise<{ code: number; stderr: string }> }> {
+    return saveDockerImage(this.imageHost, ref);
   }
 
-  /**
-   * Apply a tag to an image (`docker tag <source> <target>`). Used after a
-   * save-by-ID / load: `docker save <id>` loads UNTAGGED, so the target daemon
-   * needs the original tag re-applied — the adopted service's deploy `imageRef`
-   * is that tag. `source` is typically the sha id, `target` the tag. Idempotent.
-   */
-  async tagImage(source: string, target: string): Promise<void> {
-    if (source === target) return;
-    const executor = this.remoteExecutor;
-    if (executor) {
-      await executor.exec(`docker tag ${sq(source)} ${sq(target)}`);
-      return;
-    }
-    // dockerode tag wants repo + optional tag split.
-    const [repo, tag] = target.includes(":")
-      ? [target.slice(0, target.lastIndexOf(":")), target.slice(target.lastIndexOf(":") + 1)]
-      : [target, undefined];
-    await this.docker.getImage(source).tag({ repo, ...(tag ? { tag } : {}) });
+  loadImage(body: Readable): Promise<string | undefined> {
+    return loadDockerImage(this.imageHost, body);
+  }
+
+  tagImage(source: string, target: string): Promise<void> {
+    return tagDockerImage(this.imageHost, source, target);
   }
 
   /** The same bounded host path for pulls and pushes, with one disposable
@@ -5555,7 +5460,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
       } finally { bounded.removeEventListener("abort", abort); stream.destroy(); }
     }
     bounded.throwIfAborted();
-    const repository = target.slice(0, target.lastIndexOf(":"));
+    const { repo: repository } = splitImageTag(target);
     const resolved = publishedDigest && /^sha256:[a-f0-9]{64}$/.test(publishedDigest)
       ? `${repository}@${publishedDigest}` : await this.resolveImageDigest(target);
     if (!resolved?.startsWith(`${repository}@sha256:`) || !/@sha256:[a-f0-9]{64}$/.test(resolved)) throw new Error("The registry did not confirm this release's image digest.");

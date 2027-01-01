@@ -29,6 +29,7 @@ export {
   buildImageRef,
   isMutableImageRef,
   imageRepository,
+  splitImageTag,
   canonicalRegistryDigest,
   type BaseImageReceipt,
   type RuntimeImageReceipts,
