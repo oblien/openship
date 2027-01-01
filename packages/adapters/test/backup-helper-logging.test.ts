@@ -65,6 +65,7 @@ describe("backup helper container", () => {
           },
         });
       }
+      expect(h.pulledImages).toEqual(h.created.map((helper) => helper.Image));
       expect(h.removals).toHaveLength(2);
     },
   );

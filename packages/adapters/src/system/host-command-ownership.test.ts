@@ -97,7 +97,7 @@ const RULES: readonly OwnershipRule[] = [
       PROSE,
       // Not the host: a pinned alpine helper CONTAINER, whose package manager is a fact
       // about the image we chose and not about the box it runs on. Narrowed below.
-      "packages/adapters/src/backup/executors/docker.ts",
+      "packages/adapters/src/backup/executors/docker-volume-archive.ts",
       // Generated Dockerfile RUN instructions execute inside the selected Ruby image.
       // The image's Debian/Alpine OS is independent of the deployment host profile;
       // envOps(host) would install the wrong packages on a differently hosted image.
@@ -370,7 +370,7 @@ describe("the container helper's package manager is the image's, not the host's"
    * property of the image we chose. Anything else in that file would be a host command
    * wearing an exception, so the shape is asserted rather than the file trusted.
    */
-  const HELPER = "packages/adapters/src/backup/executors/docker.ts";
+  const HELPER = "packages/adapters/src/backup/executors/docker-volume-archive.ts";
 
   it("only ever runs `apk add --no-cache` there", () => {
     const matches = read(HELPER).match(/\b(?:apt|apt-get|dnf|yum|apk|zypper|pacman)[ \t]+[a-z-]+/g);

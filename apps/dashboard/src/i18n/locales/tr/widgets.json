@@ -195,6 +195,8 @@
       "clearPathHint": "Var olanın üzerine yazmak yerine, çıkarmadan önce klasörü boşaltır. Sistem ve üst düzey dizinler için reddedilir.",
       "sourceIdsLabel": "Dahil edilecek birimler",
       "sourceIdsHint": "Satır başına bir birim adı veya bağlama yolu. Bu servisin tüm birimleri ve bağlamaları için boş bırakın.",
+      "sqlitePathsLabel": "Çevrimiçi SQLite anlık görüntüleri",
+      "sqlitePathsHint": "İsteğe bağlı. Yukarıdan tek bir adlandırılmış Docker birimi seçin. Her satıra bir göreli veritabanı yolu girin. Duraklatmayı ve dışlamaları kapatın.",
       "quiesceLabel": "Kopyalarken duraklat",
       "quiesceHint": "Tutarlı bir kopya için servisi dondurur. Kopyalama bitene kadar erişilemez olur.",
       "excludeLabel": "Hariç tut",

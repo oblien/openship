@@ -14,6 +14,7 @@
  * report running again after the parent orchestrator restarts it.
  */
 
+import { validatePolicyPayload } from "@repo/core";
 import type { Readable } from "node:stream";
 import { recordedCodec } from "../common/dump-pipeline";
 import { matchPolicySource } from "../common/source-match";
@@ -41,6 +42,12 @@ class VolumeCopyProducerImpl implements BackupProducer {
     executor: BackupExecutor,
     opts: ProducerOpts,
   ): AsyncIterable<Artifact> {
+    if (opts.sqlitePaths !== undefined) {
+      const invalid = validatePolicyPayload(this.kind, { ...opts });
+      if (invalid) throw new Error(invalid);
+      if (executor.runtimeName !== "docker" || !executor.defersDestinationWrite)
+        throw new Error("SQLite snapshots require a Docker runtime with staged volume restores.");
+    }
     const sources = await executor.listSources(service);
     if (sources.length === 0) {
       // Used to `return` here, which the orchestrator recorded as a SUCCESSFUL
@@ -90,6 +97,9 @@ class VolumeCopyProducerImpl implements BackupProducer {
       );
     }
 
+    if (opts.sqlitePaths && selected[0]?.type !== "volume")
+      throw new Error("SQLite snapshots require a named Docker volume.");
+
     const compression = opts.compression ?? "zstd";
     let resume: (() => Promise<void>) | undefined;
     if (opts.quiesce) {
@@ -103,6 +113,7 @@ class VolumeCopyProducerImpl implements BackupProducer {
         const { stdout, awaitExit } = await executor.streamPath(service, source.id, {
           compression,
           exclude: opts.exclude,
+          sqlitePaths: opts.sqlitePaths,
           expectedSource: { source: source.source, type: source.type },
         });
 
@@ -124,6 +135,7 @@ class VolumeCopyProducerImpl implements BackupProducer {
             // usable for most payloads, and the reason a database deserves a logical dump
             // instead. `quiesced` means the container was frozen for the copy.
             consistency: resume ? "quiesced" : "crash",
+            ...(opts.sqlitePaths ? { sqlitePaths: opts.sqlitePaths } : {}),
           },
         }, awaitExit, exit =>
           `tar exited ${exit.code} while backing up ${source.id}: ${exit.stderr.slice(0, 500)}`,
@@ -152,6 +164,10 @@ class VolumeCopyProducerImpl implements BackupProducer {
           `This artifact may have been produced by a different producer.`,
       );
     }
+    if (artifact.metadata.sqlitePaths !== undefined &&
+        (executor.runtimeName !== "docker" || !executor.defersDestinationWrite || !opts.beforeReplace ||
+         !artifact.sha256 || opts.clearTarget === false))
+      throw new Error("SQLite snapshots require a checked, staged replacement of the complete Docker volume.");
     const stream = await artifact.open();
     await executor.receiveStream(service, volumeId, stream, {
       // Through the recorded-codec reader rather than a cast: the cast trusted jsonb to

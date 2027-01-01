@@ -537,4 +537,40 @@ describeDockerE2E("backup payload matrix — every way, round-tripped", () => {
     expect(row.bytesTransferred ?? 0).toBe(0);
     expect(await destObjects()).toBe(before);
   }, 900_000);
+
+  it("restores committed SQLite WAL data without replaying stale journals", async () => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const fixture = new DatabaseSync(join(folderPath, "fixture.db"));
+    try {
+      // Keep the committed row in the WAL while copying the complete, idle file set.
+      fixture.exec(`
+        PRAGMA journal_mode=WAL;
+        PRAGMA wal_autocheckpoint=0;
+        CREATE TABLE items (id INTEGER);
+        INSERT INTO items VALUES (42);
+      `);
+      await inSources("cp /folder/fixture.db* /data/");
+    } finally {
+      fixture.close();
+    }
+    const { runId, artifacts } = await capture("volume", {
+      sourceIds: [dataVolume],
+      sqlitePaths: ["fixture.db"],
+      compression: "gzip",
+    });
+    expect(artifacts[0].metadata.sqlitePaths).toEqual(["fixture.db"]);
+    await inSources("rm -f /data/fixture.db*; echo stale > /data/fixture.db-wal");
+    await restore(runId);
+    await inSources(
+      "set -e; test ! -e /data/fixture.db-wal; test ! -e /data/fixture.db-shm; " +
+        "cp /data/fixture.db /folder/restored.db",
+    );
+    const restored = new DatabaseSync(join(folderPath, "restored.db"), { readOnly: true });
+    try {
+      expect(restored.prepare("SELECT id FROM items").get()).toEqual({ id: 42 });
+    } finally {
+      restored.close();
+    }
+    expect((await runtime.docker.getContainer(containerId).inspect()).State.Running).toBe(true);
+  }, 900_000);
 });

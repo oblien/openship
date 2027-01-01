@@ -195,6 +195,8 @@
       "clearPathHint": "Esvazia a pasta antes de extrair, em vez de escrever sobre o que existe. Recusado para diretórios de sistema e de nível superior.",
       "sourceIdsLabel": "Volumes a incluir",
       "sourceIdsHint": "Um nome de volume ou caminho de montagem por linha. Deixe em branco para todos os volumes e bind mounts deste serviço.",
+      "sqlitePathsLabel": "Snapshots de SQLite em execução",
+      "sqlitePathsHint": "Opcional. Selecione um único volume nomeado do Docker acima. Insira um caminho relativo de banco de dados por linha. Desative a pausa e as exclusões.",
       "quiesceLabel": "Pausar durante a cópia",
       "quiesceHint": "Congela o serviço para uma cópia consistente. Ele fica indisponível até a cópia terminar.",
       "excludeLabel": "Excluir",
