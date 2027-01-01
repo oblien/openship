@@ -15,7 +15,7 @@ import { isWebmailOnMailServer } from "@repo/contracts";
 import { installerError } from "../installer-error";
 import type { Context } from "hono";
 import { AppError, isRelayProviderId, RELAY_PROVIDER_IDS } from "@repo/core";
-import { env } from "@repo/platform/engine/config/index";
+import { localHandler } from "../../../lib/controller-helpers";
 import { getRequestContext } from "../../../lib/request-context";
 import { repos } from "@repo/db";
 import { assertResourceInOrg } from "@repo/platform/engine/lib/resource-access";
@@ -66,9 +66,7 @@ function deployError(c: Context, err: unknown) {
 
 // ─── GET /mail/webmail/targets ───────────────────────────────────────────────
 
-export async function getTargetsHandler(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
-
+export const getTargetsHandler = localHandler(async (c) => {
   const ctx = getRequestContext(c);
   const mailServerId = c.req.query("serverId");
   if (!mailServerId) {
@@ -78,7 +76,7 @@ export async function getTargetsHandler(c: Context) {
   // tag proves membership but not that mailServerId is theirs).
   const options = await listWebmailTargets(mailServerId, ctx);
   return c.json({ options });
-}
+});
 
 // ─── POST /mail/webmail/deploy-project ───────────────────────────────────────
 
@@ -104,9 +102,7 @@ export async function getTargetsHandler(c: Context) {
  * No port to choose: the webmail image serves on the port its catalog entry
  * declares, and the host port is assigned by the runtime like any other app.
  */
-export async function startDeployAsProjectHandler(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
-
+export const startDeployAsProjectHandler = localHandler(async (c) => {
   const ctx = getRequestContext(c);
   const body = await c.req.json();
   const mailServerId = body.mailServerId as string | undefined;
@@ -145,7 +141,7 @@ export async function startDeployAsProjectHandler(c: Context) {
     observeCaughtError(err, "api/modules/mail/webmail/webmail.controller");
     return deployError(c, err);
   }
-}
+});
 
 // ─── POST /mail/webmail/deploy-external ──────────────────────────────────────
 
@@ -164,9 +160,7 @@ export async function startDeployAsProjectHandler(c: Context) {
  *     target: { deployTarget: "server"|"cloud", serverId? }
  *   }
  */
-export async function startExternalDeployAsProjectHandler(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
-
+export const startExternalDeployAsProjectHandler = localHandler(async (c) => {
   const ctx = getRequestContext(c);
   const body = await c.req.json();
 
@@ -216,4 +210,4 @@ export async function startExternalDeployAsProjectHandler(c: Context) {
     observeCaughtError(err, "api/modules/mail/webmail/webmail.controller");
     return deployError(c, err);
   }
-}
+});
