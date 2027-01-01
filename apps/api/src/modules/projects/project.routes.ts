@@ -224,6 +224,15 @@ r.get(
  * `session` returns an authenticated upload target for private source staging.
  * Builds transfer that source to the selected connected or managed server. The
  * binary /folder/upload route is excluded from MCP; /folder/files accepts JSON. */
+function sourceBodyLimit(maxSize: number, error: string) {
+  // A Content-Length rejection can arrive while the client is still
+  // uploading. Keep that socket out of the pool for the archive fallback.
+  return bodyLimit({
+    maxSize,
+    onError: (c) => c.json({ error, code: "PAYLOAD_TOO_LARGE" }, 413, { Connection: "close" }),
+  });
+}
+
 // Session, upload and scan share the same path on SaaS and self-hosted installs.
 r.post(
   "/folder/files",
@@ -239,10 +248,10 @@ r.post(
         "Stage source code directly through MCP or HTTP without Git or a separate uploader. Send files as an object mapping relative POSIX paths to UTF-8 contents (4MB maximum JSON body). Returns an already-uploaded sessionId; continue with folder/scan, projects/ensure (gitProvider:'upload', uploadSessionId, explicit projectId), then deployments/build/access. A credential limited to its own projects must create the project first and pass projectId. For larger trees or binary files use folder/session and an authenticated archive upload. No controller filesystem paths are accepted.",
     },
   },
-  bodyLimit({
-    maxSize: MAX_SOURCE_FILES_BODY_BYTES,
-    onError: (c) => c.json({ error: "Source files exceed the 4MB JSON limit. Use an archive upload.", code: "PAYLOAD_TOO_LARGE" }, 413),
-  }),
+  sourceBodyLimit(
+    MAX_SOURCE_FILES_BODY_BYTES,
+    "Source files exceed the 4MB JSON limit. Use an archive upload.",
+  ),
   folder.stageFiles,
 );
 const staticUploadAccess = {
@@ -318,11 +327,10 @@ r.post(
     mcpExcluded:
       "Send the source archive to the authenticated upload URL from folder/session outside JSON-RPC.",
   },
-  bodyLimit({
-    maxSize: SOURCE_UPLOAD.maxBytes,
-    onError: (c) =>
-      c.json({ error: `Upload exceeds the ${SOURCE_UPLOAD.maxBytes / 1_000_000}MB limit.`, code: "PAYLOAD_TOO_LARGE" }, 413),
-  }),
+  sourceBodyLimit(
+    SOURCE_UPLOAD.maxBytes,
+    `Upload exceeds the ${SOURCE_UPLOAD.maxBytes / 1_000_000}MB limit.`,
+  ),
   folder.uploadRelay,
 );
 

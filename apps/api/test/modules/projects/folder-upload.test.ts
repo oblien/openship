@@ -288,6 +288,10 @@ describe.each([false, true])("authenticated folder upload over HTTP (Cloud: %s)"
     expect(response.status).toBe(413);
     expect(await response.json()).toMatchObject({ code: "PAYLOAD_TOO_LARGE" });
     expect(await readdir(scratch)).toEqual([]);
+
+    // A client may fall back to the archive route immediately after the 413.
+    // The failed upload must not leave a half-closed socket in its pool.
+    expect((await open()).sessionId).toBeTruthy();
   });
 
   it("returns the safe Compose refusal through the actual folder scan route", async () => {
@@ -344,6 +348,7 @@ describe.each([false, true])("authenticated folder upload over HTTP (Cloud: %s)"
       body: new Uint8Array(),
     });
     expect(response.status).toBe(413);
+    expect(response.headers.get("connection")).toBe("close");
     expect(await response.json()).toMatchObject({ code: "PAYLOAD_TOO_LARGE" });
     const session = getFolderSession(target.sessionId)!;
     expect(session.uploaded).toBe(false);
