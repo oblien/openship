@@ -1904,24 +1904,21 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
 
     /**
      * Batch variant of findLatestByProject — one SQL round trip for
-     * N projects. Used by getHome to eliminate the N+1.
+     * N projects, with the same newest-first order. Used by getHome, the
+     * issue feed and the health watch.
      *
-     * Strategy: fetch all rows for the project set, then pick the
-     * newest per project in JS. Simpler than DISTINCT ON across
-     * drivers (pg, pglite) and correct because the project filter
-     * keeps the set small.
+     * DISTINCT ON picks the newest row in the database: deployment history
+     * is kept, so the project filter alone matches every past release along
+     * with its config snapshot.
      */
     async findLatestByProjects(projectIds: string[]): Promise<Map<string, Deployment>> {
       if (projectIds.length === 0) return new Map();
-      const rows = (await db.query.deployment.findMany({
-        where: inArray(deployment.projectId, projectIds),
-        orderBy: [desc(deployment.createdAt)],
-      })).map(codec.openDeployment);
-      const out = new Map<string, Deployment>();
-      for (const row of rows) {
-        if (!out.has(row.projectId)) out.set(row.projectId, row);
-      }
-      return out;
+      const rows = await db
+        .selectDistinctOn([deployment.projectId])
+        .from(deployment)
+        .where(inArray(deployment.projectId, projectIds))
+        .orderBy(deployment.projectId, desc(deployment.createdAt), desc(deployment.id));
+      return new Map(rows.map((row) => [row.projectId, codec.openDeployment(row)]));
     },
 
     /**
