@@ -1240,17 +1240,7 @@ describe("resolveProjectInfo", () => {
       expect(JSON.stringify(info.configDiagnostics)).not.toContain("SENTINEL");
     });
 
-    it("applies matched workspace overrides and reports only the missing app (#873)", async () => {
-      const tempDir = await repoWithConfig(
-        JSON.stringify({
-          monorepo: {
-            apps: [
-              { name: "web", rootDirectory: "./apps/web/", port: 8080 },
-              { name: "missing", rootDirectory: "apps/missing" },
-            ],
-          },
-        }),
-      );
+    async function scanWorkspace(tempDir: string) {
       await writeFile(
         join(tempDir, "package.json"),
         JSON.stringify({ name: "workspace", workspaces: ["apps/*"] }),
@@ -1267,12 +1257,75 @@ describe("resolveProjectInfo", () => {
         );
         await writeFile(join(tempDir, "apps", app, "package-lock.json"), "{}");
       }
-      const info = await resolveProjectInfo({ source: "local", path: tempDir });
+      return resolveProjectInfo({ source: "local", path: tempDir });
+    }
+
+    it("applies matched workspace overrides and reports only the missing app (#873)", async () => {
+      const tempDir = await repoWithConfig(
+        JSON.stringify({
+          monorepo: {
+            apps: [
+              { name: "web", rootDirectory: "./apps/web/", port: 8080 },
+              { name: "missing", rootDirectory: "apps/missing" },
+            ],
+          },
+        }),
+      );
+      const info = await scanWorkspace(tempDir);
       expect(info.projectType).toBe("monorepo");
       expect(info.monorepoApps).toHaveLength(2);
       expect(info.monorepoApps?.find((app) => app.rootDirectory === "apps/web")?.port).toBe(8080);
       expect(info.configDiagnostics?.warnings).toEqual([
         expect.stringMatching(/^monorepo\.apps\[1\]:/),
+      ]);
+    });
+
+    it("excludes workspace sub-apps declared in monorepo.exclude (#1758)", async () => {
+      const tempDir = await repoWithConfig(
+        JSON.stringify({
+          monorepo: {
+            exclude: ["./apps/admin/", "apps/missing"],
+            apps: [{ name: "admin", rootDirectory: "apps/admin", enabled: true }],
+          },
+        }),
+      );
+      const info = await scanWorkspace(tempDir);
+      expect(info.projectType).toBe("monorepo");
+      expect(info.monorepoApps).toHaveLength(1);
+      expect(info.monorepoApps?.[0]?.rootDirectory).toBe("apps/web");
+      expect(info.configDiagnostics?.warnings).toEqual([
+        expect.stringMatching(/^monorepo\.exclude\[1\]:.*did not match/),
+      ]);
+    });
+
+    it("excludes workspace sub-apps with enabled: false in monorepo.apps (#1758)", async () => {
+      const tempDir = await repoWithConfig(
+        JSON.stringify({
+          monorepo: {
+            apps: [
+              { rootDirectory: "apps/admin", enabled: false },
+            ],
+          },
+        }),
+      );
+      const info = await scanWorkspace(tempDir);
+      expect(info.projectType).toBe("monorepo");
+      expect(info.monorepoApps).toHaveLength(1);
+      expect(info.monorepoApps?.[0]?.rootDirectory).toBe("apps/web");
+    });
+
+    it("reports an empty workspace when every detected app is excluded", async () => {
+      const tempDir = await repoWithConfig(JSON.stringify({
+        monorepo: {
+          exclude: ["apps/web"],
+          apps: [{ rootDirectory: "apps/admin", enabled: false }],
+        },
+      }));
+
+      const info = await scanWorkspace(tempDir);
+      expect(info.monorepoApps).toEqual([]);
+      expect(info.configDiagnostics?.errors).toEqual([
+        expect.stringMatching(/all detected workspace apps/i),
       ]);
     });
 
