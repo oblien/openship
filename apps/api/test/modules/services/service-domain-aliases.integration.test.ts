@@ -31,14 +31,19 @@ beforeEach(() => {
   h.freeGate.mockReset().mockResolvedValue(undefined);
 });
 
-async function seed(apex = false) {
+async function seed(apex = false, cloud = false) {
   const actor = await seedOwner();
   const group = await repos.projectGroup.create({
     organizationId: actor.orgId,
     name: "Aliases",
     slug: actor.orgId,
   });
+  const workspace = cloud
+    ? await repos.cloudWorkspace.create({ organizationId: actor.orgId, name: "Managed Cloud" })
+    : null;
+  const server = workspace ? await repos.server.findByWorkspace(workspace.id, actor.orgId) : null;
   const project = await repos.project.create({
+    ...(workspace && { workspaceId: workspace.id, serverId: server!.id }),
     organizationId: actor.orgId,
     groupId: group.id,
     name: "Web",
@@ -84,6 +89,76 @@ async function seed(apex = false) {
     endpoints,
   };
 }
+
+describe("generated service aliases", () => {
+  async function seedAlias() {
+    const s = await seed(false, true);
+    const routes: ServicePublicEndpoint[] = [
+      ...s.endpoints, { port: 4000, domainType: "free", domain: s.primary.split(".")[0] },
+    ];
+    await updateService(s.ctx, s.project.id, s.service.id, { publicEndpoints: routes });
+    const applied = h.edge.mock.calls.at(-1)?.[1];
+    const { hostname } = applied.registers.find((r: { hostname: string }) => r.hostname !== s.primary);
+    // A successful deployment materializes a generated domain row.
+    const row = await repos.domain.create({
+      projectId: s.project.id, serviceId: s.service.id, hostname, targetPort: 4000,
+      domainType: "free", isPrimary: false, verified: true, status: "active",
+    });
+    const receipt = { removedHostnames: new Set([hostname]) };
+    h.edge.mockResolvedValue(receipt);
+    const retire = () => updateService(s.ctx, s.project.id, s.service.id, { publicEndpoints: s.endpoints });
+    return { ...s, routes, row, retire, receipt };
+  }
+
+  it("retires the released alias and preserves the verified domain on the same port", async () => {
+    const s = await seedAlias();
+    await s.retire();
+    expect(h.edge.mock.calls.at(-1)?.[1].removes).toContainEqual({ hostname: s.row.hostname, isCustomDomain: false });
+    expect(await repos.domain.findById(s.domain.id)).toEqual(s.domain);
+    expect(await repos.domain.findById(s.row.id)).toBeFalsy();
+  });
+
+  it("keeps the row when no managed binding confirmed its removal", async () => {
+    const s = await seedAlias();
+    h.edge.mockResolvedValueOnce(undefined);
+    await s.retire();
+    expect(await repos.domain.findById(s.row.id)).toBeTruthy();
+  });
+
+  it("keeps the row when Edge removal fails", async () => {
+    const s = await seedAlias();
+    h.edge.mockRejectedValueOnce(new Error("Edge temporarily unavailable"));
+    await s.retire();
+    expect(await repos.domain.findById(s.row.id)).toBeTruthy();
+  });
+
+  it("keeps the row when the service is paused", async () => {
+    const s = await seedAlias();
+    await updateService(s.ctx, s.project.id, s.service.id, { enabled: false });
+    expect(await repos.domain.findById(s.row.id)).toBeTruthy();
+  });
+
+  it("keeps the row if a newer edit restored the alias during Edge removal", async () => {
+    const s = await seedAlias();
+    h.edge.mockImplementationOnce(async () => {
+      await repos.service.update(s.service.id, { publicEndpoints: s.routes });
+      return s.receipt;
+    });
+    await s.retire();
+    expect((await repos.service.findById(s.service.id))?.publicEndpoints).toEqual(s.routes);
+    expect(await repos.domain.findById(s.row.id)).toBeTruthy();
+  });
+
+  it("keeps a row reassigned to the project during Edge removal", async () => {
+    const s = await seedAlias();
+    h.edge.mockImplementationOnce(async () => {
+      await repos.domain.update(s.row.id, { serviceId: null });
+      return s.receipt;
+    });
+    await s.retire();
+    expect(await repos.domain.findById(s.row.id)).toMatchObject({ serviceId: null });
+  });
+});
 
 describe("same-port service domains with real persistence", () => {
   it("allows redirects to a verified operator origin but refuses to redirect that origin", async () => {
