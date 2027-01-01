@@ -5,7 +5,7 @@ const domainRepo = vi.hoisted(() => ({
   findPendingVerification: vi.fn(),
   findPendingSsl: vi.fn(),
   findById: vi.fn(),
-  listByProject: vi.fn(),
+  listByProjects: vi.fn(),
 }));
 const projectRepo = vi.hoisted(() => ({
   findById: vi.fn(),
@@ -222,6 +222,8 @@ describe("bulk SSL renewal after a transient failure (#196)", () => {
   const row = (id: string, sslStatus = "error", days = 5) => ({
     id, projectId: "proj_1", hostname: `${id}.example.com`, sslStatus, sslExpiresAt: inDays(days),
   });
+  const listDomains = (rows: ReturnType<typeof row>[]) =>
+    domainRepo.listByProjects.mockResolvedValue(new Map([["proj_1", rows]]));
   beforeEach(() => {
     vi.clearAllMocks();
     projectRepo.listByOrganization.mockResolvedValue({ rows: [{ id: "proj_1", organizationId: "org_1" }], total: 1 });
@@ -232,7 +234,7 @@ describe("bulk SSL renewal after a transient failure (#196)", () => {
   });
 
   it("retries due errors while respecting certificate ownership and per-domain access", async () => {
-    domainRepo.listByProject.mockResolvedValue([
+    listDomains([
       row("active", "active"), row("retry"), row("fresh", "error", 60),
       { ...row("unissued"), sslExpiresAt: null }, row("external", "external"),
       row("manual", "active"), row("denied"), { ...row("observed", "active"), verified: false, status: "dns_unconfirmed" },
@@ -245,7 +247,7 @@ describe("bulk SSL renewal after a transient failure (#196)", () => {
   });
 
   it("reports an unverified provider result as failed instead of renewed", async () => {
-    domainRepo.listByProject.mockResolvedValue([row("active", "active")]);
+    listDomains([row("active", "active")]);
     ssl.manageDomainSsl.mockResolvedValue({ verified: false, reason: "missing" });
 
     const result = await renewOrgCerts(ctx);
@@ -253,8 +255,27 @@ describe("bulk SSL renewal after a transient failure (#196)", () => {
     expect(result).toMatchObject({ renewed: 0, results: [{ domain: "active.example.com", status: "failed" }] });
   });
 
+  it("reads the domains of a whole project page at once, in project order", async () => {
+    const projects = ["a", "foreign", "b", "empty"].map((id) => ({
+      id,
+      organizationId: id === "foreign" ? "org_2" : "org_1",
+    }));
+    projectRepo.listByOrganization.mockResolvedValue({ rows: projects, total: projects.length });
+    domainRepo.listByProjects.mockResolvedValue(
+      new Map([
+        ["b", [row("second")]],
+        ["a", [row("first")]],
+      ]),
+    );
+
+    const { results } = await renewOrgCerts(ctx);
+
+    expect(results.map(({ domain }) => domain)).toEqual(["first.example.com", "second.example.com"]);
+    expect(domainRepo.listByProjects.mock.calls).toEqual([[["a", "b", "empty"]]]);
+  });
+
   it("counts only active certificates in a mixed renewal batch", async () => {
-    domainRepo.listByProject.mockResolvedValue([
+    listDomains([
       row("issued", "active"),
       row("queued", "active"),
       row("missing", "active"),
