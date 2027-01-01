@@ -3459,6 +3459,10 @@ async function deployComposeServicesCore(
         pendingPreparedHostPortServiceIds.delete(svc.id);
         const previous = previousByServiceId.get(svc.id);
         serviceRuntimeConfig.previousContainerId = previous?.containerId ?? undefined;
+        // Install the hook before preparation. Docker keys staged cutover and
+        // volume bindings by the exact config object passed to activation.
+        serviceRuntimeConfig.beforeStart = (id) =>
+          attachLinkedNetworks(project.id, runtime, undefined, dep.id, [id]);
         // The first overlap scope is one independently replaceable service.
         // Larger cohorts retain their established stop/start and stack-readiness
         // ordering instead of assuming dependent services are already available.
@@ -3525,11 +3529,7 @@ async function deployComposeServicesCore(
             opts?.onArtifactActivationStart?.(svc.id);
             const result = await runtime.deployServiceWorkload(
               group,
-              {
-                ...(plan?.config ?? serviceRuntimeConfig),
-                // A consumer may exit on its very first DNS lookup.
-                beforeStart: (id) => attachLinkedNetworks(project.id, runtime, undefined, dep.id, [id]),
-              },
+              plan?.config ?? serviceRuntimeConfig,
               (entry: LogEntry) =>
                 onLog({
                   ...entry,

@@ -3020,6 +3020,10 @@ it("prepares private links for just the new Compose container before it starts",
   h.services = [{ ...h.services[0], exposed: false, customDomain: null, ports: [] }];
   h.previousServiceRows = [];
   const runtime = startingRuntime();
+  const prepare = vi.fn<NonNullable<MultiServiceRuntimeAdapter["prepareServiceWorkload"]>>(
+    async () => undefined,
+  );
+  runtime.prepareServiceWorkload = prepare;
   const { logger } = recordingLogger();
   const result = await deployComposeServices(project, dep, runtime, logger, {
     executor: { exec: vi.fn() } as unknown as CommandExecutor,
@@ -3028,6 +3032,8 @@ it("prepares private links for just the new Compose container before it starts",
   });
   expect(result.status).toBe("ready");
   const config = vi.mocked(runtime.deployServiceWorkload).mock.calls[0]![1];
+  // A copy would lose Docker's prepared volume bindings on replacement.
+  expect(config).toBe(prepare.mock.calls[0]![0]);
   const links = await import("@repo/platform/engine/modules/deployments/attach-linked-networks");
   const attach = vi.spyOn(links, "attachLinkedNetworks").mockResolvedValueOnce(undefined);
   try {
