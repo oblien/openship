@@ -42,19 +42,26 @@ Use the HTTPS ingestion origin alone. The SDK adds each signal path and the
 Keep the key in the API secret store. Never use an account administration token
 for ingestion or place server credentials in browser configuration.
 
-Export is off by default. The API checks its own runtime target, Cloud mode,
-deployment mode and enable flag before reading exporter credentials. Desktop,
-self-hosted and connected installations remain excluded. Changing
-`OPENSHIP_CLOUD_TARGET` cannot enable export. An invalid exporter configuration
-produces a local warning without disclosing credentials or stopping the API.
+Export is off by default. The API starts the exporter only when all four
+settings below match and the HTTPS origin, dataset and server key are valid.
 
-### Local SaaS tests
+| Setting | Required value |
+| --- | --- |
+| `OPENSHIP_TARGET` | `cloud-saas` |
+| `CLOUD_MODE` | `true` |
+| `DEPLOY_MODE` | `cloud` |
+| `OPENSHIP_BYTESMAP_ENABLED` | `true` |
 
-Use a separate test dataset and sending key. For `bun run dev:saas`, set
-`OPENSHIP_TARGET=local-saas` and `OPENSHIP_BYTESMAP_ENVIRONMENT=local-saas` in
-`apps/api/.env.saas`. The same Cloud mode, deployment mode and explicit enable
-flag above are required. A production label leaves local SaaS export off.
-For a disposable end-to-end test without a managed dataset, see Verification below.
+Desktop, self-hosted Docker and bare installations, and the `local-saas`
+development server skip exporter startup, even with working credentials.
+Connecting a local installation to Cloud through `OPENSHIP_CLOUD_TARGET`
+does not enable export. `OPENSHIP_BYTESMAP_ENVIRONMENT` labels exported
+records and cannot enable collection. The runtime checks these conditions
+before loading the SDK or starting a heartbeat.
+
+Keep the credentials in the hosted API's deployment environment. For isolated
+testing, the interoperability fixture launches a disposable `cloud-saas` API
+with a loopback receiver and temporary credentials. See Verification below.
 
 ## Collected signals
 
@@ -239,8 +246,9 @@ server, signs in a fixture user through Better Auth and exercises authenticated
 project reads, missing projects, validation failures and browser exception
 intake. Sixteen concurrent requests check authorization and platform spans.
 Each backend observation must be exported exactly once. The browser exception
-must be stored only in OpenShip. Cloud-disabled runs and local SaaS with a
-non-local label must export zero records.
+must be stored only in OpenShip. The test also starts eight excluded configurations with
+valid collector credentials and verifies zero exporter startups, zero requests
+to the receiver and zero stored events before exercising the hosted API.
 
 It writes `apps/api/test-results/bytesmap-interop.json` with the installed SDK
 version and removes its temporary resources. It never deploys a workload, uses

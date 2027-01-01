@@ -27,10 +27,9 @@ export function resolveBytesMapTelemetry(
   input: BytesMapTelemetryEnvironment,
   target: DashboardRuntimeTargetId,
 ): BytesMapTelemetryConfig | null {
-  // A copied production environment must never turn on export in dev:saas.
-  const localTest = target === "local-saas" && input.OPENSHIP_BYTESMAP_ENVIRONMENT === "local-saas";
+  // The destination and the telemetry environment label never grant permission to export.
   if (
-    (target !== "cloud-saas" && !localTest) ||
+    target !== "cloud-saas" ||
     input.CLOUD_MODE !== true ||
     input.DEPLOY_MODE !== "cloud" ||
     input.OPENSHIP_BYTESMAP_ENABLED !== true

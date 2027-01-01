@@ -37,7 +37,7 @@ try {
   errorReporter.setSink((events) => {
     observations.push(...events);
   });
-  await startCloudTelemetry();
+  const telemetry = await startCloudTelemetry();
   const ids: string[] = [];
   const operations = observePlatformOperations("deployments", {
     async deploy(
@@ -93,6 +93,7 @@ try {
   await writeFile(
     process.argv[2]!,
     JSON.stringify({
+      telemetryStarted: !!telemetry,
       traces: ids,
       requests: 40,
       failed: 4,

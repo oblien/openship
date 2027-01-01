@@ -157,25 +157,32 @@ describe("Cloud-only BytesMap telemetry configuration", () => {
     expect(() =>
       resolveBytesMapTelemetry({ ...base, OPENSHIP_BYTESMAP_POLL_MODE: "invalid" }, "cloud-saas"),
     ).toThrow(/poll mode/);
-    const disabled = {
-      ...base,
-      OPENSHIP_BYTESMAP_SAMPLE_RATE: "invalid-but-disabled",
-      get OPENSHIP_BYTESMAP_TOKEN(): string {
-        throw new Error("local credentials must not be read");
-      },
-    };
-    for (const target of ["local", "local-saas"] as const)
-      expect(resolveBytesMapTelemetry(disabled, target)).toBeNull();
-    const local = { ...base, OPENSHIP_BYTESMAP_ENVIRONMENT: "local-saas" };
-    expect(resolveBytesMapTelemetry(local, "local-saas")?.environment).toBe("local-saas");
-    expect(resolveBytesMapTelemetry(local, "local")).toBeNull();
-    expect(resolveBytesMapTelemetry({ ...local, DEPLOY_MODE: "desktop" }, "local-saas")).toBeNull();
+  });
+
+  it("ignores credentials and environment labels on every non-hosted target", () => {
+    for (const target of ["local", "local-saas"] as const) {
+      for (const label of [undefined, "production", "local-saas"]) {
+        const input = {
+          ...base,
+          OPENSHIP_BYTESMAP_ENVIRONMENT: label,
+          get OPENSHIP_BYTESMAP_TOKEN(): string {
+            throw new Error("local credentials must not be read");
+          },
+        };
+        expect(resolveBytesMapTelemetry(input, target)).toBeNull();
+      }
+    }
+  });
+
+  it("requires both Cloud flags and explicit enablement on the hosted target", () => {
     for (const mode of ["desktop", "docker", "bare", undefined])
       expect(resolveBytesMapTelemetry({ ...base, DEPLOY_MODE: mode }, "cloud-saas")).toBeNull();
-    expect(resolveBytesMapTelemetry({ ...base, CLOUD_MODE: false }, "cloud-saas")).toBeNull();
-    expect(
-      resolveBytesMapTelemetry({ ...base, OPENSHIP_BYTESMAP_ENABLED: false }, "cloud-saas"),
-    ).toBeNull();
+    for (const flag of [false, undefined]) {
+      expect(resolveBytesMapTelemetry({ ...base, CLOUD_MODE: flag }, "cloud-saas")).toBeNull();
+      expect(
+        resolveBytesMapTelemetry({ ...base, OPENSHIP_BYTESMAP_ENABLED: flag }, "cloud-saas"),
+      ).toBeNull();
+    }
   });
 
   it("refuses plaintext, URL credentials/paths/queries, malformed dataset IDs and invalid sampling", () => {

@@ -157,6 +157,7 @@ try {
     directory,
     { PATH: process.env.PATH, HOME: directory },
   );
+  let collectorRequests = 0;
   let compressedBatches = 0;
   tls = Bun.serve({
     hostname: "127.0.0.1",
@@ -166,6 +167,7 @@ try {
       const url = new URL(request.url);
       const path = url.pathname;
       if (!["/v1/traces", "/v1/logs"].includes(path)) return new Response(null, { status: 404 });
+      collectorRequests++;
       const encoding = request.headers.get("content-encoding");
       if (encoding === "gzip") compressedBatches++;
       const response = await fetch(`http://127.0.0.1:${publicPort}${path}${url.search}`, {
@@ -209,6 +211,7 @@ try {
     HOME: directory,
     NODE_ENV: "test",
     OPENSHIP_TARGET: "cloud-saas",
+    CLOUD_MODE: "true",
     OPENSHIP_CLOUD_TARGET: "local-saas",
     DEPLOY_MODE: "cloud",
     BETTER_AUTH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
@@ -220,24 +223,30 @@ try {
     OPENSHIP_BYTESMAP_TOKEN: credential.token,
     OPENSHIP_BYTESMAP_ENVIRONMENT: "test",
   };
-  await command(producer, root, { ...producerEnv, CLOUD_MODE: "false" });
-  await command(producer, root, {
-    ...producerEnv,
-    CLOUD_MODE: "true",
-    OPENSHIP_TARGET: "local-saas",
-  });
-  assert.equal(
-    (await host.events.search(actor, { id: dataset.id })).data.events.length,
-    0,
-    "Non-Cloud host exported telemetry",
-  );
-  await command(producer, root, {
-    ...producerEnv,
-    CLOUD_MODE: "true",
-    OPENSHIP_TARGET: "local-saas",
-    OPENSHIP_BYTESMAP_ENVIRONMENT: "local-saas",
-  });
+  // Exercise the real bootstrap with valid credentials in every case. A failed
+  // request must not be mistaken for a disabled exporter just because storage is empty.
+  const excluded = [
+    { CLOUD_MODE: "false" },
+    { OPENSHIP_BYTESMAP_ENABLED: "false" },
+    { DEPLOY_MODE: "bare" },
+    { DEPLOY_MODE: "docker" },
+    { DEPLOY_MODE: "desktop" },
+    { OPENSHIP_TARGET: "local", OPENSHIP_CLOUD_TARGET: "cloud-saas" },
+    { OPENSHIP_TARGET: "local-saas", OPENSHIP_BYTESMAP_ENVIRONMENT: "production" },
+    { OPENSHIP_TARGET: "local-saas", OPENSHIP_BYTESMAP_ENVIRONMENT: "local-saas" },
+  ];
+  for (const overrides of excluded) {
+    await command(producer, root, { ...producerEnv, ...overrides });
+    const result = await Bun.file(resultPath).json();
+    assert.equal(result.telemetryStarted, false, JSON.stringify(overrides));
+    assert.equal(collectorRequests, 0, JSON.stringify(overrides));
+  }
+  const excludedRequests = collectorRequests;
+  const excludedRecords = (await host.events.search(actor, { id: dataset.id })).data.events.length;
+  assert.equal(excludedRecords, 0, "Excluded runtime exported telemetry");
+  await command(producer, root, producerEnv);
   const produced = await Bun.file(resultPath).json();
+  assert.equal(produced.telemetryStarted, true);
   assert.equal(produced.auditIds.length, 36);
   assert.equal(produced.observations.length, 8);
   assert.ok(compressedBatches > 0, "Expected compressed OTLP through the real receiver");
@@ -445,7 +454,9 @@ try {
     distinctFailures: 4,
     existingChannelIdsMatched: true,
     verifiedPublishedPanels: panels.length,
-    localModeExportedRecords: 0,
+    excludedConfigurations: excluded.length,
+    excludedCollectorRequests: excludedRequests,
+    localModeExportedRecords: excludedRecords,
     originalSecretsRedacted: true,
     parentChildCorrelation: true,
     bytesmapSdkVersion: sdk.version,
