@@ -81,6 +81,7 @@ import {
   willNotifyFor,
   type WorkloadTarget,
 } from "@repo/platform/engine/modules/monitoring/incident.service";
+import { monitoringStopping } from "./poll-lifecycle";
 import { HEALTH_WATCH_JOB, SERVER_CONCURRENCY, healthWatchActive, isManagedServerIdle } from "./health-watch-policy";
 import {
   isProductionApplicationTarget,
@@ -648,6 +649,8 @@ async function sweepOnce(opts?: HealthSweepOptions): Promise<HealthWatchSummary>
     errors: 0,
   };
 
+  const interrupted = () => !opts?.currentOnly && monitoringStopping();
+  if (interrupted()) return { ...summary, interrupted: 1 };
   const base = getPlatform().target;
   const projects = opts?.organizationId
     ? (await repos.project.listByOrganization(opts.organizationId, { page: 1, perPage: 5000 })).rows
@@ -791,8 +794,12 @@ async function sweepOnce(opts?: HealthSweepOptions): Promise<HealthWatchSummary>
   }
 
   await mapWithLimit(sweptGroups, SERVER_CONCURRENCY, async (group) => {
-    await sweepServerGroup({ ...groupContext, group });
+    if (!interrupted()) await sweepServerGroup({ ...groupContext, group });
   });
+
+  // An incomplete pass cannot prove a missing workload was removed. Never
+  // reap incidents, clear baselines or renew event leases from a partial set.
+  if (interrupted()) return { ...summary, interrupted: 1 };
 
   if (filtered) {
     // Reaping below reasons over EVERY open incident against globally-populated
@@ -1230,6 +1237,7 @@ async function sweepServerGroup(ctx: GroupContext): Promise<void> {
       !handle.abandoned &&
       !ctx.currentOnly &&
       !ctx.filtered &&
+      !monitoringStopping() &&
       handle.runtime &&
       handle.appFailureTargets?.length
     ) {

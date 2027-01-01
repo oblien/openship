@@ -44,6 +44,7 @@
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { safeErrorMessage } from "@repo/core";
+import { beginMonitoringShutdown, monitoringStopping, __resetMonitoringShutdown } from "./poll-lifecycle";
 import { repos } from "@repo/db";
 import { resolveRouteStrategy } from "../../lib/upstream-url";
 import { activeDeploymentForProject } from "../../lib/active-deployment";
@@ -132,7 +133,6 @@ interface Subscription {
 }
 
 const SUBS = new Map<string, Subscription>();
-let closing = false;
 
 /** Timers must never be the reason the process can't exit. */
 function unref(timer: ReturnType<typeof setTimeout>): ReturnType<typeof setTimeout> {
@@ -150,7 +150,7 @@ function eventsEnabled(): boolean {
  * stands up an SSH bridge, and the poll tick must not pay for that.
  */
 export async function renewEventWatchers(groupKeys: readonly string[]): Promise<void> {
-  if (closing) return;
+  if (monitoringStopping()) return;
   if (!eventsEnabled()) {
     if (SUBS.size > 0) await stopAllContainerEventWatchers();
     return;
@@ -213,7 +213,7 @@ function armLease(sub: Subscription): void {
 
 /** Shutdown: drop every stream and hand its SSH connection back to the pool. */
 export async function stopAllContainerEventWatchers(opts: { closing?: boolean } = {}): Promise<void> {
-  if (opts.closing) closing = true;
+  if (opts.closing) beginMonitoringShutdown();
   for (const sub of [...SUBS.values()]) await teardown(sub, "shutdown");
 }
 
@@ -484,7 +484,7 @@ async function closeTransport(runtime: RuntimeAdapter | null, key: string): Prom
 
 /** Test seam: subscriptions are module state, and each test needs a clean slate. */
 export function __resetContainerEventWatchers(): void {
-  closing = false;
+  __resetMonitoringShutdown();
   for (const sub of SUBS.values()) {
     sub.closed = true;
     if (sub.debounce) clearTimeout(sub.debounce);

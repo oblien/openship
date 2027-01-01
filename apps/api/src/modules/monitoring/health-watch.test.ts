@@ -3202,3 +3202,29 @@ describe("application failure log monitoring", () => {
     expect(h.notifyApplicationFailure).toHaveBeenCalledTimes(2);
   });
 });
+
+it("drains active hosts on shutdown without stale-closing incidents from a partial fleet", async () => {
+  const { beginMonitoringShutdown, __resetMonitoringShutdown } =
+    await import("@repo/platform/engine/modules/monitoring/poll-lifecycle");
+  const { projectId, containerId } = seedApp({ serverId: "retiring" });
+  setState(containerId, "running", { health: "unhealthy" });
+  await confirm();
+  expect(openFor(projectId)).toHaveLength(1);
+  h.projects.length = 0;
+  for (let i = 0; i < 80; i++) seedApp({ serverId: "box-" + i });
+  h.disposed.mockClear();
+  h.renew.mockClear();
+  h.disposed.mockImplementationOnce(beginMonitoringShutdown);
+  try {
+    expect(await tick()).toMatchObject({ interrupted: 1 });
+    const admitted = h.disposed.mock.calls.length;
+    expect(admitted).toBeGreaterThan(0);
+    expect(admitted).toBeLessThanOrEqual(4);
+    expect(openFor(projectId)).toHaveLength(1);
+    expect(h.renew).not.toHaveBeenCalled();
+    expect(await tick()).toMatchObject({ interrupted: 1 });
+    expect(h.disposed).toHaveBeenCalledTimes(admitted);
+  } finally {
+    __resetMonitoringShutdown();
+  }
+});

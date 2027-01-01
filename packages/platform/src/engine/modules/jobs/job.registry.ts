@@ -30,6 +30,7 @@ import { scanInstanceUpdates } from "@repo/platform/engine/modules/updates/updat
 import { scanInstanceModules } from "@repo/platform/engine/modules/system/server-modules.service";
 import { scanInstanceContainers } from "@repo/platform/engine/modules/system/server-containers.service";
 import { runHealthWatch, pruneResolvedIncidents } from "@repo/platform/engine/modules/monitoring/health-watch";
+import { fleetPoll } from "../monitoring/poll-lifecycle";
 import { HEALTH_WATCH_JOB } from "../monitoring/health-watch-policy";
 import { runUsageSampleSweep } from "@repo/platform/engine/modules/monitoring/usage-sampler";
 import { runServerUsageSampleSweep } from "@repo/platform/engine/modules/monitoring/server-usage-sampler";
@@ -200,7 +201,7 @@ export const SYSTEM_JOB_DEFS: SystemJobDef[] = [
     // Docker and bare projects on connected and managed servers use the same
     // historical sampler. Desktop has no continuously running control plane.
     available: () => platform().target !== "desktop",
-    run: async () => runUsageSampleSweep(),
+    run: fleetPoll(() => runUsageSampleSweep()),
   },
   {
     key: "servers:usage-sample",
@@ -209,7 +210,7 @@ export const SYSTEM_JOB_DEFS: SystemJobDef[] = [
     // sessions to the same server in the same second. Same 5-minute bucket either way.
     defaultCron: "3-59/5 * * * *",
     available: () => platform().target !== "desktop",
-    run: async () => runServerUsageSampleSweep(),
+    run: fleetPoll(() => runServerUsageSampleSweep()),
   },
   {
     key: "analytics:retention-prune",
@@ -468,7 +469,7 @@ export const SYSTEM_JOB_DEFS: SystemJobDef[] = [
       const { stopAllContainerEventWatchers } = await import("../monitoring/container-events");
       await stopAllContainerEventWatchers();
     },
-    run: async () => runHealthWatch(),
+    run: fleetPoll(() => runHealthWatch()),
   },
   {
     key: "incidents:prune",

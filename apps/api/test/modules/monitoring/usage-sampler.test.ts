@@ -531,3 +531,22 @@ describe("default local server attribution", () => {
     expect(h.inserted[0]).toMatchObject({ projectId: "p-local", serverId: null });
   });
 });
+
+it("flushes completed samples and releases the active runtime without opening another on shutdown", async () => {
+  const { beginMonitoringShutdown, __resetMonitoringShutdown } =
+    await import("@repo/platform/engine/modules/monitoring/poll-lifecycle");
+  for (let i = 0; i < 80; i++) project("project-" + i, "server-" + i, "container-" + i);
+  h.liveContainers = [{ ...container("container-0", "app"), labels: {} }];
+  h.getUsage.mockImplementationOnce(async () => {
+    beginMonitoringShutdown();
+    return usage(2, 1);
+  });
+  try {
+    expect(await runUsageSampleSweep()).toMatchObject({ samples: 1, unreachable: 0 });
+    expect(h.resolveCalls).toBe(1);
+    expect(h.activeServers).toBe(0);
+    expect(h.inserted).toHaveLength(1);
+  } finally {
+    __resetMonitoringShutdown();
+  }
+});
