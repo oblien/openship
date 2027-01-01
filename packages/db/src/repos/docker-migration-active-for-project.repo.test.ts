@@ -397,4 +397,20 @@ describe("listForProject", () => {
     await addRun(ctx, { id: "other", status: "succeeded", projectId: "p9" });
     expect(await ctx.repo.listForProject("org1", "p1")).toEqual([]);
   });
+
+  it("leaves the session log out of polled lists and status lookups", async () => {
+    await addRun(ctx, { id: "live", status: "moving_data", projectId: "p1" });
+    await ctx.db.update(dockerMigrationRun).set({ logs: "x".repeat(256 * 1024) });
+
+    const rows = [
+      ...(await ctx.repo.listForProject("org1", "p1")),
+      ...(await ctx.repo.listForServer("org1", "srvA")),
+      await ctx.repo.findActiveForProject("p1"),
+      (await ctx.repo.findActiveForProjects(["p1"])).get("p1"),
+    ];
+    expect(rows.map((row) => row?.id)).toEqual(["live", "live", "live", "live"]);
+    for (const row of rows) expect(row).not.toHaveProperty("logs");
+    // The run's own page still replays it.
+    expect((await ctx.repo.findById("live"))?.logs).toHaveLength(256 * 1024);
+  });
 });

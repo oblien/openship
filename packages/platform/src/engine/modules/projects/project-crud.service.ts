@@ -23,7 +23,7 @@ import { activeDeploymentForProject, findActiveDeployment, listActiveServiceDepl
 import {
   repos,
   type Deployment,
-  type DockerMigrationRun,
+  type DockerMigrationRunSummary,
   type NewProject,
   type Project,
   type Server,
@@ -321,7 +321,7 @@ async function loadActiveMigration(projectId: string) {
 /** {@link loadActiveMigration} for a whole list — ONE statement for N projects, same rules. */
 async function loadActiveMigrations(
   projectIds: string[],
-): Promise<Map<string, DockerMigrationRun>> {
+): Promise<Map<string, DockerMigrationRunSummary>> {
   if (!MIGRATIONS_POSSIBLE) return new Map();
   try {
     return await repos.dockerMigrationRun.findActiveForProjects(projectIds);

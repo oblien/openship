@@ -257,6 +257,7 @@ export {
 export {
   createDockerMigrationRunRepo,
   type DockerMigrationRun,
+  type DockerMigrationRunSummary,
   type NewDockerMigrationRun,
   type DockerMigrationStatus,
 } from "./docker-migration.repo";
