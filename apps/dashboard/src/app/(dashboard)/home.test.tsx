@@ -1,3 +1,4 @@
+import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -5,12 +6,16 @@ const mocks = vi.hoisted(() => ({
   productView: vi.fn(),
   home: vi.fn(),
   billing: vi.fn(),
+  mailConsoleLoads: 0,
 }));
 vi.mock("@/lib/server/session", () => ({ getDeploymentInfoOrNull: mocks.deployment }));
 vi.mock("@/lib/server/product-view", () => ({ resolveRequestProductView: mocks.productView }));
 vi.mock("@/lib/server/api", () => ({ serverApi: { get: mocks.home } }));
 vi.mock("./billing/_components/billing-state", () => ({ getBillingPageState: mocks.billing }));
-vi.mock("./emails/_components/mail-console", () => ({ MailConsole: () => null }));
+vi.mock("./emails/_components/mail-console", () => {
+  mocks.mailConsoleLoads += 1;
+  return { MailConsole: () => null };
+});
 vi.mock("./DashboardHomeClient", () => ({ default: () => null }));
 
 import DashboardHome from "./page";
@@ -45,5 +50,14 @@ describe("dashboard home data boundary", () => {
     await DashboardHome();
     expect(mocks.home).not.toHaveBeenCalled();
     expect(mocks.billing).not.toHaveBeenCalled();
+  });
+
+  it("does not load the mail console until the mail home renders", async () => {
+    await DashboardHome();
+    expect(mocks.mailConsoleLoads).toBe(0);
+
+    mocks.productView.mockResolvedValue("mail");
+    renderToString(await DashboardHome());
+    await vi.waitFor(() => expect(mocks.mailConsoleLoads).toBe(1));
   });
 });
