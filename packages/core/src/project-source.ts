@@ -1,3 +1,4 @@
+import { splitImageTag } from "./image-ref";
 import { DEFAULT_GIT_PROVIDER, GIT_PROVIDERS } from "./git-providers";
 
 /**
@@ -241,18 +242,14 @@ export function validateImageReference(ref: string): string | null {
     }
   }
 
-  const lastSlash = nameAndTag.lastIndexOf("/");
-  const lastColon = nameAndTag.lastIndexOf(":");
-  const hasTag = lastColon > lastSlash;
-  const name = hasTag ? nameAndTag.slice(0, lastColon) : nameAndTag;
-  const tag = hasTag ? nameAndTag.slice(lastColon + 1) : null;
+  const { repo: name, tag } = splitImageTag(nameAndTag);
 
   if (!name)
     return `Container image reference ${JSON.stringify(ref)} is missing a repository name.`;
   if (name.length > MAX_IMAGE_NAME_LENGTH) {
     return `Container image repository name is too long (${name.length}; maximum ${MAX_IMAGE_NAME_LENGTH}).`;
   }
-  if (tag !== null) {
+  if (tag !== undefined) {
     if (!tag) return `Container image reference ${JSON.stringify(ref)} has an empty tag.`;
     if (tag.length > MAX_IMAGE_TAG_LENGTH || !IMAGE_TAG_RE.test(tag)) {
       return `Container image reference ${JSON.stringify(ref)} has an invalid tag; tags must be 1-${MAX_IMAGE_TAG_LENGTH} ASCII letters, digits, underscores, periods, or hyphens and cannot start with a period or hyphen.`;
@@ -479,14 +476,13 @@ export function renderReleaseImage(
     );
   }
 
-  const lastSlash = template.lastIndexOf("/");
-  const tagColon = template.lastIndexOf(":");
-  if (tagColon <= lastSlash) {
+  const { repo, tag: templateTag } = splitImageTag(template);
+  if (templateTag === undefined) {
     throw new Error(
       `Release image template ${JSON.stringify(template)} must put {version} or {tag} in an explicit image tag.`,
     );
   }
-  const tagStart = tagColon + 1;
+  const tagStart = repo.length + 1;
   for (const placeholder of ["{version}", "{tag}"] as const) {
     let at = template.indexOf(placeholder);
     while (at !== -1) {

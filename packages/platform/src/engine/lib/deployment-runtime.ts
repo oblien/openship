@@ -680,8 +680,8 @@ async function createPlatformForResolvedServer(
   runtimeMode: RuntimeMode,
   organizationId?: string,
 ): Promise<Platform> {
-  const resolveRegistryAuth = organizationId ? registryAuthResolver(organizationId) : undefined;
   const { id, executor, isLocal, ssh } = resolved;
+  const dockerOptions = () => runtimeMode === "docker" ? serverDockerOptions(resolved, organizationId) : undefined;
 
   // The auto-registered "This Server" row IS the OpenShip host (VPS /
   // server-host mode): local host executor, host docker socket (DooD),
@@ -692,10 +692,7 @@ async function createPlatformForResolvedServer(
       runtime: runtimeMode,
       executor,
       localHost: true,
-      docker:
-        runtimeMode === "docker"
-          ? { transport: "socket" as const, resolveRegistryAuth }
-          : undefined,
+      docker: dockerOptions(),
       nginx: edgeProviderOptions(),
       provisionLock: createProvisionLock("provision:local"),
     }));
@@ -711,15 +708,7 @@ async function createPlatformForResolvedServer(
       const { prepareRemoteSource } = await import("@repo/adapters");
       return prepareRemoteSource({ executor }, build, directory, logger);
     } } : {}) },
-    docker:
-      runtimeMode === "docker"
-        ? {
-            ...serverDockerTransport(resolved),
-            resolveRegistryAuth,
-            buildCacheBudgetBytes: serverBuildCacheBudget(id),
-            nativeBuilds: !env.CLOUD_MODE && process.env.OPENSHIP_DOCKER_BUILD_DRIVER === "docker",
-          }
-        : undefined,
+    docker: dockerOptions(),
     nginx: await resolveEdgeProviderOptions(resolved.server),
     // Serialize provisioning per target server, so concurrent deploys (across
     // projects / single-app + compose) never race apt/openresty/networks/state.
@@ -824,8 +813,7 @@ export async function createServerDockerRuntime(
 /**
  * The server's configured managed build-cache budget (null = automatic). Read on every collection,
  * not captured here, so a changed setting applies to the next build on a retained connection.
- * Only SSH runtimes use managed BuildKit caches; socket runtimes build with the host daemon's
- * native cache, so they never receive this option.
+ * Socket runtimes use the host daemon’s native cache and never receive this option.
  */
 function serverBuildCacheBudget(
   serverId: string | null | undefined,
@@ -842,30 +830,26 @@ function serverDockerTransport(target: Pick<ServerExecution, "executor" | "provi
   return toDockerSshTransport(target.ssh!, target.executor);
 }
 
+/** Deploy and inspect the same server with the same Docker transport and org-scoped registry. */
+function serverDockerOptions(target: ServerExecution, organizationId?: string): DockerConnectionOptions {
+  const resolveRegistryAuth = organizationId ? registryAuthResolver(organizationId) : undefined;
+  if (target.isLocal) return { transport: "socket", resolveRegistryAuth };
+  return {
+    ...serverDockerTransport(target),
+    resolveRegistryAuth,
+    buildCacheBudgetBytes: serverBuildCacheBudget(target.id),
+    nativeBuilds: !env.CLOUD_MODE && process.env.OPENSHIP_DOCKER_BUILD_DRIVER === "docker",
+  };
+}
+
 async function createDockerRuntimeForResolvedServer(
-  resolved: Pick<Awaited<ReturnType<typeof resolveServerExecutor>>, "id" | "executor" | "isLocal" | "ssh" | "provider">,
+  resolved: ServerExecution,
   organizationId: string,
 ): Promise<DockerRuntime> {
-  const { id, executor, isLocal } = resolved;
-  // Registry credentials for every pull this runtime makes, bound to THIS org. Injected
-  // rather than read from the host's docker config: it is the only source that works on
-  // every install shape, and binding the org here means no later call site can resolve
-  // another tenant's login (#581).
-  const resolveRegistryAuth = registryAuthResolver(organizationId);
-  // isLocal ("This Server") → the host daemon over the local/mounted socket
-  // (bare host, or DooD when the API is containerized) — no SSH bridge. Others
-  // → dockerode over the pooled SSH connection.
-  if (isLocal) {
-    return DockerRuntime.create({ transport: "socket", resolveRegistryAuth });
-  }
-  return createWithRetainedConnection(executor, () =>
-    DockerRuntime.create({
-      ...serverDockerTransport(resolved),
-      resolveRegistryAuth,
-      buildCacheBudgetBytes: serverBuildCacheBudget(id),
-      nativeBuilds: !env.CLOUD_MODE && process.env.OPENSHIP_DOCKER_BUILD_DRIVER === "docker",
-    }), resolved.provider && (() => resolved.provider!.dispose()),
-  );
+  const create = () => DockerRuntime.create(serverDockerOptions(resolved, organizationId));
+  if (resolved.isLocal) return create();
+  const { executor, provider } = resolved;
+  return createWithRetainedConnection(executor, create, provider && (() => provider.dispose()));
 }
 
 /**

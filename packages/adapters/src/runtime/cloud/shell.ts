@@ -1,3 +1,4 @@
+import { terminalWindowSize } from "@repo/contracts/terminal-window";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { PassThrough, Writable } from "node:stream";
 import { randomUUID } from "node:crypto";
@@ -11,8 +12,7 @@ import { CLOUD_TERMINAL_SHELL } from "./exec-framing";
 /** Shared provider PTY adapter for service and managed-server terminals. */
 export async function openCloudShell(rt: Runtime, opts?: ShellOptions, workspaceId?: string,
   recoveryRuntime: () => Promise<Runtime> = async () => rt): Promise<ShellSession> {
-  const cols = clampShellWindow(opts?.cols, 80, 1000);
-  const rows = clampShellWindow(opts?.rows, 24, 500);
+  const { cols, rows } = terminalWindowSize(opts?.cols, opts?.rows);
   const tracking = currentManagedCommandTracking();
   if (tracking && !workspaceId) throw new Error("Managed terminal is missing its server identity");
   const command: ManagedCommandRef = { workspaceId: workspaceId ?? "", marker: `openship-exec-${randomUUID()}:`, kind: "terminal" };
@@ -159,11 +159,8 @@ export async function openCloudShell(rt: Runtime, opts?: ShellOptions, workspace
       setWindow(c, r) {
         if (exit) return;
         try {
-          ws.resizeTerminal(
-            terminalId,
-            clampShellWindow(c, 80, 1000),
-            clampShellWindow(r, 24, 500),
-          );
+          const size = terminalWindowSize(c, r);
+          ws.resizeTerminal(terminalId, size.cols, size.rows);
         } catch (diagnosticFailure) {
           observeCaughtError(diagnosticFailure, "adapters/runtime/cloud/shell");
           void finish().catch((diagnosticFailure) => {
@@ -183,8 +180,4 @@ export async function openCloudShell(rt: Runtime, opts?: ShellOptions, workspace
     await finish();
     throw error;
   }
-}
-
-function clampShellWindow(value: number | undefined, fallback: number, max: number): number {
-  return Math.max(1, Math.min(max, Math.floor(Number.isFinite(value) ? value! : fallback)));
 }

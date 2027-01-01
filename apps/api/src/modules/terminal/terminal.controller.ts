@@ -31,14 +31,19 @@ import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics"
 import type { Context } from "hono";
 import { trackBackgroundWork } from "@repo/platform/engine/lib/background-work";
 import {
-  TERMINAL_SUBPROTOCOL_PREFIX as SUBPROTOCOL_PREFIX,
-  TERMINAL_RESUME_SUBPROTOCOL_PREFIX as RESUME_SUBPROTOCOL_PREFIX,
-  TERMINAL_COLS_MAX as COLS_MAX, TERMINAL_ROWS_MAX as ROWS_MAX,
-} from "@repo/contracts";
+  HEARTBEAT_INTERVAL_MS,
+  INITIAL_TERMINAL,
+  isAllowedOrigin,
+  openInitFailure,
+  parseTerminalControl,
+  sendControl,
+  terminalProtocols,
+  type TerminalErrorCode as ErrorCode,
+} from "../../lib/terminal-protocol";
 import { openServerShell } from "@repo/platform/engine/lib/server-execution";
 import { prepareCloudTerminal, cloudTerminalHandlers } from "../../lib/cloud/terminal-bridge";
 import { createProvisionLock } from "@repo/platform/engine/lib/provision-lock";
-import { env, trustedOrigins } from "@repo/platform/engine/config/env";
+import { env } from "@repo/platform/engine/config/env";
 import { upgradeWebSocket } from "../../lib/ws";
 import { repos } from "@repo/db";
 import type { ShellSession } from "@repo/adapters";
@@ -66,53 +71,8 @@ import {
   safeWsClose,
   safeShellWrite,
   safeShellClose,
+  type WSLike,
 } from "../../lib/terminal-helpers";
-
-// ─── Constants ──────────────────────────────────────────────────────────────
-
-const HEARTBEAT_INTERVAL_MS = 25_000;
-// Sane bounds applied client-side AND server-side - never trust the wire.
-const COLS_MIN = 1;
-const ROWS_MIN = 1;
-
-// ─── Helpers ────────────────────────────────────────────────────────────────
-
-function isAllowedOrigin(origin: string | null): boolean {
-  if (!origin) return false;
-  // Strict equality against the same allowlist used for CORS. We do NOT
-  // accept the API origin here because the WS is always opened from the
-  // dashboard origin in practice (and accepting any trustedOrigin would
-  // include the API itself, broadening the surface).
-  return trustedOrigins.includes(origin);
-}
-
-function clamp(n: number, min: number, max: number): number {
-  if (!Number.isFinite(n)) return min;
-  return Math.max(min, Math.min(max, Math.floor(n)));
-}
-
-interface ControlIn {
-  type: "resize" | "ping" | "close";
-  cols?: number;
-  rows?: number;
-}
-type ControlOut =
-  | { type: "ready"; sessionId: string; resumeToken: string; resumed: boolean }
-  | { type: "exit"; code: number | null; signal?: string }
-  | { type: "error"; code: ErrorCode; message: string }
-  | { type: "pong" };
-
-/** Wire-level error codes shipped to the client before close. */
-type ErrorCode =
-  | "ssh_auth"
-  | "ssh_connect"
-  | "server_not_found"
-  | "max_sessions"
-  | "idle_timeout"
-  | "session_cap"
-  | "resume_failed"
-  | "server_error";
-
 
 // ─── Ticket endpoint (POST /api/terminal/ticket) ────────────────────────────
 
@@ -169,19 +129,9 @@ export const terminalWsHandler = upgradeWebSocket(async (c) => {
   // ticket value `openship.terminal.v1+<token>` (required) and may also
   // see a `openship.terminal.resume+<resumeToken>` (optional — present
   // when the client is trying to reattach to a parked session).
-  const protocols = (c.req.header("sec-websocket-protocol") ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const tokenProto = protocols.find((p) => p.startsWith(SUBPROTOCOL_PREFIX));
-  const token = tokenProto ? tokenProto.slice(SUBPROTOCOL_PREFIX.length) : "";
+  const { tokenProto, token, resumeToken } = terminalProtocols(c.req.header("sec-websocket-protocol"));
   const ticket = token ? consumeTerminalTicket(token) : null;
   if (tokenProto && !ticket) return openInitFailure("ssh_auth", "Invalid or expired terminal ticket", 4401);
-
-  const resumeProto = protocols.find((p) => p.startsWith(RESUME_SUBPROTOCOL_PREFIX));
-  const resumeToken = resumeProto
-    ? resumeProto.slice(RESUME_SUBPROTOCOL_PREFIX.length)
-    : "";
 
   // ── 2b. Fallback: cookie-based session for desktop / same-origin ──────
   // Only used when no ticket was presented. Browsers WILL send cookies
@@ -290,13 +240,6 @@ export interface ConnState {
    * handler reads this to decide between park and full teardown.
    */
   userTerminated: boolean;
-}
-
-// Minimal duck-typed view of the WebSocket the @hono/node-ws handler hands us.
-interface WSLike {
-  send(data: string | ArrayBufferLike | Uint8Array): void;
-  close(code?: number, reason?: string): void;
-  readyState?: number;
 }
 
 function buildHandlers(ctx: HandshakeCtx) {
@@ -429,7 +372,7 @@ function buildHandlers(ctx: HandshakeCtx) {
         return;
       }
       try {
-        ({ shell, release } = await openServerShell(ctx.organizationId, ctx.serverId, { cols: 80, rows: 24, term: "xterm-256color" }));
+        ({ shell, release } = await openServerShell(ctx.organizationId, ctx.serverId, { ...INITIAL_TERMINAL }));
       } catch (err: any) {
         observeCaughtError(err, "api/modules/terminal/terminal.controller");
         await repos.terminalSession.close(auditId, { exitReason: "server_error" }).catch((diagnosticFailure) => {
@@ -532,12 +475,9 @@ function buildHandlers(ctx: HandshakeCtx) {
       // match the schema is silently dropped (no error frame; an attacker
       // shouldn't get feedback for malformed probes).
       if (typeof data === "string") {
-        let msg: ControlIn;
-        try { msg = JSON.parse(data); } catch { return; }
+        const msg = parseTerminalControl(data);
         if (msg?.type === "resize") {
-          const cols = clamp(Number(msg.cols), COLS_MIN, COLS_MAX);
-          const rows = clamp(Number(msg.rows), ROWS_MIN, ROWS_MAX);
-          state.shell.setWindow(cols, rows);
+          state.shell.setWindow(msg.cols, msg.rows);
           return;
         }
         if (msg?.type === "ping") {
@@ -689,30 +629,6 @@ async function teardownConnection(state: ConnState, reason: TerminalExitReason, 
       // startup also sweeps rows abandoned by a previous process.
     }
   }
-}
-
-// ─── Wire helpers ───────────────────────────────────────────────────────────
-
-function sendControl(ws: WSLike, msg: ControlOut): void {
-  safeWsSend(ws, JSON.stringify(msg));
-}
-
-/**
- * Build a no-op handler bundle that opens the WS only to immediately
- * send an error frame and close. Used when a handshake-time check fails
- * but we've already committed to the upgrade in upgradeWebSocket. The
- * application close code is in the 4xxx range (per RFC 6455 §7.4.2).
- */
-function openInitFailure(code: ErrorCode, message: string, closeCode: number) {
-  return {
-    onOpen(_evt: unknown, ws: WSLike) {
-      sendControl(ws, { type: "error", code, message });
-      safeWsClose(ws, closeCode, code);
-    },
-    onMessage() { /* drop */ },
-    onClose() { /* nothing to clean */ },
-    onError() { /* nothing to clean */ },
-  };
 }
 
 function classifySshError(err: any): ErrorCode {

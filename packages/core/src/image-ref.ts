@@ -125,11 +125,16 @@ export function registryConfigKeys(registry: string): string[] {
   return [host, `https://${host}`, `https://${host}/`, `${host}/`, `http://${host}`];
 }
 
+/** Split a repository and optional tag after digest handling. A registry port belongs to the repository. */
+export function splitImageTag(nameAndTag: string): { repo: string; tag?: string } {
+  const colon = nameAndTag.lastIndexOf(":");
+  return colon > nameAndTag.lastIndexOf("/")
+    ? { repo: nameAndTag.slice(0, colon), tag: nameAndTag.slice(colon + 1) }
+    : { repo: nameAndTag };
+}
+
 export function imageRepository(ref: string): string {
-  const withoutDigest = ref.trim().split("@")[0]!;
-  const colon = withoutDigest.lastIndexOf(":");
-  const slash = withoutDigest.lastIndexOf("/");
-  const name = colon > slash ? withoutDigest.slice(0, colon) : withoutDigest;
+  const { repo: name } = splitImageTag(ref.trim().split("@")[0]!);
   const host = explicitRegistry(name);
   const registry = host ? normalizeRegistryHost(host) : DOCKER_HUB_REGISTRY;
   let path = host ? name.slice(host.length + 1) : name;

@@ -191,6 +191,11 @@ export function resolveLocalDockerSocketPath(
   return resolveDockerContextSocket(env) ?? DEFAULT_DOCKER_SOCKET_PATH;
 }
 
+/** Socket and TCP use the Engine directly, even if the caller also supplied an executor. */
+export function usesRemoteDockerCommands(kind: DockerTransport["kind"] | undefined): boolean {
+  return kind === "ssh" || kind === "cloud";
+}
+
 export function resolveDockerTransport(opts?: DockerConnectionOptions): DockerTransport {
   if (opts?.transport === "cloud") {
     if (!opts.cloudConnection || !opts.executor) {

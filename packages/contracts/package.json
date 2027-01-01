@@ -10,6 +10,7 @@
     "./src/settings.ts"
   ],
   "exports": {
+    "./terminal-window": "./src/terminal-window.ts",
     "./managed-mail": "./src/managed-mail.ts",
     "./git-repo-list": "./src/git-repo-list.ts",
     ".": {

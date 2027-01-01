@@ -5,6 +5,7 @@ import {
   normalizeRegistryHost,
   registryConfigKeys,
   registryForImage,
+  splitImageTag,
 } from "./image-ref";
 
 /**
@@ -96,5 +97,14 @@ describe("registryConfigKeys", () => {
 
   it("normalizes its input first, so a typed URL still yields the right keys", () => {
     expect(registryConfigKeys("https://ghcr.io/")).toEqual(registryConfigKeys("ghcr.io"));
+  });
+});
+
+describe("splitImageTag", () => {
+  it("keeps registry ports and distinguishes a missing tag from an invalid empty tag", () => {
+    const repo = "registry.example:5000/team/app";
+    expect(splitImageTag(repo)).toEqual({ repo });
+    expect(splitImageTag(repo + ":release")).toEqual({ repo, tag: "release" });
+    expect(splitImageTag("app:")).toEqual({ repo: "app", tag: "" });
   });
 });

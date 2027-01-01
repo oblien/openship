@@ -1,11 +1,10 @@
+import { terminalWindowSize } from "@repo/contracts/terminal-window";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createReadStream } from "node:fs";
-import { mkdtemp, rm as fsRm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { posix } from "node:path";
 
-import { prepareSourceTarArgs, type TarTransferOptions } from "../archive";
+import type { TarTransferOptions } from "../archive";
 import type {
   CommandExecutor,
   FileStat,
@@ -19,12 +18,7 @@ import { fileStatOf } from "./file-stat";
 /** SSH_FX_NO_SUCH_FILE (draft-ietf-secsh-filexfer). */
 const SFTP_NO_SUCH_FILE = 2;
 import { logEntry, mkdirCommand, sq } from "./local-shell";
-import {
-  canUseRemoteRsync,
-  extractRemoteArchive,
-  packLocalArchive,
-  uploadFileWithRsync,
-} from "./remote-transfer";
+import { transferSourceArchive } from "./remote-transfer";
 import type { Client as SshClient, ClientChannel, SFTPWrapper } from "ssh2";
 import type { Readable, Duplex } from "node:stream";
 import {
@@ -36,21 +30,14 @@ import {
 } from "./ssh-client";
 import {
   commandForError,
+  sshAbortError,
   isSshExecRequestError,
   SshDisconnectedError,
   SshExecRequestError,
 } from "./errors";
-import { TRANSFER_EXCLUDES, formatBytes } from "@repo/core";
+import { formatBytes } from "@repo/core";
 
-/**
- * `dirname` for a path on the TARGET box, which is Linux — so always POSIX,
- * never the control plane's native separators. A backslash reaching SSH is an
- * ordinary filename character there: the file lands in the login shell's cwd
- * under that literal name instead of the directory it was meant to name.
- *
- * The plain `join` above is the other namespace — LOCAL staging paths under
- * tmpdir, where native separators are correct.
- */
+/** The remote filesystem uses POSIX separators even on a Windows client. */
 const remoteDirname = posix.dirname;
 
 /** File operations are small control-plane payloads (state, vhosts, app
@@ -77,21 +64,6 @@ const SFTP_UPLOAD_REWIND_BYTES = SFTP_UPLOAD_BUFFER_BYTES + SFTP_WRITE_CHUNK_BYT
  */
 function tagExecRequestError(error: Error): Error {
   return error.message === "Unable to exec" ? new SshExecRequestError(error) : error;
-}
-
-function abortError(operation: string, signal: AbortSignal): Error {
-  const reason = signal.reason;
-  const suffix = reason instanceof Error && reason.message ? `: ${reason.message}` : "";
-  const error = new Error(`SSH ${operation} cancelled${suffix}`);
-  error.name = "AbortError";
-  return error;
-}
-
-/** Clamp a window dimension to a sane range to avoid garbage values
- *  reaching ssh2.Client.shell() / channel.setWindow(). */
-function clampWindow(value: number | undefined, fallback: number, min: number, max: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  return Math.max(min, Math.min(max, Math.floor(value)));
 }
 
 /**
@@ -131,7 +103,7 @@ export class SshExecutor implements CommandExecutor {
   }
 
   runWithAbortSignal<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
-    if (signal.aborted) return Promise.reject(abortError("operation", signal));
+    if (signal.aborted) return Promise.reject(sshAbortError("operation", signal));
     return this.abortScope.run(signal, async () => {
       this.throwIfAborted("operation");
       return fn();
@@ -143,7 +115,7 @@ export class SshExecutor implements CommandExecutor {
   }
 
   private throwIfAborted(operation: string, signal = this.operationSignal()): void {
-    if (signal?.aborted) throw abortError(operation, signal);
+    if (signal?.aborted) throw sshAbortError(operation, signal);
   }
 
   private resolvedSignal(explicit?: AbortSignal): AbortSignal | undefined {
@@ -169,7 +141,7 @@ export class SshExecutor implements CommandExecutor {
         signal.removeEventListener("abort", onAbort);
         act();
       };
-      const onAbort = () => finish(() => reject(abortError("connection", signal)));
+      const onAbort = () => finish(() => reject(sshAbortError("connection", signal)));
       signal.addEventListener("abort", onAbort, { once: true });
       if (signal.aborted) {
         onAbort();
@@ -394,7 +366,7 @@ export class SshExecutor implements CommandExecutor {
         void this.forceResetTransport(client, error).then(settle, settle);
       };
       const abort = (error: Error) => terminate(error);
-      const onSignalAbort = () => terminate(abortError("SFTP channel open", signal!));
+      const onSignalAbort = () => terminate(sshAbortError("SFTP channel open", signal!));
       const timer = setTimeout(
         () => terminate(new Error(`SFTP channel open timed out after ${SFTP_OPERATION_TIMEOUT_MS}ms`)),
         SFTP_OPERATION_TIMEOUT_MS,
@@ -581,7 +553,7 @@ export class SshExecutor implements CommandExecutor {
         void quiesce.then(settle, settle);
       };
       const abort = (err: Error) => terminate(err);
-      const onSignalAbort = () => terminate(abortError("command", signal!));
+      const onSignalAbort = () => terminate(sshAbortError("command", signal!));
       this.inflight.add(abort);
       signal?.addEventListener("abort", onSignalAbort, { once: true });
       if (signal?.aborted) {
@@ -700,7 +672,7 @@ export class SshExecutor implements CommandExecutor {
       // of silently resolving `code ?? 1` (truncated output). Callers treat the
       // throw as a real failure; the manager can reconnect/re-drive.
       const abort = (err: Error) => terminate(err, false);
-      const onSignalAbort = () => terminate(abortError("streaming command", signal!), true);
+      const onSignalAbort = () => terminate(sshAbortError("streaming command", signal!), true);
       this.inflight.add(abort);
       signal?.addEventListener("abort", onSignalAbort, { once: true });
 
@@ -804,7 +776,7 @@ export class SshExecutor implements CommandExecutor {
         void this.quiesceSftp(client, sftp, error).then(settle, settle);
       };
       const abort = (error: Error) => terminate(error);
-      const onSignalAbort = () => terminate(abortError(operation, signal!));
+      const onSignalAbort = () => terminate(sshAbortError(operation, signal!));
       const timer = setTimeout(
         () => terminate(new Error(`${operation} timed out after ${SFTP_OPERATION_TIMEOUT_MS}ms`)),
         SFTP_OPERATION_TIMEOUT_MS,
@@ -981,7 +953,7 @@ export class SshExecutor implements CommandExecutor {
             observeCaughtError(diagnosticFailure, "adapters/system/ssh-executor"); /* channel already closed */ }
           reject(error);
         });
-        const onAbort = () => abort(abortError("stdin command", signal!));
+        const onAbort = () => abort(sshAbortError("stdin command", signal!));
         this.inflight.add(abort);
         body.on("error", abort);
         signal?.addEventListener("abort", onAbort, { once: true });
@@ -1035,8 +1007,7 @@ export class SshExecutor implements CommandExecutor {
    */
   async openShell(opts?: ShellOptions): Promise<ShellSession> {
     const client = await this.connect();
-    const cols = clampWindow(opts?.cols, 80, 1, 1000);
-    const rows = clampWindow(opts?.rows, 24, 1, 500);
+    const { cols, rows } = terminalWindowSize(opts?.cols, opts?.rows);
     const term = opts?.term || "xterm-256color";
 
     const channel = await new Promise<import("ssh2").ClientChannel>(
@@ -1073,9 +1044,8 @@ export class SshExecutor implements CommandExecutor {
       stdout: channel,
       stderr: channel.stderr,
       setWindow: (c: number, r: number) => {
-        const sc = clampWindow(c, 80, 1, 1000);
-        const sr = clampWindow(r, 24, 1, 500);
-        try { channel.setWindow(sr, sc, 0, 0); } catch (diagnosticFailure) {
+        const size = terminalWindowSize(c, r);
+        try { channel.setWindow(size.rows, size.cols, 0, 0); } catch (diagnosticFailure) {
           observeCaughtError(diagnosticFailure, "adapters/system/ssh-executor"); /* channel may be closing */ }
       },
       close: (_signal?: string) => {
@@ -1201,46 +1171,15 @@ export class SshExecutor implements CommandExecutor {
     onLog?: (log: LogEntry) => void,
     options?: TarTransferOptions,
   ): Promise<void> {
-    // Pack the tree into ONE archive, upload that single file, verify + extract.
-    // Transport: rsync (fast + resumable) when the toolchain allows; otherwise
-    // ssh2 SFTP, made stall-proof + resumable on our side.
-    const deps = { config: this.config, hasRemoteCommand: (c: string) => this.hasRemoteCommand(c) };
-    const excludes = options?.excludes ?? [...TRANSFER_EXCLUDES];
-    const { args: tarArgs, cleanup: cleanupTarList } = await prepareSourceTarArgs(localPath, {
-      ...options,
-      excludes,
-    });
-    const tmpLocalDir = await mkdtemp(join(tmpdir(), "openship-xfer-"));
-    const localArchive = join(tmpLocalDir, "context.tar.gz");
-    // Sibling of the destination dir so it lands on the same filesystem.
-    const remoteArchive = `${remotePath}.openship-xfer.tar.gz`;
-
-    try {
-      onLog?.(logEntry("Packing source into a single archive..."));
-      await packLocalArchive(tarArgs, localArchive);
-      const totalBytes = (await stat(localArchive)).size;
-      await this.exec(`mkdir -p ${sq(remoteDirname(remoteArchive))}`);
-
-      const rsync = await canUseRemoteRsync(deps);
-      if (rsync.ok) {
-        onLog?.(logEntry(`Uploading ${formatBytes(totalBytes)} archive via rsync (resumable)...`));
-        await uploadFileWithRsync(localArchive, remoteArchive, deps, onLog);
-      } else {
-        onLog?.(
-          logEntry(`Uploading ${formatBytes(totalBytes)} archive via SFTP (resumable) — ${rsync.reason}.`),
-        );
-        await this.sftpUploadResumable(localArchive, remoteArchive, totalBytes, onLog);
-      }
-
-      await extractRemoteArchive((command) => this.exec(command), remoteArchive, remotePath, totalBytes, onLog);
-    } finally {
-      await cleanupTarList().catch((diagnosticFailure) => {
-        observeCaughtError(diagnosticFailure, "adapters/system/ssh-executor");
-      });
-      await fsRm(tmpLocalDir, { recursive: true, force: true }).catch((diagnosticFailure) => {
-        observeCaughtError(diagnosticFailure, "adapters/system/ssh-executor");
-      });
-    }
+    return transferSourceArchive(localPath, remotePath, {
+      config: this.config,
+      exec: command => this.exec(command),
+      hasRemoteCommand: command => this.hasRemoteCommand(command),
+      fallback: (local, remote, bytes, reason) => {
+        onLog?.(logEntry(`Uploading ${formatBytes(bytes)} archive via SFTP (resumable) — ${reason}.`));
+        return this.sftpUploadResumable(local, remote, bytes, onLog);
+      },
+    }, onLog, options);
   }
 
   private async hasRemoteCommand(command: string): Promise<boolean> {
