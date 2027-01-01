@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
+import { request } from "node:http";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -99,17 +100,19 @@ async function open(name?: string) {
   return target;
 }
 
+function chunkedBody(bytes: Buffer) {
+  return Readable.toWeb(
+    Readable.from(
+      (function* () {
+        for (let offset = 0; offset < bytes.length; offset += 64 * 1024)
+          yield bytes.subarray(offset, offset + 64 * 1024);
+      })(),
+    ),
+  );
+}
+
 function upload(target: FolderSessionResult, bytes = archive, chunked = false, account = owner) {
-  const body = chunked
-    ? Readable.toWeb(
-        Readable.from(
-          (function* () {
-            for (let offset = 0; offset < bytes.length; offset += 64 * 1024)
-              yield bytes.subarray(offset, offset + 64 * 1024);
-          })(),
-        ),
-      )
-    : new Blob([new Uint8Array(bytes)]);
+  const body = chunked ? chunkedBody(bytes) : new Blob([new Uint8Array(bytes)]);
   return fetch(target.upload.absoluteUrl, {
     method: "POST",
     headers: { ...account.auth, ...target.upload.headers },
@@ -280,14 +283,46 @@ describe.each([false, true])("authenticated folder upload over HTTP (Cloud: %s)"
     expect(await readdir(scratch)).toEqual([]);
   });
 
-  it("rejects JSON source above its body limit before creating a session", async () => {
-    const response = await fetch(`${origin}/api/projects/folder/files`, {
-      method: "POST", headers: { ...owner.auth, "Content-Type": "application/json" },
-      body: JSON.stringify({ files: { "index.html": "x".repeat(4_000_000) } }),
+  it.each([
+    { size: 4_000_000, chunked: false },
+    { size: 12_000_000, chunked: false },
+    { size: 12_000_000, chunked: true },
+  ])(
+    "returns 413 during an oversized upload and allows immediate archive fallback (%j)",
+    async ({ size, chunked }) => {
+      const json = JSON.stringify({ files: { "index.html": "x".repeat(size) } });
+      const response = await fetch(`${origin}/api/projects/folder/files`, {
+        method: "POST",
+        headers: { ...owner.auth, "Content-Type": "application/json" },
+        body: chunked ? chunkedBody(Buffer.from(json)) : json,
+        duplex: "half",
+      } as RequestInit);
+      expect(response.status).toBe(413);
+      expect(response.headers.get("connection")).toBe("close");
+      expect(await response.json()).toMatchObject({ code: "PAYLOAD_TOO_LARGE" });
+      expect(await readdir(scratch)).toEqual([]);
+      expect((await open()).sessionId).toBeTruthy();
+    },
+  );
+
+  it("delivers the full 413 even when the uploader stops sending mid-request", async () => {
+    const upload = request(`${origin}/api/projects/folder/files`, {
+      method: "POST",
+      headers: { ...owner.auth, "Content-Type": "application/json", "Content-Length": "4000001" },
+      signal: AbortSignal.timeout(5_000),
     });
-    expect(response.status).toBe(413);
-    expect(await response.json()).toMatchObject({ code: "PAYLOAD_TOO_LARGE" });
-    expect(await readdir(scratch)).toEqual([]);
+    try {
+      const pending = once(upload, "response");
+      upload.write("{");
+      const [response] = await pending;
+      expect(response.statusCode).toBe(413);
+      let body = "";
+      for await (const chunk of response) body += chunk;
+      expect(JSON.parse(body)).toMatchObject({ code: "PAYLOAD_TOO_LARGE" });
+      expect(await readdir(scratch)).toEqual([]);
+    } finally {
+      upload.destroy();
+    }
   });
 
   it("returns the safe Compose refusal through the actual folder scan route", async () => {
@@ -344,6 +379,7 @@ describe.each([false, true])("authenticated folder upload over HTTP (Cloud: %s)"
       body: new Uint8Array(),
     });
     expect(response.status).toBe(413);
+    expect(response.headers.get("connection")).toBe("close");
     expect(await response.json()).toMatchObject({ code: "PAYLOAD_TOO_LARGE" });
     const session = getFolderSession(target.sessionId)!;
     expect(session.uploaded).toBe(false);

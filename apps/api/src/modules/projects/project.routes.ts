@@ -12,6 +12,7 @@
  * local handler. See lib/cloud/project-router.ts.
  */
 
+import type { HttpBindings } from "@hono/node-server";
 import { Hono } from "hono";
 import { SOURCE_UPLOAD } from "@repo/core";
 import {
@@ -224,6 +225,61 @@ r.get(
  * `session` returns an authenticated upload target for private source staging.
  * Builds transfer that source to the selected connected or managed server. The
  * binary /folder/upload route is excluded from MCP; /folder/files accepts JSON. */
+// An early 413 can race a client still writing the request. Read and discard
+// in-flight bytes for at most 500 ms or one JSON upload limit. The adapter's
+// incoming stream also covers chunked requests whose web reader Hono holds.
+function drainRejectedSource(incoming: HttpBindings["incoming"]): Promise<void> {
+  return new Promise((resolve) => {
+    let remaining = MAX_SOURCE_FILES_BODY_BYTES;
+    function finish() {
+      clearTimeout(timer);
+      incoming.off("data", discard);
+      incoming.off("end", finish);
+      incoming.off("close", finish);
+      resolve();
+    }
+    function discard(chunk: Buffer) {
+      remaining -= chunk.length;
+      if (remaining <= 0) {
+        incoming.pause();
+        finish();
+      }
+    }
+    const timer = setTimeout(finish, 500);
+    incoming.once("end", finish);
+    incoming.once("close", finish);
+    incoming.on("data", discard);
+    incoming.resume();
+  });
+}
+
+function sourceBodyLimit(maxSize: number, error: string) {
+  const payload = new TextEncoder().encode(JSON.stringify({ error, code: "PAYLOAD_TOO_LARGE" }));
+  return bodyLimit({
+    maxSize,
+    onError(c) {
+      const incoming = (c.env as HttpBindings | undefined)?.incoming;
+      // Content-Length lets the client finish reading the error immediately.
+      // End the stream separately so the HTTP adapter doesn't close the socket
+      // mid-write (EPIPE) or reuse it for the next archive session.
+      const response = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          controller.enqueue(payload);
+          if (incoming && !incoming.complete && !incoming.destroyed) {
+            await drainRejectedSource(incoming);
+          }
+          if (controller.desiredSize !== null) controller.close();
+        },
+      });
+      return c.body(response, 413, {
+        "Content-Type": "application/json",
+        "Content-Length": String(payload.byteLength),
+        Connection: "close",
+      });
+    },
+  });
+}
+
 // Session, upload and scan share the same path on SaaS and self-hosted installs.
 r.post(
   "/folder/files",
@@ -239,10 +295,10 @@ r.post(
         "Stage source code directly through MCP or HTTP without Git or a separate uploader. Send files as an object mapping relative POSIX paths to UTF-8 contents (4MB maximum JSON body). Returns an already-uploaded sessionId; continue with folder/scan, projects/ensure (gitProvider:'upload', uploadSessionId, explicit projectId), then deployments/build/access. A credential limited to its own projects must create the project first and pass projectId. For larger trees or binary files use folder/session and an authenticated archive upload. No controller filesystem paths are accepted.",
     },
   },
-  bodyLimit({
-    maxSize: MAX_SOURCE_FILES_BODY_BYTES,
-    onError: (c) => c.json({ error: "Source files exceed the 4MB JSON limit. Use an archive upload.", code: "PAYLOAD_TOO_LARGE" }, 413),
-  }),
+  sourceBodyLimit(
+    MAX_SOURCE_FILES_BODY_BYTES,
+    "Source files exceed the 4MB JSON limit. Use an archive upload.",
+  ),
   folder.stageFiles,
 );
 const staticUploadAccess = {
@@ -318,11 +374,10 @@ r.post(
     mcpExcluded:
       "Send the source archive to the authenticated upload URL from folder/session outside JSON-RPC.",
   },
-  bodyLimit({
-    maxSize: SOURCE_UPLOAD.maxBytes,
-    onError: (c) =>
-      c.json({ error: `Upload exceeds the ${SOURCE_UPLOAD.maxBytes / 1_000_000}MB limit.`, code: "PAYLOAD_TOO_LARGE" }, 413),
-  }),
+  sourceBodyLimit(
+    SOURCE_UPLOAD.maxBytes,
+    `Upload exceeds the ${SOURCE_UPLOAD.maxBytes / 1_000_000}MB limit.`,
+  ),
   folder.uploadRelay,
 );
 
