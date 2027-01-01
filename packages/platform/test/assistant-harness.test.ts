@@ -7,6 +7,7 @@ const exec = promisify(execFile);
 import type { AssistantProvider } from "@repo/contracts";
 import {
   assistantEnvironment,
+  inspectHarness,
   probeHarness,
   writeHarnessWrapper,
 } from "../src/engine/modules/assistant/harness-policy";
@@ -76,12 +77,17 @@ async function invokeWrapper(
 }
 
 test("a missing local CLI distinguishes the API container from the Docker host", async () => {
-  vi.stubEnv("DEPLOY_MODE", "docker");
+  vi.stubEnv("DEPLOY_MODE", "bare");
+  vi.stubEnv("OPENSHIP_IN_CONTAINER", "true");
   try {
     const docker = await probeHarness("codex", "", {});
     expect(docker.available).toBe(false);
     expect(docker.issue).toContain("API container");
     expect(docker.issue).toContain("Docker host");
+
+    const remote = await inspectHarness("codex", undefined, vi.fn());
+    expect(remote.issue).toContain("assistant host");
+    expect(remote.issue).not.toContain("API container");
   } finally {
     vi.unstubAllEnvs();
   }
