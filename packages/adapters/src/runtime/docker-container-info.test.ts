@@ -16,6 +16,19 @@ describe("Docker container information normalization", () => {
     expect(sample.exitCode).toBeNull();
     expect(sample.restartCount).toBe(0);
   });
+  it.each([
+    [0, 0, 130_000],
+    [1, 0, undefined],
+    [0, 1, undefined],
+    [0, undefined, undefined],
+  ])("bounds the wait for a post-pause probe (streak %s, exit %s)", (FailingStreak, exit, expected) => {
+    const sample = stabilitySampleFromDockerInspect({
+      State: { Status: "running", Health: { Status: "unhealthy", FailingStreak, Log: exit === undefined ? [] : [{ ExitCode: exit }] } },
+      Config: { Healthcheck: { Interval: 120e9, Timeout: 10e9 } },
+    } as Dockerode.ContainerInspectInfo);
+    expect(sample.pendingProbeMs).toBe(expected);
+  });
+
   it("prefers Openship's loopback publish and preserves one mapping per container port", () => {
     expect(
       dockerPublishedPortInfo([

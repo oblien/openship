@@ -17,11 +17,19 @@ export function stabilitySampleFromDockerInspect(data: Dockerode.ContainerInspec
   }
   const rawHealth = (data.State?.Health?.Status ?? "").toLowerCase().trim();
   const health = rawHealth === "healthy" || rawHealth === "unhealthy" || rawHealth === "starting" ? rawHealth : null;
+  // Pausing closes Docker's monitor and sets unhealthy without a failed probe.
+  // On resume it waits a full interval. Docker durations are ns; both defaults are 30s.
+  const evidence = data.State?.Health;
+  const check = data.Config?.Healthcheck;
+  const pendingProbeMs = health === "unhealthy" && evidence?.FailingStreak === 0 && evidence.Log?.at(-1)?.ExitCode === 0
+    ? ((check?.Interval || 30_000_000_000) + (check?.Timeout || 30_000_000_000)) / 1e6
+    : undefined;
   return {
     state,
     exitCode: typeof data.State?.ExitCode === "number" ? data.State.ExitCode : null,
     restartCount: typeof data.RestartCount === "number" ? data.RestartCount : 0,
     health,
+    pendingProbeMs,
     errorLine: data.State?.Error?.trim() ? data.State.Error.trim() : null,
     oomKilled: data.State?.OOMKilled === true,
     restartPolicy: data.HostConfig?.RestartPolicy?.Name ?? null,

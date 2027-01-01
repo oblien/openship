@@ -1197,6 +1197,35 @@ describe("alert volume", () => {
     expect(openFor(projectId)[0]?.kind).toBe("down");
   });
 
+  it("waits for the first post-pause probe without announcing an outage or recovery", async () => {
+    const { containerId } = seedApp();
+    setState(containerId, "running", { health: "unhealthy", pendingProbeMs: 130_000 });
+    expect((await tick()).indeterminate).toBe(1);
+    expect((await tick({ afterMs: 119_000 })).indeterminate).toBe(1);
+    setState(containerId, "running", { health: "healthy" });
+    expect((await tick()).indeterminate).toBe(0);
+    expect(emitted("service.unhealthy")).toHaveLength(0);
+  });
+
+  it("confirms a stuck health monitor without renewing grace on every sweep", async () => {
+    const { containerId } = seedApp();
+    setState(containerId, "running", { health: "unhealthy", pendingProbeMs: 130_000 });
+    await tick();
+    await tick({ afterMs: 90_000 });
+    await tick({ afterMs: 45_000 });
+    await tick();
+    expect(emitted("service.unhealthy")).toHaveLength(1);
+  });
+
+  it("does not defer a real failure during the probe window", async () => {
+    const { containerId } = seedApp();
+    setState(containerId, "running", { health: "unhealthy", pendingProbeMs: 130_000 });
+    await tick();
+    setState(containerId, "running", { health: "unhealthy" });
+    await confirm();
+    expect(emitted("service.unhealthy")).toHaveLength(1);
+  });
+
   it("stays quiet when another process wins the same escalation", async () => {
     const { projectId, containerId } = seedApp();
 
