@@ -86,6 +86,48 @@ describe("project routes on a managed server", () => {
     expect(h.routes.set).not.toHaveBeenCalled();
     expect(h.workspace.network.getFirewall).not.toHaveBeenCalled();
   });
+  it.each([true, false])(
+    "blocks publication with host ingress off even if Edge lists the port (split=%s)",
+    async (separated) => {
+      const network = h.workspace.network;
+      network.getFirewall.mockResolvedValue({
+        revision: 5,
+        private_ports: [3000],
+        edge_separated: separated,
+        edge_port_ranges: [{ start: 3000, end: 3000 }],
+      });
+      network.get.mockResolvedValue({ public_access: false });
+
+      await expect(h.infra.registerRoute(route)).rejects.toThrow("Edge access");
+      expect(network.addFirewallRule).not.toHaveBeenCalled();
+      expect(h.executor.writeFile).not.toHaveBeenCalled();
+      expect(h.pages.create).not.toHaveBeenCalled();
+      expect(h.routes.set).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps a blocked VM closed during redeploy and route edits", async () => {
+    await h.infra.registerRoute(route);
+    h.routes.set.mockClear();
+    const network = h.workspace.network;
+    network.addFirewallRule.mockClear();
+    network.get.mockResolvedValue({ public_access: false });
+
+    await expect(h.infra.registerRoute(route)).rejects.toThrow("Edge access");
+    await expect(
+      h.infra.setDomainRoutes(route.domain, {
+        routes: [
+          {
+            match: { path: "/", type: "prefix" },
+            action: { kind: "proxy", vm: h.workspaceId, port: 3000 },
+          },
+        ],
+      }),
+    ).rejects.toThrow("Edge access");
+    expect(network.addFirewallRule).not.toHaveBeenCalled();
+    expect(h.routes.set).not.toHaveBeenCalled();
+  });
+
   it("respects an existing Edge range even with no private rule", async () => {
     h.workspace.network.getFirewall.mockResolvedValue({
       private_ports: [],

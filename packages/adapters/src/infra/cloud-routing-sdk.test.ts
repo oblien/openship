@@ -72,6 +72,14 @@ it.each([301, 302, 307, 308])("sends canonical redirect intent through the real 
   expect(requests.some(url => url.pathname === "/workspace")).toBe(false);
 });
 
+it("rejects a blocked host through the SDK before any provider mutation", async () => {
+  h.workspace.network.get.mockResolvedValueOnce({ public_access: false, ingress_ports: [3000] });
+  await expect(
+    provider.registerRoute({ domain: hostname, targetUrl: "http://127.0.0.1:3000", tls: true }),
+  ).rejects.toMatchObject({ code: "CLOUD_EDGE_INGRESS_UNAVAILABLE" });
+  expect(writes).toEqual([]);
+});
+
 it("reuses the owned Page through the SDK after routes become a compiled table", async () => {
   for (let i = 0; i < 2; i++)
     await provider.registerRoute({ domain: hostname, targetUrl: "http://127.0.0.1:3000", tls: true });
