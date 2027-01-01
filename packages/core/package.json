@@ -4,6 +4,11 @@
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
+  "sideEffects": [
+    "./src/diagnostics/node.ts",
+    "./src/package-manager/entry.ts",
+    "./src/runtime-config.ts"
+  ],
   "exports": {
     "./cloudflare-worker": "./src/providers/cloudflare/worker-id.ts",
     "./bounded-response": "./src/bounded-response.ts",
