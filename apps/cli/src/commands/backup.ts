@@ -57,8 +57,8 @@ function retentionValue(value: string | undefined, label: string): number | unde
 
 function toInt(v: string | undefined, label: string): number | undefined {
   if (v === undefined) return undefined;
-  const n = Number.parseInt(v, 10);
-  if (!Number.isFinite(n)) throw new Error(`${label} must be an integer`);
+  const n = Number(v);
+  if (!/^\d+$/.test(v) || !Number.isSafeInteger(n)) throw new Error(`${label} must be an integer`);
   return n;
 }
 
