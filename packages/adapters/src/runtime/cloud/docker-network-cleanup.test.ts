@@ -149,3 +149,46 @@ describe("Cloud project network cleanup", () => {
     expect(f.removeByName).not.toHaveBeenCalled();
   });
 });
+
+describe("Cloud linked service startup", () => {
+  it.each(["ready", "foreign", "absent", "wrong-name"] as const)(
+    "reuses a verified private network without reacquiring the server lock (%s)",
+    async (state) => {
+      const lock = { run: vi.fn(() => { throw new Error("recursive server lock"); }) };
+      const connect = vi.fn();
+      const createNetwork = vi.fn();
+      const inspect = vi.fn(async () => {
+        if (state === "absent") throw Object.assign(new Error("network missing"), { statusCode: 404 });
+        return {
+          Id: networkId,
+          Name: state === "wrong-name" ? "unrelated" : networkName,
+          Labels: { "openship.project": state === "foreign" ? "other" : projectId },
+        };
+      });
+      const runtime = Object.create(CloudDockerRuntime.prototype) as CloudDockerRuntime;
+      Object.assign(runtime, {
+        projectId, options: { provisionLock: lock }, provisionLock: lock,
+        _docker: {
+          getContainer: () => ({ inspect: async () => ({ Config: { Labels: { "openship.project": projectId } } }) }),
+          getNetwork: (ref: string) => ({ inspect, connect: ref === networkId ? connect : undefined }),
+          createNetwork,
+        },
+      });
+      const attach = runtime.joinServiceGroupContainers(
+        "retained-slug", [{ containerId: "c".repeat(64), aliases: ["source"] }],
+        { strict: true, existingOnly: true },
+      );
+      if (state === "ready") {
+        await expect(attach).resolves.toBeUndefined();
+        expect(connect).toHaveBeenCalledOnce();
+      } else {
+        await expect(attach).rejects.toThrow(
+          state === "foreign" ? /another project/ : state === "absent" ? /network missing/ : /Cannot verify/,
+        );
+        expect(connect).not.toHaveBeenCalled();
+      }
+      expect(lock.run).not.toHaveBeenCalled();
+      expect(createNetwork).not.toHaveBeenCalled();
+    },
+  );
+});

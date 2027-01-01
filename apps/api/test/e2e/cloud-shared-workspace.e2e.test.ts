@@ -26,6 +26,7 @@ import {
   appConfigHostPath,
   writeAppConfigFile,
 } from "@repo/platform/engine/modules/deployments/compose/app-config-host";
+import { attachLinkedNetworks } from "@repo/platform/engine/modules/deployments/attach-linked-networks";
 import * as serviceContainer from "@repo/platform/engine/modules/services/service-container";
 import {
   ensureSharedServiceNetwork,
@@ -614,8 +615,10 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
     // the temporary platform it resolved for the source service.
     const dispose = vi.spyOn(deploymentTarget, "disposePlatform").mockImplementation(() => {});
     const alias = sharedServiceAlias(targetService.id);
+    const linkId = `conn_${tag}`;
+    const consumerProject = (await repos.project.findById(b.projectId))!;
     try {
-      await ensureSharedServiceNetwork(source, targetService.id, b, deployment.id);
+      await ensureSharedServiceNetwork(source, targetService.id, b, { deploymentId: deployment.id });
       expect(sourceRuntime).toHaveBeenCalledWith(
         source,
         expect.objectContaining({ id: deployment.id }),
@@ -630,6 +633,17 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
         (await local.docker.getContainer(bId).inspect()).NetworkSettings.Networks,
       ).not.toHaveProperty(`openship-${alias}`);
 
+      // Exercise the real hook, including source resolution under the same server
+      // lock. Attaching directly to a network here misses a nested lock deadlock.
+      for (const id of [a.projectId, b.projectId]) {
+        await db.update(schema.project).set({ workspaceId: ownerWorkspaceId }).where(eq(schema.project.id, id));
+      }
+      await repos.project.setActiveDeployment(a.projectId, deployment.id);
+      await db.insert(schema.projectConnection).values({
+        id: linkId, organizationId, sourceProjectId: a.projectId, sourceServiceId: targetService.id,
+        targetProjectId: b.projectId, outputId: "api", envKey: "PRIVATE_API_URL", mode: "internal",
+        usesPrivateNetwork: true,
+      });
       // An application that needs its dependency at process startup gets no retry.
       const linked: MultiServiceDeployConfig = {
         ...configA,
@@ -645,12 +659,7 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
           "-ec",
           `wget -T 2 -qO- http://${alias}:8080 > /startup && exec sleep 60`,
         ],
-        beforeStart: async (id) => {
-          await b.attachToExternalNetworks(b.projectId, [`openship-${alias}`], [], {
-            onlyContainerIds: [id],
-            strict: true,
-          });
-        },
+        beforeStart: (id) => attachLinkedNetworks(b.projectId, b, undefined, undefined, [id]),
       };
       const consumer = await b.deployServiceWorkload(groupB, linked);
       const candidate = local.docker.getContainer(consumer.containerId);
@@ -688,6 +697,11 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
         statusCode: 404,
       });
     } finally {
+      await repos.projectConnection.delete(linkId);
+      await repos.project.setActiveDeployment(a.projectId, source.activeDeploymentId);
+      for (const project of [source, consumerProject]) {
+        await db.update(schema.project).set({ workspaceId: project.workspaceId }).where(eq(schema.project.id, project.id));
+      }
       await a.leaveServiceGroupContainers(alias, [aId]);
       await a.removeNetwork(alias);
       sourceRuntime.mockRestore();

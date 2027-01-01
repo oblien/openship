@@ -6092,8 +6092,17 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
    * All services in a compose project share this network and can
    * reach each other by service name as hostname.
    */
-  async ensureNetwork(slug: string, signal?: AbortSignal): Promise<string> {
+  async ensureNetwork(slug: string, signal?: AbortSignal, existingOnly = false): Promise<string> {
     const networkName = `openship-${slug}`;
+    // A linked consumer starts under the workspace lock. Resolving a provisioned
+    // network must never wait on that lock again, even if the network disappeared.
+    if (existingOnly) {
+      signal?.throwIfAborted();
+      const network = await this.docker.getNetwork(networkName).inspect();
+      if (network.Name !== networkName || !network.Id)
+        throw new Error("Cannot verify the private service network");
+      return network.Id;
+    }
     // list-then-create is check-then-act: two concurrent deploys for the same
     // slug would both miss and both create, yielding two networks with the same
     // name (Docker allows it) and ambiguous name lookups. Serialize per server.
@@ -6151,10 +6160,10 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
   async joinServiceGroupContainers(
     slug: string,
     members: Array<{ containerId: string; aliases: string[] }>,
-    options?: { strict?: boolean },
+    options?: { strict?: boolean; existingOnly?: boolean },
   ): Promise<void> {
     if (members.length === 0) return;
-    const networkId = await this.ensureNetwork(slug);
+    const networkId = await this.ensureNetwork(slug, undefined, options?.existingOnly);
     const network = this.docker.getNetwork(networkId);
     for (const m of members) {
       if (!m.containerId) continue;

@@ -192,8 +192,8 @@ export class CloudDockerRuntime extends DockerRuntime {
       }
     }
   }
-  override async ensureNetwork(slug: string, signal?: AbortSignal) {
-    const id = await super.ensureNetwork(slug, signal);
+  override async ensureNetwork(...args: Parameters<DockerRuntime["ensureNetwork"]>) {
+    const id = await super.ensureNetwork(...args);
     const info = await this.docker.getNetwork(id).inspect();
     if (info.Labels?.["openship.project"] !== this.projectId)
       throw new AppError("Network belongs to another project", 409, "CLOUD_NETWORK_CONFLICT");
