@@ -9,6 +9,7 @@ import {
   SINGLE_APP_SERVICE_KEY,
   RESOURCE_BUCKET_MINUTES,
   type NewResourceUsage,
+  type Project,
 } from "@repo/db";
 import { safeErrorMessage } from "@repo/core";
 import type { RuntimeAdapter } from "@repo/adapters";
@@ -26,6 +27,7 @@ import {
   type UsagePart,
   type UsageServiceConfig,
 } from "./usage-targets";
+import { env } from "../../config/env";
 import { isManagedServerIdle } from "./health-watch-policy";
 import { watchGroupKey } from "@repo/platform/engine/modules/monitoring/health-watch";
 
@@ -120,6 +122,23 @@ async function targetsForGroup(
   return targets;
 }
 
+/** Check non-server bindings before looking up the organization's local server. */
+function isLocalSampleCandidate(project: Project, meta: DeploymentMeta): boolean {
+  if (env.CLOUD_MODE) return false;
+  if (meta.clusterId || meta.managedWorkspaceId || meta.managedServer) return false;
+  if (meta.deployTarget && meta.deployTarget !== "local") return false;
+  // A deployment may still say "local" after a project has been rebound.
+  // Apply the same durable binding checks as the server Activity query.
+  return !(
+    project.workspaceId ||
+    project.clusterId ||
+    project.awsRelease ||
+    project.cloudflareRelease ||
+    project.providerImport ||
+    project.staticPublisherKey
+  );
+}
+
 /**
  * Sample every project's running containers into `resource_usage`.
  *
@@ -143,6 +162,17 @@ export async function runUsageSampleSweep(): Promise<UsageSampleSummary> {
   const deployments = await repos.deployment.findManyById(active.map((p) => p.activeDeploymentId!));
 
   const serviceMap = await repos.service.listByProjects(active.map((project) => project.id));
+  const localServerIds = new Map<string, string | null>();
+  const localServerIdFor = async (organizationId: string): Promise<string | null> => {
+    if (localServerIds.has(organizationId)) return localServerIds.get(organizationId)!;
+    const local = await repos.server.findLocal(organizationId).catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "platform/engine/modules/monitoring/usage-sampler");
+      return undefined;
+    });
+    const id = local && local.workspaceId == null && local.purpose === "deployment" ? local.id : null;
+    localServerIds.set(organizationId, id);
+    return id;
+  };
   const groups = new Map<string, Candidate[]>();
   for (const p of active) {
     const candidate = deployments.get(p.activeDeploymentId!);
@@ -156,14 +186,21 @@ export async function runUsageSampleSweep(): Promise<UsageSampleSummary> {
       continue;
     }
     const config = await loadUsageServiceConfig(p.id, dep.id, serviceMap.get(p.id) ?? []);
-    for (const { part, meta } of usageRuntimeParts(
-      (dep.meta ?? {}) as DeploymentMeta,
-      config.services.length,
-    )) {
+    const snapshot = (dep.meta ?? {}) as DeploymentMeta;
+    // Match activeServerBinding's handling of empty snapshot IDs. A project
+    // may already be pinned to This Server, or have moved to a different host.
+    let serverId = snapshot.serverId || null;
+    if (!serverId && isLocalSampleCandidate(p, snapshot)) {
+      const localId = await localServerIdFor(dep.organizationId);
+      if (p.serverId == null || p.serverId === localId) serverId = localId;
+    }
+    for (const { part, meta } of usageRuntimeParts(snapshot, config.services.length)) {
       const key = JSON.stringify([
-        watchGroupKey(meta.serverId ?? null, dep.organizationId),
+        watchGroupKey(serverId, dep.organizationId),
         meta.runtimeMode ?? "docker",
         meta.managedServer?.projectId ?? null,
+        meta.deployTarget === "cluster" || meta.clusterId ? (meta.clusterId ?? "__cluster__") : null,
+        meta.managedWorkspaceId ?? (meta.deployTarget === "cloud" ? "__cloud__" : null),
       ]);
       const list = groups.get(key) ?? [];
       list.push({
@@ -171,7 +208,7 @@ export async function runUsageSampleSweep(): Promise<UsageSampleSummary> {
         slug: p.slug,
         name: p.name,
         organizationId: dep.organizationId,
-        serverId: meta.serverId ?? null,
+        serverId,
         deploymentId: dep.id,
         deploymentContainerId: dep.containerId,
         meta,

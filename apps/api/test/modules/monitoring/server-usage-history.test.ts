@@ -25,11 +25,19 @@ beforeAll(async () => {
   const { userId } = await seedOrg();
   await db.insert(schema.member).values({ id: "reader", userId, organizationId, role: "restricted" });
   ctx = { organizationId, userId, role: "restricted", scopeMode: "fixed" } as ExecutionContext;
-  await db.insert(schema.servers).values(["s1", "s2"].map(id => ({ id, organizationId, sshHost: id + ".example.test" })));
+  await db.insert(schema.servers).values([
+    ...["s1", "s2"].map(id => ({ id, organizationId, sshHost: id + ".example.test" })),
+    { id: "s_local", organizationId, sshHost: "127.0.0.1", isLocal: true },
+  ]);
   for (const [id, name] of [["p1", "shop"], ["p2", "secret"]] as const) {
     const project = await seedProject(organizationId, { id, name, serverId: "s1" });
     await setActive(project.id, (await seedDeployment(project)).id);
   }
+  const localProject = await seedProject(organizationId, { id: "p_local", name: "local-app", serverId: null });
+  await setActive(
+    localProject.id,
+    (await seedDeployment(localProject, { meta: { deployTarget: "local", runtimeMode: "docker" } })).id,
+  );
   for (const [resourceType, resourceId] of [["server", "s1"], ["project", "p1"]] as const) {
     await repos.resourceGrant.upsert({ organizationId, userId, resourceType, resourceId, permissions: ["read"], grantedByUserId: owner });
   }
@@ -157,5 +165,33 @@ describe("getServerUsageHistory", () => {
   it("returns no buckets for an inverted range", async () => {
     const { buckets } = await getServerUsageHistory(ctx, "s1", { from: range.to, to: range.from });
     expect(buckets).toEqual([]);
+  });
+
+  it("includes default-local projects on the isLocal server without leaking them onto remote servers", async () => {
+    await db.insert(schema.serverUsage).values([
+      host(BASE, { serverId: "s_local" }),
+      host(BASE, { serverId: "s1" }),
+    ]);
+    await repos.resourceUsage.insertSamples([
+      { ...app(BASE, "p_local", 80, 600), serverId: "s_local" },
+      // Unknown-placement NULL rows and other-server rows must never be guessed onto the host.
+      { ...app(BASE + 5, "p_local", 120, 900), serverId: null },
+      { ...app(BASE, "p1", 40, 200), serverId: "s2" },
+    ]);
+    await db.insert(schema.serverUsage).values([host(BASE + 5, { serverId: "s_local" })]);
+
+    const localHistory = await getServerUsageHistory(ownerCtx, "s_local", range);
+    expect(localHistory.projects).toEqual([{ id: "p_local", name: "local-app" }]);
+    expect(localHistory.buckets[0]).toMatchObject({
+      hasData: true,
+      projects: [{ id: "p_local", cpuPercent: 20, memoryMb: 600 }],
+      otherCpuPercent: 30,
+      otherMemoryMb: 3400,
+    });
+    expect(localHistory.buckets[1]?.projects).toEqual([]);
+
+    const remoteHistory = await getServerUsageHistory(ownerCtx, "s1", range);
+    expect(remoteHistory.projects.map((p) => p.id).sort()).toEqual(["p1", "p2"]);
+    expect(remoteHistory.buckets[0]?.projects).toEqual([]);
   });
 });
