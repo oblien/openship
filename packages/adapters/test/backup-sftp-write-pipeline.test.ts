@@ -1,5 +1,5 @@
 import { incrementalBackupStorage } from "@repo/core";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import { Server, utils, type Connection, type SFTPWrapper } from "ssh2";
@@ -151,4 +151,64 @@ it("pipelines short, out-of-order verification reads on the same connection as t
       expect(incrementalBackupStorage(repaired)!.chunks[0].key).toContain(`/${run}/blocks/`);
     }
   });
+});
+
+/** Answers reads out of order and with less than was asked for. */
+function serveReads(
+  remote: () => Buffer,
+  seen: { waiting: number; most: number; furthest: number },
+) {
+  return (sftp: SFTPWrapper) => {
+    sftp.on("READ", (id, _handle, offset, length) => {
+      seen.most = Math.max(seen.most, ++seen.waiting);
+      seen.furthest = Math.max(seen.furthest, offset);
+      setTimeout(
+        () => {
+          seen.waiting--;
+          try {
+            if (offset >= remote().length) sftp.status(id, STATUS_CODE.EOF);
+            else sftp.data(id, remote().subarray(offset, offset + Math.min(length, 20 * 1024)));
+          } catch {
+            // The client hangs up once it has the whole object.
+          }
+        },
+        (offset / RANGE) % 2 ? 2 : 10,
+      );
+    });
+  };
+}
+const RANGE = 32 * 1024;
+
+it("keeps several reads in flight while a restore downloads, and delivers them in order", async () => {
+  const seen = { waiting: 0, most: 0, furthest: 0 };
+  let remote: Buffer = Buffer.alloc(0);
+  await withServer(
+    serveReads(() => remote, seen),
+    async (destination) => {
+      for (const size of [0, 1, RANGE - 1, RANGE, RANGE + 1, 4 * 1024 * 1024 + 7]) {
+        remote = randomBytes(size);
+        const chunks: Buffer[] = [];
+        for await (const chunk of await destination.get("snapshot.gz")) chunks.push(chunk);
+        expect(Buffer.concat(chunks).equals(remote)).toBe(true);
+      }
+    },
+  );
+  expect(seen.most).toBeGreaterThan(16);
+});
+
+it("stops requesting a restore download that nobody is reading", async () => {
+  const seen = { waiting: 0, most: 0, furthest: 0 };
+  const remote = Buffer.alloc(16 * 1024 * 1024);
+  await withServer(
+    serveReads(() => remote, seen),
+    async (destination) => {
+      const unread = await destination.get("snapshot.gz");
+      await expect
+        .poll(() => seen.furthest > 0 && seen.waiting === 0, { timeout: 10_000 })
+        .toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(seen.furthest).toBeLessThan(4 * 1024 * 1024);
+      unread.destroy();
+    },
+  );
 });
