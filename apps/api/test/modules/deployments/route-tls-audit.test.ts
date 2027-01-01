@@ -21,7 +21,7 @@ const activeCert: SslResult = {
   domain: hostname,
   verified: true,
   issuer: "Let's Encrypt",
-  expiresAt: "2027-01-01T00:00:00.000Z",
+  expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
 };
 const route: PlannedRouteDomain = {
   hostname,
