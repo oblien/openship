@@ -394,12 +394,72 @@ export function createNotificationDefaultRepo(db: Database) {
 
 // ─── notification_delivery repo ──────────────────────────────────────────────
 
+type PendingNotification = Omit<NewNotificationDelivery, "id" | "createdAt">;
+const BACKUP_EMAIL_LIMIT = 25;
+
+function deliveryKey(key: string, data: PendingNotification) {
+  return `nde_${createHash("sha256").update(JSON.stringify([data.organizationId, key, data.userId, data.channelId])).digest("hex")}`;
+}
+
 export function createNotificationDeliveryRepo(db: Database) {
   return {
     /** One delivery per verified source event, recipient and channel, including retries. */
-    async createOnce(key: string, data: Omit<NewNotificationDelivery, "id" | "createdAt">): Promise<void> {
-      const id = `nde_${createHash("sha256").update(JSON.stringify([data.organizationId, key, data.userId, data.channelId])).digest("hex")}`;
-      await db.insert(notificationDelivery).values({ id, ...data }).onConflictDoNothing();
+    async createOnce(key: string, data: PendingNotification): Promise<void> {
+      await db.insert(notificationDelivery).values({ id: deliveryKey(key, data), ...data }).onConflictDoNothing();
+    },
+
+    /** Send the first scheduled access failure immediately. Subsequent targets
+     * for the same day, reason and destination share a bounded hourly email.
+     * Each target keeps its daily key, even when it is a member of a summary. */
+    async queueBackupAccessEmail(key: string, group: string, data: PendingNotification & { payload: Record<string, unknown> }): Promise<void> {
+      const { userId, organizationId, channelId } = data;
+      if (!channelId || data.channelKind !== "email" || data.category !== "backup.failed") throw new Error("Invalid backup channel");
+      const id = deliveryKey(key, data);
+      const incident = deliveryKey(group, data);
+      const d = notificationDelivery;
+      await db.transaction(async tx => {
+        // A channel exists before its first notice. Serialize concurrent producers
+        // there, then lock the candidate against the delivery worker's claim.
+        const [channel] = await tx.select({ id: notificationChannel.id }).from(notificationChannel).where(and(
+          eq(notificationChannel.id, channelId), eq(notificationChannel.userId, userId),
+          eq(notificationChannel.kind, "email"), eq(notificationChannel.enabled, true), eq(notificationChannel.verified, true),
+        )).for("no key update");
+        if (!channel) return;
+        // The queue and all workers use the database clock, including at the hour boundary.
+        const due = sql`date_trunc('hour', NOW(), 'UTC') + INTERVAL '1 hour'`;
+        const duplicate = sql<boolean>`(${d.id} = ${id} OR COALESCE(jsonb_exists(${d.payload}->'scheduledBackupDigest', ${id}), false))`;
+        const [previous] = await tx.select({
+          id: d.id, payload: d.payload, status: d.status, attempts: d.attempts, duplicate,
+          sameHour: sql<boolean>`${d.nextAttemptAt} = ${due}`,
+        }).from(d).where(and(
+          eq(d.userId, userId), eq(d.organizationId, organizationId), eq(d.channelId, channelId),
+          eq(d.category, data.category), eq(d.channelKind, "email"), gt(d.createdAt, sql`NOW() - INTERVAL '25 hours'`),
+          // During rollout an individual warning can already exist under its original key.
+          or(eq(d.id, id), sql`${d.payload}->>'backupAccessGroup' = ${incident}`),
+        )).orderBy(desc(duplicate), desc(d.createdAt), desc(d.id)).limit(1).for("update");
+        if (previous?.duplicate) return;
+        // A transaction may have started before another producer acquired the lock.
+        // Order new rows by the time of insertion inside the critical section.
+        const createdAt = sql`clock_timestamp()`;
+        const payload = data.payload;
+        if (!previous || previous.status === "failed") {
+          await tx.insert(d).values({ ...data, id, createdAt, payload: { ...payload, backupAccessGroup: incident } }).onConflictDoNothing();
+          return;
+        }
+        // The envelope has no resourceId. Only a reader that checks each run
+        // separately can display or send its contents.
+        const digest = (items: Record<string, unknown>) => ({
+          resourceType: "backup_run", backupAccessGroup: incident, scheduledBackupDigest: { ...items, [id]: payload },
+        });
+        // Never change a claimed or retried message under its existing provider key.
+        const pending = (previous.payload as { scheduledBackupDigest?: Record<string, unknown> }).scheduledBackupDigest;
+        if (pending && previous.status === "queued" && previous.attempts === 0 &&
+            previous.sameHour && Object.keys(pending).length < BACKUP_EMAIL_LIMIT) {
+          await tx.update(d).set({ seenAt: null, payload: digest(pending) }).where(eq(d.id, previous.id));
+          return;
+        }
+        await tx.insert(d).values({ ...data, id, createdAt, nextAttemptAt: due, payload: digest({}) }).onConflictDoNothing();
+      });
     },
 
     /** Dashboard inbox — newest deliveries for one user in one org. */
@@ -458,7 +518,7 @@ export function createNotificationDeliveryRepo(db: Database) {
     async claimQueued(limit = 25): Promise<NotificationDelivery[]> {
       return db.transaction(async tx => {
         const rows = await tx.select().from(notificationDelivery).where(or(
-          and(eq(notificationDelivery.status, "queued"), lte(notificationDelivery.nextAttemptAt, new Date())),
+          and(eq(notificationDelivery.status, "queued"), lte(notificationDelivery.nextAttemptAt, sql`NOW()`)),
           and(eq(notificationDelivery.status, "sending"),
             sql`(${notificationDelivery.leaseUntil} IS NULL OR ${notificationDelivery.leaseUntil} <= NOW())`),
         ))

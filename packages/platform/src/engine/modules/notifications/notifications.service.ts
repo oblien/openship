@@ -29,7 +29,7 @@ import { assertPublicUrlLiteral, SsrfError } from "@repo/platform/engine/lib/ssr
 import { sendTestToChannel } from "@repo/platform/engine/lib/notification-workers";
 import { safeErrorMessage } from "@repo/core";
 import { randomBytes } from "node:crypto";
-import { canReadNotification } from "../../lib/notification-access";
+import { visibleDelivery } from "../../lib/notification-access";
 import { resolveDashboardPublicUrl } from "@repo/platform/engine/lib/public-url";
 import {
   channelIdFromXState,
@@ -432,8 +432,10 @@ export async function listDeliveries(ctx: ExecutionContext, input: Static<typeof
   let before = input.before;
   while (deliveries.length < limit) {
     const rows = await repos.notificationDelivery.listForUser(ctx.userId, ctx.organizationId, { unseenOnly, limit: 250, before });
-    for (const row of rows) if (await canReadNotification(ctx, row)) {
-      deliveries.push(row);
+    for (const row of rows) {
+      const delivery = await visibleDelivery(ctx, row);
+      if (!delivery) continue;
+      deliveries.push(delivery);
       if (deliveries.length === limit) break;
     }
     if (rows.length < 250) break;
@@ -447,7 +449,7 @@ export async function unseenCount(ctx: ExecutionContext) {
   let count = 0;
   for (let offset = 0; ; offset += 250) {
     const rows = await repos.notificationDelivery.listForUser(ctx.userId, ctx.organizationId, { unseenOnly: true, excludeFailed: true, limit: 250, offset });
-    for (const row of rows) if (await canReadNotification(ctx, row)) count++;
+    for (const row of rows) if (await visibleDelivery(ctx, row)) count++;
     if (rows.length < 250) break;
   }
   return count;

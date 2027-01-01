@@ -241,6 +241,132 @@ describe("notifications shared SDK/HTTP operations", () => {
     expect(h.fetch).not.toHaveBeenCalled();
   });
 
+  async function backupAlerts() {
+    const owner = await seedOwner(), c = await clients(owner);
+    const visible = await project(owner, "visible-backup"), hidden = await project(owner, "hidden-backup");
+    const channel = await repos.notificationChannel.create({
+      userId: owner.userId, kind: "email", label: "Backup alerts", config: { address: "ops@example.test" }, verified: true,
+    });
+    await c.native.upsertSubscription({ category: "backup.failed", channelId: channel.id, enabled: true });
+    const destinationId = crypto.randomUUID();
+    await repos.backupDestination.create({ organizationId: owner.orgId, id: destinationId, name: "Primary", kind: "local" });
+    const enqueue = async (label: string, projectId = visible.id, scheduled = true) => {
+      const id = "bkr_" + crypto.randomUUID();
+      await db.insert(schema.backupRun).values({ id, organizationId: owner.orgId, projectId, destinationId, sourceKind: "project",
+        status: "failed", triggeredBy: scheduled ? "cron" : "manual" });
+      await notification.emitSync({
+        organizationId: owner.orgId, eventType: "backup_run.failed", resourceType: "backup_run", resourceId: id,
+        ...(scheduled && { emailIdempotencyKey: "access:" + label, backupAccessGroup: "same-cause" }),
+        payload: { projectName: label, policyId: "policy-" + label, errorMessage: "Manage plan required" },
+      });
+      return id;
+    };
+    const flush = async () => {
+      await db.update(schema.notificationDelivery).set({ nextAttemptAt: new Date(0) }).where(eq(schema.notificationDelivery.status, "queued"));
+      await Promise.all([processQueuedNotifications(), processQueuedNotifications()]);
+    };
+    return { owner, c, visible, hidden, channel, destinationId, enqueue, flush };
+  }
+
+  it("honors an email opt-out between scheduling a backup summary and sending it", async () => {
+    const { c, channel, enqueue, flush, owner } = await backupAlerts();
+    await enqueue("first");
+    await processQueuedNotifications();
+    expect(h.mail).toHaveBeenCalledOnce();
+    await enqueue("second");
+    await enqueue("third");
+    await c.remote.upsertSubscription({ category: "backup.failed", channelId: channel.id, enabled: false });
+    await flush();
+    expect(h.mail).toHaveBeenCalledOnce();
+    const rows = await repos.notificationDelivery.listForUser(owner.userId, owner.orgId);
+    expect(rows.map(row => row.status).sort()).toEqual(["failed", "sent"]);
+  });
+
+  it("keeps other channels immediate and honors a switch to inbox-only delivery", async () => {
+    const { owner, c, channel, enqueue, flush } = await backupAlerts();
+    const { channel: inbox } = await c.native.createChannel({ kind: "in_app", label: "Backups" });
+    await c.native.upsertSubscription({ category: "backup.failed", channelId: inbox.id, enabled: true });
+    await enqueue("first");
+    await enqueue("second");
+    await enqueue("second");
+    await processQueuedNotifications();
+    const rows = await repos.notificationDelivery.listForUser(owner.userId, owner.orgId);
+    expect(rows.filter(row => row.channelId === inbox.id && row.status === "sent")).toHaveLength(3);
+    expect(h.mail).toHaveBeenCalledOnce();
+    const email = (await c.native.listSubscriptions()).find(row => row.channelId === channel.id)!;
+    await c.native.removeSubscription(email.id);
+    await flush();
+    expect(h.mail).toHaveBeenCalledOnce();
+  });
+
+  it("rechecks inherited workspace defaults before sending deferred email", async () => {
+    const { c, channel, enqueue, flush } = await backupAlerts();
+    await enqueue("first");
+    await processQueuedNotifications();
+    await enqueue("second");
+    const email = (await c.native.listSubscriptions()).find(row => row.channelId === channel.id)!;
+    await c.native.removeSubscription(email.id);
+    await c.remote.upsertDefault({ category: "backup.failed", defaultEnabled: false });
+    await flush();
+    expect(h.mail).toHaveBeenCalledOnce();
+  });
+
+  it("omits a deleted source even when the run and its destination still exist", async () => {
+    const { c, enqueue, flush, hidden } = await backupAlerts();
+    await enqueue("first");
+    const id = await enqueue("retired-app", hidden.id);
+    await db.delete(schema.project).where(eq(schema.project.id, hidden.id));
+    expect((await repos.backupRun.findById(id))?.projectId).toBeNull();
+    await flush();
+    expect(h.mail).toHaveBeenCalledOnce();
+    expect(JSON.stringify(await c.remote.listDeliveries())).not.toContain(id);
+  });
+
+  it("rechecks every run in the backup email summary and history when access changes", async () => {
+    const { owner, c, visible, hidden, destinationId, enqueue, flush } = await backupAlerts();
+    await enqueue("first");
+    await processQueuedNotifications();
+    expect(h.mail).toHaveBeenCalledOnce();
+    h.mail.mockClear();
+    const hiddenId = await enqueue("private", hidden.id);
+    const aId = await enqueue("public-a"), bId = await enqueue("public-b <ops>");
+    await enqueue("public-a");
+    await enqueue("manual", visible.id, false);
+    await processQueuedNotifications();
+    expect(h.mail).toHaveBeenCalledOnce();
+    expect(h.mail.mock.calls[0]![0].text).toContain("manual");
+    h.mail.mockClear();
+    await db.update(schema.member).set({ role: "restricted" }).where(eq(schema.member.userId, owner.userId));
+    for (const [resourceType, resourceId] of [["notifications", "*"], ["backup_destination", destinationId], ["project", visible.id]] as const)
+      await repos.resourceGrant.upsert({ organizationId: owner.orgId, userId: owner.userId, resourceType, resourceId, permissions: ["read"], grantedByUserId: owner.userId });
+    await flush();
+    expect(h.mail).toHaveBeenCalledOnce();
+    const message = h.mail.mock.calls[0]![0];
+    expect(message.subject).toContain("2 scheduled backups blocked");
+    expect(message.html).toContain("&lt;ops&gt;");
+    expect(message.html).not.toContain("<ops>");
+    for (const body of [message.text, message.html]) {
+      expect(body).toContain("public-a");
+      expect(body).toContain("public-b");
+      expect(body).toContain(aId);
+      expect(body).toContain(bId);
+      expect(body).not.toContain("private");
+      expect(body).not.toContain(hiddenId);
+    }
+    const before = JSON.stringify(await c.remote.listDeliveries());
+    expect(before).not.toContain(hiddenId);
+    expect(before).not.toContain("scheduledBackupDigest");
+    expect(before).not.toContain("backupAccessGroup");
+    expect(before).toContain(aId);
+    await db.delete(schema.backupRun).where(eq(schema.backupRun.id, aId));
+    const after = JSON.stringify(await c.native.listDeliveries());
+    expect(after).not.toContain(aId);
+    expect(after).toContain(bId);
+    await repos.resourceGrant.upsert({ organizationId: owner.orgId, userId: owner.userId, resourceType: "backup_destination", resourceId: destinationId, permissions: [], grantedByUserId: owner.userId });
+    expect(await c.native.listDeliveries()).toEqual([]);
+    expect(await c.remote.unseenCount()).toBe(0);
+  });
+
   it("claims queued rows atomically and drains an accepted provider send before stopping", async () => {
     const owner = await seedOwner(), c = await clients(owner);
     const { channel } = await c.native.createChannel({ kind: "webhook", label: "Receiver", config: { url: "https://receiver.example.test/notify" } });

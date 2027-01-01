@@ -396,6 +396,7 @@ export class BackupOrchestrator {
 
     let policy = null as Awaited<ReturnType<typeof repos.backupPolicy.findById>> | null;
     let ctx: RunContext | null = null;
+    let sourceProjectName: string | null = null;
     let executor: BackupExecutor | null = null;
     let serviceHandle: ServiceHandle | null = null;
     // The runtime the BackupExecutor wraps. Held for the whole run (it shells into
@@ -422,6 +423,7 @@ export class BackupOrchestrator {
       sample => this.persistUploadProgress(runId, sample.bytesTransferred, sample.currentArtifact),
     );
     const hookLog: string[] = [];
+    let snapshotStarted = false;
     let postHookDue = false;
     const finishHook = async () => {
       if (!postHookDue || !policy?.postHook || !serviceHandle || !executor) return;
@@ -495,6 +497,7 @@ export class BackupOrchestrator {
           );
         }
 
+        sourceProjectName = project.name;
         assertBackupCommandAccess(project, policy);
         controlPlane = isControlPlaneProject(project);
         serviceHandle = app?.handle ?? await this.buildServiceHandle(serviceRow!);
@@ -553,6 +556,7 @@ export class BackupOrchestrator {
       }
 
       // 4. Snapshot. Pre-hook runs first; failure aborts.
+      snapshotStarted = true;
       postHookDue = true;
       if (policy.preHook) {
         await this.transition(runId, "snapshotting");
@@ -905,20 +909,23 @@ export class BackupOrchestrator {
         : null;
       const organizationId = run.organizationId ?? destForNotify?.organizationId;
       if (organizationId) {
-        const blocked = run.triggeredBy === "cron" && scheduledAccessBlock(err);
+        // Hooks, partial snapshots and source recovery always need individual alerts.
+        const blocked = run.triggeredBy === "cron" && !snapshotStarted && scheduledAccessBlock(err);
+        const at = new Date();
         notification.emit({
           organizationId,
           eventType: "backup_run.failed",
+          backupAccessGroup: blocked && destId ? scheduledAccessEmailKey(blocked, ["backup-access", destId], at) : undefined,
           emailIdempotencyKey: blocked ? scheduledAccessEmailKey(blocked,
-            ["backup", run.policyId, run.projectId, run.serviceId, run.mailServerId, destId]) : undefined,
+            ["backup", run.policyId, run.projectId, run.serviceId, run.mailServerId, destId], at) : undefined,
           resourceType: "backup_run",
           resourceId: runId,
           payload: {
             destinationName: destForNotify?.name ?? null,
             destinationId: destId ?? null,
             policyId: policy?.id ?? run.policyId ?? null,
-            projectName: ctx?.projectName ?? null,
-            serviceName: ctx?.serviceName ?? null,
+            projectName: ctx?.projectName ?? sourceProjectName,
+            serviceName: ctx?.serviceName ?? serviceHandle?.name ?? null,
             errorMessage: summary,
           },
         });

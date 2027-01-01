@@ -10,6 +10,6 @@ export function scheduledAccessBlock(error: unknown) {
 
 // createOnce also scopes by organization, recipient and channel. Keep each
 // target and reason separate, and allow a reminder on the next UTC day.
-export function scheduledAccessEmailKey(code: string, scope: (string | null | undefined)[]) {
-  return JSON.stringify(["scheduled-access", new Date().toISOString().slice(0, 10), code, ...scope]);
+export function scheduledAccessEmailKey(code: string, scope: (string | null | undefined)[], at = new Date()) {
+  return JSON.stringify(["scheduled-access", at.toISOString().slice(0, 10), code, ...scope]);
 }

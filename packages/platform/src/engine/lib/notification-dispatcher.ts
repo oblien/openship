@@ -31,12 +31,12 @@
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { repos, createNotificationDeliveryRepo, type Database, type NotificationDelivery } from "@repo/db";
-import type { ChannelKind } from "@repo/db";
 import { categoryForEventType, findCategory, PROJECT_CATEGORIES, projectSubscription } from "./notification-categories";
 import { fireJobTriggers } from "../modules/jobs/job-events";
 import { captureAssistantAutomationEvent } from "../modules/assistant/automation-events";
 import { trackBackgroundWork } from "./background-work";
 import { canReceiveNotification } from "./notification-access";
+import { defaultNotificationChannels } from "./notification-preferences";
 
 export interface NotificationEmitInput {
   organizationId: string;
@@ -44,6 +44,8 @@ export interface NotificationEmitInput {
   idempotencyKey?: string;
   /** Collapse recurring access warnings in email only. */
   emailIdempotencyKey?: string;
+  /** Only cron access denials have a common cause safe to summarize. */
+  backupAccessGroup?: string;
   /** The audit_event.event_type. Used for category mapping + the
    *  payload-snapshot subject line. */
   eventType: string;
@@ -97,6 +99,9 @@ async function dispatch(input: NotificationEmitInput, prepared?: PendingDelivery
       category, channelId: channel.id, channelKind: channel.kind, status: "queued", attempts: 0, payload };
     if (prepared) prepared.push(data);
     else if (input.idempotencyKey) await source.notificationDelivery.createOnce(input.idempotencyKey, data);
+    else if (input.backupAccessGroup && input.emailIdempotencyKey && category === "backup.failed" &&
+        input.resourceType === "backup_run" && input.resourceId && channel.kind === "email")
+      await source.notificationDelivery.queueBackupAccessEmail(input.emailIdempotencyKey, input.backupAccessGroup, data);
     else await enqueueNotification(data, input.emailIdempotencyKey);
   };
   for (const channelId of new Set(input.destinations?.channelIds ?? [])) await tolerate(async () => {
@@ -115,11 +120,9 @@ async function dispatch(input: NotificationEmitInput, prepared?: PendingDelivery
   await tolerate(async () => {
     const definition = findCategory(category);
     const def = (await read(source.notificationDefault.listByOrganization(org), [])).find(d => d.category === category);
-    if (!(def?.defaultEnabled ?? findCategory(category)?.defaultEnabled ?? false)) return;
-    const kinds = (definition?.defaultPerChannel
-      ? (def?.defaultChannelKinds ?? definition.defaultChannelKinds ?? [])
-      : def?.defaultChannelKinds?.length ? def.defaultChannelKinds
-        : (strict && ["billing.alert", "quota.warning"].includes(category) ? ["email", "in_app"] : ["email"])) as ChannelKind[];
+    const kinds = defaultNotificationChannels(definition, def,
+      strict && ["billing.alert", "quota.warning"].includes(category) ? ["email", "in_app"] : ["email"]);
+    if (!kinds.length) return;
     if (definition?.defaultPerChannel) {
       const members = await read(source.member.listByOrganization(org), []);
       const choices = await read(source.notificationSubscription.listForCategory(org, category), []);
