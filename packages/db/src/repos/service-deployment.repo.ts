@@ -1,4 +1,4 @@
-import { eq, and, desc, inArray, isNotNull, lte } from "drizzle-orm";
+import { eq, and, desc, getTableColumns, inArray, isNotNull, lte, ne } from "drizzle-orm";
 import { generateId } from "@repo/core";
 import type { Database } from "../client";
 import { serviceDeployment, service } from "../schema";
@@ -175,24 +175,33 @@ export function createServiceDeploymentRepo(db: Database) {
       createdAtOrBefore: Date,
     ): Promise<Map<string, { imageRef: string; imageDigest: string | null; serviceName: string | null }>> {
       const rows = await db
-        .select({ sd: serviceDeployment })
+        .selectDistinctOn([serviceDeployment.serviceId], {
+          serviceId: serviceDeployment.serviceId,
+          imageRef: serviceDeployment.imageRef,
+          imageDigest: serviceDeployment.imageDigest,
+          serviceName: serviceDeployment.serviceName,
+        })
         .from(serviceDeployment)
         .innerJoin(service, eq(service.id, serviceDeployment.serviceId))
         .where(
           and(
             eq(service.projectId, projectId),
             isNotNull(serviceDeployment.imageRef),
+            ne(serviceDeployment.imageRef, ""),
             lte(serviceDeployment.createdAt, createdAtOrBefore),
           ),
         )
-        .orderBy(desc(serviceDeployment.createdAt));
-
-      const out = new Map<string, { imageRef: string; imageDigest: string | null; serviceName: string | null }>();
-      for (const { sd } of rows) {
-        if (out.has(sd.serviceId) || !sd.imageRef) continue;
-        out.set(sd.serviceId, { imageRef: sd.imageRef, imageDigest: sd.imageDigest, serviceName: sd.serviceName });
-      }
-      return out;
+        .orderBy(
+          serviceDeployment.serviceId,
+          desc(serviceDeployment.createdAt),
+          desc(serviceDeployment.id),
+        );
+      return new Map(
+        rows.map(({ serviceId, imageRef, ...image }) => [
+          serviceId,
+          { imageRef: imageRef!, ...image },
+        ]),
+      );
     },
 
     /** Hard delete; cascades from the parent deployment row in normal flow. */
@@ -203,22 +212,22 @@ export function createServiceDeploymentRepo(db: Database) {
     /**
      * Quick lookup used by the dashboard service row: "what was the
      * last per-service deploy status across all services in this
-     * project?". One round trip; collapses by service in JS.
+     * project?". One round trip, one row per service.
      */
     async latestByProject(projectId: string): Promise<Map<string, ServiceDeployment>> {
       // Pull through service.projectId — service_deployment doesn't
       // carry the project_id directly.
       const rows = await db
-        .select({ sd: serviceDeployment })
+        .selectDistinctOn([serviceDeployment.serviceId], getTableColumns(serviceDeployment))
         .from(serviceDeployment)
         .innerJoin(service, eq(service.id, serviceDeployment.serviceId))
         .where(eq(service.projectId, projectId))
-        .orderBy(desc(serviceDeployment.createdAt));
-      const out = new Map<string, ServiceDeployment>();
-      for (const { sd } of rows) {
-        if (!out.has(sd.serviceId)) out.set(sd.serviceId, sd);
-      }
-      return out;
+        .orderBy(
+          serviceDeployment.serviceId,
+          desc(serviceDeployment.createdAt),
+          desc(serviceDeployment.id),
+        );
+      return new Map(rows.map((row) => [row.serviceId, row]));
     },
   };
 }
