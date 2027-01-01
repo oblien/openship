@@ -1,7 +1,7 @@
 /**
  * DockerBackupExecutor — backup primitives for Docker-managed services.
  *
- * Capture mounts one verified source read-only in an Alpine helper and
+ * Capture mounts one verified source read-only in a disposable helper and
  * streams the resulting archive to the destination. Filtered captures
  * ship a reader that checks names before opening any volume entries.
  */
@@ -9,8 +9,7 @@
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import type Dockerode from "dockerode";
 import { PassThrough, Readable } from "node:stream";
-import { posix } from "node:path";
-import { safeErrorMessage, withTimeout, shellQuote, parseVolumeSpec } from "@repo/core";
+import { safeErrorMessage, withTimeout, parseVolumeSpec } from "@repo/core";
 import { DockerRuntime, resolveExecExitCode, splitDockerFrames } from "../../runtime/docker";
 import { demuxDockerStream } from "../../runtime/docker-demux";
 import {
@@ -20,10 +19,13 @@ import {
 } from "../../runtime/docker-exec-stream";
 import { ensureScopedVolumeName } from "../../runtime/volume-namespace";
 import { resolveCloudProjectVolumeName } from "../../runtime/cloud/docker-volume";
-import { clearRestoreDirectory } from "../common/command-restore";
-import { installVolumeArchive } from "../common/volume-archive";
-import { safeDumpCommand, safePipelineFragment, safeRestoreCommand, type DumpCodec } from "../common/dump-pipeline";
-import { DEFAULT_CONTAINER_LOG_CONFIG } from "../../container-logging";
+import {
+  HELPER_IMAGE,
+  captureContainer,
+  localCopyContainer,
+  planVolumeCapture,
+  planVolumeRestore,
+} from "./docker-volume-archive";
 import { matchBackupSource, requireCaptureSource } from "../common/source-match";
 import { registerExecutor } from "../registry";
 import type {
@@ -35,12 +37,9 @@ import type {
   ServiceHandle,
   StreamPathOpts,
 } from "../types";
-import { SQLITE_HELPER_IMAGE, sqliteArchiveCommand } from "../common/sqlite-archive";
 import { watchArtifactConsumer } from "../common/artifact-stream";
 import { CAPTURE_IDLE_TIMEOUT_MS, CAPTURE_TIMEOUT_MS } from "../common/command-stream";
 
-const HELPER_IMAGE = "alpine:3";
-const INSTALL_ZSTD = "apk add --no-cache zstd >/dev/null";
 const BIND_PROBE_TARGET = "/__openship_bind_source";
 
 /** Docker's archive stat header encodes Go's os.FileMode; its top bit is ModeDir. */
@@ -213,28 +212,6 @@ function destroyQuietly(stream: { destroy?: (err?: Error) => void } | undefined)
   }
 }
 
-/** Pass policy patterns as arguments. Both writers share the checked pipeline. */
-export function volumeArchiveCommand(
-  root: "." | "file",
-  exclude: string[] | undefined,
-  compression: DumpCodec,
-): string[] {
-  const prelude = compression === "zstd" ? `${INSTALL_ZSTD} || exit 1` : undefined;
-  if (exclude?.length) {
-    return [
-      ...safeDumpCommand('/tmp/volume-archive "$@"', compression, prelude),
-      "volume-backup",
-      root,
-      ...exclude,
-    ];
-  }
-  return safeDumpCommand(
-    `tar -c${compression === "gzip" ? "z" : ""} -C /mnt ${root}`,
-    compression === "zstd" ? "zstd" : "none",
-    prelude,
-  );
-}
-
 /** Read the path type returned by Docker's HEAD /containers/:id/archive endpoint. */
 function archivePathIsDirectory(response: ArchiveInfoResponse, path: string): boolean {
   const rawHeader = response.headers?.["x-docker-container-path-stat"];
@@ -264,25 +241,6 @@ function isMissingBindSourceError(err: unknown): boolean {
     (err as { statusCode?: number } | null)?.statusCode === 400 &&
     /bind source path does not exist/i.test(safeErrorMessage(err))
   );
-}
-
-// Both local replacements and streamed restores stage on the Docker daemon.
-// Read through a pipe so tar cannot seek past truncated contents. Drain trailing
-// padding and check both commands, even when tar accepts a partial read.
-const VALIDATE_STAGED_ARCHIVE = [
-  "test -s /restore/archive.tar",
-  safePipelineFragment(
-    "cat /restore/archive.tar",
-    "tar -tf - >/dev/null && cat >/dev/null",
-    { left: "the staged archive read", right: "archive validation" },
-  ),
-].join("\n");
-
-function extractStagedArchive(clearTarget: boolean): string {
-  return [
-    ...(clearTarget ? [clearRestoreDirectory("/mnt")] : []),
-    "tar -xf /restore/archive.tar -C /mnt",
-  ].join("\n");
 }
 
 export class DockerBackupExecutor implements BackupExecutor {
@@ -578,70 +536,26 @@ export class DockerBackupExecutor implements BackupExecutor {
       throw new Error(`Backup source "${sourceId}" is tmpfs — not backupable`);
     }
 
-    const compression = opts?.compression ?? "zstd";
-    const paths = opts?.sqlitePaths;
-    const sqlite = paths !== undefined;
-    if (sqlite && (source.type !== "volume" || opts?.quiesce || opts?.exclude?.length))
-      throw new Error("Online SQLite capture requires one named volume without pause or exclusions.");
-    const command = sqlite ? sqliteArchiveCommand(paths, compression) : undefined;
-    const image = sqlite ? SQLITE_HELPER_IMAGE : HELPER_IMAGE;
-    const isFile = source.type === "bind" && source.isDirectory === false;
+    const capture = planVolumeCapture(source, opts);
+    const image = capture.helper.Image;
     if (!opts?.quiesce) {
       await this.ensureImage(image);
       // A cold pull can outlive the source inventory. Check ownership before mounting.
       await this.runtime.assertBackupAccess(service.projectId, { sources: [source.source] });
     }
-    const mount = await this.readOnlyMount(source, isFile ? "/mnt/file" : "/mnt");
-    if (sqlite) {
-      mount.VolumeOptions = { NoCopy: true, Labels: {}, DriverConfig: { Name: "", Options: {} } };
-    }
-
-    const hostConfig: Dockerode.HostConfig = {
-      Mounts: [mount],
-      ...(sqlite ? {
-        NetworkMode: "none",
-        CapDrop: ["ALL"],
-        CapAdd: ["DAC_OVERRIDE"],
-        SecurityOpt: ["no-new-privileges"],
-        PidsLimit: 8,
-      } : {}),
-      // OFF, for the reason demuxContainerStream already documents but this line
-      // used to contradict: AutoRemove lets the daemon reap the helper before
-      // container.wait() answers and before the attach stream has drained, which
-      // is a 404 on the exit status or a truncated tar. demuxContainerStream
-      // removes it once the archive is fully demuxed.
-      AutoRemove: false,
-      // The archive streams over `attach()` below — the daemon's default
-      // json-file driver would ALSO write every byte of it to
-      // /var/lib/docker/containers as a log. That's a second copy of the whole
-      // backup, and worse than a copy: json-file escapes binary, so a 4.6 GB
-      // volume ballooned to a 12 GB log file here. Backups then spike the
-      // host's disk by more than the data they read and only release it when
-      // the helper exits. Nothing ever reads these logs.
-      LogConfig: { Type: "none", Config: {} },
-    };
+    const mount = await this.readOnlyMount(source, capture.target);
 
     // A single-stream caller may own its own pause. Multi-volume backups
     // acquire it once in the producer and do not ask each stream to pause.
     const resume = opts?.quiesce ? await this.pauseForBackup(service) : undefined;
 
     const handed = await this.handOffHelper(
-      {
-        Image: image,
-        ...(sqlite ? { WorkingDir: "/mnt" } : {}),
-        Cmd: command ?? volumeArchiveCommand(isFile ? "file" : ".", opts?.exclude, compression),
-        HostConfig: hostConfig,
-        AttachStdout: true,
-        AttachStderr: true,
-        Tty: false,
-        // Only the Alpine zstd path needs apk. SQLite captures always stay offline.
-        NetworkDisabled: sqlite || compression !== "zstd",
-      },
+      captureContainer(capture, mount),
       async (helper) => {
-        if (opts?.exclude?.length) {
+        if (capture.install) {
           await withTimeout(
-            installVolumeArchive(helper, this.dockerode.getImage(HELPER_IMAGE)),
-            opts.idleTimeoutMs ?? DEFAULT_HELPER_IDLE_MS,
+            capture.install(helper, this.dockerode.getImage(image)),
+            opts?.idleTimeoutMs ?? DEFAULT_HELPER_IDLE_MS,
             "Timed out installing the volume backup helper",
           );
         }
@@ -697,72 +611,10 @@ export class DockerBackupExecutor implements BackupExecutor {
       throw new Error(`Restore target "${targetSourceId}" is tmpfs — not restorable`);
     }
 
-    const compression = opts?.compression ?? "zstd";
-    const sqlite = opts?.recordedVolume?.sqlitePaths !== undefined;
-    if (sqlite && (source.type !== "volume" || !opts?.clearTarget || !opts.beforeReplace || opts.sourceIsFile))
-      throw new Error("SQLite snapshots must replace an entire named volume after validation.");
+    const restore = planVolumeRestore(source, opts);
     await this.ensureImage(HELPER_IMAGE);
-
-    const isFile = opts?.sourceIsFile ?? (source.type === "bind" && source.isDirectory === false);
-
-    // Prove decompression and archive integrity before touching the destination.
-    // Staging stays on the destination daemon in the disposable helper, never
-    // on the API host. withHelper removes it on success, failure and cancellation.
-    const restoreCodec: DumpCodec = compression === "none" ? "none" : compression;
-    const prelude = [
-      compression === "zstd" ? `${INSTALL_ZSTD} 2>&1 || true` : null,
-      compression === "zstd"
-        ? 'command -v zstd >/dev/null 2>&1 || { echo "openship: zstd is not available in the ' +
-          "restore helper and could not be installed (the host may have no egress). " +
-          'Refusing to clear the target: nothing was written and your data is untouched." >&2; ' +
-          "exit 90; }"
-        : null,
-      compression === "gzip"
-        ? 'command -v gzip >/dev/null 2>&1 || { echo "openship: gzip is not available in the ' +
-          'restore helper. Refusing to clear the target; your data is untouched." >&2; exit 90; }'
-        : null,
-    ]
-      .filter(Boolean)
-      .join("\n");
-
     return this.withHelper(
-      {
-        Image: HELPER_IMAGE,
-        Cmd: [
-          "sh",
-          "-ec",
-          [
-            prelude,
-            "cat > /restore/archive.input",
-            "printf 'openship-restore-bytes: '; wc -c < /restore/archive.input",
-            compression === "none"
-              ? "mv /restore/archive.input /restore/archive.tar"
-              : `( ${safeRestoreCommand(restoreCodec, "cat > /restore/archive.tar")[2]} ) < /restore/archive.input`,
-            "rm -f /restore/archive.input",
-            VALIDATE_STAGED_ARCHIVE,
-          ].join("\n"),
-        ],
-        // AutoRemove is OFF deliberately, and this is the fix for the `404 no such
-        // container` in #434: with it on, the daemon could reap the helper before
-        // /containers/{id}/wait answered, and the exit status was then unknowable.
-        // withHelper reaps instead — which also plugs a leak AutoRemove never
-        // covered, since it only fires for a container that actually started.
-        Volumes: { "/restore": {} },
-        HostConfig: {
-          AutoRemove: false,
-          // The receipt must remain readable even when the daemon disables logs.
-          LogConfig: DEFAULT_CONTAINER_LOG_CONFIG,
-        },
-        AttachStdin: true,
-        AttachStdout: true,
-        AttachStderr: true,
-        OpenStdin: true,
-        StdinOnce: true,
-        Tty: false,
-        // zstd isn't in alpine:3 and is apk-installed at runtime, which needs
-        // egress; gzip/none use busybox built-ins and stay network-isolated.
-        NetworkDisabled: compression !== "zstd",
-      },
+      restore.staging,
       async (helper) => {
         let stream: Awaited<ReturnType<typeof startAttachStream>> | undefined;
         const idleMs = opts?.idleTimeoutMs ?? DEFAULT_HELPER_IDLE_MS;
@@ -889,59 +741,26 @@ export class DockerBackupExecutor implements BackupExecutor {
           opts?.signal?.throwIfAborted();
           // Checksum, size and cancellation run against the staged bytes. Direct
           // transfers omit the hook and continue straight to the destination.
-          if (sqlite) {
+          if (restore.requiresExclusiveVolume) {
             // The orchestrator has stopped the target. A second writer could
             // otherwise replay a stale WAL or recreate one during replacement.
             const users = await this.dockerode.listContainers({ filters: { volume: [source.source] } });
-            if (users.length) throw new Error("Stop all containers using this SQLite volume before restoring.");
+            if (users.length) throw new Error("Stop all containers using this volume before restoring.");
             await this.runtime.assertBackupAccess(service.projectId, { sources: [source.source] });
           }
           await opts?.beforeReplace?.();
           opts?.signal?.throwIfAborted();
-          if (isFile) {
-            if (source.type !== "bind")
-              throw new Error("A file archive requires a bind-file destination");
-            // Docker creates a missing Binds source as a directory. Create only this
-            // file first, through the destination daemon, so its mount type is exact.
-            await this.withHelper(
-              {
-                Image: HELPER_IMAGE,
-                NetworkDisabled: true,
-                HostConfig: {
-                  Binds: [`${posix.dirname(source.source)}:/destination`],
-                  AutoRemove: false,
-                },
-                Cmd: [
-                  "sh",
-                  "-ec",
-                  `path=${shellQuote(`/destination/${posix.basename(source.source)}`)}; [ ! -d "$path" ]; if [ ! -e "$path" ]; then touch "$path"; fi`,
-                ],
-              },
-              async (helper) => {
-                await helper.start();
-                await awaitSuccess(helper, () => true);
-              },
-            );
+          if (restore.prepareFile) {
+            await this.withHelper(restore.prepareFile, async (file) => {
+              await file.start();
+              await awaitSuccess(file, () => true);
+            });
           }
-          // Only this second helper can write to the destination. The validated
-          // archive is inherited read-only from the stopped staging helper.
-          await this.withHelper(
-            {
-              Image: HELPER_IMAGE,
-              NetworkDisabled: true,
-              HostConfig: {
-                Binds: [`${source.source}:/mnt${isFile ? "/file" : ""}`],
-                VolumesFrom: [`${helper.id}:ro`],
-                AutoRemove: false,
-              },
-              Cmd: ["sh", "-ec", extractStagedArchive(opts?.clearTarget === true && !isFile)],
-            },
-            async (apply) => {
-              opts?.signal?.throwIfAborted();
-              await apply.start();
-              await awaitSuccess(apply, () => true);
-            },
-          );
+          await this.withHelper(restore.apply(helper.id), async (apply) => {
+            opts?.signal?.throwIfAborted();
+            await apply.start();
+            await awaitSuccess(apply, () => true);
+          });
           return { bytesWritten };
         } finally {
           watchdog.dispose();
@@ -1119,30 +938,9 @@ export class DockerBackupExecutor implements BackupExecutor {
     if (src.source === dst.source) throw new Error(`Cannot copy ${src.source} onto itself`);
 
     await this.ensureImage(HELPER_IMAGE);
-    // Only replacement copies need scratch space. withHelper reaps the
-    // anonymous volume on both success and failure.
-    const copy = opts?.clearTarget
-      ? [
-          "tar -C /from -cf /restore/archive.tar .",
-          VALIDATE_STAGED_ARCHIVE,
-          extractStagedArchive(true),
-        ].join("\n")
-      : safePipelineFragment("tar -C /from -cf - .", "tar -C /mnt -xf -", {
-          left: "volume read",
-          right: "volume extraction",
-        });
+    const mount = await this.readOnlyMount(src, "/from");
     return this.withHelper(
-      {
-        Image: HELPER_IMAGE,
-        Cmd: ["sh", "-ec", `${copy}\ndu -sk /mnt | cut -f1`],
-        ...(opts?.clearTarget ? { Volumes: { "/restore": {} } } : {}),
-        HostConfig: {
-          Mounts: [await this.readOnlyMount(src, "/from")],
-          Binds: [`${dst.source}:/mnt`],
-        },
-        Tty: true, // merged raw stdout so the trailing `du` number reads cleanly
-        NetworkDisabled: true,
-      },
+      localCopyContainer(mount, dst.source, opts?.clearTarget === true),
       async (helper) => {
         await helper.start();
         const res = await helper.wait();

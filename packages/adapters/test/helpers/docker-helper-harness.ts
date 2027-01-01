@@ -79,6 +79,7 @@ export interface HelperScript {
 export const WAIT_DELAY_MS = 500;
 
 export interface HelperHarness {
+  pulledImages: string[];
   /** Every createContainer spec the executor asked for. */
   created: Array<Record<string, unknown>>;
   /** Every remove() the executor made — the leak assertion. */
@@ -93,6 +94,7 @@ export function harness(
   script: HelperScript,
   extras: (h: { removals: Array<{ force?: boolean }> }) => Record<string, unknown> = () => ({}),
 ): HelperHarness {
+  const pulledImages: string[] = [];
   const created: Array<Record<string, unknown>> = [];
   const removals: Array<{ force?: boolean }> = [];
   let started = false;
@@ -128,13 +130,14 @@ export function harness(
 
   return {
     created,
+    pulledImages,
     removals,
     started: () => started,
     inspectCalls: () => inspectCalls,
     async executor(activeVolumeUsers = 0) {
       const runtime = await DockerRuntime.create();
       // ensureImage → runtime.pullImage; never touch a registry in a unit test.
-      (runtime as unknown as { pullImage: () => Promise<void> }).pullImage = async () => {};
+      runtime.pullImage = async (image) => { pulledImages.push(image); };
       runtime.docker.listContainers = (async () => Array.from({ length: activeVolumeUsers }, () => ({}))) as never;
       runtime.docker.getVolume = (() => ({ inspect: async () => ({}) })) as never;
       runtime.docker.createContainer = (async (opts: Record<string, unknown>) => {

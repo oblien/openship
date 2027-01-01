@@ -86,6 +86,21 @@ afterEach(() => {
 });
 
 describe("online SQLite restore", () => {
+  it.each([
+    { clearTarget: true },
+    { beforeReplace: async () => {} },
+    { clearTarget: true, beforeReplace: async () => {}, sourceIsFile: true },
+  ])("refuses an incomplete replacement request before staging", async options => {
+    const h = harness({ wait: "hang" });
+    const exec = await h.executor();
+    await expect(exec.receiveStream(SERVICE, SOURCE_ID, Readable.from([]), {
+      ...options,
+      recordedVolume: { volumeSource: "pgdata", volumeType: "volume", sqlitePaths: ["data.db"] },
+    })).rejects.toThrow("replace an entire named volume");
+    expect(h.pulledImages).toEqual([]);
+    expect(h.created).toEqual([]);
+  });
+
   it.each([0, 1])("only authorizes replacement after staging with %i containers using the volume", async users => {
     const h = harness({ wait: "hang", inspect: [{ Running: false, Status: "exited", ExitCode: 0 }] });
     const exec = await h.executor(users);

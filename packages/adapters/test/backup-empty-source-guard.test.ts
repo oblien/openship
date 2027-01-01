@@ -19,7 +19,8 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { volumeArchiveAsset } from "../src/backup/common/volume-archive";
 import { DockerRuntime } from "../src/runtime/docker";
-import { DockerBackupExecutor, volumeArchiveCommand } from "../src/backup/executors/docker";
+import { DockerBackupExecutor } from "../src/backup/executors/docker";
+import { volumeArchiveCommand } from "../src/backup/executors/docker-volume-archive";
 import { VolumeCopyProducer } from "../src/backup/producers/volume";
 import type { ServiceHandle } from "../src/backup/types";
 
