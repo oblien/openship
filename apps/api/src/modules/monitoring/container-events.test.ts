@@ -98,7 +98,9 @@ interface Box {
   disposes: number;
 }
 
-function makeBox(opts: { supportsEvents?: boolean; failConnect?: boolean } = {}): Box {
+function makeBox(
+  opts: { supportsEvents?: boolean; failConnect?: boolean; closeFirst?: number } = {},
+): Box {
   const box: Box = {
     runtime: null,
     streams: [],
@@ -124,6 +126,10 @@ function makeBox(opts: { supportsEvents?: boolean; failConnect?: boolean } = {})
               end: (err = null) => handlers.onClose(err),
             };
             box.streams.push(stream);
+            if (opts.closeFirst !== undefined && box.attempts === 1) {
+              stream.end();
+              if (opts.closeFirst) await new Promise((resolve) => setTimeout(resolve, opts.closeFirst));
+            }
             return () => {
               stream.stopped = true;
             };
@@ -478,6 +484,43 @@ describe("reconnect", () => {
     expect(h.retain).toHaveBeenCalledTimes(3);
     expect(h.release).toHaveBeenCalledTimes(3);
   });
+
+  it("backs off repeated short streams and resets after a stable connection", async () => {
+    await renew([key("srv1")]);
+    const host = box("srv1");
+
+    for (const wait of [1_000, 2_000, 4_000]) {
+      const dropped = host.live();
+      dropped.end(new Error("bridge disconnected"));
+      await advance(wait - 1);
+      expect(host.live()).toBe(dropped);
+      expect(dropped.stopped).toBe(true);
+      await advance(1);
+      expect(host.live()).not.toBe(dropped);
+    }
+
+    await advance(60_000);
+    const stable = host.live();
+    stable.end();
+    await advance(RECONNECT_MIN_MS);
+    expect(host.live()).not.toBe(stable);
+  });
+
+  it.each([0, 2 * RECONNECT_MIN_MS])(
+    "reconnects if the cleanup handle arrives %i ms after the stream closes",
+    async (delay) => {
+      const host = makeBox({ closeFirst: delay });
+      boxes.set("srv1", host);
+      await renew([key("srv1")]);
+      const closed = host.live();
+      await advance(delay + RECONNECT_MIN_MS);
+      expect(host.live()).not.toBe(closed);
+      expect(closed.stopped).toBe(true);
+      expect(host.live().stopped).toBe(false);
+      expect(host.disposes).toBe(1);
+      expect(h.release).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("does not reconnect a stream whose lease already lapsed", async () => {
     await renew([key("srv1")]);
