@@ -459,6 +459,20 @@ describe("default local server attribution", () => {
     ]);
   });
 
+  it.each([
+    { workspaceId: "ws-1" },
+    { clusterId: "cluster-1" },
+    { staticPublisherKey: "publisher-1" },
+    { serverId: "other-server" },
+    { providerImport: { provider: "aws" } },
+  ])("does not count a stale local target against This Server after a project is rebound to %o", async binding => {
+    h.localServers.set("org1", { id: "srv-local", workspaceId: null, purpose: "deployment" });
+    project("rebound", null, "c-old", { project: binding, meta: { deployTarget: "local" } });
+    h.liveContainers = [{ ...container("c-old", "app"), labels: {} }];
+    await runUsageSampleSweep();
+    expect(h.inserted).toMatchObject([{ projectId: "rebound", serverId: null }]);
+  });
+
   it("keeps serverId null when the organization has no isLocal server row", async () => {
     project("p-local", null, "c-local", { meta: { deployTarget: "local" } });
     h.liveContainers = [{ ...container("c-local", "app"), labels: {} }];

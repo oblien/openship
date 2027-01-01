@@ -140,8 +140,9 @@ interface LocalBindingLike {
 function isLocalSampleTarget(project: LocalBindingLike, meta: DeploymentMeta): boolean {
   if (env.CLOUD_MODE) return false;
   if (meta.serverId || meta.clusterId || meta.managedWorkspaceId || meta.managedServer) return false;
-  if (meta.deployTarget === "local") return true;
-  if (meta.deployTarget) return false;
+  if (meta.deployTarget && meta.deployTarget !== "local") return false;
+  // A deployment may still say "local" after a project has been rebound.
+  // Apply the same durable binding checks as the server Activity query.
   return !(
     project.serverId ||
     project.workspaceId ||
