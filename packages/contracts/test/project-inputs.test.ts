@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CreateProjectBody, parseInput, SetOptionsBody, UpdateProjectBody } from "../src";
+import { Value } from "@sinclair/typebox/value";
+import { CreateProjectBody, MergeEnvVarsBody, parseInput, SetOptionsBody, UpdateProjectBody } from "../src";
 
 // Regression test for https://github.com/oblien/openship/issues/1018:
 // projects advertise "unlimited domains" but the project input schemas capped
@@ -46,4 +47,18 @@ describe.each([CreateProjectBody, UpdateProjectBody, SetOptionsBody])("runtime i
       expect(parseInput(schema, { name: "app", runtimeInstallCommand: value })).toMatchObject({ runtimeInstallCommand: value });
     expect(() => parseInput(schema, { name: "app", runtimeInstallCommand: "x".repeat(1001) })).toThrow();
   });
+});
+
+it("keeps an omitted project secrecy flag distinct from an explicit false when applying defaults", () => {
+  const upserts = [
+    { key: "API_KEY", value: "rotated" },
+    { key: "LABEL", value: "public", isSecret: false },
+  ];
+  const withDefaults = Value.Default(MergeEnvVarsBody, {
+    environment: "production",
+    upserts: structuredClone(upserts),
+    deletes: [],
+  });
+
+  expect(withDefaults.upserts).toStrictEqual(upserts);
 });
