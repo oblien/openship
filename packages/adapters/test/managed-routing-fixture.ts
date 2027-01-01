@@ -77,7 +77,7 @@ export function managedRoutingFixture(): {
   };
   const workspace = { network: managedRouteNetwork() };
   const routes = { set: vi.fn(async () => ({ success: true })) };
-  const domain = { routes: vi.fn(async () => ({ data: [...records.values()].flatMap(page => [
+  const domain = { routes: vi.fn(async () => ({ success: true, data: [...records.values()].flatMap(page => [
     { hostname: `${page.slug}.${page.domain}`, namespace: page.namespace, owner_type: "page", owner_id: page.id, is_custom: false },
     ...(page.custom_domain ? [{ hostname: page.custom_domain, namespace: page.namespace, owner_type: "page", owner_id: page.id, is_custom: true }] : []),
   ]) })) };

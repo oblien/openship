@@ -10,7 +10,7 @@ import type {
   ProvisionCertOptions,
   ProjectRouteCleanupResult,
 } from "./types";
-import type { CloudAdminProxy } from "./cloud-admin";
+import { listCloudDomainRoutes, type CloudAdminProxy } from "./cloud-admin";
 import { createCloudPagePublisher, getCloudPage } from "./cloud-page";
 import { cloudPageHostnames } from "../runtime/cloud/page-hostnames";
 import { CLOUD_DOCKER_ROUTE_ROOT } from "../runtime/cloud/docker-paths";
@@ -223,16 +223,8 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
   }
 
   private async owner(domain: string): Promise<DomainRoute | undefined> {
-    if (!this.options.namespace)
-      throw new Error("Cloud infrastructure requires an organization-scoped platform");
-    const result = this.options.adminProxy?.domainRoutes
-      ? await this.options.adminProxy.domainRoutes()
-      : await this.client.domain.routes({ namespace: this.options.namespace });
-    const matches = result.data.filter(
-      (route) =>
-        normalizeHostname(route.hostname) === normalizeHostname(domain) &&
-        route.namespace === this.options.namespace,
-    );
+    const routes = await listCloudDomainRoutes(this.client, this.options.namespace, this.options.adminProxy?.domainRoutes);
+    const matches = routes.filter(route => normalizeHostname(route.hostname) === normalizeHostname(domain));
     if (matches.length > 1)
       throw new AppError(
         "Cloud hostname ownership is ambiguous. Retry after the provider state updates.",
@@ -300,6 +292,16 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
       ...options,
       edgeOrigin: options?.hostname ? `https://${options.hostname}` : undefined,
     });
+  }
+
+  /** A matching hostname alone cannot authorize reuse of a shared VM port. */
+  async ownsProjectRoute(route: DomainRoute): Promise<boolean> {
+    if (route.owner_type !== "page" || route.namespace !== this.options.namespace) return false;
+    const hostname = normalizeHostname(route.hostname);
+    const slug = this.routeSlug(hostname, route.is_custom);
+    const page = await getCloudPage(this.pages, slug);
+    return !!page && page.id != null && String(page.id) === String(route.owner_id) &&
+      cloudPageHostnames(page).includes(hostname) && this.projectPage(slug).owns(page);
   }
 
   /** Read provider ownership without opening Docker or resuming a stopped VM.

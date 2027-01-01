@@ -3,6 +3,7 @@ import { managedNodeEnvironment } from "./node-listener";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import type { Oblien } from "oblien";
+import type { CloudAdminProxy } from "../../infra/cloud-admin";
 import { AppError, SYSTEM, safeErrorMessage, isHostPathSource } from "@repo/core";
 import { DockerRuntime } from "../docker";
 import { isExactContainerId } from "../docker-container-removal";
@@ -54,6 +55,7 @@ export interface CloudDockerOptions {
   /** Provider-authorized domain; production uses Openship's configured domain. */
   publicDomain?: string;
   beforeProvision?: () => Promise<void>;
+  domainRoutes?: CloudAdminProxy["domainRoutes"];
   /** Explicit opt-in for a desktop/self-hosted source transfer; SaaS denies it. */
   allowHostSource?: boolean;
   provisionLock: ProvisionLock;
@@ -531,6 +533,7 @@ export class CloudDockerRuntime extends DockerRuntime {
         ];
     if (ports.some((port) => !Number.isInteger(port) || port < 1 || port > 65535))
       throw new Error("Invalid cloud service port");
+    if (!ports.length) return [];
     const reserved = await this.occupiedHostPorts();
     const bindings: Array<{
       port: number;
@@ -679,7 +682,7 @@ export class CloudDockerRuntime extends DockerRuntime {
       if (ports.some((port) => !Number.isInteger(port) || port < 1 || port > 65535))
         throw new Error("Invalid cloud service port");
       const reserved = await this.publishedContainers();
-      const used = await this.occupiedHostPorts();
+      const used = ports.length ? await this.occupiedHostPorts() : new Set<number>();
       const previous = reserved.find(
         (container) =>
           container.Labels["openship.project"] === this.projectId &&

@@ -17,7 +17,7 @@ beforeEach(() => {
   vi.mocked(probePublicTlsCertificate).mockReset().mockImplementation(async domain => ({ domain, verified: true, expiresAt: expiry, issuer: "Let's Encrypt", reason: "issued" }));
   page = { status: "active", slug: "route-one", domain: "opsh.io", url: `https://${hostname}`, custom_domain: hostname,
     namespace: "ns-one", source_vm_id: "ws-one", exported_path: "/opt/openship/cloud-docker/routes/route-one" };
-  routes = vi.fn(async () => ({ data: [activeRoute] }));
+  routes = vi.fn(async () => ({ success: true, data: [activeRoute] }));
   pages = {
     list: vi.fn(async () => ({ pages: [page] })), get: vi.fn(async () => ({ page })),
     getDomain: vi.fn(async () => ({ domain: { customDomain: hostname, sslStatus: "active", sslExpiry: expiry } })),
@@ -28,7 +28,7 @@ beforeEach(() => {
 
 describe("Cloud custom-domain certificates", () => {
   it.each(["route", "Page"])("does not verify or renew a custom hostname with a disabled %s", async disabled => {
-    if (disabled === "route") routes.mockResolvedValue({ data: [{ ...activeRoute, status: "disabled" }] });
+    if (disabled === "route") routes.mockResolvedValue({ success: true, data: [{ ...activeRoute, status: "disabled" }] });
     else page.status = "disabled";
     await expect(provider.verifyCert(hostname)).rejects.toMatchObject({ code: "CLOUD_DOMAIN_NOT_CONNECTED" });
     await expect(provider.provisionCert(hostname)).rejects.toMatchObject({ code: "CLOUD_DOMAIN_NOT_CONNECTED" });
@@ -103,7 +103,7 @@ describe("Cloud custom-domain certificates", () => {
   });
 
   it("returns an actionable, structured error when the domain has no route in the organization", async () => {
-    routes.mockResolvedValue({ data: [{ hostname, namespace: "ns-other", owner_type: "page", is_custom: 1 }] });
+    routes.mockResolvedValue({ success: true, data: [{ hostname, namespace: "ns-other", owner_type: "page", is_custom: 1 }] });
     await expect(provider.provisionCert(hostname)).rejects.toMatchObject({ code: "CLOUD_DOMAIN_NOT_CONNECTED", statusCode: 409 });
     expect(pages.getDomain).not.toHaveBeenCalled();
     expect(probePublicTlsCertificate).not.toHaveBeenCalled();

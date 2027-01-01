@@ -1,5 +1,6 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import type { Oblien, Runtime, WorkloadInfo } from "oblien";
+import type { DomainRoute, Oblien, Runtime, WorkloadInfo } from "oblien";
+import { listCloudDomainRoutes, type CloudAdminProxy } from "../../infra/cloud-admin";
 import { AppError } from "@repo/core";
 import type { ContainerStatus, ProvisionLock } from "../../types";
 import { CloudWorkspaceExecutor } from "./workspace-executor";
@@ -24,9 +25,16 @@ const BRIDGE_WORKLOAD = "openship-docker-api-v1";
 export type CloudServerConnectionOptions = ({ customerOwned?: false; namespace: string } |
   { customerOwned: true; namespace: string | null }) & {
   workspaceId: string;
+  domainRoutes?: CloudAdminProxy["domainRoutes"];
   beforeProvision?: () => Promise<void>;
   bridgeLock?: ProvisionLock;
   provisionLock?: ProvisionLock;
+}
+
+interface BarePortClaim {
+  projectId: string;
+  ports: readonly number[];
+  ownsRoute?: (route: DomainRoute) => Promise<boolean>;
 }
 
 /** Managed process listeners remain reserved while the process is stopped. */
@@ -187,12 +195,51 @@ export class CloudServerConnection {
     await this.ensureBridge();
   }
 
-  /** Inspect host bindings independently of the runtime selected for one project. */
-  async publishedPorts(excludeBareProjectId?: string): Promise<number[]> {
-    const output = await this.executor.exec(
-      "docker ps -aq --no-trunc | xargs -r docker inspect --format '{{json .HostConfig.PortBindings}}'",
-    );
+  // A Page can outlive its workload. Reallocating that port would silently
+  // direct traffic for the old hostname to the replacement service.
+  private async routedHostPorts(bare?: BarePortClaim): Promise<Set<number>> {
     const ports = new Set<number>();
+    const routes = await listCloudDomainRoutes(
+      this.client, this.options.namespace ?? undefined, this.options.domainRoutes,
+    );
+    for (const route of routes) {
+      if (route.route_type !== "routes") continue;
+      let config;
+      try {
+        config = JSON.parse(route.target);
+      } catch {
+        throw new Error("Unexpected managed route configuration");
+      }
+      if (config?.v !== 1 || (config.rules !== undefined && !Array.isArray(config.rules)))
+        throw new Error("Unexpected managed route configuration");
+      // Bare keeps a fixed port across releases. Read ownership at most once
+      // per conflicting hostname, and only on a Bare port claim.
+      let owned: boolean | undefined;
+      for (const rule of config.rules ?? []) {
+        const action = rule?.a;
+        if (action?.k !== "proxy" || action.vm !== this.workspaceId) continue;
+        const origin = new URL(action.backend);
+        const port = Number(origin.port || (origin.protocol === "https:" ? 443 : 80));
+        if (bare) {
+          if (!bare.ports.includes(port)) continue;
+          owned ??= (await bare.ownsRoute?.(route)) === true;
+          if (owned) continue;
+        }
+        ports.add(port);
+      }
+    }
+    return ports;
+  }
+
+  /** Called under the shared server lock before a public port is assigned. */
+  async publishedPorts(bare?: BarePortClaim): Promise<number[]> {
+    const [output, workloads, ports] = await Promise.all([
+      this.executor.exec(
+        "docker ps -aq --no-trunc | xargs -r docker inspect --format '{{json .HostConfig.PortBindings}}'",
+      ),
+      this.workspace().workloads.list(),
+      this.routedHostPorts(bare),
+    ]);
     for (const line of output.split("\n").filter(Boolean)) {
       const bindings = JSON.parse(line) as Record<
         string,
@@ -206,11 +253,11 @@ export class CloudServerConnection {
         }
       }
     }
-    for (const workload of await this.workspace().workloads.list()) {
+    for (const workload of workloads) {
       if (
-        excludeBareProjectId &&
+        bare &&
         (workload.labels as Record<string, unknown> | undefined)?.["openship.project"] ===
-          excludeBareProjectId
+          bare.projectId
       )
         continue;
       for (const port of managedProcessPorts(workload)) ports.add(port);
