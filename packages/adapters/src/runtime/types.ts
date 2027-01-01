@@ -434,7 +434,8 @@ export interface RuntimeAdapter {
   joinServiceGroupContainers?(
     slug: string,
     members: Array<{ containerId: string; aliases: string[] }>,
-    options?: { strict?: boolean },
+    /** A pre-start hook already holds the workspace lock. It may only reuse a provisioned network. */
+    options?: { strict?: boolean; existingOnly?: boolean },
   ): Promise<void>;
 
   /** Disconnect exact containers from a shared-service network; remove it when empty. */

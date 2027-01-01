@@ -44,7 +44,11 @@ export async function attachLinkedNetworks(
         if (!target || src.organizationId !== target.organizationId) throw new Error("Invalid shared service connection.");
         const error = await privateConnectionError(src, deploymentId ? { ...target, activeDeploymentId: deploymentId } : target);
         if (error) throw new Error(error);
-        await ensureSharedServiceNetwork(src, link.sourceServiceId, runtime as RuntimeAdapter);
+        // Connection creation and source deployments provision this network.
+        // During candidate startup the consumer already holds the server lock.
+        await ensureSharedServiceNetwork(src, link.sourceServiceId, runtime as RuntimeAdapter, {
+          existingOnly: !!onlyContainerIds,
+        });
         nets.push(sharedServiceNetwork(link.sourceServiceId));
       } else if (src?.slug) nets.push(linkedNetworkName(src.slug));
     }
@@ -54,7 +58,7 @@ export async function attachLinkedNetworks(
       hasServiceLinks ||= outgoing.some(link => usesPrivateNetwork(link) && !!link.sourceServiceId);
       const source = await repos.project.findById(projectId);
       if (source) for (const serviceId of new Set(outgoing.filter(usesPrivateNetwork).map(link => link.sourceServiceId).filter((id): id is string => !!id))) {
-        await ensureSharedServiceNetwork(source, serviceId, runtime as RuntimeAdapter, deploymentId);
+        await ensureSharedServiceNetwork(source, serviceId, runtime as RuntimeAdapter, { deploymentId });
         ownNetworks.push(sharedServiceNetwork(serviceId));
       }
     }

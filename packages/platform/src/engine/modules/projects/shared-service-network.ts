@@ -19,7 +19,7 @@ export async function ensureSharedServiceNetwork(
   source: Project,
   serviceId: string,
   runtime?: RuntimeAdapter,
-  deploymentId = source.activeDeploymentId,
+  { deploymentId = source.activeDeploymentId, existingOnly }: { deploymentId?: string | null; existingOnly?: boolean } = {},
 ): Promise<void> {
   if (!deploymentId) throw new ValidationError("Deploy the source service before connecting it to another project.");
   const [service, deployment] = await Promise.all([
@@ -37,7 +37,7 @@ export async function ensureSharedServiceNetwork(
     if (!containerId) throw new ValidationError(`Start ${service.name} before connecting it to another project.`);
     await runtime.joinServiceGroupContainers(sharedServiceAlias(serviceId), [
       { containerId, aliases: [sharedServiceAlias(serviceId)] },
-    ], { strict: true });
+    ], { strict: true, ...(existingOnly ? { existingOnly } : {}) });
   });
 }
 
