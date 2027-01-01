@@ -3,6 +3,7 @@ import type { Context } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  checkAccess: vi.fn<() => Promise<void>>(async () => {}),
   acquireLock: vi.fn(),
   prepareRelay: vi.fn(),
   installRelay: vi.fn(),
@@ -33,14 +34,15 @@ vi.mock("@repo/db", async (importOriginal) => ({
 }));
 
 vi.mock("../../../src/lib/permission", () => ({
-  permission: { assert: vi.fn(async () => undefined) },
+  permission: { assert: mocks.checkAccess },
 }));
 
 vi.mock("../../../src/lib/request-context", () => ({
   getRequestContext: () => ({ organizationId: "org-1" }),
 }));
 
-vi.mock("../../../src/lib/controller-helpers", () => ({
+vi.mock("../../../src/lib/controller-helpers", async (original) => ({
+  ...(await original<typeof import("../../../src/lib/controller-helpers")>()),
   isServerInOrg: vi.fn(async () => true),
 }));
 
@@ -65,7 +67,7 @@ vi.mock("@repo/platform/engine/modules/mail/admin/platform-mailbox.service", () 
 
 import { TOTAL_STEPS } from "@repo/platform/engine/modules/mail/mail.service";
 import { makeFreshState } from "@repo/platform/engine/modules/mail/mail-state";
-import { startSetup } from "../../../src/modules/mail/mail.controller";
+import { cancelSetup, startSetup } from "../../../src/modules/mail/mail.controller";
 
 function setupContext(input: { managedRelay?: unknown; startStep?: number; outboundDelivery?: "relay" | "direct" } = {}) {
   return {
@@ -147,6 +149,33 @@ describe("startSetup", () => {
     }
   });
 
+  test("claims one setup slot when two preflight checks finish together", async () => {
+    let release!: () => void;
+    const pending = new Promise<null>(resolve => { release = () => resolve(null); });
+    mocks.preflight.mockReturnValue(pending);
+    const both = Promise.all([startSetup(setupContext()), startSetup(setupContext())]);
+    await vi.waitFor(() => expect(mocks.preflight).toHaveBeenCalledTimes(2));
+    release();
+    const results = await both;
+    expect(mocks.acquireLock).toHaveBeenCalledOnce();
+    expect(results).toContainEqual({ body: { error: "Setup already running" }, status: 409 });
+    await mocks.streamSSE.mock.calls[0][1]({ writeSSE: vi.fn() });
+  });
+
+  test("a pending cancellation cannot switch to a replacement setup", async () => {
+    await startSetup(setupContext());
+    let release!: () => void;
+    mocks.checkAccess.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+    const cancellation = cancelSetup(setupContext());
+    await mocks.streamSSE.mock.calls[0][1]({ writeSSE: vi.fn() });
+    await startSetup(setupContext());
+    expect(mocks.streamSSE).toHaveBeenCalledTimes(2);
+    release();
+    await expect(cancellation).resolves.toEqual({ body: { error: "No active setup" }, status: 400 });
+    await expect(cancelSetup(setupContext())).resolves.toMatchObject({ body: { ok: true } });
+    await mocks.streamSSE.mock.calls[1][1]({ writeSSE: vi.fn() });
+  });
+
   test("releases failed reservations and allows only one concurrent setup", async () => {
     mocks.acquireLock.mockRejectedValueOnce(new Error("database unavailable"));
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -217,7 +246,7 @@ describe("startSetup", () => {
 // The application seams moved with the shared engine.
 vi.mock("@repo/platform/engine/lib/authorization", async (importOriginal) => {
   const mocked = await (() => ({
-  permission: { assert: vi.fn(async () => undefined) },
+  permission: { assert: mocks.checkAccess },
 }))(importOriginal);
   return { ...mocked, authorization: mocked.authorization ?? { authorize: async (ctx, input) => { await mocked.permission.assert(ctx, input); return ctx; } } };
 });

@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { planLimits, resolvePlan, type PlanTierId } from "@repo/core";
 const h = vi.hoisted(() => ({ cloud: true, tier: "starter", workspaceId: "subscription-a" as string | null, count: vi.fn(), usage: vi.fn(), sync: vi.fn(), capacity: vi.fn() }));
+const servers = vi.hoisted(() => ({ getInOrganization: vi.fn(), hasOblienBinding: vi.fn() }));
 vi.mock("@repo/platform/engine/config/env", () => ({ env: { get CLOUD_MODE() { return h.cloud; } } }));
 vi.mock("@repo/db", () => ({ repos: {
+  server: servers,
   organization: { findById: async () => ({ oblienNamespace: "tenant-a", planTierId: h.tier, createdAt: new Date("2026-01-01") }) },
   project: { findByIdInOrganization: async (id: string) => ({ id, organizationId: "org-a", workspaceId: h.workspaceId }) },
   cloudWorkspace: {
@@ -183,9 +185,31 @@ describe("Cloud deploy and update resource gates", () => {
     h.usage.mockRejectedValue(new Error("usage unavailable"));
     await expect(assertBuildMinutesAvailable("org-a")).rejects.toThrow("usage unavailable");
   });
+  it("checks a customer server in its organization before skipping managed workspace limits", async () => {
+    servers.getInOrganization.mockResolvedValue({ id: "customer", isLocal: false, workspaceId: null });
+    servers.hasOblienBinding.mockResolvedValue(true);
+    await assertPlanAllowsResourceTier("org-a", { cpuCores: 128 }, undefined, "customer");
+    await assertRunningServiceQuota("org-a", 1, [], undefined, "customer");
+    expect(servers.getInOrganization).toHaveBeenCalledWith("customer", "org-a");
+    expect(servers.hasOblienBinding).toHaveBeenCalledWith("org-a", "customer");
+    expect(h.sync).not.toHaveBeenCalled();
+    expect(h.count).not.toHaveBeenCalled();
+  });
+
+  it("applies workspace limits and propagates a missing server instead of silently skipping checks", async () => {
+    servers.getInOrganization.mockResolvedValueOnce({ id: "managed", workspaceId: "subscription-a" })
+      .mockResolvedValueOnce(null);
+    await expect(assertPlanAllowsResourceTier("org-a", { cpuCores: 128 }, "subscription-a", "managed"))
+      .rejects.toMatchObject({ reason: "resource-tier" });
+    await expect(assertPlanAllowsResourceTier("org-a", { cpuCores: 128 }, undefined, "missing"))
+      .rejects.toMatchObject({ code: "SERVER_NOT_FOUND" });
+    expect(servers.hasOblienBinding).not.toHaveBeenCalled();
+  });
+
   it("does not apply Cloud quotas to self-hosted workloads", async () => {
     h.cloud = false;
-    await assertPlanAllowsResourceTier("org-a", { tier: "unlimited" });
+    await assertPlanAllowsResourceTier("org-a", { tier: "unlimited" }, undefined, "own-server");
+    expect(servers.getInOrganization).not.toHaveBeenCalled();
     await assertCloudDeploymentLimits("org-a", { resources: { ...base, cpuCores: 128 }, services: services() });
     expect(h.count).not.toHaveBeenCalled(); expect(h.sync).not.toHaveBeenCalled();
   });

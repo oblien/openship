@@ -1,13 +1,12 @@
 /** HTTP adapters over shared server diagnostics, installers, prompts and streams. */
 import type { Context } from "hono";
 import { SshServerInputSchema, OperationError, parseInput, type ServerMonitorOptions } from "@repo/contracts";
-import { env } from "@repo/platform/engine/config/index";
 import { repos } from "@repo/db";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { runEphemeralConnectionTest } from "@repo/platform/engine/modules/system/server-check.operations";
 import { operationContext, operationData } from "../../lib/operation-context";
 import { operationEvents } from "../../lib/operation-stream";
-import { param } from "../../lib/controller-helpers";
+import { localHandler, param } from "../../lib/controller-helpers";
 import { isLocalBootstrapRequest } from "../../middleware/local-bootstrap";
 
 const operations = () => getPlatformKernel().servers;
@@ -58,9 +57,7 @@ export async function monitorStream(c: Context) {
 }
 
 // First-run admission remains an HTTP integration; the connection test itself is shared.
-export async function onboardingTestConnection(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
-
+export const onboardingTestConnection = localHandler(async (c) => {
   // A publicly-served / CLI-managed instance is network-reachable, so an
   // UNauthenticated SSH prober here is an SSRF / port-scan oracle. Those
   // instances must be configured through the authenticated flow — disable the
@@ -84,7 +81,7 @@ export async function onboardingTestConnection(c: Context) {
   }
 
   return connectionResponse(c, await runEphemeralConnectionTest(parseInput(SshServerInputSchema, body), { localBootstrap: true }));
-}
+});
 
 /** Literal loopback / link-local / cloud-metadata / wildcard SSH targets. */
 function isBlockedSshTarget(host: string): boolean {

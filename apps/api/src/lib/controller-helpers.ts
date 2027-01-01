@@ -28,11 +28,16 @@ export function param(c: Context, name: string): string {
  * route ever gets mounted in cloud mode by mistake, the handler refuses
  * to execute the cloud-impossible code path.
  */
-export function assertNotCloud(c: Context): Response | null {
+export function assertNotCloud(c: Context, message = "Not available in cloud mode"): Response | null {
   if (env.CLOUD_MODE) {
-    return c.json({ error: "Not available in cloud mode" }, 404);
+    return c.json({ error: message }, 404);
   }
   return null;
+}
+
+/** Also guard direct controller calls. Preserve the generic 404 used by hidden endpoints. */
+export function localHandler<T extends Response>(handler: (c: Context) => Promise<T>) {
+  return async (c: Context) => assertNotCloud(c, "Not available") ?? handler(c);
 }
 
 /**

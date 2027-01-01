@@ -22,8 +22,7 @@ import {
   type DatabaseDump,
 } from "@repo/db";
 
-import { env } from "@repo/platform/engine/config/env";
-import { CloudInstanceNotTransferableError } from "./errors";
+import { assertInstanceTransferAllowed } from "./instance-access";
 import { extractPlaintext } from "./secret-codec";
 import { SECRET_COLUMNS, stripTransferSecrets } from "./secret-registry";
 import {
@@ -151,7 +150,7 @@ async function buildManifest(
 export async function previewInstanceExport(
   selectionInput?: ExportSelection,
 ): Promise<ExportPreview> {
-  if (env.CLOUD_MODE) throw new CloudInstanceNotTransferableError();
+  assertInstanceTransferAllowed();
   const projects = (
     await db
       .select({
@@ -253,7 +252,7 @@ async function inheritCloneCredentials(dump: DatabaseDump, warnings: string[]): 
 export async function prepareInstanceExport(
   selectionInput?: ExportSelection,
 ): Promise<{ file: DataTransferFile; secrets: SecretBundle | null }> {
-  if (env.CLOUD_MODE) throw new CloudInstanceNotTransferableError();
+  assertInstanceTransferAllowed();
 
   const { selection, excludedTables } = resolveExportSelection(selectionInput);
   const graph =
@@ -332,7 +331,7 @@ export async function exportInstance(opts: {
   passphrase?: string;
   selection?: ExportSelection;
 }): Promise<DataTransferFile> {
-  if (env.CLOUD_MODE) throw new CloudInstanceNotTransferableError();
+  assertInstanceTransferAllowed();
   const prepared = await prepareInstanceExport(opts.selection);
   return {
     ...prepared.file,

@@ -46,7 +46,8 @@ vi.mock("@repo/platform/engine/modules/mail/mail-state", async (importOriginal) 
 vi.mock("../../../src/lib/permission", () => ({
   permission: { assert: vi.fn().mockResolvedValue(undefined) },
 }));
-vi.mock("../../../src/lib/controller-helpers", () => ({
+vi.mock("../../../src/lib/controller-helpers", async (original) => ({
+  ...(await original<typeof import("../../../src/lib/controller-helpers")>()),
   isServerInOrg: vi.fn().mockResolvedValue(true),
 }));
 vi.mock("../../../src/lib/request-context", () => ({

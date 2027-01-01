@@ -47,10 +47,7 @@ import { repos } from "@repo/db";
 import { getRequestContext, type RequestContext } from "../../lib/request-context";
 import { authorization, permission } from "../../lib/permission";
 import { applyOperationContext } from "../../lib/operation-context";
-// Shared org-scope guard (single implementation in controller-helpers) —
-// the mail stack gives SSH-level reach into the box, so a cross-org
-// serverId here is the same severity as the terminal hole.
-import { isServerInOrg } from "@repo/platform/engine/lib/resource-access";
+import { isServerInOrg, localHandler } from "../../lib/controller-helpers";
 import { detectMailEngine, type CommandExecutor } from "@repo/adapters";
 import { pinnedEdgeImage } from "@repo/platform/engine/lib/edge-image";
 import { pinnedMailImage } from "@repo/platform/engine/lib/mail-image";
@@ -154,7 +151,7 @@ function statusFromState(
   }
 
   const isActive = active?.serverId === state.serverId;
-  const runningStep = isActive ? activeRunningStep(state) : null;
+  const currentStep = deriveCurrentStep(state);
 
   const stepStatuses = MAIL_SETUP_STEPS.map((step) => {
     const result = state.completedSteps[String(step.id)];
@@ -162,7 +159,7 @@ function statusFromState(
     let status: "pending" | "running" | "completed" | "failed" | "skipped" = "pending";
     if (result?.success || completedByEarlierVersion) status = "completed";
     else if (result && !result.success) status = "failed";
-    else if (runningStep === step.id) status = "running";
+    else if (isActive && currentStep === step.id) status = "running";
 
     return {
       ...step,
@@ -197,7 +194,7 @@ function statusFromState(
     active: isActive,
     serverId: state.serverId,
     domain: state.domain,
-    currentStep: runningStep ?? deriveCurrentStep(state),
+    currentStep,
     startedAt: Date.parse(state.startedAt),
     finishedAt: state.finishedAt ? Date.parse(state.finishedAt) : undefined,
     dnsRecords: state.dnsRecords ?? undefined,
@@ -258,17 +255,18 @@ function deriveCurrentStep(state: MailServerState): number {
   return TOTAL_STEPS;
 }
 
-function activeRunningStep(state: MailServerState): number {
-  return deriveCurrentStep(state);
+/** Keep the action grant and the organization check together before using the server. */
+async function canAccessMailServer(ctx: RequestContext, serverId: string, action: "read" | "write" | "admin") {
+  await permission.assert(ctx, { resourceType: "mail_server", resourceId: serverId, action });
+  return isServerInOrg(ctx, serverId);
 }
 
 // ─── Handlers ────────────────────────────────────────────────────────────────
 
 /** GET /mail/steps - list all setup steps with metadata */
-export async function getSteps(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
+export const getSteps = localHandler(async (c) => {
   return c.json({ steps: MAIL_SETUP_STEPS, total: TOTAL_STEPS });
-}
+});
 
 /**
  * GET /mail/status?serverId=… - render the on-server state file as a status.
@@ -277,23 +275,14 @@ export async function getSteps(c: Context) {
  * form still works. A confirmed missing state file returns the same shell;
  * an unavailable read returns 503 because the installation is unknown.
  */
-export async function getStatus(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
-
+export const getStatus = localHandler(async (c) => {
   const serverId = c.req.query("serverId");
   if (!serverId) {
     return c.json({ active: false, steps: MAIL_SETUP_STEPS });
   }
 
-  // Primary gate: permission resolver (404 on deny).
-  await permission.assert(getRequestContext(c), {
-    resourceType: "mail_server",
-    resourceId: serverId,
-    action: "read",
-  });
   const ctx = getRequestContext(c);
-  // Org-scoped: refuse to leak setup state for servers outside the caller's org.
-  if (!(await isServerInOrg(ctx, serverId))) {
+  if (!(await canAccessMailServer(ctx, serverId, "read"))) {
     return c.json({ error: "Server not found" }, 404);
   }
 
@@ -359,7 +348,7 @@ export async function getStatus(c: Context) {
       message: "Openship could not read this mail server's status. Its health is unknown. Check the connection and retry.",
     }, 503);
   }
-}
+});
 
 /**
  * GET /mail/servers - list every server openship has provisioned (or is
@@ -460,6 +449,14 @@ export async function listMailServers(c: Context) {
   return c.json({ servers: out });
 }
 
+/** Scan and adoption must use the same evidence about the installation on the host. */
+function readMailInstallation(serverId: string) {
+  return sshManager.withExecutor(serverId, async (exec) => ({
+    iredmailInstalled: await mailIsServing(exec),
+    state: await readState(exec),
+  }));
+}
+
 /**
  * POST /mail/scan  { serverId }
  *
@@ -468,30 +465,17 @@ export async function listMailServers(c: Context) {
  * dovecot active) and reads the on-server state file, so the user can re-adopt
  * a server they already set up instead of reinstalling.
  */
-export async function scanMailInstall(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
-
+export const scanMailInstall = localHandler(async (c) => {
   const { serverId } = await c.req.json<{ serverId?: string }>();
   if (!serverId) return c.json({ error: "serverId is required" }, 400);
 
-  await permission.assert(getRequestContext(c), {
-    resourceType: "mail_server",
-    resourceId: serverId,
-    action: "write",
-  });
   const ctx = getRequestContext(c);
-  if (!(await isServerInOrg(ctx, serverId))) {
+  if (!(await canAccessMailServer(ctx, serverId, "write"))) {
     return c.json({ error: "Server not found" }, 404);
   }
 
   try {
-    const { iredmailInstalled, state } = await sshManager.withExecutor(
-      serverId,
-      async (exec) => ({
-        iredmailInstalled: await mailIsServing(exec),
-        state: await readState(exec),
-      }),
-    );
+    const { iredmailInstalled, state } = await readMailInstallation(serverId);
     const installComplete = !!state && setupStateIsComplete(state);
     // Informational: does openship already manage a webmail for this server?
     // Read from the DB, since the webmail is a project — a re-adopted box whose
@@ -517,7 +501,7 @@ export async function scanMailInstall(c: Context) {
     observeCaughtError(err, "api/modules/mail/mail.controller");
     return c.json({ error: `Scan failed: ${safeErrorMessage(err)}` }, 502);
   }
-}
+});
 
 /**
  * POST /mail/adopt  { serverId }
@@ -526,30 +510,17 @@ export async function scanMailInstall(c: Context) {
  * `mail_servers` row from the on-server state so the dashboard manages it
  * again. Idempotent — no reinstall, nothing changes on the server.
  */
-export async function adoptMailServer(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
-
+export const adoptMailServer = localHandler(async (c) => {
   const { serverId } = await c.req.json<{ serverId?: string }>();
   if (!serverId) return c.json({ error: "serverId is required" }, 400);
 
-  await permission.assert(getRequestContext(c), {
-    resourceType: "mail_server",
-    resourceId: serverId,
-    action: "write",
-  });
   const ctx = getRequestContext(c);
-  if (!(await isServerInOrg(ctx, serverId))) {
+  if (!(await canAccessMailServer(ctx, serverId, "write"))) {
     return c.json({ error: "Server not found" }, 404);
   }
 
   try {
-    const { iredmailInstalled, state } = await sshManager.withExecutor(
-      serverId,
-      async (exec) => ({
-        iredmailInstalled: await mailIsServing(exec),
-        state: await readState(exec),
-      }),
-    );
+    const { iredmailInstalled, state } = await readMailInstallation(serverId);
     const domain = state?.domain;
     if (!domain) {
       return c.json(
@@ -578,7 +549,7 @@ export async function adoptMailServer(c: Context) {
     observeCaughtError(err, "api/modules/mail/mail.controller");
     return c.json({ error: `Adopt failed: ${safeErrorMessage(err)}` }, 502);
   }
-}
+});
 
 /**
  * If the state file's `dnsRecords` is missing the `a` (and optionally
@@ -715,9 +686,7 @@ function validateSetupConfig(config: IRedMailConfig | undefined): string | null 
  *   - complete      { success, domain, finishedAt }
  *   - error         { message, resumeStep? }
  */
-export async function startSetup(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
-
+export const startSetup = localHandler(async (c) => {
   const body = await c.req.json();
   const serverId = body.serverId as string | undefined;
   const domain = body.domain as string | undefined;
@@ -747,16 +716,8 @@ export async function startSetup(c: Context) {
     return c.json({ error: configError }, 400);
   }
 
-  // Primary gate: starting/resuming setup is a write (mutates server state).
-  await permission.assert(getRequestContext(c), {
-    resourceType: "mail_server",
-    resourceId: serverId,
-    action: "write",
-  });
   const ctx = getRequestContext(c);
-  // Org-scoped: refuse to drive an iRedMail install on a server outside
-  // the caller's org — this is full root-level reach into the box.
-  if (!(await isServerInOrg(ctx, serverId))) {
+  if (!(await canAccessMailServer(ctx, serverId, "write"))) {
     return c.json({ error: "Server not found" }, 404);
   }
 
@@ -778,8 +739,9 @@ export async function startSetup(c: Context) {
     return c.json({ error: preflight.error, code: preflight.code }, 502);
   }
 
-  // Reserve the process-local slot before the first database await so two
-  // requests cannot both pass the in-memory check in the same event-loop turn.
+  // Concurrent requests can both pass the fast check before preflight. Claim
+  // the slot without another await and hold it until the stream finishes.
+  if (active) return c.json({ error: "Setup already running" }, 409);
   const session: ActiveSession = { serverId, domain, cancelled: false };
   active = session;
 
@@ -843,7 +805,6 @@ export async function startSetup(c: Context) {
       await fail(
         `Could not read state from server: ${err instanceof Error ? err.message : "ssh error"}`,
       );
-      active = null;
       return;
     }
 
@@ -879,11 +840,10 @@ export async function startSetup(c: Context) {
       );
     };
 
-    /** Halt-and-persist: marks run as not-running, optionally with a resume hint. */
+    /** Persist the last step and any resume hint before releasing the setup slot. */
     const halt = async (extra: Partial<MailServerState>) => {
       state = { ...state, finishedAt: extra.finishedAt ?? null, ...extra };
       await persist();
-      active = null;
       // Mirror the paused step onto the registry row so the /emails server list
       // can show WHERE an incomplete install stopped without an SSH probe (the
       // whole point of that table). A tracking write: never let it fail the
@@ -922,7 +882,7 @@ export async function startSetup(c: Context) {
 
       for (let stepId = startStep; stepId <= TOTAL_STEPS; stepId++) {
         atStep = stepId;
-        if (active?.cancelled) {
+        if (session.cancelled) {
           await fail("Setup cancelled by user");
           await halt({ resumeStep: stepId, errorMessage: "Setup cancelled by user" });
           return;
@@ -1169,7 +1129,6 @@ export async function startSetup(c: Context) {
         await halt({ errorMessage: message });
       } catch (diagnosticFailure) {
         observeCaughtError(diagnosticFailure, "api/modules/mail/mail.controller");
-        active = null;
       }
     }
   };
@@ -1191,33 +1150,23 @@ export async function startSetup(c: Context) {
     await releaseSession();
     throw err;
   }
-}
+});
 
 /** POST /mail/setup/cancel - cancel the running setup */
-export async function cancelSetup(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
+export const cancelSetup = localHandler(async (c) => {
+  const session = active;
+  if (!session) return c.json({ error: "No active setup" }, 400);
 
-  if (!active) {
-    return c.json({ error: "No active setup" }, 400);
-  }
-
-  // Primary gate: cancelling a running install is a state mutation (write).
-  await permission.assert(getRequestContext(c), {
-    resourceType: "mail_server",
-    resourceId: active.serverId,
-    action: "write",
-  });
   const ctx = getRequestContext(c);
-  // Org-scoped: only the org that owns the target server can cancel its
-  // setup. 404-shape on cross-org so existence of the install doesn't
-  // leak.
-  if (!(await isServerInOrg(ctx, active.serverId))) {
+  if (!(await canAccessMailServer(ctx, session.serverId, "write"))) {
     return c.json({ error: "Server not found" }, 404);
   }
 
-  active.cancelled = true;
+  // A replacement setup may have started while the permission checks were pending.
+  if (active !== session) return c.json({ error: "No active setup" }, 400);
+  session.cancelled = true;
   return c.json({ ok: true, message: "Cancellation requested" });
-}
+});
 
 /**
  * POST /mail/setup/dns-ack - mark DNS records as configured on a session.
@@ -1228,21 +1177,13 @@ export async function cancelSetup(c: Context) {
  * re-POSTs to /mail/setup with `startStep = resumeStep` to resume past
  * the DKIM hold.
  */
-export async function acknowledgeDns(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
-
+export const acknowledgeDns = localHandler(async (c) => {
   const body = await c.req.json();
   const serverId = body.serverId as string | undefined;
   if (!serverId) return c.json({ error: "serverId is required" }, 400);
 
-  // Primary gate: ack flips a bit in the on-server state file (write).
-  await permission.assert(getRequestContext(c), {
-    resourceType: "mail_server",
-    resourceId: serverId,
-    action: "write",
-  });
   const ctx = getRequestContext(c);
-  if (!(await isServerInOrg(ctx, serverId))) {
+  if (!(await canAccessMailServer(ctx, serverId, "write"))) {
     return c.json({ error: "Server not found" }, 404);
   }
 
@@ -1261,7 +1202,7 @@ export async function acknowledgeDns(c: Context) {
     );
   }
   return c.json({ ok: true });
-}
+});
 
 /**
  * POST /mail/setup/ptr-ack - mark reverse-DNS (PTR) as configured.
@@ -1277,21 +1218,13 @@ export async function acknowledgeDns(c: Context) {
  * rDNS changes, and blocking on that would frustrate users. If they lie
  * about having set it, mail-to-Gmail just goes to spam - recoverable.
  */
-export async function acknowledgePtr(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
-
+export const acknowledgePtr = localHandler(async (c) => {
   const body = await c.req.json();
   const serverId = body.serverId as string | undefined;
   if (!serverId) return c.json({ error: "serverId is required" }, 400);
 
-  // Primary gate: ack flips a bit in the on-server state file (write).
-  await permission.assert(getRequestContext(c), {
-    resourceType: "mail_server",
-    resourceId: serverId,
-    action: "write",
-  });
   const ctx = getRequestContext(c);
-  if (!(await isServerInOrg(ctx, serverId))) {
+  if (!(await canAccessMailServer(ctx, serverId, "write"))) {
     return c.json({ error: "Server not found" }, 404);
   }
 
@@ -1310,7 +1243,7 @@ export async function acknowledgePtr(c: Context) {
     );
   }
   return c.json({ ok: true });
-}
+});
 
 /**
  * POST /mail/setup/reset - wipe the state file on the target server.
@@ -1321,21 +1254,13 @@ export async function acknowledgePtr(c: Context) {
  * stale state without manually SSHing to delete the JSON. Does NOT touch
  * iRedMail or any installed daemons; just removes openship's record.
  */
-export async function resetSetup(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
-
+export const resetSetup = localHandler(async (c) => {
   const body = await c.req.json();
   const serverId = body.serverId as string | undefined;
   if (!serverId) return c.json({ error: "serverId is required" }, 400);
 
-  // Primary gate: wiping the mail-state file is destructive (admin).
-  await permission.assert(getRequestContext(c), {
-    resourceType: "mail_server",
-    resourceId: serverId,
-    action: "admin",
-  });
   const ctx = getRequestContext(c);
-  if (!(await isServerInOrg(ctx, serverId))) {
+  if (!(await canAccessMailServer(ctx, serverId, "admin"))) {
     return c.json({ error: "Server not found" }, 404);
   }
 
@@ -1365,7 +1290,7 @@ export async function resetSetup(c: Context) {
     );
   }
   return c.json({ ok: true });
-}
+});
 
 /**
  * DELETE /mail/servers/:serverId - stop managing a mail server.
@@ -1377,19 +1302,12 @@ export async function resetSetup(c: Context) {
  * that state file's domain). This is the non-destructive sibling of
  * resetSetup, for clearing a stale/corrupted registry mark.
  */
-export async function forgetMailServer(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
-
+export const forgetMailServer = localHandler(async (c) => {
   const serverId = c.req.param("serverId");
   if (!serverId) return c.json({ error: "serverId is required" }, 400);
 
-  await permission.assert(getRequestContext(c), {
-    resourceType: "mail_server",
-    resourceId: serverId,
-    action: "admin",
-  });
   const ctx = getRequestContext(c);
-  if (!(await isServerInOrg(ctx, serverId))) {
+  if (!(await canAccessMailServer(ctx, serverId, "admin"))) {
     return c.json({ error: "Server not found" }, 404);
   }
 
@@ -1401,28 +1319,22 @@ export async function forgetMailServer(c: Context) {
 
   await repos.mailServer.remove(serverId);
   return c.json({ ok: true });
-}
+});
 
 // ─── Backup (plugs the mail server into the general backup system) ───────────
 
 /** GET /mail/admin/:serverId/backup-policy — the mail server's backup
  *  policy (or null), so the Backup tab can show its current config. */
-export async function getMailBackupPolicy(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
+export const getMailBackupPolicy = localHandler(async (c) => {
   const serverId = c.req.param("serverId");
   if (!serverId) return c.json({ error: "serverId is required" }, 400);
   const ctx = getRequestContext(c);
-  await permission.assert(ctx, {
-    resourceType: "mail_server",
-    resourceId: serverId,
-    action: "read",
-  });
-  if (!(await isServerInOrg(ctx, serverId))) {
+  if (!(await canAccessMailServer(ctx, serverId, "read"))) {
     return c.json({ error: "Server not found" }, 404);
   }
   const policy = await repos.backupPolicy.findActiveByMailServer(serverId);
   return c.json({ policy: policy ?? null });
-}
+});
 
 /** POST /mail/admin/:serverId/backup-policy — create or update the mail
  *  server's backup policy. Body: { destinationId, messageData?, keys?,
@@ -1431,17 +1343,11 @@ export async function getMailBackupPolicy(c: Context) {
  *  Retention follows the project-policy convention: omitted keeps the stored
  *  value (or defaults ON when creating), explicit null means unlimited. An
  *  invalid `cronExpression` is a 400 rather than a silently dead schedule. */
-export async function saveMailBackupPolicy(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
+export const saveMailBackupPolicy = localHandler(async (c) => {
   const serverId = c.req.param("serverId");
   if (!serverId) return c.json({ error: "serverId is required" }, 400);
   const ctx = getRequestContext(c);
-  await permission.assert(ctx, {
-    resourceType: "mail_server",
-    resourceId: serverId,
-    action: "admin",
-  });
-  if (!(await isServerInOrg(ctx, serverId))) {
+  if (!(await canAccessMailServer(ctx, serverId, "admin"))) {
     return c.json({ error: "Server not found" }, 404);
   }
 
@@ -1550,20 +1456,14 @@ export async function saveMailBackupPolicy(c: Context) {
   await syncPolicySchedule(policy.id);
 
   return c.json({ policy });
-}
+});
 
 /** GET /mail/admin/:serverId/backup-runs — this mail server's backup runs. */
-export async function listMailBackupRuns(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
+export const listMailBackupRuns = localHandler(async (c) => {
   const serverId = c.req.param("serverId");
   if (!serverId) return c.json({ error: "serverId is required" }, 400);
   const ctx = getRequestContext(c);
-  await permission.assert(ctx, {
-    resourceType: "mail_server",
-    resourceId: serverId,
-    action: "read",
-  });
-  if (!(await isServerInOrg(ctx, serverId))) {
+  if (!(await canAccessMailServer(ctx, serverId, "read"))) {
     return c.json({ error: "Server not found" }, 404);
   }
   const runs = await repos.backupRun.listByOrganization(ctx.organizationId, {
@@ -1571,7 +1471,7 @@ export async function listMailBackupRuns(c: Context) {
     limit: 50,
   });
   return c.json({ runs });
-}
+});
 
 /**
  * POST /mail/credentials/postmaster - rotate the postmaster password.
@@ -1581,9 +1481,7 @@ export async function listMailBackupRuns(c: Context) {
  * Updates the Dovecot hash and the private setup state. A running installation
  * must finish before rotation can update the same account.
  */
-export async function setPostmasterPassword(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
-
+export const setPostmasterPassword = localHandler(async (c) => {
   const body = await c.req.json();
   const serverId = body.serverId as string | undefined;
   const password = body.password as string | undefined;
@@ -1633,7 +1531,7 @@ export async function setPostmasterPassword(c: Context) {
   }
   c.set("createdResourceId", serverId);
   return c.json({ ok: true });
-}
+});
 
 /**
  * GET /mail/health/:serverId - live status of every mail-core daemon, plus whether
@@ -1647,23 +1545,15 @@ export async function setPostmasterPassword(c: Context) {
  * polls this every 10s — a second endpoint would double the SSH traffic to show two
  * halves of one verdict.
  */
-export async function getHealth(c: Context) {
-  if (env.CLOUD_MODE) return c.json({ error: "Not available" }, 404);
-
+export const getHealth = localHandler(async (c) => {
   const serverId = c.req.param("serverId");
   if (!serverId) return c.json({ error: "serverId is required" }, 400);
   const refreshReachability = ["1", "true"].includes(
     c.req.query("refreshReachability") ?? "",
   );
 
-  // Primary gate: live daemon status is a read.
-  await permission.assert(getRequestContext(c), {
-    resourceType: "mail_server",
-    resourceId: serverId,
-    action: "read",
-  });
   const ctx = getRequestContext(c);
-  if (!(await isServerInOrg(ctx, serverId))) {
+  if (!(await canAccessMailServer(ctx, serverId, "read"))) {
     return c.json({ error: "Server not found" }, 404);
   }
 
@@ -1698,4 +1588,4 @@ export async function getHealth(c: Context) {
     errorDiagnostics.error("api/modules/mail/mail.controller", `[MAIL HEALTH ERROR] ${requestTag(c)}`, err);
     return c.json(installerError(c, err) ?? { error: message }, 500);
   }
-}
+});
