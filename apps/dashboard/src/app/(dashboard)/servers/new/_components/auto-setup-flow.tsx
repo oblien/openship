@@ -1,52 +1,12 @@
 import { Icon as UiIcon } from "@repo/ui/icons";
-import { useEffect, useRef, useState } from "react";
+import { setupProgress, SetupProgressRows } from "./setup-progress";
+import { SetupLogs } from "./setup-logs";
 import type { ComponentState, Step } from "./types";
 import type { SetupComponentProgress, SetupLogEvent } from "@/lib/api/system";
 import { ComponentRow } from "./component-row";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 
 const SETUP_STEP_ICONS = ["wifi", "search", "download"] as const;
-
-function ProgressRow({ component }: { component: SetupComponentProgress }) {
-  const { t } = useI18n();
-  return (
-    <div className="flex items-center gap-3 py-2 px-3 rounded-lg">
-      <div className="shrink-0">
-        {component.status === "installing" ? (
-          <UiIcon name="spinner" className="size-4 text-primary animate-spin" />
-        ) : component.status === "installed" ? (
-          <UiIcon name="check-circle" className="size-4 text-success" />
-        ) : component.status === "failed" ? (
-          <UiIcon name="x-circle" className="size-4 text-danger" />
-        ) : (
-          <div className="size-4 rounded-full border-2 border-border/50" />
-        )}
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium text-foreground">{component.label}</p>
-      </div>
-      <span
-        className={`text-xs font-medium px-2 py-0.5 rounded-full ${
-          component.status === "installing"
-            ? "bg-primary/10 text-primary"
-            : component.status === "installed"
-              ? "bg-success-bg text-success"
-              : component.status === "failed"
-                ? "bg-danger-bg text-danger"
-                : "bg-muted text-muted-foreground"
-        }`}
-      >
-        {component.status === "installing"
-          ? t.servers.setup.statusInstalling
-          : component.status === "installed"
-            ? t.servers.setup.statusDone
-            : component.status === "failed"
-              ? t.servers.setup.statusFailed
-              : t.servers.setup.statusWaiting}
-      </span>
-    </div>
-  );
-}
 
 interface AutoSetupFlowProps {
   step: Step;
@@ -74,20 +34,11 @@ export function AutoSetupFlow({
   onRetry,
 }: AutoSetupFlowProps) {
   const { t } = useI18n();
-  const [logsOpen, setLogsOpen] = useState(false);
-  const logEndRef = useRef<HTMLDivElement>(null);
-
   const SETUP_STEPS = [
     { label: t.servers.setup.stepConnect, Icon: SETUP_STEP_ICONS[0] },
     { label: t.servers.setup.stepCheck, Icon: SETUP_STEP_ICONS[1] },
     { label: t.servers.setup.stepInstall, Icon: SETUP_STEP_ICONS[2] },
   ];
-
-  useEffect(() => {
-    if (logsOpen && logEndRef.current) {
-      logEndRef.current.scrollIntoView({ behavior: "smooth" });
-    }
-  }, [streamLogs.length, logsOpen]);
 
   // ── Map page step to stepper index ────────────────────────────────────
   let stepIndex: number;
@@ -115,11 +66,7 @@ export function AutoSetupFlow({
     stepIndex = 0;
   }
 
-  // ── Install progress ──────────────────────────────────────────────────
-  const installed = streamComponents.filter((c) => c.status === "installed").length;
-  const failedCount = streamComponents.filter((c) => c.status === "failed").length;
-  const total = streamComponents.length;
-  const pct = total > 0 ? Math.round(((installed + failedCount) / total) * 100) : 0;
+  const { installed, failedCount, total, percent } = setupProgress(streamComponents);
 
   return (
     <div className="space-y-4">
@@ -186,12 +133,12 @@ export function AutoSetupFlow({
           <div className="mt-6">
             <div className="flex items-center justify-between text-sm mb-2">
               <span className="text-muted-foreground font-medium">{t.servers.setup.overallProgress}</span>
-              <span className="font-bold text-foreground">{pct}%</span>
+              <span className="font-bold text-foreground">{percent}%</span>
             </div>
             <div className="h-1.5 rounded-full overflow-hidden bg-border/50">
               <div
                 className="h-full transition-all duration-300 bg-primary"
-                style={{ width: `${Math.max(pct, 2)}%` }}
+                style={{ width: `${Math.max(percent, 2)}%` }}
               />
             </div>
           </div>
@@ -253,11 +200,7 @@ export function AutoSetupFlow({
             )}
           </div>
 
-          <div className="p-5 pt-3 space-y-0.5">
-            {streamComponents.map((comp) => (
-              <ProgressRow key={comp.name} component={comp} />
-            ))}
-          </div>
+          <SetupProgressRows components={streamComponents} />
         </div>
       )}
 
@@ -281,59 +224,7 @@ export function AutoSetupFlow({
         </div>
       )}
 
-      {/* ── Install logs ───────────────────────────────────────────────── */}
-      {step === "installing" && (
-        <div className="bg-card rounded-2xl border border-border/50">
-          <button
-            onClick={() => setLogsOpen(!logsOpen)}
-            className="flex items-center gap-2 w-full px-5 py-3 text-start hover:bg-muted/30 transition-colors rounded-2xl"
-          >
-            {logsOpen ? (
-              <UiIcon name="chevron-down" className="size-4 text-muted-foreground" />
-            ) : (
-              <UiIcon name="chevron-right" className="size-4 text-muted-foreground rtl:rotate-180" />
-            )}
-            <span className="text-sm font-medium text-foreground">{t.servers.setup.installLogs}</span>
-            <span className="text-xs text-muted-foreground">
-              ({streamLogs.length} {streamLogs.length === 1 ? t.servers.setup.line : t.servers.setup.lines})
-            </span>
-          </button>
-
-          {logsOpen && (
-            <div className="border-t border-border/50">
-              <div className="max-h-[400px] overflow-y-auto p-4 bg-muted/20 rounded-b-2xl">
-                {streamLogs.length === 0 ? (
-                  <p className="text-xs text-muted-foreground text-center py-4">
-                    {t.servers.setup.waitingForOutput}
-                  </p>
-                ) : (
-                  <div className="space-y-0.5">
-                    {streamLogs.map((entry, i) => (
-                      <div key={i} className="flex gap-2 text-xs font-mono leading-5">
-                        <span className="text-muted-foreground/50 shrink-0 select-none">
-                          {entry.component}
-                        </span>
-                        <span
-                          className={
-                            entry.level === "error"
-                              ? "text-danger"
-                              : entry.level === "warn"
-                                ? "text-warning"
-                                : "text-foreground/70"
-                          }
-                        >
-                          {entry.message}
-                        </span>
-                      </div>
-                    ))}
-                    <div ref={logEndRef} />
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+      {step === "installing" && <SetupLogs logs={streamLogs} />}
 
       {/* ── Action buttons ─────────────────────────────────────────────── */}
       {(done || (failed && streamDone)) && (
