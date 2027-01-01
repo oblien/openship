@@ -1,17 +1,15 @@
 # Oblien subscription changes
 
-Openship uses the published `oblien@2.7.0` plan-change API for existing managed
+OpenShip uses the Oblien SDK plan-change API for existing managed
 server subscriptions. Each server has its own namespace and subscription.
 Oblien owns proration, payment, credits, renewals and entitlements; Openship
 supplies trusted retail offers and the existing server resize/restart workflow.
 
-Provider contract: [Reseller subscription plan changes](https://oblien.com/docs/api/billing#reseller-subscription-plan-changes).
-Checked against the published API docs and npm SDK on October 3, 2026.
+See [Reseller subscription plan changes](https://oblien.com/docs/api/billing#reseller-subscription-plan-changes).
 
 ## Unfinished initial checkouts
 
-Checked against `oblien@2.10.0` and the provider billing documentation on
-October 14, 2026. This is separate from changing an existing subscription.
+An unfinished checkout has its own cancellation operation.
 
 When the provider catalog advertises `reseller.checkoutCancellation`, Openship
 cancels the original checkout through
