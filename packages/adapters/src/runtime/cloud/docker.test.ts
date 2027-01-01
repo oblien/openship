@@ -7,6 +7,7 @@ import { commandToArgv } from "@repo/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PassThrough } from "node:stream";
 import type { Oblien } from "oblien";
+import type { CloudAdminProxy } from "../../infra/cloud-admin";
 import { NotFoundError } from "oblien";
 import { CloudDockerRuntime } from "./docker";
 import { DockerRuntime } from "../docker";
@@ -27,6 +28,7 @@ const config: MultiServiceDeployConfig = { projectId: "project-a", deploymentId:
 const group = { id: "network-project-a", kind: "docker-network" } as never;
 let runtime: CloudDockerRuntime;
 let infra: CloudInfraProvider;
+const domainRoutes = vi.fn<NonNullable<CloudAdminProxy["domainRoutes"]>>();
 let status: string;
 let count: number;
 let rows: Array<{ Id: string; State: string; Names?: string[]; Labels: Record<string, string>; Ports: Array<{ PrivatePort: number; PublicPort: number; Type: string }> }>;
@@ -63,7 +65,9 @@ beforeEach(async () => {
     enable: vi.fn(async () => ({ success: true })), connectDomain: vi.fn(), delete: vi.fn(async () => ({ success: true })),
   };
   provider = { vm: vi.fn(() => ws), vms: { get: ws.get, create: vi.fn(), delete: vi.fn() }, pages };
+  domainRoutes.mockReset().mockResolvedValue({ success: true, data: [] });
   runtime = await CloudDockerRuntime.forWorkspace(provider as unknown as Oblien, {
+    domainRoutes,
     projectId: "project-a", ownerWorkspaceId: "managed-a", workspaceId: "workspace-a", namespace: "namespace-a", beforeProvision: async () => { await spend(); },
     provisionLock: { run: fn => fn() }, resolveRegistryAuth: async () => undefined,
 
@@ -350,6 +354,53 @@ describe("containers on one Oblien Docker workspace", () => {
     expect(ws.workloads.create).toHaveBeenCalledOnce();
     expect(ws.restart).not.toHaveBeenCalled();
   });
+  it("keeps a removed container's routed ports reserved until the hostnames are retired", async () => {
+    const page = {
+      id: 1, hostname: "old.example.org", slug: "old", domain: "example.org",
+      route_type: "routes", owner_type: "page", owner_id: "1",
+      namespace: "namespace-a", is_custom: false, status: "active",
+    };
+    const proxy = (port: number, vm = "workspace-a") => ({
+      a: { k: "proxy", vm, backend: `http://192.0.2.1:${port}` },
+    });
+    domainRoutes.mockResolvedValueOnce({
+      success: true,
+      data: [
+        { ...page, target: JSON.stringify({ v: 1, rules: [
+          { a: { k: "redirect" } }, proxy(30000), proxy(30001), proxy(30002, "another-vm"),
+        ] }) },
+        { ...page, namespace: "another-namespace", target: JSON.stringify({ v: 1, rules: [proxy(30002)] }) },
+        { ...page, route_type: "static", target: "static-root" },
+      ],
+    });
+    const first = await runtime.deployServiceWorkload(group, config);
+    expect(first.hostPortByContainerPort![8080]).toBe(30002);
+    expect(domainRoutes).toHaveBeenCalledOnce();
+
+    const peer = await runtime.deployServiceWorkload(group, { ...config, serviceName: "peer" });
+    expect(peer.hostPortByContainerPort![8080]).toBe(30000);
+    expect(domainRoutes).toHaveBeenCalledTimes(2);
+  });
+
+  it("fails closed on unreadable route targets without exposing their contents", async () => {
+    domainRoutes.mockResolvedValueOnce({
+      success: true,
+      data: [{
+        id: 1, hostname: "old.example.org", slug: "old", domain: "example.org",
+        route_type: "routes", owner_type: "page", owner_id: "1",
+        namespace: "namespace-a", is_custom: false, status: "active", target: "unreadable",
+      }],
+    });
+    await expect(runtime.deployServiceWorkload(group, config)).rejects.toThrow(/^Unexpected managed route configuration$/);
+    expect(captures).toHaveLength(0);
+  });
+
+  it("leaves the service untouched if managed route inventory is unavailable", async () => {
+    domainRoutes.mockRejectedValueOnce(new Error("route inventory unavailable"));
+    await expect(runtime.deployServiceWorkload(group, config)).rejects.toThrow("route inventory unavailable");
+    expect(captures).toHaveLength(0);
+  });
+
   it("allocates distinct edge ports for services sharing a container port, and reuses them on redeploy", async () => {
     const first = await runtime.deployServiceWorkload(group, { ...config, cloudEndpoints: [...config.cloudEndpoints!, { hostname: "console.opsh.io", port: 9090, custom: false }] });
     const peer = await runtime.deployServiceWorkload(group, { ...config, serviceName: "peer", cloudEndpoints: [{ hostname: "peer.opsh.io", port: 8080, custom: false }] });

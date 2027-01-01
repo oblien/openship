@@ -3,6 +3,7 @@ import { managedNodeEnvironment } from "./node-listener";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import type { Oblien } from "oblien";
+import type { CloudAdminProxy } from "../../infra/cloud-admin";
 import { AppError, SYSTEM, safeErrorMessage, isHostPathSource } from "@repo/core";
 import { DockerRuntime } from "../docker";
 import { isExactContainerId } from "../docker-container-removal";
@@ -54,6 +55,7 @@ export interface CloudDockerOptions {
   /** Provider-authorized domain; production uses Openship's configured domain. */
   publicDomain?: string;
   beforeProvision?: () => Promise<void>;
+  domainRoutes?: CloudAdminProxy["domainRoutes"];
   /** Explicit opt-in for a desktop/self-hosted source transfer; SaaS denies it. */
   allowHostSource?: boolean;
   provisionLock: ProvisionLock;
@@ -531,6 +533,7 @@ export class CloudDockerRuntime extends DockerRuntime {
         ];
     if (ports.some((port) => !Number.isInteger(port) || port < 1 || port > 65535))
       throw new Error("Invalid cloud service port");
+    if (!ports.length) return [];
     const reserved = await this.occupiedHostPorts();
     const bindings: Array<{
       port: number;
@@ -625,15 +628,45 @@ export class CloudDockerRuntime extends DockerRuntime {
       (container): container is NonNullable<typeof container> => container !== null,
     );
   }
+  // A Page can outlive its container. Reallocating that port would silently
+  // direct traffic for the old hostname to the replacement service.
+  private async routedHostPorts(): Promise<Set<number>> {
+    const ports = new Set<number>();
+    if (!this.options.domainRoutes) return ports;
+    const inventory = await this.options.domainRoutes();
+    if (!inventory.success) throw new Error("Could not verify managed server routes");
+    for (const route of inventory.data) {
+      if (route.namespace !== this.options.namespace || route.route_type !== "routes") continue;
+      let config;
+      try {
+        config = JSON.parse(route.target);
+      } catch {
+        throw new Error("Unexpected managed route configuration");
+      }
+      if (config?.v !== 1 || (config.rules !== undefined && !Array.isArray(config.rules)))
+        throw new Error("Unexpected managed route configuration");
+      for (const rule of config.rules ?? []) {
+        const action = rule?.a;
+        if (action?.k !== "proxy" || action.vm !== this.workspaceId) continue;
+        const origin = new URL(action.backend);
+        const port = Number(origin.port || (origin.protocol === "https:" ? 443 : 80));
+        ports.add(port);
+      }
+    }
+    return ports;
+  }
+
   private async occupiedHostPorts(): Promise<Set<number>> {
-    const [reserved, scan] = await Promise.all([
+    const [reserved, routed, scan] = await Promise.all([
       this.connection.publishedPorts(),
+      this.routedHostPorts(),
       scanPorts(this.executor),
     ]);
     if (!scan.scanned)
       throw new Error("Could not read server listeners before publishing applications");
     return new Set([
       ...reserved,
+      ...routed,
       ...scan.listeners
         .filter((listener) => listener.proto === "tcp")
         .map((listener) => listener.port),
@@ -679,7 +712,7 @@ export class CloudDockerRuntime extends DockerRuntime {
       if (ports.some((port) => !Number.isInteger(port) || port < 1 || port > 65535))
         throw new Error("Invalid cloud service port");
       const reserved = await this.publishedContainers();
-      const used = await this.occupiedHostPorts();
+      const used = ports.length ? await this.occupiedHostPorts() : new Set<number>();
       const previous = reserved.find(
         (container) =>
           container.Labels["openship.project"] === this.projectId &&

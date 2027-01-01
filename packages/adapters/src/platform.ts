@@ -285,6 +285,7 @@ async function createCloudPlatform(config: PlatformConfig): Promise<Platform> {
       ...config.cloudServer,
       namespace: config.cloudNamespace,
       beforeProvision: config.cloudBeforeProvision,
+      domainRoutes: config.cloudAdminProxy?.domainRoutes,
       allowHostSource: config.allowHostBuild,
     });
     const infra = new CloudInfraProvider(client, { ...common, scope: runtime.routingScope() });
