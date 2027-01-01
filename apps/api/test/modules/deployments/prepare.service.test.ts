@@ -1240,17 +1240,7 @@ describe("resolveProjectInfo", () => {
       expect(JSON.stringify(info.configDiagnostics)).not.toContain("SENTINEL");
     });
 
-    it("applies matched workspace overrides and reports only the missing app (#873)", async () => {
-      const tempDir = await repoWithConfig(
-        JSON.stringify({
-          monorepo: {
-            apps: [
-              { name: "web", rootDirectory: "./apps/web/", port: 8080 },
-              { name: "missing", rootDirectory: "apps/missing" },
-            ],
-          },
-        }),
-      );
+    async function scanWorkspace(tempDir: string) {
       await writeFile(
         join(tempDir, "package.json"),
         JSON.stringify({ name: "workspace", workspaces: ["apps/*"] }),
@@ -1267,7 +1257,21 @@ describe("resolveProjectInfo", () => {
         );
         await writeFile(join(tempDir, "apps", app, "package-lock.json"), "{}");
       }
-      const info = await resolveProjectInfo({ source: "local", path: tempDir });
+      return resolveProjectInfo({ source: "local", path: tempDir });
+    }
+
+    it("applies matched workspace overrides and reports only the missing app (#873)", async () => {
+      const tempDir = await repoWithConfig(
+        JSON.stringify({
+          monorepo: {
+            apps: [
+              { name: "web", rootDirectory: "./apps/web/", port: 8080 },
+              { name: "missing", rootDirectory: "apps/missing" },
+            ],
+          },
+        }),
+      );
+      const info = await scanWorkspace(tempDir);
       expect(info.projectType).toBe("monorepo");
       expect(info.monorepoApps).toHaveLength(2);
       expect(info.monorepoApps?.find((app) => app.rootDirectory === "apps/web")?.port).toBe(8080);
@@ -1285,23 +1289,7 @@ describe("resolveProjectInfo", () => {
           },
         }),
       );
-      await writeFile(
-        join(tempDir, "package.json"),
-        JSON.stringify({ name: "workspace", workspaces: ["apps/*"] }),
-      );
-      for (const app of ["web", "admin"]) {
-        await mkdir(join(tempDir, "apps", app), { recursive: true });
-        await writeFile(
-          join(tempDir, "apps", app, "package.json"),
-          JSON.stringify({
-            name: app,
-            dependencies: { next: "^15.0.0" },
-            scripts: { build: "next build", start: "next start" },
-          }),
-        );
-        await writeFile(join(tempDir, "apps", app, "package-lock.json"), "{}");
-      }
-      const info = await resolveProjectInfo({ source: "local", path: tempDir });
+      const info = await scanWorkspace(tempDir);
       expect(info.projectType).toBe("monorepo");
       expect(info.monorepoApps).toHaveLength(1);
       expect(info.monorepoApps?.[0]?.rootDirectory).toBe("apps/web");
@@ -1320,26 +1308,25 @@ describe("resolveProjectInfo", () => {
           },
         }),
       );
-      await writeFile(
-        join(tempDir, "package.json"),
-        JSON.stringify({ name: "workspace", workspaces: ["apps/*"] }),
-      );
-      for (const app of ["web", "admin"]) {
-        await mkdir(join(tempDir, "apps", app), { recursive: true });
-        await writeFile(
-          join(tempDir, "apps", app, "package.json"),
-          JSON.stringify({
-            name: app,
-            dependencies: { next: "^15.0.0" },
-            scripts: { build: "next build", start: "next start" },
-          }),
-        );
-        await writeFile(join(tempDir, "apps", app, "package-lock.json"), "{}");
-      }
-      const info = await resolveProjectInfo({ source: "local", path: tempDir });
+      const info = await scanWorkspace(tempDir);
       expect(info.projectType).toBe("monorepo");
       expect(info.monorepoApps).toHaveLength(1);
       expect(info.monorepoApps?.[0]?.rootDirectory).toBe("apps/web");
+    });
+
+    it("reports an empty workspace when every detected app is excluded", async () => {
+      const tempDir = await repoWithConfig(JSON.stringify({
+        monorepo: {
+          exclude: ["apps/web"],
+          apps: [{ rootDirectory: "apps/admin", enabled: false }],
+        },
+      }));
+
+      const info = await scanWorkspace(tempDir);
+      expect(info.monorepoApps).toEqual([]);
+      expect(info.configDiagnostics?.errors).toEqual([
+        expect.stringMatching(/all detected workspace apps/i),
+      ]);
     });
 
     it("reports an unrecognized top-level key as a warning, not an error", async () => {

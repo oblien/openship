@@ -652,6 +652,12 @@ function applyOpenshipOverlay(info: ProjectInfo, config: OpenshipConfig | undefi
     }
     if (info.monorepoApps?.length && (config.monorepo.apps?.length || excluded.size)) {
       info.monorepoApps = mergeMonorepoApps(info.monorepoApps, config.monorepo.apps ?? [], excluded);
+      if (info.monorepoApps.length === 0) {
+        info.configDiagnostics ??= { errors: [], warnings: [] };
+        info.configDiagnostics.errors.push(
+          "All detected workspace apps are excluded. Enable at least one app to deploy this monorepo.",
+        );
+      }
     }
   }
   return info;
