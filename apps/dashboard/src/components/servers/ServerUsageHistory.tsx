@@ -47,6 +47,14 @@ const SERIES = [1, 2, 3, 4].map((slot) => `var(--chart-series-${slot})`);
 const REST = "var(--chart-series-rest)";
 const SYNC = "server-usage-history";
 const AXIS_TICK = { fontSize: 11, fill: "var(--color-muted-foreground)" };
+const Y_AXIS_WIDTH = 64;
+// Recharts defaults to the area stroke, which is a card-coloured separator here.
+const PROJECT_TOOLTIP_ITEM = {
+  color: "inherit",
+  whiteSpace: "normal",
+  overflowWrap: "anywhere",
+  paddingBlock: 2,
+} as const;
 
 type Row = Record<string, number | string | null>;
 interface Series {
@@ -105,12 +113,14 @@ function Chart({
             tick={AXIS_TICK}
             stroke="var(--color-border)"
             tickFormatter={(value: number) => format(value)}
-            width={64}
+            width={Y_AXIS_WIDTH}
             domain={[0, max ?? "auto"]}
           />
           <Tooltip
             contentStyle={CHART_TOOLTIP_STYLE}
             labelStyle={CHART_TOOLTIP_LABEL_STYLE}
+            itemStyle={stacked ? PROJECT_TOOLTIP_ITEM : undefined}
+            wrapperStyle={stacked ? { maxWidth: `calc(100% - ${Y_AXIS_WIDTH}px)` } : undefined}
             cursor={CHART_CURSOR}
             formatter={(value: unknown, name: unknown) => [format(Number(value)), String(name)]}
           />
