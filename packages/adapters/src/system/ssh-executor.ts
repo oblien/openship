@@ -1,3 +1,4 @@
+import { terminalWindowSize } from "@repo/contracts/terminal-window";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createReadStream } from "node:fs";
@@ -36,6 +37,7 @@ import {
 } from "./ssh-client";
 import {
   commandForError,
+  sshAbortError,
   isSshExecRequestError,
   SshDisconnectedError,
   SshExecRequestError,
@@ -79,21 +81,6 @@ function tagExecRequestError(error: Error): Error {
   return error.message === "Unable to exec" ? new SshExecRequestError(error) : error;
 }
 
-function abortError(operation: string, signal: AbortSignal): Error {
-  const reason = signal.reason;
-  const suffix = reason instanceof Error && reason.message ? `: ${reason.message}` : "";
-  const error = new Error(`SSH ${operation} cancelled${suffix}`);
-  error.name = "AbortError";
-  return error;
-}
-
-/** Clamp a window dimension to a sane range to avoid garbage values
- *  reaching ssh2.Client.shell() / channel.setWindow(). */
-function clampWindow(value: number | undefined, fallback: number, min: number, max: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  return Math.max(min, Math.min(max, Math.floor(value)));
-}
-
 /**
  * Runs commands on a remote server via SSH.
  * File operations use SFTP.
@@ -131,7 +118,7 @@ export class SshExecutor implements CommandExecutor {
   }
 
   runWithAbortSignal<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
-    if (signal.aborted) return Promise.reject(abortError("operation", signal));
+    if (signal.aborted) return Promise.reject(sshAbortError("operation", signal));
     return this.abortScope.run(signal, async () => {
       this.throwIfAborted("operation");
       return fn();
@@ -143,7 +130,7 @@ export class SshExecutor implements CommandExecutor {
   }
 
   private throwIfAborted(operation: string, signal = this.operationSignal()): void {
-    if (signal?.aborted) throw abortError(operation, signal);
+    if (signal?.aborted) throw sshAbortError(operation, signal);
   }
 
   private resolvedSignal(explicit?: AbortSignal): AbortSignal | undefined {
@@ -169,7 +156,7 @@ export class SshExecutor implements CommandExecutor {
         signal.removeEventListener("abort", onAbort);
         act();
       };
-      const onAbort = () => finish(() => reject(abortError("connection", signal)));
+      const onAbort = () => finish(() => reject(sshAbortError("connection", signal)));
       signal.addEventListener("abort", onAbort, { once: true });
       if (signal.aborted) {
         onAbort();
@@ -394,7 +381,7 @@ export class SshExecutor implements CommandExecutor {
         void this.forceResetTransport(client, error).then(settle, settle);
       };
       const abort = (error: Error) => terminate(error);
-      const onSignalAbort = () => terminate(abortError("SFTP channel open", signal!));
+      const onSignalAbort = () => terminate(sshAbortError("SFTP channel open", signal!));
       const timer = setTimeout(
         () => terminate(new Error(`SFTP channel open timed out after ${SFTP_OPERATION_TIMEOUT_MS}ms`)),
         SFTP_OPERATION_TIMEOUT_MS,
@@ -581,7 +568,7 @@ export class SshExecutor implements CommandExecutor {
         void quiesce.then(settle, settle);
       };
       const abort = (err: Error) => terminate(err);
-      const onSignalAbort = () => terminate(abortError("command", signal!));
+      const onSignalAbort = () => terminate(sshAbortError("command", signal!));
       this.inflight.add(abort);
       signal?.addEventListener("abort", onSignalAbort, { once: true });
       if (signal?.aborted) {
@@ -700,7 +687,7 @@ export class SshExecutor implements CommandExecutor {
       // of silently resolving `code ?? 1` (truncated output). Callers treat the
       // throw as a real failure; the manager can reconnect/re-drive.
       const abort = (err: Error) => terminate(err, false);
-      const onSignalAbort = () => terminate(abortError("streaming command", signal!), true);
+      const onSignalAbort = () => terminate(sshAbortError("streaming command", signal!), true);
       this.inflight.add(abort);
       signal?.addEventListener("abort", onSignalAbort, { once: true });
 
@@ -804,7 +791,7 @@ export class SshExecutor implements CommandExecutor {
         void this.quiesceSftp(client, sftp, error).then(settle, settle);
       };
       const abort = (error: Error) => terminate(error);
-      const onSignalAbort = () => terminate(abortError(operation, signal!));
+      const onSignalAbort = () => terminate(sshAbortError(operation, signal!));
       const timer = setTimeout(
         () => terminate(new Error(`${operation} timed out after ${SFTP_OPERATION_TIMEOUT_MS}ms`)),
         SFTP_OPERATION_TIMEOUT_MS,
@@ -981,7 +968,7 @@ export class SshExecutor implements CommandExecutor {
             observeCaughtError(diagnosticFailure, "adapters/system/ssh-executor"); /* channel already closed */ }
           reject(error);
         });
-        const onAbort = () => abort(abortError("stdin command", signal!));
+        const onAbort = () => abort(sshAbortError("stdin command", signal!));
         this.inflight.add(abort);
         body.on("error", abort);
         signal?.addEventListener("abort", onAbort, { once: true });
@@ -1035,8 +1022,7 @@ export class SshExecutor implements CommandExecutor {
    */
   async openShell(opts?: ShellOptions): Promise<ShellSession> {
     const client = await this.connect();
-    const cols = clampWindow(opts?.cols, 80, 1, 1000);
-    const rows = clampWindow(opts?.rows, 24, 1, 500);
+    const { cols, rows } = terminalWindowSize(opts?.cols, opts?.rows);
     const term = opts?.term || "xterm-256color";
 
     const channel = await new Promise<import("ssh2").ClientChannel>(
@@ -1073,9 +1059,8 @@ export class SshExecutor implements CommandExecutor {
       stdout: channel,
       stderr: channel.stderr,
       setWindow: (c: number, r: number) => {
-        const sc = clampWindow(c, 80, 1, 1000);
-        const sr = clampWindow(r, 24, 1, 500);
-        try { channel.setWindow(sr, sc, 0, 0); } catch (diagnosticFailure) {
+        const size = terminalWindowSize(c, r);
+        try { channel.setWindow(size.rows, size.cols, 0, 0); } catch (diagnosticFailure) {
           observeCaughtError(diagnosticFailure, "adapters/system/ssh-executor"); /* channel may be closing */ }
       },
       close: (_signal?: string) => {

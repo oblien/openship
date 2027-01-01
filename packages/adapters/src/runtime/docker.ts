@@ -1,10 +1,11 @@
 /**
  * Docker runtime - manages containers via the Docker Engine API (dockerode).
  *
- * Supports three connection modes:
+ * Supports four connection modes:
  *   - Local socket (default, zero config)
  *   - Remote via SSH tunnel (ssh2 streamlocal forwarding to Docker socket)
  *   - Remote via TCP + mutual TLS
+ *   - Managed Cloud via the workspace bridge
  *
  * This is ONLY the runtime. Routing (Nginx) and SSL (certbot) are separate
  * infrastructure providers - see `infra/`.
@@ -29,6 +30,7 @@
 // this file only through import resolution and never scans our src for stray
 // `.d.ts` files (#448).
 /// <reference path="./tar-fs.d.ts" />
+import { terminalWindowSize } from "@repo/contracts/terminal-window";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { currentManagedCommandTracking } from "./cloud/command-tracking";
 import { containerStopGraceSeconds, gracefulStopBeforeRemoval, removeDockerContainer } from "./docker-container-removal";
@@ -143,18 +145,6 @@ export function isPinnedImageDigest(imageRef: string): boolean {
   return canonicalRegistryDigest(imageRef) !== undefined;
 }
 
-/** Clamp a terminal window dimension to a sane min/max with default. */
-function clampShellWindow(
-  value: number | undefined,
-  fallback: number,
-  min: number,
-  max: number,
-): number {
-  const n = Number.isFinite(value) ? Number(value) : fallback;
-  if (n < min) return min;
-  if (n > max) return max;
-  return Math.floor(n);
-}
 import type { Feature, SystemLog } from "../system/types";
 import { isRuntimeNotFoundError } from "../system/errors";
 import { OPENSHIP_LABEL } from "../system/port-owner";
@@ -5953,8 +5943,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
   async openServiceShell(containerId: string, opts?: ShellOptions): Promise<ShellSession> {
     await this.assertContainerAccess(containerId);
     const container = this.docker.getContainer(containerId);
-    const cols = clampShellWindow(opts?.cols, 80, 1, 1000);
-    const rows = clampShellWindow(opts?.rows, 24, 1, 500);
+    const { cols, rows } = terminalWindowSize(opts?.cols, opts?.rows);
     const term = opts?.term || "xterm-256color";
 
     const inspect = await container.inspect().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/runtime/docker"); return null; });
@@ -6058,13 +6047,12 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
       stdout,
       stderr,
       setWindow: (c, r) => {
-        const sc = clampShellWindow(c, 80, 1, 1000);
-        const sr = clampShellWindow(r, 24, 1, 500);
+        const size = terminalWindowSize(c, r);
         // resize() returns a promise we deliberately ignore — the WS
         // bridge calls this on every resize event, swallowing the
         // promise prevents an unhandled rejection if the exec has
         // already exited.
-        void exec.resize({ h: sr, w: sc }).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/runtime/docker"); return undefined; });
+        void exec.resize({ h: size.rows, w: size.cols }).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/runtime/docker"); return undefined; });
       },
       close: (_signal?: string) => {
         try {

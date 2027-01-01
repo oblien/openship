@@ -69,6 +69,14 @@ export class SshExecRequestError extends Error {
   }
 }
 
+export function sshAbortError(operation: string, signal: AbortSignal): Error {
+  const reason = signal.reason;
+  const suffix = reason instanceof Error && reason.message ? `: ${reason.message}` : "";
+  const error = new Error(`SSH ${operation} cancelled${suffix}`);
+  error.name = "AbortError";
+  return error;
+}
+
 export function isSshExecRequestError(err: unknown): boolean {
   return (
     err instanceof SshExecRequestError ||

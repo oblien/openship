@@ -1,3 +1,4 @@
+import { terminalWindowSize } from "@repo/contracts/terminal-window";
 import { observedAllSettled, reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
@@ -32,7 +33,7 @@ import {
 } from "./system-ssh";
 import { attachDialStdioDiagnostics, DOCKER_DIAL_STDIO_COMMAND } from "./ssh-client";
 import { openSystemSshReverseTunnel } from "./reverse-tunnel";
-import { commandForError, SshDisconnectedError } from "./errors";
+import { commandForError, sshAbortError, SshDisconnectedError } from "./errors";
 
 const execFileAsync = promisify(execFile);
 
@@ -40,20 +41,6 @@ const execFileAsync = promisify(execFile);
  *  plane's native separators. The plain `join` is the other namespace: LOCAL
  *  staging paths under tmpdir. See SshExecutor for what a leaked backslash costs. */
 const remoteDirname = posix.dirname;
-
-function abortError(operation: string, signal: AbortSignal): Error {
-  const reason = signal.reason;
-  const suffix = reason instanceof Error && reason.message ? `: ${reason.message}` : "";
-  const error = new Error(`SSH ${operation} cancelled${suffix}`);
-  error.name = "AbortError";
-  return error;
-}
-
-/** Clamp a PTY window dimension to a sane range (mirrors SshExecutor). */
-function clampWindow(value: number | undefined, fallback: number, min: number, max: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  return Math.max(min, Math.min(max, Math.floor(value)));
-}
 
 /**
  * Map a raw `ssh` failure to an Error message. SSH-level failures exit 255; we
@@ -106,7 +93,7 @@ export class SystemSshExecutor implements CommandExecutor {
   }
 
   runWithAbortSignal<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
-    if (signal.aborted) return Promise.reject(abortError("operation", signal));
+    if (signal.aborted) return Promise.reject(sshAbortError("operation", signal));
     return this.abortScope.run(signal, async () => {
       this.throwIfAborted("operation");
       return fn();
@@ -125,7 +112,7 @@ export class SystemSshExecutor implements CommandExecutor {
   }
 
   private throwIfAborted(operation: string, signal = this.operationSignal()): void {
-    if (signal?.aborted) throw abortError(operation, signal);
+    if (signal?.aborted) throw sshAbortError(operation, signal);
   }
 
   private baseArgs(): string[] {
@@ -304,7 +291,7 @@ export class SystemSshExecutor implements CommandExecutor {
           observeCaughtError(diagnosticFailure, "adapters/system/system-ssh-executor");
         });
         finish(() => {
-          if (signal?.aborted) reject(abortError("command", signal));
+          if (signal?.aborted) reject(sshAbortError("command", signal));
           else resolve({ stdout, stderr, code: c, timedOut });
         });
       });
@@ -654,8 +641,7 @@ export class SystemSshExecutor implements CommandExecutor {
   async openShell(opts?: ShellOptions): Promise<ShellSession> {
     await this.ensureMaster();
 
-    const cols = clampWindow(opts?.cols, 80, 1, 1000);
-    const rows = clampWindow(opts?.rows, 24, 1, 500);
+    const { cols, rows } = terminalWindowSize(opts?.cols, opts?.rows);
     const term = opts?.term || "xterm-256color";
 
     // Under bun we can't allocate a LOCAL pty (node-pty's forkpty doesn't run
@@ -689,7 +675,7 @@ export class SystemSshExecutor implements CommandExecutor {
     const closeListeners: Array<(code: number | null, signal?: string) => void> = [];
     let closed = false;
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
-    let pendingSize: { c: number; r: number } | null = null;
+    let pendingSize: { cols: number; rows: number } | null = null;
 
     const fireClose = (code: number | null, signal?: string) => {
       if (closed) return;
@@ -713,7 +699,7 @@ export class SystemSshExecutor implements CommandExecutor {
         // master. The marker may not exist yet on the very first resize, so
         // the remote loop retries briefly. GNU stty uses -F, BSD -f (remote
         // deploy targets are Linux).
-        pendingSize = { c: clampWindow(c, 80, 1, 1000), r: clampWindow(r, 24, 1, 500) };
+        pendingSize = terminalWindowSize(c, r);
         if (resizeTimer) clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
           const size = pendingSize;
@@ -721,8 +707,8 @@ export class SystemSshExecutor implements CommandExecutor {
           if (!size || closed) return;
           this.fireAndForget(
             `for i in 1 2 3 4 5 6; do P=$(cat ${ptyMarker} 2>/dev/null); ` +
-            `if [ -n "$P" ]; then stty -F "$P" cols ${size.c} rows ${size.r} 2>/dev/null || ` +
-            `stty -f "$P" cols ${size.c} rows ${size.r} 2>/dev/null; break; fi; sleep 0.2; done`,
+            `if [ -n "$P" ]; then stty -F "$P" cols ${size.cols} rows ${size.rows} 2>/dev/null || ` +
+            `stty -f "$P" cols ${size.cols} rows ${size.rows} 2>/dev/null; break; fi; sleep 0.2; done`,
           );
         }, 60);
         resizeTimer.unref?.();

@@ -28,12 +28,17 @@ import { findActiveDeployment } from "@repo/platform/engine/lib/active-deploymen
 import { trackBackgroundWork } from "@repo/platform/engine/lib/background-work";
 import type { Context } from "hono";
 import {
-  TERMINAL_SUBPROTOCOL_PREFIX as SUBPROTOCOL_PREFIX,
-  TERMINAL_RESUME_SUBPROTOCOL_PREFIX as RESUME_SUBPROTOCOL_PREFIX,
-  TERMINAL_COLS_MAX as COLS_MAX, TERMINAL_ROWS_MAX as ROWS_MAX,
-} from "@repo/contracts";
+  HEARTBEAT_INTERVAL_MS,
+  INITIAL_TERMINAL,
+  isAllowedOrigin,
+  openInitFailure,
+  parseTerminalControl,
+  sendControl,
+  terminalProtocols,
+  type TerminalErrorCode as ErrorCode,
+} from "../../lib/terminal-protocol";
 import { randomUUID } from "node:crypto";
-import { env, trustedOrigins } from "@repo/platform/engine/config/env";
+import { env } from "@repo/platform/engine/config/env";
 import { upgradeWebSocket } from "../../lib/ws";
 import { prepareCloudTerminal, cloudTerminalHandlers } from "../../lib/cloud/terminal-bridge";
 import { repos } from "@repo/db";
@@ -66,48 +71,8 @@ import {
   safeWsClose,
   safeShellWrite,
   safeShellClose,
+  type WSLike,
 } from "../../lib/terminal-helpers";
-
-// ─── Constants ──────────────────────────────────────────────────────────────
-
-const HEARTBEAT_INTERVAL_MS = 25_000;
-const COLS_MIN = 1;
-const ROWS_MIN = 1;
-
-// ─── Helpers ────────────────────────────────────────────────────────────────
-
-function isAllowedOrigin(origin: string | null): boolean {
-  if (!origin) return false;
-  return trustedOrigins.includes(origin);
-}
-
-function clamp(n: number, min: number, max: number): number {
-  if (!Number.isFinite(n)) return min;
-  return Math.max(min, Math.min(max, Math.floor(n)));
-}
-
-interface ControlIn {
-  type: "resize" | "ping" | "close";
-  cols?: number;
-  rows?: number;
-}
-type ControlOut =
-  | { type: "ready"; sessionId: string; resumeToken: string; resumed: boolean }
-  | { type: "exit"; code: number | null; signal?: string }
-  | { type: "error"; code: ErrorCode; message: string }
-  | { type: "pong" };
-
-type ErrorCode =
-  | "ssh_auth" // reused for "auth failed at upgrade"
-  | "ssh_connect" // reused for "runtime open failed"
-  | "server_not_found" // reused for "service not found"
-  | "max_sessions"
-  | "idle_timeout"
-  | "session_cap"
-  | "resume_failed"
-  | "server_error"
-  | "not_supported" // runtime lacks serviceShell capability
-  | "not_deployed"; // service has no running container yet
 
 // ─── Service ownership + resolution ─────────────────────────────────────────
 
@@ -238,7 +203,7 @@ async function resolveServiceForOrg(
     return {
       ok: true, projectId: project.id, containerId, runtime,
       openShell: () => activity!.run(() => runtime.openServiceShell!(containerId, {
-        cols: 80, rows: 24, term: "xterm-256color", hardCapMs: env.TERMINAL_HARD_CAP_MS,
+        ...INITIAL_TERMINAL, hardCapMs: env.TERMINAL_HARD_CAP_MS,
       })),
       release: () => releasing ??= (async () => {
         disposeRuntime(runtime);
@@ -296,21 +261,9 @@ export const serviceTerminalWsHandler = upgradeWebSocket(async (c) => {
   }
 
   // 2. Subprotocol-based ticket auth (with cookie fallback).
-  const protocols = (c.req.header("sec-websocket-protocol") ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const tokenProto = protocols.find((p) => p.startsWith(SUBPROTOCOL_PREFIX));
-  const token = tokenProto ? tokenProto.slice(SUBPROTOCOL_PREFIX.length) : "";
+  const { tokenProto, token, resumeToken } = terminalProtocols(c.req.header("sec-websocket-protocol"));
   const ticket = token ? consumeServiceTerminalTicket(token) : null;
   if (tokenProto && !ticket) return openInitFailure("ssh_auth", "Invalid or expired terminal ticket", 4401);
-
-  const resumeProto = protocols.find((p) =>
-    p.startsWith(RESUME_SUBPROTOCOL_PREFIX),
-  );
-  const resumeToken = resumeProto
-    ? resumeProto.slice(RESUME_SUBPROTOCOL_PREFIX.length)
-    : "";
 
   let actor;
   try {
@@ -423,12 +376,6 @@ export interface ConnState {
   userTerminated: boolean;
 }
 
-interface WSLike {
-  send(data: string | ArrayBufferLike | Uint8Array): void;
-  close(code?: number, reason?: string): void;
-  readyState?: number;
-}
-
 function buildHandlers(ctx: HandshakeCtx) {
   const state: ConnState = {
     ctx,
@@ -525,9 +472,7 @@ function buildHandlers(ctx: HandshakeCtx) {
           throw new Error("Runtime does not implement openServiceShell");
         }
         shell = await (ctx.openShell?.() ?? ctx.runtime.openServiceShell(ctx.containerId, {
-          cols: 80,
-          rows: 24,
-          term: "xterm-256color",
+          ...INITIAL_TERMINAL,
         }));
       } catch (err) {
         observeCaughtError(err, "api/modules/service-terminal/service-terminal.controller");
@@ -647,16 +592,9 @@ function buildHandlers(ctx: HandshakeCtx) {
         return;
       }
       if (typeof data === "string") {
-        let msg: ControlIn;
-        try {
-          msg = JSON.parse(data);
-        } catch {
-          return;
-        }
+        const msg = parseTerminalControl(data);
         if (msg?.type === "resize") {
-          const cols = clamp(Number(msg.cols), COLS_MIN, COLS_MAX);
-          const rows = clamp(Number(msg.rows), ROWS_MIN, ROWS_MAX);
-          state.shell.setWindow(cols, rows);
+          state.shell.setWindow(msg.cols, msg.rows);
           return;
         }
         if (msg?.type === "ping") {
@@ -760,26 +698,4 @@ async function teardownConnection(
       // boot-time sweep will close orphaned rows
     }
   }
-}
-
-function sendControl(ws: WSLike, msg: ControlOut): void {
-  safeWsSend(ws, JSON.stringify(msg));
-}
-
-function openInitFailure(code: ErrorCode, message: string, closeCode: number) {
-  return {
-    onOpen(_evt: unknown, ws: WSLike) {
-      sendControl(ws, { type: "error", code, message });
-      safeWsClose(ws, closeCode, code);
-    },
-    onMessage() {
-      /* drop */
-    },
-    onClose() {
-      /* nothing */
-    },
-    onError() {
-      /* nothing */
-    },
-  };
 }
