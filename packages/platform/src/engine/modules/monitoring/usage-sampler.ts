@@ -28,6 +28,7 @@ import {
   type UsageServiceConfig,
 } from "./usage-targets";
 import { env } from "../../config/env";
+import { monitoringStopping } from "./poll-lifecycle";
 import { isManagedServerIdle } from "./health-watch-policy";
 import { watchGroupKey } from "@repo/platform/engine/modules/monitoring/health-watch";
 
@@ -230,6 +231,7 @@ export async function runUsageSampleSweep(): Promise<UsageSampleSummary> {
   // ~15s of daemon-occupying stats calls; starting every box at once on a 50-server
   // control plane is how a metrics sweep becomes an outage. Nothing waits on this.
   for (const [key, candidates] of groups) {
+    if (monitoringStopping()) break;
     const { organizationId, serverId } = candidates[0];
     const serverKey = watchGroupKey(serverId, organizationId);
     seenServers.add(serverKey);
@@ -243,7 +245,7 @@ export async function runUsageSampleSweep(): Promise<UsageSampleSummary> {
       });
       runtime = resolved.runtime;
 
-      if (!runtime.supports("usage")) continue;
+      if (monitoringStopping() || !runtime.supports("usage")) continue;
 
       const targets = await targetsForGroup(runtime, candidates);
       for (const target of targets) sampledProjects.add(target.projectId);
@@ -260,6 +262,7 @@ export async function runUsageSampleSweep(): Promise<UsageSampleSummary> {
 
       const rt = runtime;
       await mapWithLimit(budgeted, SAMPLE_CONCURRENCY, async (t) => {
+        if (monitoringStopping()) return;
         try {
           const u = await rt.getUsage(t.containerId);
           rows.push({

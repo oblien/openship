@@ -10,6 +10,7 @@ import { safeErrorMessage } from "@repo/core";
 import { mapWithLimit } from "../../lib/map-with-limit";
 import { serverUsageGauges } from "../../lib/server-usage";
 import { isInfrastructureServer } from "../system/server-access";
+import { monitoringStopping } from "./poll-lifecycle";
 import { SERVER_CONCURRENCY } from "./health-watch-policy";
 import { withServerExecution } from "../../lib/server-execution";
 import { systemDebug, formatDuration } from "../../lib/system-debug";
@@ -30,7 +31,7 @@ export async function runServerUsageSampleSweep(): Promise<ServerUsageSampleSumm
   const summary: ServerUsageSampleSummary = { servers: 0, samples: 0, unreachable: 0 };
   const minute = bucketMinuteFor(startedAt);
   await mapWithLimit(await repos.server.list(), SERVER_CONCURRENCY, async server => {
-    if (!server.organizationId || !isInfrastructureServer(server)) return;
+    if (monitoringStopping() || !server.organizationId || !isInfrastructureServer(server)) return;
     summary.servers++;
     try {
       const { stats, detail } = await withServerExecution(server.organizationId, server.id, async (executor) => ({
