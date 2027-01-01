@@ -157,6 +157,7 @@ try {
     directory,
     { PATH: process.env.PATH, HOME: directory },
   );
+  let compressedBatches = 0;
   tls = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -165,10 +166,13 @@ try {
       const url = new URL(request.url);
       const path = url.pathname;
       if (!["/v1/traces", "/v1/logs"].includes(path)) return new Response(null, { status: 404 });
+      const encoding = request.headers.get("content-encoding");
+      if (encoding === "gzip") compressedBatches++;
       const response = await fetch(`http://127.0.0.1:${publicPort}${path}${url.search}`, {
         method: "POST",
         headers: {
           "content-type": request.headers.get("content-type")!,
+          ...(encoding ? { "content-encoding": encoding } : {}),
           authorization: request.headers.get("authorization")!,
         },
         body: await request.arrayBuffer(),
@@ -236,7 +240,10 @@ try {
   const produced = await Bun.file(resultPath).json();
   assert.equal(produced.auditIds.length, 36);
   assert.equal(produced.observations.length, 8);
-  const expected = 127; // 80 spans, 36 persisted audit facts, 8 existing error observations and 3 process records.
+  assert.ok(compressedBatches > 0, "Expected compressed OTLP through the real receiver");
+  // 80 request spans, 36 audit facts, 8 errors, 3 process records and
+  // a worker with 4 detailed reads and one count covering all 80 reads.
+  const expected = 127 + 1 + 4 + 1;
   let total = 0;
   const indexedBy = Date.now() + 20_000;
   while (total !== expected && Date.now() < indexedBy) {
@@ -302,6 +309,21 @@ try {
   assert.equal(panels[2].length, 8);
   assert.equal(panels[3].length, 1);
   assert.equal(Number(panels[3][0].export_failures), 0);
+  const windows = (
+    await host.events.search(actor, {
+      id: dataset.id,
+      type: "log",
+      conditions: [{ field: "dimensions.event_name", op: "=", value: "openship.poll.window" }],
+    })
+  ).data.events;
+  assert.equal(windows.length, 1);
+  const poll = windows[0].dimensions;
+  assert.equal(poll.operation, "oblien.request");
+  assert.equal(Number(poll.poll_count), 80);
+  assert.equal(Number(poll.poll_detailed), 4);
+  assert.equal(Number(poll.poll_errors), 0);
+  assert.equal(Number(poll.poll_slow), 0);
+  assert.ok(Number(poll.poll_total_ms) >= Number(poll.poll_max_ms));
   const readErrors = async () =>
     (
       await host.events.search(actor, {
@@ -415,7 +437,9 @@ try {
     records: total,
     requests: 40,
     failedRequests: 4,
-    spans: 80,
+    spans: 85,
+    pollReads: Number(poll.poll_count),
+    compressedBatches,
     persistedAuditFacts: audits.length,
     errorObservations: errors.length,
     distinctFailures: 4,

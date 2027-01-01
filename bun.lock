@@ -35,7 +35,7 @@
         "@slack/socket-mode": "3.1.0",
         "better-auth": "1.7.32",
         "bullmq": "5.81.5",
-        "bytesmap": "0.1.3",
+        "bytesmap": "0.1.5",
         "cron-parser": "5.12.0",
         "hono": "^4.13.28",
         "ioredis": "^5.10.0",
@@ -1025,6 +1025,24 @@
 
     "@levischuck/tiny-cbor": ["@levischuck/tiny-cbor@0.2.11", "", {}, "sha512-llBRm4dT4Z89aRsm6u2oEZ8tfwL/2l6BwpZ7JcyieouniDECM5AqNgr/y08zalEIvW3RSK4upYyybDcmjXqAow=="],
 
+    "@libsql/darwin-arm64": ["@libsql/darwin-arm64@0.5.29", "", { "os": "darwin", "cpu": "arm64" }, "sha512-K+2RIB1OGFPYQbfay48GakLhqf3ArcbHqPFu7EZiaUcRgFcdw8RoltsMyvbj5ix2fY0HV3Q3Ioa/ByvQdaSM0A=="],
+
+    "@libsql/darwin-x64": ["@libsql/darwin-x64@0.5.29", "", { "os": "darwin", "cpu": "x64" }, "sha512-OtT+KFHsKFy1R5FVadr8FJ2Bb1mghtXTyJkxv0trocq7NuHntSki1eUbxpO5ezJesDvBlqFjnWaYYY516QNLhQ=="],
+
+    "@libsql/linux-arm-gnueabihf": ["@libsql/linux-arm-gnueabihf@0.5.29", "", { "os": "linux", "cpu": "arm" }, "sha512-CD4n4zj7SJTHso4nf5cuMoWoMSS7asn5hHygsDuhRl8jjjCTT3yE+xdUvI4J7zsyb53VO5ISh4cwwOtf6k2UhQ=="],
+
+    "@libsql/linux-arm-musleabihf": ["@libsql/linux-arm-musleabihf@0.5.29", "", { "os": "linux", "cpu": "arm" }, "sha512-2Z9qBVpEJV7OeflzIR3+l5yAd4uTOLxklScYTwpZnkm2vDSGlC1PRlueLaufc4EFITkLKXK2MWBpexuNJfMVcg=="],
+
+    "@libsql/linux-arm64-gnu": ["@libsql/linux-arm64-gnu@0.5.29", "", { "os": "linux", "cpu": "arm64" }, "sha512-gURBqaiXIGGwFNEaUj8Ldk7Hps4STtG+31aEidCk5evMMdtsdfL3HPCpvys+ZF/tkOs2MWlRWoSq7SOuCE9k3w=="],
+
+    "@libsql/linux-arm64-musl": ["@libsql/linux-arm64-musl@0.5.29", "", { "os": "linux", "cpu": "arm64" }, "sha512-fwgYZ0H8mUkyVqXZHF3mT/92iIh1N94Owi/f66cPVNsk9BdGKq5gVpoKO+7UxaNzuEH1roJp2QEwsCZMvBLpqg=="],
+
+    "@libsql/linux-x64-gnu": ["@libsql/linux-x64-gnu@0.5.29", "", { "os": "linux", "cpu": "x64" }, "sha512-y14V0vY0nmMC6G0pHeJcEarcnGU2H6cm21ZceRkacWHvQAEhAG0latQkCtoS2njFOXiYIg+JYPfAoWKbi82rkg=="],
+
+    "@libsql/linux-x64-musl": ["@libsql/linux-x64-musl@0.5.29", "", { "os": "linux", "cpu": "x64" }, "sha512-gquqwA/39tH4pFl+J9n3SOMSymjX+6kZ3kWgY3b94nXFTwac9bnFNMffIomgvlFaC4ArVqMnOZD3nuJ3H3VO1w=="],
+
+    "@libsql/win32-x64-msvc": ["@libsql/win32-x64-msvc@0.5.29", "", { "os": "win32", "cpu": "x64" }, "sha512-4/0CvEdhi6+KjMxMaVbFM2n2Z44escBRoEYpR+gZg64DdetzGnYm8mcNLcoySaDJZNaBd6wz5DNdgRmcI4hXcg=="],
+
     "@listr2/prompt-adapter-inquirer": ["@listr2/prompt-adapter-inquirer@2.0.22", "", { "dependencies": { "@inquirer/type": "^1.5.5" }, "peerDependencies": { "@inquirer/prompts": ">= 3 < 8" } }, "sha512-hV36ZoY+xKL6pYOt1nPNnkciFkn89KZwqLhAFzJvYysAvL5uBQdiADZx/8bIDXIukzzwG0QlPYolgMzQUtKgpQ=="],
 
     "@malept/cross-spawn-promise": ["@malept/cross-spawn-promise@2.0.0", "", { "dependencies": { "cross-spawn": "^7.0.1" } }, "sha512-1DpKU0Z5ThltBwjNySMC14g0CkbyhCaz9FkhxqNsZI6uAPJXFS8cMXlBKo26FJ8ZuW6S9GCMcR9IO5k2X5/9Fg=="],
@@ -1875,7 +1893,7 @@
 
     "bytes": ["bytes@3.1.2", "", {}, "sha512-/Nf7TyzTx6S3yRJObOAV7956r8cr2+Oj8AC5dt8wSP3BQAoeX58NoHyCU8P8zGkNXStjTSi6fzO6F0pBdcYbEg=="],
 
-    "bytesmap": ["bytesmap@0.1.3", "", { "dependencies": { "@better-auth/core": "1.7.16", "@better-auth/oauth-provider": "1.7.16", "@better-auth/passkey": "1.7.16", "@better-auth/sso": "1.7.16", "@electric-sql/pglite": "^0.5.4", "@hono/typebox-validator": "^0.3.0", "@opentelemetry/api": "1.10.0", "@opentelemetry/context-async-hooks": "3.1.0", "@opentelemetry/core": "3.1.0", "@opentelemetry/otlp-transformer": "0.301.0", "@opentelemetry/resources": "3.1.0", "@opentelemetry/sdk-logs": "3.1.0", "@opentelemetry/sdk-trace": "3.1.0", "@simplewebauthn/server": "^13.3.3", "@sinclair/typebox": "^0.34.48", "better-auth": "1.7.16", "class-variance-authority": "^0.7.1", "commander": "^14.0.3", "cron-parser": "^5.10.1", "drizzle-orm": "^0.45.2", "esbuild": "0.25.12", "fflate": "^0.8.3", "hono": "^4.13.22", "ioredis": "^5.8.2", "ipaddr.js": "^2.2.0", "jose": "6.2.8", "mindwire": "0.1.61", "mongodb": "^7.9.0", "mysql2": "^3.11.5", "nodemailer": "^10.2.1", "pdfkit": "^0.20.2", "pg": "^8.13.1", "pg-connection-string": "^2.14.0", "pino": "^10.3.1", "socks": "^2.8.9", "ssh2": "^1.17.0", "tailwindcss": "4.3.3", "undici": "7.30.2", "zod": "^4.6.7" }, "peerDependencies": { "react": ">=19", "react-dom": ">=19" }, "optionalPeers": ["react", "react-dom"], "bin": { "bytesmap": "dist/cli.js", "bytesmap-api": "dist/api.js", "bytesmap-report-worker": "dist/worker.js" } }, "sha512-/UoDJr7wQWMhj07P1vEMmxvJhkwRiaz4FEyU5XBz47nKlu8RKU0Ye4XkFXi/SUFpuGOayaJHnED36oAhjl4nfw=="],
+    "bytesmap": ["bytesmap@0.1.5", "", { "dependencies": { "@better-auth/core": "1.7.16", "@better-auth/oauth-provider": "1.7.16", "@better-auth/passkey": "1.7.16", "@better-auth/sso": "1.7.16", "@electric-sql/pglite": "^0.5.4", "@hono/typebox-validator": "^0.3.0", "@opentelemetry/api": "1.10.0", "@opentelemetry/context-async-hooks": "3.1.0", "@opentelemetry/core": "3.1.0", "@opentelemetry/otlp-transformer": "0.301.0", "@opentelemetry/resources": "3.1.0", "@opentelemetry/sdk-logs": "3.1.0", "@opentelemetry/sdk-trace": "3.1.0", "@peculiar/x509": "1.14.3", "@simplewebauthn/server": "^13.3.3", "@sinclair/typebox": "^0.34.48", "better-auth": "1.7.16", "class-variance-authority": "^0.7.1", "commander": "^14.0.3", "cron-parser": "^5.10.1", "drizzle-orm": "^0.45.2", "esbuild": "0.25.12", "fflate": "^0.8.3", "hono": "^4.13.22", "ioredis": "^5.8.2", "ipaddr.js": "^2.2.0", "jose": "6.2.8", "mindwire": "0.1.61", "mongodb": "^7.9.0", "mysql2": "^3.11.5", "nodemailer": "^10.2.1", "pdfkit": "^0.20.2", "pg": "^8.13.1", "pg-connection-string": "^2.14.0", "pino": "^10.3.1", "socks": "^2.8.9", "ssh2": "^1.17.0", "tailwindcss": "4.3.3", "undici": "7.30.2", "zod": "^4.6.7" }, "optionalDependencies": { "@libsql/darwin-arm64": "0.5.29", "@libsql/darwin-x64": "0.5.29", "@libsql/linux-arm-gnueabihf": "0.5.29", "@libsql/linux-arm-musleabihf": "0.5.29", "@libsql/linux-arm64-gnu": "0.5.29", "@libsql/linux-arm64-musl": "0.5.29", "@libsql/linux-x64-gnu": "0.5.29", "@libsql/linux-x64-musl": "0.5.29", "@libsql/win32-x64-msvc": "0.5.29" }, "peerDependencies": { "react": ">=19", "react-dom": ">=19" }, "optionalPeers": ["react", "react-dom"], "bin": { "bytesmap": "dist/cli.js", "bytesmap-api": "dist/api.js", "bytesmap-report-worker": "dist/worker.js" } }, "sha512-O6XtaWyG3Y0zxtjfS/6f8nPyYl7Y1wNO0HR2a1FWh9ggT0A/RQ94l7wdeg2qlrFtDB6xDy+Rc6j7GbK2oAXMdA=="],
 
     "cac": ["cac@6.7.14", "", {}, "sha512-b6Ilus+c3RrdDk+JhLKUAQfzzgLEPy6wcXqS7f/xe1EETvsDP6GORG7SFuOs6cID5YkqchW/LXZbX5bc8j7ZcQ=="],
 
@@ -4285,7 +4303,7 @@
 
     "bytesmap/better-auth": ["better-auth@1.7.16", "", { "dependencies": { "@better-auth/core": "1.7.16", "@better-auth/drizzle-adapter": "1.7.16", "@better-auth/kysely-adapter": "1.7.16", "@better-auth/memory-adapter": "1.7.16", "@better-auth/mongo-adapter": "1.7.16", "@better-auth/prisma-adapter": "1.7.16", "@better-auth/telemetry": "1.7.16", "@better-auth/utils": "0.5.1", "@better-fetch/fetch": "1.3.3", "@noble/ciphers": "^2.2.0", "@noble/hashes": "^2.2.0", "better-call": "1.4.5", "defu": "^6.1.4", "jose": "^6.2.3", "kysely": "^0.28.17 || ^0.29.0", "nanostores": "^1.3.0", "zod": "^4.5.4" }, "peerDependencies": { "@lynx-js/react": "*", "@prisma/client": "^5.0.0 || ^6.0.0 || ^7.0.0", "@sveltejs/kit": "^2.0.0 || ^3.0.0", "@tanstack/react-start": "^1.0.0", "@tanstack/solid-start": "^1.0.0", "drizzle-kit": ">=0.31.4 || >=1.0.0-beta.1", "drizzle-orm": "^0.45.2 || >=1.0.0-rc.1 <2.0.0", "mongodb": "^6.0.0 || ^7.0.0", "mysql2": "^3.0.0", "next": "^14.0.0 || ^15.0.0 || ^16.0.0", "pg": "^8.0.0", "prisma": "^5.0.0 || ^6.0.0 || ^7.0.0", "react": "^18.0.0 || ^19.0.0", "react-dom": "^18.0.0 || ^19.0.0", "solid-js": "^1.0.0", "svelte": "^4.0.0 || ^5.0.0", "vitest": "^2.0.0 || ^3.0.0 || ^4.0.0 || ^5.0.0", "vue": "^3.0.0" }, "optionalPeers": ["@lynx-js/react", "@prisma/client", "@sveltejs/kit", "@tanstack/react-start", "@tanstack/solid-start", "drizzle-kit", "drizzle-orm", "mongodb", "mysql2", "next", "pg", "prisma", "react", "react-dom", "solid-js", "svelte", "vitest", "vue"] }, "sha512-ur6xj8jeUC9lcH8ni9LrwB4FiFMPDTWFJmb89yZ2SHsFSUobYgGMFsMq6aOorlVtqRr9ckTemRunCR6vzsO65Q=="],
 
-    "bytesmap/hono": ["hono@4.13.27", "", {}, "sha512-5C6wX4P3eIpQpE7bLNu5ED904q9OrKPP4DkXBlu/PAW20332ttTi/bbZF9j5PC60g7jkSxe6BOzkB6XLciq2mQ=="],
+    "bytesmap/fflate": ["fflate@0.8.4", "", {}, "sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ=="],
 
     "bytesmap/jose": ["jose@6.2.8", "", {}, "sha512-Bsdjwm3Qsd/P0jR+BHDe3LytDfY7WBq2HmCCLIwuVRHMuEC9ae7/R474GIUdF1NgCyZjzVo/A9DOiOBtXq8ZoQ=="],
 

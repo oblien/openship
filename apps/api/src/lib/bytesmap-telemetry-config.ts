@@ -5,6 +5,7 @@ export interface BytesMapTelemetryConfig {
   dataset: string;
   token: string;
   sampleRate: number;
+  pollMode?: "compact" | "full";
   environment: string;
 }
 
@@ -16,6 +17,7 @@ export interface BytesMapTelemetryEnvironment {
   OPENSHIP_BYTESMAP_DATASET?: string;
   OPENSHIP_BYTESMAP_TOKEN?: string;
   OPENSHIP_BYTESMAP_SAMPLE_RATE?: number | string;
+  OPENSHIP_BYTESMAP_POLL_MODE?: string;
   OPENSHIP_BYTESMAP_ENVIRONMENT?: string;
   NODE_ENV?: string;
 }
@@ -60,5 +62,8 @@ export function resolveBytesMapTelemetry(
   }
   if (!/^[a-z][a-z0-9_-]{0,31}$/.test(environment))
     throw new Error("BytesMap telemetry environment must be a short environment label.");
-  return { endpoint: endpoint.origin, dataset, token, sampleRate, environment };
+  const pollMode = input.OPENSHIP_BYTESMAP_POLL_MODE ?? "compact";
+  if (pollMode !== "compact" && pollMode !== "full")
+    throw new Error("BytesMap poll mode must be compact or full.");
+  return { endpoint: endpoint.origin, dataset, token, sampleRate, environment, pollMode };
 }

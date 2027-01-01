@@ -33,6 +33,7 @@ OPENSHIP_BYTESMAP_ENDPOINT=https://YOUR_MANAGED_INGESTION_ORIGIN
 OPENSHIP_BYTESMAP_DATASET=YOUR_DATASET_UUID
 OPENSHIP_BYTESMAP_TOKEN=YOUR_DATASET_SERVER_SENDING_KEY
 OPENSHIP_BYTESMAP_SAMPLE_RATE=1
+OPENSHIP_BYTESMAP_POLL_MODE=compact
 OPENSHIP_BYTESMAP_ENVIRONMENT=production
 ```
 
@@ -138,8 +139,11 @@ OTLP log records; this integration does not require an OTLP metrics receiver.
 BytesMap owns OpenTelemetry batching, context and protocol encoding, using its
 shared event-delivery transport. It cooperates with an existing OpenTelemetry
 context manager and installs one only when needed. OpenShip configures a 16 MiB
-transport buffer, 256 records per signal queue, batches of at most 32 records,
-a 1.5-second request deadline, one delivery attempt and a 2-second flush wait.
+transport buffer, 256 records per signal queue, batches of at most 96 records,
+a 1.5-second request deadline, one delivery attempt and a single 2-second shutdown budget.
+OpenShip uses asynchronous level-1 gzip for serialized batches of at least
+4,096 characters. The ingestion origin must forward Content-Encoding to the
+BytesMap receiver. The SDK still enforces the original uncompressed byte limits.
 The SDK bounds exported attributes. Export failures emit a rate-limited local
 warning without recursively capturing exporter errors.
 
@@ -151,7 +155,41 @@ and the audit log remain available under their original delivery contracts.
 Heartbeat export-failure counts reset on restart and count failed export
 attempts, not every record dropped from an SDK buffer.
 
-Root trace sampling defaults to 100%; child spans inherit their parent decision.
+### Recurring control-plane reads
+
+Before rollout, use the existing setup manifest to preview and add the seven
+numeric poll dimensions. The setup command preserves the current dashboards.
+The default `compact` policy covers only direct worker GETs to `oblien.request`
+and `oblien.billing` inside a sampled job-runner span. HTTP requests, backups,
+deployment operations, parent jobs and writes keep their existing trace policy.
+For each job and operation, the first four reads and every 128th keep a span.
+Other reads still propagate W3C context with recording off. An omitted read that
+fails or takes at least one second emits a correlated `openship.poll.failed` or
+`openship.poll.slow` warning. Existing error observations remain independent.
+
+Two in-memory counters (one per operation) emit `openship.poll.window` log
+records at each heartbeat (60 seconds), explicit flush or shutdown when there
+have been completions. A completion belongs to the window in which it finishes.
+Each record includes all eligible reads, including those retained in detail.
+Use the following query with the dataset's own table name. Adding spans or
+warning records to these counts would double-count calls.
+
+```sql
+SELECT operation, sum(poll_count) AS calls, sum(poll_errors) AS errors,
+       sum(poll_slow) AS slow, sum(poll_detailed) AS detailed,
+       sum(poll_total_ms) / sum(poll_count) AS mean_ms, max(poll_max_ms) AS worst_ms
+FROM bytesmap_events.YOUR_OPERATIONS_TABLE
+WHERE type = 'log' AND event_name = 'openship.poll.window'
+  AND timestamp >= now() - INTERVAL 24 HOUR
+GROUP BY operation LIMIT 2
+```
+
+Set `OPENSHIP_BYTESMAP_POLL_MODE=full` and restart to restore detailed poll
+traces and stop generating windows. Use this mode for tail sampling or exact
+per-read percentiles. Unflushed counters can be lost on a crash. Check exporter
+health and keep root sampling at 100% when using the totals.
+
+Root sampling defaults to 100%. Outside compact polling, children inherit it.
 Reduce `OPENSHIP_BYTESMAP_SAMPLE_RATE` only with an understood workload and
 sampling policy. Error and operational logs remain unsampled, so a log can refer
 to a trace that was not retained. Counts and percentiles over spans describe
@@ -193,7 +231,9 @@ The fixture creates temporary metadata, dataset credentials, a loopback-only
 TLS proxy and owned Go/Node processes. A 40-request synthetic deployment workload
 uses the existing audit writer against an isolated in-memory database and the
 existing operation/HTTP error boundaries. It checks 36 audit outcomes without
-audit IDs, 8 observations of 4 failures, 80 spans and 3 process records. It
+audit IDs, 8 observations of 4 failures, 80 request spans and 3 process records.
+It also checks gzip transport and an 80-read job with one consumer, four retained
+client spans and one queryable worker summary, for 133 total records. It
 verifies correlation and all four published panels, builds the packaged Node
 server, signs in a fixture user through Better Auth and exercises authenticated
 project reads, missing projects, validation failures and browser exception
