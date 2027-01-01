@@ -27,7 +27,7 @@ import type { Context, Next, MiddlewareHandler } from "hono";
 import type { TSchema } from "@sinclair/typebox";
 import { GIT_PROVIDERS, gitProviderForRoot, NotFoundError, capabilityFor, capabilityRoot, normalizeRepoPath } from "@repo/core";
 import { permission, ORG_SINGLETON_RESOURCES, isCheckedResourceType, type CheckedResourceType } from "./permission";
-import { getRequestContext } from "./request-context";
+import { getOptionalRequestContext, getRequestContext, type RequestContext } from "./request-context";
 import type { Permission as Action } from "@repo/db";
 import { repos } from "@repo/db";
 import { audit, auditContextFrom } from "./audit";
@@ -769,12 +769,11 @@ export function requirePermission(spec: PermissionSpec): MiddlewareHandler {
     // Audit token REST reads; only nonce-verified MCP reads use the tool-call emitter.
     // TODO: per-route auditOnRead flag for browser reads.
     const action = parsed.action;
-    const principalKind = getRequestContext(c).principalKind;
-    const isTokenPrincipal = principalKind === "pat" || principalKind === "oauth";
+    const ctx = getRequestContext(c);
     const auditable =
       action === "write" ||
       action === "admin" ||
-      (isTokenPrincipal &&
+      (isTokenRequest(ctx) &&
         (action === "read" || action === "list") &&
         parsed.root !== "audit" &&
         resolveTrustedCallSource(c) !== "mcp");
@@ -794,7 +793,7 @@ export function requirePermission(spec: PermissionSpec): MiddlewareHandler {
           permission.resolveRequestScopeOrg(c);
 
         if (orgId) {
-          audit.recordAsync(auditContextFrom(c, orgId, getRequestContext(c).userId), {
+          audit.recordAsync(auditContextFrom(c, orgId, ctx.userId), {
             eventType: spec.tag,
             resourceType: parsed.leaf,
             resourceId,
@@ -804,6 +803,38 @@ export function requirePermission(spec: PermissionSpec): MiddlewareHandler {
         }
       }
     }
+  };
+}
+
+function isTokenRequest(ctx: RequestContext): boolean {
+  return ctx.principalKind === "pat" || ctx.principalKind === "oauth";
+}
+
+/**
+ * A REST call made with a token that is refused or fails leaves an
+ * `api.request` row, so an operator can see why an integration's call failed.
+ * An MCP call has its own `mcp.tool_called` row. The row goes to the token's
+ * own organization, never to one the request names: a refused caller could
+ * otherwise write rows into another organization's audit feed.
+ */
+export function auditRefusedTokenCalls(spec: PermissionSpec): MiddlewareHandler {
+  const resourceType = parsePermissionTag(spec.tag).leaf;
+  return async (c, next) => {
+    // Hono serializes downstream throws before next() resolves. Use the final
+    // response status for both explicit denials and translated exceptions.
+    await next();
+    const status = c.res.status;
+    if (status < 400) return;
+    const ctx = getOptionalRequestContext(c);
+    if (!ctx || !isTokenRequest(ctx)) return;
+    if (resolveTrustedCallSource(c) === "mcp") return;
+    const orgId = (c.get("scopedOrganizationId") as string | undefined) ?? ctx.organizationId;
+    audit.recordAsync(auditContextFrom(c, orgId, ctx.userId), {
+      eventType: "api.request",
+      resourceType,
+      resourceId: (c.get("routeResourceId") as string | undefined) ?? "*",
+      after: { route: c.req.routePath, method: c.req.method, status },
+    });
   };
 }
 
