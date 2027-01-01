@@ -573,10 +573,7 @@ export async function getDeploymentStats(
   }
 
   // Fetch all deployments for counting
-  const { rows: deployments } = await repos.deployment.listByProject(projectId, {
-    page: 1,
-    perPage: 10_000, // Get all for stats
-  });
+  const deployments = await repos.deployment.listOutcomesByProject(projectId, 10_000);
 
   const total = deployments.length;
   // `no_changes` counts as success: nothing failed, and the release it declined to

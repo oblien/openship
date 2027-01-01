@@ -712,6 +712,21 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       return listHistory(eq(deployment.projectId, projectId), opts);
     },
 
+    /** Outcome and build time of a project's deployments, newest first. Statistics
+     * read the whole history, so its configuration snapshots stay in the database. */
+    async listOutcomesByProject(projectId: string, limit: number) {
+      return db
+        .select({
+          status: deployment.status,
+          buildDurationMs: deployment.buildDurationMs,
+          createdAt: deployment.createdAt,
+        })
+        .from(deployment)
+        .where(eq(deployment.projectId, projectId))
+        .orderBy(desc(deployment.createdAt), desc(deployment.id))
+        .limit(limit);
+    },
+
     /** Exact active-work query for the project teardown safety gate.
      *
      * Status alone is not a worker-completion acknowledgement. In particular,
