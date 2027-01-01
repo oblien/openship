@@ -41,7 +41,7 @@
     "mindwire": "0.1.61",
     "nanoid": "^5.1.16",
     "nodemailer": "10.5.0",
-    "oblien": "6.0.0",
+    "oblien": "7.0.0",
     "parse5": "8.1.1",
     "parse5-htmlparser2-tree-adapter": "8.0.2",
     "parse5-parser-stream": "8.1.1",

@@ -263,7 +263,7 @@ export class Oblien extends OblienSdk {
       auth.set("Authorization", `Bearer ${token}`);
     };
     this._http.restoreAuth = () => { auth = new Headers(original); restoreAuth(); expiresAt = 0; };
-    // SDK 6 binds runtime handles to the credentials at acquisition. Renew
+    // The SDK binds runtime handles to the credentials at acquisition. Renew
     // before acquiring a new handle. Existing handles remain bound to their
     // original credentials and are never reused after an identity change.
     if (options.tokenRefresh) {

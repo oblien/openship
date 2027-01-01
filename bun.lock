@@ -122,7 +122,7 @@
         "country-flag-icons": "^1.6.20",
         "modern-screenshot": "4.7.0",
         "next": "^16.4.6",
-        "oblien": "6.0.0",
+        "oblien": "7.0.0",
         "qrcode.react": "4.2.0",
         "react": "~19.2.9",
         "react-chartjs-2": "^5.3.1",
@@ -277,7 +277,7 @@
         "fflate": "0.8.3",
         "ignore": "^7.0.5",
         "ioredis": "^5.10.0",
-        "oblien": "6.0.0",
+        "oblien": "7.0.0",
         "ssh2": "^2.0.0",
         "tar-fs": "^2.1.4",
         "undici": "^7.30.2",
@@ -2937,7 +2937,7 @@
 
     "object.assign": ["object.assign@4.1.7", "", { "dependencies": { "call-bind": "^1.0.8", "call-bound": "^1.0.3", "define-properties": "^1.2.1", "es-object-atoms": "^1.0.0", "has-symbols": "^1.1.0", "object-keys": "^1.1.1" } }, "sha512-nK28WOo+QIjBkDduTINE4JkF/UJJKyf2EJxvJKfblDpyg0Q+pkOHNTL0Qwy6NP6FhE/EnzV73BxxqcJaXY9anw=="],
 
-    "oblien": ["oblien@6.0.0", "", { "dependencies": { "@modelcontextprotocol/sdk": "^1.27.1", "@noble/hashes": "1.8.0", "fflate": "0.8.4", "openapi-fetch": "0.17.0", "ws": "^8.18.3", "zod": "4.3.6" }, "bin": { "oblien": "dist/cli/index.js", "oblien-mcp": "dist/mcp/index.js" } }, "sha512-mQ+R/ATOR03ZHJCf3slvbZbWHCAymFcxPYKMgUpdSeeI4XsIHZR6wvjK4v3SlbPpMtH7Wo82VjB1DBNpkQpeoQ=="],
+    "oblien": ["oblien@7.0.0", "", { "dependencies": { "@modelcontextprotocol/sdk": "^1.27.1", "@noble/hashes": "1.8.0", "fflate": "0.8.4", "openapi-fetch": "0.17.0", "ws": "^8.18.3", "zod": "4.3.6" }, "bin": { "oblien": "dist/cli/index.js", "oblien-mcp": "dist/mcp/index.js" } }, "sha512-wAFwkiDHY9O4hoDJLCkcq1HuVfoO1LwN3Wb2D75vEGzgpNychtZLSXxIYu/HMkhtefUIr4cIswQKy4gIGTku0w=="],
 
     "obliterator": ["obliterator@1.6.1", "", {}, "sha512-9WXswnqINnnhOG/5SLimUlzuU1hFJUc8zkwyD59Sd+dPOMf05PmnYG/d6Q7HZ+KmgkZJa1PxRso6QdM3sTNHig=="],
 

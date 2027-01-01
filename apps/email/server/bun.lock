@@ -27,7 +27,7 @@
         "mindwire": "0.1.61",
         "nanoid": "^5.1.16",
         "nodemailer": "10.5.0",
-        "oblien": "6.0.0",
+        "oblien": "7.0.0",
         "parse5": "8.1.1",
         "parse5-htmlparser2-tree-adapter": "8.0.2",
         "parse5-parser-stream": "8.1.1",
@@ -694,7 +694,7 @@
 
     "object-inspect": ["object-inspect@1.13.4", "", {}, "sha512-W67iLl4J2EXEGTbfeHCffrjDfitvLANg0UlX3wFUUSTx92KXRFegMHUVgSqE+wvhAbi4WqjGg9czysTV2Epbew=="],
 
-    "oblien": ["oblien@6.0.0", "", { "dependencies": { "@modelcontextprotocol/sdk": "^1.27.1", "@noble/hashes": "1.8.0", "fflate": "0.8.4", "openapi-fetch": "0.17.0", "ws": "^8.18.3", "zod": "4.3.6" }, "bin": { "oblien": "dist/cli/index.js", "oblien-mcp": "dist/mcp/index.js" } }, "sha512-mQ+R/ATOR03ZHJCf3slvbZbWHCAymFcxPYKMgUpdSeeI4XsIHZR6wvjK4v3SlbPpMtH7Wo82VjB1DBNpkQpeoQ=="],
+    "oblien": ["oblien@7.0.0", "", { "dependencies": { "@modelcontextprotocol/sdk": "^1.27.1", "@noble/hashes": "1.8.0", "fflate": "0.8.4", "openapi-fetch": "0.17.0", "ws": "^8.18.3", "zod": "4.3.6" }, "bin": { "oblien": "dist/cli/index.js", "oblien-mcp": "dist/mcp/index.js" } }, "sha512-wAFwkiDHY9O4hoDJLCkcq1HuVfoO1LwN3Wb2D75vEGzgpNychtZLSXxIYu/HMkhtefUIr4cIswQKy4gIGTku0w=="],
 
     "obug": ["obug@2.2.1", "", {}, "sha512-XrsrhT5sybtKI6wakr2SPOlGZWWYbUXZ7a0jT8/QOeAPau+1X/bSegNe5YR75oJmEZQbKningirmGOEJCIk61Q=="],
 
