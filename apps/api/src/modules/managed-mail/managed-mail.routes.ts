@@ -41,7 +41,7 @@ import {
 import type { Static } from "@sinclair/typebox";
 import { AppError, PRICING } from "@repo/core";
 import { repos } from "@repo/db";
-import { sendingOwner } from "@repo/platform/engine/modules/managed-mail/sending-owner";
+import { sendingOwner, type SendingOwner } from "@repo/platform/engine/modules/managed-mail/sending-owner";
 import { receiveMarketingPause } from "@repo/platform/engine/modules/managed-mail/marketing-webhook";
 import { sendingUsage, sendingReceipt, sendingQueue } from "@repo/platform/engine/modules/managed-mail/sending-quota";
 import { env } from "@repo/platform/engine/config/env";
@@ -349,23 +349,24 @@ cloudRoute(
     return prepareSendingDomain(await requestSendingOwner(org, c), domain.trim().toLowerCase());
   },
 );
+// DNS review runs on the instance that holds the DNS credential. Fetch the
+// sender state from its owner in both the direct and linked mail flows.
+function senderReader<T extends object>(path: string, read: (owner: SendingOwner, id: string) => Promise<T>) {
+  return async (org: string, c: Context): Promise<T> => {
+    const id = providerId(c);
+    if (env.CLOUD_MODE) return read(await requestSendingOwner(org, c), id);
+    const request = await linkedMailRequest(getRequestContext(c), c.req.query("serviceId"));
+    return request<T>(mailRoutePath(path, { id }));
+  };
+}
+
 const senderRoute = "/sending/domains/:id";
-async function readSender(org: string, c: Context): Promise<SendingDomainStatus> {
-  const id = providerId(c);
-  if (env.CLOUD_MODE) return getSendingDomain(await requestSendingOwner(org, c), id);
-  const request = await linkedMailRequest(getRequestContext(c), c.req.query("serviceId"));
-  return request<SendingDomainStatus>(mailRoutePath(senderRoute, { id }));
-}
+const deliverabilityRoute = senderRoute + "/deliverability";
+const readSender = senderReader<SendingDomainStatus>(senderRoute, getSendingDomain);
+const readDeliverability = senderReader<SenderDeliverability>(deliverabilityRoute, senderDeliverability);
 cloudRoute("get", senderRoute, senderAdmin, readSender);
-const deliverabilityRoute = "/sending/domains/:id/deliverability";
-async function readDeliverability(org: string, c: Context): Promise<SenderDeliverability> {
-  const id = providerId(c);
-  if (env.CLOUD_MODE) return senderDeliverability(await requestSendingOwner(org, c), id);
-  const request = await linkedMailRequest(getRequestContext(c), c.req.query("serviceId"));
-  return request<SenderDeliverability>(mailRoutePath(deliverabilityRoute, { id }));
-}
 cloudRoute("get", deliverabilityRoute, senderAdmin, readDeliverability);
-cloudRoute("post", "/sending/domains/:id/return-path", { ...senderAdmin, rateLimit: "billing-portal" }, async (org, c) =>
+cloudRoute("post", senderRoute + "/return-path", { ...senderAdmin, rateLimit: "billing-portal" }, async (org, c) =>
   enableSenderReturnPath(await requestSendingOwner(org, c), providerId(c)),
 );
 async function senderDns(c: Context, action: "plan" | "apply", source: "sender" | "return-path") {
