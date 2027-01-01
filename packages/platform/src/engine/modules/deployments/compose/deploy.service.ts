@@ -3642,7 +3642,14 @@ async function deployComposeServicesCore(
           deployEnv,
           {
             config: serviceDeployConfig,
-            previousContainerId: previous?.containerId ?? undefined,
+            // Cloud Docker replaces the named service under the workspace lock.
+            // A pipeline pre-stop would erase its port bindings before allocation,
+            // while Edge still reserves those ports until the whole stack is ready.
+            // Keep the ID on serviceRuntimeConfig for the locked ownership check.
+            previousContainerId:
+              runtime instanceof CloudDockerRuntime && previous?.serviceName === svc.name
+                ? undefined
+                : serviceRuntimeConfig.previousContainerId,
             domains: routeDomains,
             routing: routeDomains.length
               ? createProjectRouteRegistrar(project, routeContext?.routing, hostname => routedHostnames.add(hostname))
