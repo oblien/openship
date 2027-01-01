@@ -473,6 +473,38 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
     expect(providerDelete).not.toHaveBeenCalled();
     expect(providerResize).not.toHaveBeenCalled();
   });
+  it("keeps the live Edge port through a managed replacement and fails before removing a mismatched service", async () => {
+    const hostname = `web-${tag}.opsh.io`;
+    const config = {
+      ...configA, serviceName: "web", volumes: [],
+      cloudEndpoints: [{ hostname, port: 8080, custom: false }],
+    };
+    const first = await a.deployServiceWorkload(groupA, config);
+    const port = first.hostPortByContainerPort![8080]!;
+    await routingA.publishRoute(hostname, port, false);
+    const read = () => exec(helperId, `wget -qO- http://127.0.0.1:${port}/`);
+    expect(await read()).toBe("one");
+    for (const previousContainerId of [aId, bId]) {
+      await expect(a.deployServiceWorkload(groupA, { ...config, previousContainerId }))
+        .rejects.toMatchObject({ code: "SERVICE_CONTAINER_CONFLICT" });
+      expect(await read()).toBe("one");
+    }
+    await expect(a.deployServiceWorkload(groupA, {
+      ...config, previousContainerId: first.containerId, volumes: ["/outside:/private"],
+    })).rejects.toThrow("Shared Cloud mounts");
+    expect(await read()).toBe("one");
+
+    const next = await a.deployServiceWorkload(groupA, {
+      ...config, previousContainerId: first.containerId, deploymentId: "replacement",
+      environment: { VERSION: "two" },
+    });
+    expect(next.hostPortByContainerPort![8080]).toBe(port);
+    // The existing route must work before the rest of the stack publishes.
+    await expect.poll(read).toBe("two");
+    expect(await exec(bId, "wget -qO- http://127.0.0.1:8080")).toBe("sibling");
+    await routingA.removeRoute(hostname);
+    await a.destroy(next.containerId);
+  });
   it("reserves a removed container's port until the owning project releases its hostname", async () => {
     const hostname = `retired-${tag}.opsh.io`;
     const launch = async (runtime: CloudDockerRuntime, group: typeof groupA, serviceName: string) => {

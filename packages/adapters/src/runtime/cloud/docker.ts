@@ -689,6 +689,16 @@ export class CloudDockerRuntime extends DockerRuntime {
           container.Labels["openship.service"] === config.serviceName &&
           container.Names.includes(`/openship-${config.slug}-${config.serviceName}`),
       );
+      // A tracked container that is still present must agree with the
+      // project, service and Docker name. A missing row can be left behind by
+      // a failed deploy, but its stored port is never an ownership proof.
+      if (
+        config.previousContainerId &&
+        previous?.Id !== config.previousContainerId &&
+        reserved.some((container) => container.Id === config.previousContainerId)
+      ) {
+        throw new AppError("Previous container does not match the Cloud service", 409, "SERVICE_CONTAINER_CONFLICT");
+      }
       const published = new Map<number, number>();
       for (const port of ports) {
         const prior = previous?.Ports.find(

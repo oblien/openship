@@ -307,7 +307,7 @@ function startingRuntime() {
   } as unknown as MultiServiceRuntimeAdapter;
 }
 
-it("deploys Cloud Compose endpoints, internal paths, generated files and container identities through one workspace", async () => {
+it.each([false, true])("deploys Cloud Compose endpoints, internal paths, generated files and container identities through one workspace (redeploy: %s)", async (redeploy) => {
   const { CloudDockerRuntime, CloudInfraProvider } = await import("@repo/adapters");
   const configurations: Array<Record<string, any>> = [];
   const publishRoute = vi.fn(async () => undefined);
@@ -341,13 +341,16 @@ it("deploys Cloud Compose endpoints, internal paths, generated files and contain
   { id: "svc-api", name: "api", projectId: "p1", kind: "compose", enabled: true, exposed: false,
     ports: ["8080"], image: "api:v1", dependsOn: [], environment: {}, volumes: [],
     advanced: { resources: { cpuCores: 2, memoryMb: 2048 }, files: [{ path: "/etc/app.yml", content: "enabled: true" }] } }];
-  h.previousServiceRows = [];
+  h.previousServiceRows = redeploy ? h.services.map(service => ({
+    deploymentId: "d-old", serviceId: service.id, serviceName: service.name, status: "success",
+    imageRef: "previous:v1", containerId: `old-${service.name}`,
+  })) : [];
   h.upsertServiceDeployment.mockImplementation(async row => {
     h.previousServiceRows.push(row);
     return row;
   });
   const { logger } = recordingLogger();
-  const result = await deployComposeServices({ ...project, workspaceId: "shared-vm", routeStrategy: "auto",
+  const result = await deployComposeServices({ ...project, activeDeploymentId: redeploy ? "d-old" : null, workspaceId: "shared-vm", routeStrategy: "auto",
     compositeRoutes: [{ hostname: "app.opsh.io", isCustomDomain: false, rootServiceId: "svc-web",
       locations: [{ pathPrefix: "/api/", serviceId: "svc-api" }] }] } as Project,
   { ...dep, projectId: "p1", meta: { deployTarget: "cloud", runtimeMode: "docker", managedServer: { projectId: "p1", workspaceId: "shared-vm", ownerWorkspaceId: "subscribed-server" } } },
@@ -355,6 +358,14 @@ it("deploys Cloud Compose endpoints, internal paths, generated files and contain
     resources: { cpuCores: 1, memoryMb: 1024, diskMb: 8192 },
     routing, ssl: { provisionCert: vi.fn(), verifyCert: vi.fn() } as never });
   expect(result.status).toBe("ready");
+  if (redeploy) {
+    // The workspace allocator needs the previous container AND its published ports
+    // to still exist when it acquires the provision lock.
+    expect(runtime.destroy).not.toHaveBeenCalled();
+    expect(configurations).toHaveLength(2);
+    for (const config of configurations)
+      expect(config.previousContainerId).toBe(`old-${config.serviceName}`);
+  }
   expect(result.routeWarnings ?? []).toEqual([]);
   expect(configurations.find(config => config.serviceName === "web")?.volumes).toEqual(["data:/data", "./config:/etc/web:ro"]);
   expect(configurations.find(config => config.serviceName === "web")?.cloudEndpoints).toEqual([
