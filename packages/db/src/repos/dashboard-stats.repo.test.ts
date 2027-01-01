@@ -1,5 +1,6 @@
+import { createConfigurationSecrets } from "../configuration-secrets";
 import { createEncryption } from "../encryption";
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -142,5 +143,43 @@ describe("dashboard stats aggregates", () => {
       await seedProject(db, `proj_${i}`, "org_1", i % 2 === 0 ? { activeDeploymentId: `dep_${i}` } : undefined);
     }
     expect(await projectRepo.countByOrganization("org_1")).toEqual({ total: 55, active: 28 });
+  });
+
+  it("reads only the newest deployment of each project", async () => {
+    const encryption = createEncryption("repository-test-secret");
+    const { sealDeploymentMeta } = createConfigurationSecrets(encryption);
+    const seed = (id: string, projectId: string, minute: number) => ({
+      id,
+      projectId,
+      organizationId: "org_1",
+      branch: "main",
+      status: "ready",
+      meta: sealDeploymentMeta({ composeServices: [{ name: id }] }),
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, minute)),
+    });
+    await db.insert(schema.deployment).values([
+      seed("a_newest", "proj_a", 3),
+      seed("a_oldest", "proj_a", 1),
+      seed("a_middle", "proj_a", 2),
+      seed("b_1", "proj_b", 5),
+      // Same timestamp: the id breaks the tie, as it does in findLatestByProject.
+      seed("b_2", "proj_b", 5),
+      seed("other", "proj_other", 9),
+    ]);
+    const decrypt = vi.fn(encryption.decrypt);
+    const repo = createDeploymentRepo(db, { ...encryption, decrypt });
+
+    const latest = await repo.findLatestByProjects(["proj_a", "proj_b", "proj_idle"]);
+
+    // History is never loaded: one row is opened per project, not one per release.
+    expect(decrypt).toHaveBeenCalledTimes(2);
+    expect([...latest.keys()].sort()).toEqual(["proj_a", "proj_b"]);
+    for (const id of ["proj_a", "proj_b"])
+      expect(latest.get(id)).toEqual(await repo.findLatestByProject(id));
+    expect(latest.get("proj_a")).toMatchObject({
+      id: "a_newest",
+      meta: { composeServices: [{ name: "a_newest" }] },
+    });
+    expect(latest.get("proj_b")?.id).toBe("b_2");
   });
 });
