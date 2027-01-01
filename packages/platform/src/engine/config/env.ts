@@ -175,6 +175,7 @@ const envSchema = z.object({
   OPENSHIP_BYTESMAP_TOKEN: z.string().optional(),
   // Validate optional telemetry only after the Cloud/enable guards; it cannot block local startup.
   OPENSHIP_BYTESMAP_SAMPLE_RATE: z.string().optional(),
+  OPENSHIP_BYTESMAP_POLL_MODE: z.string().optional(),
   OPENSHIP_BYTESMAP_ENVIRONMENT: z.string().optional(),
   /**
    * MASTER switch for the whole Openship Cloud billing feature (subscriptions,

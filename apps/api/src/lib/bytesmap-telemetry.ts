@@ -15,9 +15,29 @@ import {
   type ErrorEvent,
 } from "@repo/core/diagnostics";
 import { currentErrorContext } from "@repo/core/diagnostics/node";
+import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
+import type { EventFetch } from "bytesmap/events";
+import { createPollMetrics } from "./bytesmap-polls";
 import type { BytesMapTelemetryConfig } from "./bytesmap-telemetry-config";
 import { randomUUID } from "node:crypto";
 import { monitorEventLoopDelay } from "node:perf_hooks";
+
+// The SDK retains authentication, delivery limits, cancellation and response
+// validation. Compress the serialized OTLP batch off the request path.
+const compress = promisify(gzip);
+const sendBatch: EventFetch = async (url, init = {}) => {
+  const body = init.body;
+  if (typeof body !== "string" || body.length < 4096) return fetch(url, init);
+  const headers = new Headers(init.headers);
+  if (headers.has("content-encoding")) return fetch(url, init);
+  const packed = await compress(body, { level: 1 });
+  init.signal?.throwIfAborted();
+  headers.delete("content-length");
+  headers.set("content-encoding", "gzip");
+  return fetch(url, { ...init, headers, body: packed });
+};
 
 // Export operational metadata only. Detailed diagnostics and identity stay in OpenShip.
 const fields = {
@@ -39,6 +59,8 @@ const fields = {
   retryable: "retryable",
 } as const;
 
+const fieldEntries = Object.entries(fields);
+
 type Dimensions = NonNullable<LogOptions["dimensions"]>;
 function isCode(value: string): boolean {
   return /^[A-Z][A-Z0-9_]{0,63}$/.test(value);
@@ -47,7 +69,7 @@ function isCode(value: string): boolean {
 function attributes(context: ErrorContext): Dimensions {
   const safe = diagnosticContext(context);
   const result: Dimensions = {};
-  for (const [name, key] of Object.entries(fields)) {
+  for (const [name, key] of fieldEntries) {
     const value = safe[name as keyof ErrorContext];
     if (value !== undefined) result[key] = value;
   }
@@ -100,17 +122,32 @@ export function createBytesMapTelemetry(
     sampleRate: config.sampleRate,
     logSampling: "independent",
     maxBufferBytes: 16 * 1024 * 1024,
-    maxBatchEvents: 32,
+    maxBatchEvents: 96,
+    fetch: sendBatch,
     flushIntervalMs: 1000,
     requestTimeoutMs: 1500,
     maxAttempts: 1,
     onError: warn,
     ...(testing.allowPlaintextLoopback ? { allowPlaintextLoopback: true } : {}),
   });
+  // bytesmap 0.1.5 may finish a flush while an automatically dispatched
+  // span batch awaits acknowledgment. Check its own counter only on drain.
+  async function waitForExports(deadline: number) {
+    while (telemetry.events.pendingEvents) {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) throw new Error("Telemetry flush timed out");
+      await delay(Math.min(10, remaining));
+    }
+  }
+  const polls = config.pollMode === "full" ? undefined : createPollMetrics(telemetry);
   // HTTP status belongs to request completion, not to errors handled along the way.
   const serverSpans = new WeakSet<TelemetrySpan>();
+  const failures = new WeakSet<TelemetrySpan>();
   function markOperationFailed(span = telemetry.current()) {
-    if (span && !serverSpans.has(span)) span.setStatus("error");
+    if (span && !serverSpans.has(span)) {
+      failures.add(span);
+      span.setStatus("error");
+    }
   }
   const eventLoop = monitorEventLoopDelay({ resolution: 20 });
   eventLoop.enable();
@@ -123,16 +160,21 @@ export function createBytesMapTelemetry(
         (context.kind === "http"
           ? `${context.method ?? "HTTP"} ${context.route ?? "[unmatched]"}`
           : (context.component ?? context.kind ?? "operation"));
+      const poll =
+        options.kind === "client" && !options.root && !options.parent
+          ? polls?.begin(context)
+          : undefined;
       const span = telemetry.startSpan(name, {
-        dimensions: attributes(context),
+        dimensions: poll?.parent ? {} : attributes(context),
         kind: options.kind,
-        ...(options.parent
-          ? { parent: parseTraceparent(options.parent) ?? null }
+        parent: options.parent
+          ? (parseTraceparent(options.parent) ?? null)
           : options.root
-            ? { parent: null }
-            : {}),
+            ? null
+            : poll?.parent,
       });
       if (options.kind === "server") serverSpans.add(span);
+      if (options.kind === "consumer" && name === "job-runner") polls?.register(span);
       let ended = false;
       return {
         correlation: span.context,
@@ -141,14 +183,16 @@ export function createBytesMapTelemetry(
           if (ended) return;
           ended = true;
           try {
-            span.setDimensions(attributes(context));
+            if (span.context.traceFlags & 1) span.setDimensions(attributes(context));
             const status = context.statusCode ?? 0;
             const operationFailed =
               error !== undefined &&
               diagnosticProperty(error, "name") !== "AbortError" &&
               (options.kind !== "server" || status === 0);
             // Exception details come from the existing error reporter, once per observation.
-            if (status >= 500 || operationFailed) span.setStatus("error");
+            const failed = status >= 500 || operationFailed;
+            if (failed) span.setStatus("error");
+            if (poll && !closed) poll.finish(span, failed || failures.has(span));
           } finally {
             span.end();
           }
@@ -204,9 +248,11 @@ export function createBytesMapTelemetry(
     observeError,
     heartbeat() {
       if (closed) return;
+      polls?.drain();
       const now = performance.now();
-      const delta = process.cpuUsage(cpu);
-      cpu = process.cpuUsage();
+      const currentCpu = process.cpuUsage();
+      const usedUs = currentCpu.user - cpu.user + currentCpu.system - cpu.system;
+      cpu = currentCpu;
       const memory = process.memoryUsage();
       telemetry.log("info", "openship.control_plane.heartbeat", {
         context: null,
@@ -215,7 +261,7 @@ export function createBytesMapTelemetry(
           uptime_seconds: Math.round(process.uptime()),
           memory_rss_mb: memory.rss / 1_048_576,
           heap_used_mb: memory.heapUsed / 1_048_576,
-          cpu_percent: (delta.user + delta.system) / Math.max(1, now - measuredAt) / 10,
+          cpu_percent: usedUs / Math.max(1, now - measuredAt) / 10,
           event_loop_p95_ms: eventLoop.percentile(95) / 1_000_000,
           export_failures: exportFailures,
         },
@@ -233,14 +279,20 @@ export function createBytesMapTelemetry(
       };
     },
     async flush(timeoutMillis = 2000) {
+      polls?.drain();
+      const deadline = performance.now() + timeoutMillis;
       await telemetry.flush({ timeoutMillis });
+      await waitForExports(deadline);
     },
-    async close() {
+    async close(timeoutMillis = 2000) {
       if (closed) return;
       closed = true;
       disconnect?.();
       try {
+        polls?.drain();
+        const deadline = performance.now() + timeoutMillis;
         await telemetry.close();
+        await waitForExports(deadline);
       } finally {
         eventLoop.disable();
       }
