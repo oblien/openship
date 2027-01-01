@@ -1118,6 +1118,36 @@ describe("single-app prebuilt release-image pipeline", () => {
     }));
   });
 
+  it.each([true, false])("only publishes a first Cloud route after successful startup (stable: %s)", async stable => {
+    const registerRoute = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(resolveDeploymentPlatform).mockResolvedValue({
+      ...resolvedPlatform,
+      effectiveTarget: "cloud",
+      platform: { ...resolvedPlatform.platform, routing: { registerRoute } as never },
+    });
+    vi.mocked(toRoutedDomainInputs).mockReturnValueOnce([{ hostname: "app.example.com", tls: true, targetPort: 8080 }]);
+    if (!stable) {
+      vi.mocked(verifyDeployedContainers).mockResolvedValueOnce([
+        { verdict: { ok: false, status: "crash_loop" }, detail: "Restarting (2)" } as never,
+      ]);
+    }
+    mocks.runDeployPipeline.mockImplementationOnce(runRealDeployPipeline);
+
+    await run();
+    await drainDeploymentExecutions();
+
+    expect(verifyDeployedContainers).toHaveBeenCalledOnce();
+    if (stable) {
+      expect(registerRoute).toHaveBeenCalledOnce();
+      expect(verifyDeployedContainers).toHaveBeenCalledBefore(registerRoute);
+      expect(mocks.onSuccess).toHaveBeenCalledOnce();
+    } else {
+      expect(registerRoute).not.toHaveBeenCalled();
+      expect(mocks.destroy).toHaveBeenCalledWith("container-1");
+      expect(mocks.onFailure).toHaveBeenCalledOnce();
+    }
+  });
+
   it.each([
     ["local", "container-ip"],
     ["server", "container-ip"],
@@ -2232,7 +2262,7 @@ describe("single-app prebuilt release-image pipeline", () => {
       );
     });
 
-    it.each(["local", "server"])("vetoes a crash loop before routing on %s Docker without opting into a probe", async target => {
+    it.each(["local", "server", "cloud"])("vetoes a crash loop before routing on %s Docker without opting into a probe", async target => {
       const executor = serverExecutor(vi.fn());
       useTarget(target, executor);
       const { env, containerId, config } = await captureEnvironment({
@@ -2287,16 +2317,12 @@ describe("single-app prebuilt release-image pipeline", () => {
       expect(env.healthCheck).toBeUndefined();
     });
 
-    it("keeps Cloud startup verification in the published phase even without an optional health probe", async () => {
+    it("watches Cloud startup once and announces the URLs after publication", async () => {
       useTarget("cloud", { exec: vi.fn(async () => "") });
       const { env, containerId, config } = await captureEnvironment({ enabled: false });
-      expect(env.healthCheck).toBeUndefined();
-      expect(verifyDeployedContainers).not.toHaveBeenCalled();
-      vi.mocked(verifyDeployedContainers).mockResolvedValueOnce([
-        { verdict: { ok: false }, detail: "The container exited during startup" } as never,
-      ]);
-      await expect(env.verifyPublished(containerId, config, ["https://live.example.test"]))
-        .rejects.toThrow("The container exited during startup");
+      await env.healthCheck!(containerId, config);
+      await env.verifyPublished(containerId, config, ["https://live.example.test"]);
+      expect(verifyDeployedContainers).toHaveBeenCalledOnce();
       expect(verifyDeployedContainers).toHaveBeenCalledWith(resolvedRuntime,
         expect.arrayContaining([expect.objectContaining({ containerId })]), expect.anything(),
         expect.objectContaining({ windowMs: 15_000 }));

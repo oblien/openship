@@ -1,5 +1,6 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { Context } from "hono";
+import type { WSMessageReceive } from "hono/ws";
 import WebSocket from "ws";
 import { instanceOrigin, INVITATION_DELIVERY_HEADER } from "@repo/core";
 import { env, trustedOrigins } from "@repo/platform/engine/config/env";
@@ -61,7 +62,7 @@ export async function relayInstanceRequest(c: Context, state: ControllerState): 
       maxPayload: 2 * 1024 * 1024,
     });
     const backlog: Array<{ data: WebSocket.RawData; binary: boolean }> = [];
-    const outgoing: Array<string | ArrayBuffer | Blob> = [];
+    const outgoing: WSMessageReceive[] = [];
     let bufferedBytes = 0;
     let local:
       | {

@@ -11,7 +11,7 @@
  */
 
 import { requireEncryptionSecret } from "@repo/core";
-import { createDecipheriv, createHash } from "node:crypto";
+import { createDecipheriv, createHash, hkdfSync } from "node:crypto";
 
 const PREFIX = "enc1:" as const;
 const ALGORITHM = "aes-256-gcm" as const;
@@ -26,9 +26,17 @@ export function setBackupCredentialSecret(secret: string | undefined): void {
   injectedSecret = secret;
 }
 
+function instanceSecret(): string {
+  return requireEncryptionSecret(injectedSecret ?? process.env.BETTER_AUTH_SECRET);
+}
+
 function deriveKey(): Buffer {
-  const secret = requireEncryptionSecret(injectedSecret ?? process.env.BETTER_AUTH_SECRET);
-  return createHash("sha256").update(secret).digest();
+  return createHash("sha256").update(instanceSecret()).digest();
+}
+
+/** Separate from the credential key, so a leaked backup key cannot open stored credentials. */
+export function backupEncryptionKey(): Buffer {
+  return Buffer.from(hkdfSync("sha256", instanceSecret(), "", "openship-backup", 32));
 }
 
 export function decryptCredential(stored: string | null | undefined): string | undefined {

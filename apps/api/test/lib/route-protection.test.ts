@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { revokeRouteSessions } from "@repo/adapters";
 import type { ExecutionContext } from "@repo/platform";
 const state = vi.hoisted(() => ({
   project: {
@@ -54,7 +56,7 @@ vi.mock("@repo/db", () => ({
     },
   },
 }));
-vi.mock("@repo/platform/engine/config", () => ({
+vi.mock("@repo/platform/engine/config/index", () => ({
   env: {
     get CLOUD_MODE() {
       return state.cloud;
@@ -133,6 +135,73 @@ beforeEach(() => {
   state.setProtection.mockResolvedValue(true);
   state.register.mockResolvedValue(undefined);
   state.hostAdmission.mockResolvedValue(undefined);
+});
+
+it("applies Cloudflare filtering independently of the password and keeps it across deploys", async () => {
+  state.row = null;
+  const input = { hostname: route.domain, action: "cloudflare", cloudflareOnly: true } as const;
+  expect(await changeRouteProtection(ctx, "proj", input)).toMatchObject({
+    enabled: false, cloudflareOnly: true, status: "applied",
+  });
+  expect(state.setProtection).toHaveBeenCalledWith(route.domain, null, true);
+  expect(state.save).toHaveBeenCalledWith("proj", route.domain, expect.any(String), null, true);
+  state.row = { hostname: route.domain, revision: "v2", enabled: false, cloudflareOnly: true };
+  await expect(registerProjectRoute({ id: "proj" }, { registerRoute: state.register }, route))
+    .rejects.toMatchObject({ code: "ROUTE_PROTECTION_UNSUPPORTED" });
+  expect(state.register).not.toHaveBeenCalled();
+  await registerProjectRoute({ id: "proj" }, {
+    registerRoute: state.register, setRouteProtection: state.setProtection,
+  }, route);
+  expect(state.register).toHaveBeenCalledWith(expect.objectContaining({ cloudflareOnly: true, protection: null }));
+  await expect(assertRouteProtectionTarget({ id: "proj" }, "cloud")).rejects.toMatchObject({
+    code: "ROUTE_PROTECTION_UNSUPPORTED",
+  });
+  await changeRouteProtection(ctx, "proj", { hostname: route.domain, action: "unlock" });
+  expect(state.setProtection).toHaveBeenLastCalledWith(route.domain, null, true);
+});
+
+it.each(["cloud", "cluster", "aws", "cloudflare", "cloud controller"])(
+  "refuses to publish a restored origin lock on a %s destination",
+  async (target) => {
+    state.row = { hostname: route.domain, enabled: false, cloudflareOnly: true, revision: "v2" };
+    state.cloud = target === "cloud controller";
+    state.target = state.cloud ? "local" : target;
+    await expect(
+      registerProjectRoute({ id: "proj" }, {
+        registerRoute: state.register, setRouteProtection: state.setProtection,
+      }, route),
+    ).rejects.toMatchObject({ code: "ROUTE_PROTECTION_UNSUPPORTED" });
+    expect(state.register).not.toHaveBeenCalled();
+    expect(state.markApplied).not.toHaveBeenCalled();
+  },
+);
+
+it("does not clear a password when changing the origin filter", async () => {
+  state.setProtection.mockResolvedValue(false);
+  expect(await changeRouteProtection(ctx, "proj", {
+    hostname: route.domain, action: "cloudflare", cloudflareOnly: true,
+  })).toMatchObject({ enabled: true, cloudflareOnly: true, status: "pending" });
+  expect(state.setProtection).toHaveBeenCalledWith(route.domain, policy, true);
+});
+
+it("rejects a Cloud controller, an unknown domain and another project's hostname before saving", async () => {
+  const change = () => changeRouteProtection(ctx, "proj", {
+    hostname: route.domain, action: "cloudflare", cloudflareOnly: true,
+  });
+  state.cloud = true;
+  await expect(change()).rejects.toMatchObject({ code: "ROUTE_PROTECTION_UNSUPPORTED" });
+  state.cloud = false;
+  state.domain.projectId = "another";
+  await expect(change()).rejects.toThrow();
+  state.domain.projectId = "proj";
+  state.domain.domainType = "unknown";
+  try {
+    await expect(change()).rejects.toMatchObject({ code: "ROUTE_PROTECTION_UNSUPPORTED" });
+  } finally {
+    state.domain.domainType = "custom";
+  }
+  expect(state.save).not.toHaveBeenCalled();
+  expect(state.setProtection).not.toHaveBeenCalled();
 });
 
 it("publishes current maintenance intent on redeploy and clears pages for an unconfigured owner", async () => {
@@ -215,11 +284,30 @@ describe("native preview password inheritance", () => {
     expect(state.register).not.toHaveBeenCalled();
   });
 
-  it("rotates inherited sessions when the source revision changes and prevents a child unlock", async () => {
+  it("keeps a preview password issued before origin restrictions were available", async () => {
+    preview();
+    const legacyScope = JSON.stringify(["source", "source-v1", "proj", route.domain]);
+    state.row = {
+      hostname: route.domain,
+      revision: createHash("sha256").update(legacyScope).digest("hex"),
+      enabled: true,
+      secret: JSON.stringify(revokeRouteSessions(policy)),
+    };
+    await registerProjectRoute({ id: "proj" }, { registerRoute: state.register }, route);
+    expect(state.save).not.toHaveBeenCalled();
+  });
+
+  it("rotates preview sessions on revocation but keeps them through an origin-only change", async () => {
     preview();
     await registerProjectRoute({ id: "proj" }, { registerRoute: state.register }, route);
     const oldKey = JSON.parse(state.row!.secret as string).signingKey;
     state.sourceRow!.revision = "source-v2";
+    state.sourceRow!.cloudflareOnly = true;
+    await registerProjectRoute({ id: "proj" }, { registerRoute: state.register }, route);
+    expect(JSON.parse(state.row!.secret as string).signingKey).toBe(oldKey);
+    expect(state.save).toHaveBeenCalledTimes(1);
+    state.sourceRow!.revision = "source-v3";
+    state.sourceRow!.secret = JSON.stringify(revokeRouteSessions(policy));
     await registerProjectRoute({ id: "proj" }, { registerRoute: state.register }, route);
     expect(JSON.parse(state.row!.secret as string).signingKey).not.toBe(oldKey);
     await expect(
@@ -281,7 +369,7 @@ describe("route protection admission and publication", () => {
       await changeRouteProtection(ctx, "proj", { hostname: route.domain, action: "retry" }),
     ).toMatchObject({ enabled: true, status: "applied" });
     expect(state.save).not.toHaveBeenCalled();
-    expect(state.setProtection).toHaveBeenLastCalledWith(route.domain, policy);
+    expect(state.setProtection).toHaveBeenLastCalledWith(route.domain, policy, false);
     state.active = false;
     expect(
       await changeRouteProtection(ctx, "proj", { hostname: route.domain, action: "unlock" }),
@@ -294,6 +382,7 @@ describe("route protection admission and publication", () => {
     expect(state.register).toHaveBeenLastCalledWith({
       ...route,
       protection: policy,
+      cloudflareOnly: false,
       edgePages: null,
       terminatesTlsLocally: true,
     });
@@ -336,7 +425,7 @@ describe("route protection admission and publication", () => {
       { registerRoute: state.register },
       { ...route, protection: policy },
     );
-    expect(state.register).toHaveBeenCalledWith({ ...route, protection: null, edgePages: null });
+    expect(state.register).toHaveBeenCalledWith({ ...route, protection: null, cloudflareOnly: false, edgePages: null });
     expect(state.markApplied).not.toHaveBeenCalled();
   });
 
@@ -348,7 +437,7 @@ describe("route protection admission and publication", () => {
       { registerRoute: state.register },
       { ...route, protection: policy },
     );
-    expect(state.register).toHaveBeenCalledWith({ ...route, protection: null, edgePages: null });
+    expect(state.register).toHaveBeenCalledWith({ ...route, protection: null, cloudflareOnly: false, edgePages: null });
     expect(state.markApplied).toHaveBeenCalledWith("proj", "private.test", "v1");
   });
 
@@ -437,6 +526,7 @@ describe("route protection admission and publication", () => {
     expect(state.register).toHaveBeenCalledWith({
       ...route,
       protection: policy,
+      cloudflareOnly: false,
       edgePages: null,
       terminatesTlsLocally: true,
     });

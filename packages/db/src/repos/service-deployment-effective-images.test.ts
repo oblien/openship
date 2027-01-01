@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { readFileSync } from "node:fs";
@@ -28,7 +28,7 @@ async function fresh() {
   await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
   // Seed rows without the full org→project→service chain.
   await client.exec("SET session_replication_role = replica;");
-  return { db, repo: createServiceDeploymentRepo(db) };
+  return { client, db, repo: createServiceDeploymentRepo(db) };
 }
 
 const PROJECT = "proj_1";
@@ -147,5 +147,48 @@ describe("effectiveImagesAsOf", () => {
     });
     const asOf = await ctx.repo.effectiveImagesAsOf(PROJECT, new Date());
     expect(asOf.has("svc_other")).toBe(false);
+  });
+
+  it("walks past an empty image to the last real one", async () => {
+    await seedRow({ deploymentId: "d1", service: "web", imageRef: "web:1", minutesAgo: 30 });
+    await seedRow({ deploymentId: "d2", service: "web", imageRef: "", minutesAgo: 10 });
+    const asOf = await ctx.repo.effectiveImagesAsOf(PROJECT, new Date());
+    expect(asOf.get("svc_web")?.imageRef).toBe("web:1");
+  });
+});
+
+describe("newest row per service", () => {
+  it("leaves older releases in the database", async () => {
+    for (let release = 1; release <= 20; release++)
+      for (const service of ["web", "api"])
+        await seedRow({
+          deploymentId: `d${release}`,
+          service,
+          imageRef: `${service}:${release}`,
+          minutesAgo: 100 - release,
+        });
+    const query = vi.spyOn(ctx.client, "query");
+
+    const images = await ctx.repo.effectiveImagesAsOf(PROJECT, new Date());
+    const latest = await ctx.repo.latestByProject(PROJECT);
+
+    expect(images.get("svc_web")).toEqual({
+      imageRef: "web:20",
+      imageDigest: null,
+      serviceName: "web",
+    });
+    expect([...latest.keys()].sort()).toEqual(["svc_api", "svc_web"]);
+    for (const service of ["web", "api"])
+      expect(latest.get(`svc_${service}`)).toEqual(
+        await ctx.db.query.serviceDeployment.findFirst({
+          where: eq(schema.serviceDeployment.id, `sd_d20_${service}`),
+        }),
+      );
+    // Two services, 20 releases each: both reads return one row per service.
+    const [imageRows, latestRows] = await Promise.all(
+      query.mock.results.slice(0, 2).map((result) => result.value),
+    );
+    expect(imageRows.rows).toHaveLength(2);
+    expect(latestRows.rows).toHaveLength(2);
   });
 });

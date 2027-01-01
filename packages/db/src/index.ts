@@ -198,6 +198,7 @@ export {
   type BackupRestoreStatus,
   type PolicyLastRunSummary,
   type DockerMigrationRun,
+  type DockerMigrationRunSummary,
   type NewDockerMigrationRun,
   type DockerMigrationStatus,
   type Member,

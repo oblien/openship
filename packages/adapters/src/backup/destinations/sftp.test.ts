@@ -59,7 +59,19 @@ function makeSftp() {
   const sftp = {
     mkdir: vi.fn((_path: string, callback: (error?: Error | null) => void) => callback(null)),
     stat: vi.fn(),
-    createReadStream: vi.fn((_path: string) => Readable.from([Buffer.from("payload")])),
+    open: vi.fn((_path: string, _flags: string, callback: (error: Error | null, handle: Buffer) => void) =>
+      callback(null, Buffer.from([1])),
+    ),
+    read: vi.fn(
+      (
+        _handle: Buffer,
+        target: Buffer,
+        offset: number,
+        length: number,
+        position: number,
+        callback: (error: Error | null, count: number) => void,
+      ) => callback(null, Buffer.from("payload").copy(target, offset, position, position + length)),
+    ),
     createWriteStream: vi.fn((_path: string, options?: { autoClose?: boolean }) => {
       let stream: TestWriteStream;
       stream = new Writable({
@@ -416,38 +428,32 @@ describe("SFTP restore stream lifecycle", () => {
 
   it("fails instead of waiting for EOF after the SSH connection drops", async () => {
     const sftp = makeSftp();
-    const source = new PassThrough();
-    sftp.createReadStream.mockReturnValue(source);
+    sftp.read.mockImplementation((_handle, target, offset, _length, position, callback) => {
+      if (position === 0) callback(null, target.write("partial data", offset));
+    });
     const result = read(await resolveDestination(row).get("artifact"));
     const failure = expect(result).rejects.toThrow(/connection closed/);
-    await vi.waitFor(() => expect(sftp.createReadStream).toHaveBeenCalled());
-    source.write("partial data");
+    await vi.waitFor(() => expect(sftp.read).toHaveBeenCalledTimes(2));
     fake.clients[0]!.emit("close");
     await failure;
-    expect(source.destroyed).toBe(true);
   });
 
   it("closes storage when the restore consumer cancels", async () => {
     const sftp = makeSftp();
-    const source = new PassThrough();
-    sftp.createReadStream.mockReturnValue(source);
+    sftp.read.mockImplementation(() => {});
     const output = await resolveDestination(row).get("artifact");
-    await vi.waitFor(() => expect(sftp.createReadStream).toHaveBeenCalled());
+    await vi.waitFor(() => expect(sftp.read).toHaveBeenCalled());
     output.destroy();
     await vi.waitFor(() => expect(fake.clients.every(client => client.ended)).toBe(true));
-    expect(source.destroyed).toBe(true);
   });
 
   it("bounds a download that never produces another byte", async () => {
     vi.useFakeTimers();
-    const sftp = makeSftp();
-    const source = new PassThrough();
-    sftp.createReadStream.mockReturnValue(source);
+    makeSftp().read.mockImplementation(() => {});
     const output = await resolveDestination(row).get("artifact");
     const failure = expect(read(output)).rejects.toThrow(/download stalled/);
     await vi.advanceTimersByTimeAsync(600_001);
     await failure;
-    expect(source.destroyed).toBe(true);
     expect(fake.clients.every(client => client.ended)).toBe(true);
     await errorReporter.flush(); // Drain diagnostics before checking operation timers.
     expect(vi.getTimerCount()).toBe(0);

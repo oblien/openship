@@ -218,14 +218,10 @@ async function assertCloudBillingAccess(
     : "Your cloud subscription or credit balance needs attention before starting this workload", 402, "CLOUD_BILLING_BLOCKED");
 }
 
-// Retired entry points fail closed while old queued Stripe jobs drain. They must
-// never write /credits or /billing/policy in an Oblien-managed installation.
-function managedBillingOnly(): never {
+// Retired Stripe reconciliation jobs cannot grant credits in a managed installation.
+export async function resetAndRegrant(_orgId: string, _tier: PlanTierId): Promise<void> {
   throw new AppError("Credit grants and renewals are managed by Oblien", 409, "OBLIEN_MANAGED_BILLING");
 }
-export async function setQuotaForTier(_orgId: string, _tier: PlanTierId): Promise<void> { managedBillingOnly(); }
-export async function addQuota(_orgId: string, _credits: number): Promise<void> { managedBillingOnly(); }
-export async function resetAndRegrant(_orgId: string, _tier: PlanTierId): Promise<void> { managedBillingOnly(); }
 
 export interface UsageRangeInput {
   organizationId: string;

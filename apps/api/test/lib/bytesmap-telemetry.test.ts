@@ -1,3 +1,4 @@
+import { gunzipSync } from "node:zlib";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -33,11 +34,14 @@ let server: Server;
 let telemetry: BytesMapTelemetry;
 let endpoint: string;
 let unavailable: boolean;
+let holdResponse: Promise<void> | undefined;
 const observations: ErrorEvent[] = [];
 const exports: {
   path: string;
   dataset: string | null;
   headers: Record<string, unknown>;
+  wireBytes: number;
+  rawBytes: number;
   body: any;
 }[] = [];
 const token = "bmap_event_" + "t".repeat(43);
@@ -57,15 +61,21 @@ beforeEach(async () => {
     .mockReset()
     .mockImplementation(async ({ resourceId }) => ({ id: `audit-${resourceId}` }));
   unavailable = false;
+  holdResponse = undefined;
   server = createServer(async (request, response) => {
     const parts: Buffer[] = [];
     for await (const part of request) parts.push(Buffer.from(part));
+    const packed = Buffer.concat(parts);
+    const raw = request.headers["content-encoding"] === "gzip" ? gunzipSync(packed) : packed;
     exports.push({
       path: new URL(request.url!, endpoint).pathname,
       dataset: new URL(request.url!, endpoint).searchParams.get("dataset"),
       headers: request.headers,
-      body: JSON.parse(Buffer.concat(parts).toString()),
+      wireBytes: packed.length,
+      rawBytes: raw.length,
+      body: JSON.parse(raw.toString()),
     });
+    if (holdResponse) await holdResponse;
     response.writeHead(unavailable ? 503 : 200, { "content-type": "application/json" });
     response.end("{}");
   });
@@ -138,26 +148,41 @@ describe("Cloud-only BytesMap telemetry configuration", () => {
     expect(resolveBytesMapTelemetry(base, "cloud-saas")).toEqual({
       ...config,
       environment: "production",
+      pollMode: "compact",
     });
-    const disabled = {
-      ...base,
-      OPENSHIP_BYTESMAP_SAMPLE_RATE: "invalid-but-disabled",
-      get OPENSHIP_BYTESMAP_TOKEN(): string {
-        throw new Error("local credentials must not be read");
-      },
-    };
-    for (const target of ["local", "local-saas"] as const)
-      expect(resolveBytesMapTelemetry(disabled, target)).toBeNull();
-    const local = { ...base, OPENSHIP_BYTESMAP_ENVIRONMENT: "local-saas" };
-    expect(resolveBytesMapTelemetry(local, "local-saas")?.environment).toBe("local-saas");
-    expect(resolveBytesMapTelemetry(local, "local")).toBeNull();
-    expect(resolveBytesMapTelemetry({ ...local, DEPLOY_MODE: "desktop" }, "local-saas")).toBeNull();
+    expect(
+      resolveBytesMapTelemetry({ ...base, OPENSHIP_BYTESMAP_POLL_MODE: "full" }, "cloud-saas")
+        ?.pollMode,
+    ).toBe("full");
+    expect(() =>
+      resolveBytesMapTelemetry({ ...base, OPENSHIP_BYTESMAP_POLL_MODE: "invalid" }, "cloud-saas"),
+    ).toThrow(/poll mode/);
+  });
+
+  it("ignores credentials and environment labels on every non-hosted target", () => {
+    for (const target of ["local", "local-saas"] as const) {
+      for (const label of [undefined, "production", "local-saas"]) {
+        const input = {
+          ...base,
+          OPENSHIP_BYTESMAP_ENVIRONMENT: label,
+          get OPENSHIP_BYTESMAP_TOKEN(): string {
+            throw new Error("local credentials must not be read");
+          },
+        };
+        expect(resolveBytesMapTelemetry(input, target)).toBeNull();
+      }
+    }
+  });
+
+  it("requires both Cloud flags and explicit enablement on the hosted target", () => {
     for (const mode of ["desktop", "docker", "bare", undefined])
       expect(resolveBytesMapTelemetry({ ...base, DEPLOY_MODE: mode }, "cloud-saas")).toBeNull();
-    expect(resolveBytesMapTelemetry({ ...base, CLOUD_MODE: false }, "cloud-saas")).toBeNull();
-    expect(
-      resolveBytesMapTelemetry({ ...base, OPENSHIP_BYTESMAP_ENABLED: false }, "cloud-saas"),
-    ).toBeNull();
+    for (const flag of [false, undefined]) {
+      expect(resolveBytesMapTelemetry({ ...base, CLOUD_MODE: flag }, "cloud-saas")).toBeNull();
+      expect(
+        resolveBytesMapTelemetry({ ...base, OPENSHIP_BYTESMAP_ENABLED: flag }, "cloud-saas"),
+      ).toBeNull();
+    }
   });
 
   it("refuses plaintext, URL credentials/paths/queries, malformed dataset IDs and invalid sampling", () => {
@@ -204,7 +229,29 @@ describe("BytesMap SDK traces, logs and operational events", () => {
     expect(telemetry.status().exportFailures).toBe(0);
     expect(spans()).toHaveLength(96);
     expect(logs()).toHaveLength(96);
+    const wire = exports.reduce((n, batch) => n + batch.wireBytes, 0);
+    const raw = exports.reduce((n, batch) => n + batch.rawBytes, 0);
+    expect(wire).toBeLessThan(raw / 2);
   });
+
+  it("respects the drain deadline for a full batch already in flight and never resends it", async () => {
+    let release!: () => void;
+    holdResponse = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      for (let i = 0; i < 96; i++)
+        await withDiagnosticSpan({ operation: "projects.list" }, async () => i);
+      await vi.waitFor(() => expect(spans()).toHaveLength(96));
+      await expect(telemetry.flush(30)).rejects.toThrow(/timed out/);
+    } finally {
+      release();
+    }
+    await telemetry.close();
+    expect(exports.filter((batch) => batch.path === "/v1/traces")).toHaveLength(1);
+    expect(telemetry.status().exportFailures).toBe(0);
+  });
+
   it("correlates concurrent authenticated HTTP, platform spans, errors and lifecycle facts without raw request data", async () => {
     const operations = observePlatformOperations("deployments", {
       async start(actor: { userId: string; organizationId: string; traceId: string }) {
@@ -557,6 +604,151 @@ describe("BytesMap SDK traces, logs and operational events", () => {
     expect(logs().find((log) => attrs(log).event_name === "openship.error").spanId).toBe(
       job.spanId,
     );
+  });
+
+  it("counts background GETs exactly while bounding trace volume and preserving failures", async () => {
+    const read = { component: "oblien", operation: "oblien.request", method: "GET" };
+    const seen = new Set<string>();
+    const error = new Error("private provider response");
+    await observeBackground({ component: "job-runner", jobId: "private-job" }, async () => {
+      for (let i = 0; i < 80; i++) {
+        const get = withDiagnosticSpan(
+          read,
+          async () => {
+            seen.add(currentErrorContext().spanId!);
+            if (i === 40) throw error;
+            return i;
+          },
+          { kind: "client" },
+        );
+        if (i === 40) await expect(get).rejects.toBe(error);
+        else expect(await get).toBe(i);
+      }
+      await withDiagnosticSpan({ ...read, method: "POST" }, async () => {}, { kind: "client" });
+      await withDiagnosticSpan({ ...read, operation: "other.get" }, async () => {}, {
+        kind: "client",
+      });
+    });
+    telemetry.heartbeat();
+    await telemetry.flush();
+    expect(seen.size).toBe(80);
+    expect(
+      spans().filter((s) => s.name === read.operation && attrs(s).http_method === "GET"),
+    ).toHaveLength(4);
+    expect(spans().filter((s) => attrs(s).http_method === "POST")).toHaveLength(1);
+    expect(spans().filter((s) => s.name === "other.get")).toHaveLength(1);
+    const job = spans().find((s) => s.name === "job-runner");
+    expect(job.status.code).not.toBe(2);
+    const windows = logs().filter((l) => attrs(l).event_name === "openship.poll.window");
+    expect(windows).toHaveLength(1);
+    expect(attrs(windows[0])).toMatchObject({
+      operation: read.operation,
+      poll_count: 80,
+      poll_errors: 1,
+      poll_detailed: 4,
+    });
+    const failure = logs().find((l) => attrs(l).event_name === "openship.poll.failed");
+    expect(failure.traceId).toBe(job.traceId);
+    expect(seen.has(failure.spanId)).toBe(true);
+    expect(JSON.stringify(exports.map((o) => o.body))).not.toMatch(/private-job|private provider/);
+    expect(exports.some((o) => o.headers["content-encoding"] === "gzip")).toBe(true);
+    expect(telemetry.status().exportFailures).toBe(0);
+  });
+
+  it("separates concurrent jobs and operations, rotates counts and drains the last window exactly once", async () => {
+    const run = (reads: number) =>
+      observeBackground({ component: "job-runner" }, async () => {
+        for (const operation of ["oblien.billing", "oblien.request"]) {
+          for (let i = 0; i < reads; i++) {
+            await withDiagnosticSpan({ operation, method: "GET" }, async () => i, {
+              kind: "client",
+            });
+          }
+        }
+      });
+    await Promise.all([run(128), run(10)]);
+    telemetry.heartbeat();
+    await telemetry.flush();
+    await run(9);
+    await telemetry.close();
+    for (const op of ["oblien.request", "oblien.billing"]) {
+      const reads = spans().filter((span) => span.name === op);
+      expect(reads).toHaveLength(5 + 4 + 4);
+      expect(new Set(reads.map((span) => span.traceId)).size).toBe(3);
+      const windows = logs()
+        .map(attrs)
+        .filter((row) => row.event_name === "openship.poll.window" && row.operation === op);
+      expect(windows).toMatchObject([
+        { poll_count: 138, poll_detailed: 9, poll_errors: 0 },
+        { poll_count: 9, poll_detailed: 4, poll_errors: 0 },
+      ]);
+    }
+  });
+
+  it("keeps trace evidence for slow calls beyond the detail budget", async () => {
+    const now = performance.now.bind(performance);
+    let elapsed = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + elapsed);
+    try {
+      await observeBackground({ component: "job-runner" }, async () => {
+        for (let i = 0; i < 5; i++) {
+          await withDiagnosticSpan(
+            { operation: "oblien.billing", method: "GET" },
+            async () => {
+              if (i === 4) elapsed = 1100;
+            },
+            { kind: "client" },
+          );
+        }
+      });
+    } finally {
+      clock.mockRestore();
+    }
+    await telemetry.flush();
+    const slow = logs().find((row) => attrs(row).event_name === "openship.poll.slow");
+    expect(slow.traceId).toBe(spans().find((span) => span.name === "job-runner").traceId);
+    expect(attrs(slow).poll_ms).toBeGreaterThanOrEqual(1100);
+    expect(logs().map(attrs)).toContainEqual(
+      expect.objectContaining({ poll_slow: 1, poll_count: 5 }),
+    );
+  });
+
+  it("restores fully detailed background traces without a second counting path", async () => {
+    await telemetry.close();
+    telemetry = createBytesMapTelemetry({ ...config, endpoint, pollMode: "full" }, "fixture", {
+      allowPlaintextLoopback: true,
+    });
+    telemetry.install();
+    await observeBackground({ component: "job-runner" }, async () => {
+      for (let i = 0; i < 12; i++)
+        await withDiagnosticSpan({ operation: "oblien.request", method: "GET" }, async () => i, {
+          kind: "client",
+        });
+    });
+    await telemetry.flush();
+    expect(spans().filter((s) => s.name === "oblien.request")).toHaveLength(12);
+    expect(logs()).toHaveLength(0);
+  });
+
+  it("keeps backup, deployment and interactive traces complete, even with high fan-out", async () => {
+    const get = () =>
+      Promise.all(
+        Array.from({ length: 10 }, () =>
+          withDiagnosticSpan({ operation: "oblien.billing", method: "GET" }, async () => {}, {
+            kind: "client",
+          }),
+        ),
+      );
+    await Promise.all([
+      observeBackground({ component: "backup-runner" }, get),
+      observeBackground({ component: "job-runner" }, () =>
+        withDiagnosticSpan({ operation: "deployment.execute" }, get),
+      ),
+      withDiagnosticSpan({ kind: "http", method: "GET", route: "/list" }, get, { kind: "server" }),
+    ]);
+    await telemetry.flush();
+    expect(spans().filter((s) => s.name === "oblien.billing")).toHaveLength(30);
+    expect(logs().some((l) => attrs(l).event_name === "openship.poll.window")).toBe(false);
   });
 
   it("retains error logs even when root traces are sampled out", async () => {

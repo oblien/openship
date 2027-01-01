@@ -83,9 +83,10 @@ async function checkoutRequest(row: Account) {
 }
 
 /** Retry the immutable saved request after a lost response. It cannot create a
- * different payment or discard a checkout whose payment is still settling. */
-async function recoverCheckout(row: Account) {
-  if (!row.checkout) return;
+ * different payment or discard a checkout whose payment is still settling.
+ * Returns true only when the provider confirms the saved checkout is unpaid. */
+async function recoverCheckout(row: Account): Promise<boolean> {
+  if (!row.checkout) return false;
   const api = getOblienBillingApi();
   if (!row.checkout.id) {
     let created;
@@ -96,7 +97,7 @@ async function recoverCheckout(row: Account) {
       // Provider confirms this exact checkout expired; a network failure never clears it.
       await repos.managementBilling.update(row.organizationId, { checkout: null });
       row.checkout = null;
-      return;
+      return false;
     }
     row.checkout = { ...row.checkout, id: created.checkoutId };
     await repos.managementBilling.update(row.organizationId, { checkout: row.checkout });
@@ -110,12 +111,13 @@ async function recoverCheckout(row: Account) {
     await repos.managementBilling.update(row.organizationId, { checkout: null });
     row.checkout = null;
   }
+  return checkout.status === "open";
 }
 
 async function refresh(org: string, { recoverPendingCheckout = true } = {}) {
   const row = await account(org);
   const api = getOblienBillingApi();
-  if (recoverPendingCheckout && row.namespaceReady) await recoverCheckout(row);
+  const checkoutUnpaid = recoverPendingCheckout && row.namespaceReady && await recoverCheckout(row);
   const [{ subscription }, entitlement, cloudCoveredUntil] = await Promise.all([
     row.namespaceReady
       ? api.getSubscription(row.namespace)
@@ -149,7 +151,7 @@ async function refresh(org: string, { recoverPendingCheckout = true } = {}) {
     ...((paid || cloudCoveredUntil) && row.trialEndsAt && { trialEndsAt: null }),
   };
   await repos.managementBilling.update(org, coverage);
-  return { row: { ...row, ...coverage }, subscription, paid };
+  return { row: { ...row, ...coverage }, subscription, paid, checkoutUnpaid };
 }
 
 /** As with Compute, an older provider may only support monthly checkout.
@@ -171,7 +173,7 @@ async function salesAvailable() {
 }
 
 async function managementSnapshot(org: string, refreshed = refresh(org)) {
-  const [{ row, subscription, paid }, servers, purchasesAvailable, yearly] = await Promise.all([
+  const [{ row, subscription, paid, checkoutUnpaid }, servers, purchasesAvailable, yearly] = await Promise.all([
     refreshed,
     repos.server.listManagementSlots(org),
     salesAvailable(),
@@ -195,12 +197,14 @@ async function managementSnapshot(org: string, refreshed = refresh(org)) {
           }
         : null,
   };
+  // An abandoned checkout must not hide the free offer. startManagementTrial
+  // skips recovery, so the customer still has to cancel it before the claim.
   const trialAvailable =
     purchasesAvailable &&
     !row.trialOwnerId &&
     !data.active &&
     !subscription &&
-    !row.checkout &&
+    (!row.checkout || checkoutUnpaid) &&
     !row.change &&
     servers.length <= PRICING.management.includedServers;
   return { data, trialAvailable };

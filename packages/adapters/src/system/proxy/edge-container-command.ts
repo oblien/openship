@@ -6,15 +6,18 @@ import { OPENSHIP_LABEL } from "../port-owner";
 
 const EDGE_LISTENER_LABEL = "io.openship.edge.listeners";
 
-/** A new host has no predecessor. An existing host without a label uses the
- * default listeners. Neither repair nor a staged update can switch modes. */
+/** Compose cannot populate a Docker label from a file on the host. Only accept
+ * that first unlabeled binding after the edge recorded a matching active file.
+ * All subsequent installer-managed replacements carry the exact label. */
 export function edgeListenerBinding(
   listeners?: EdgeListeners,
   previousLabels?: Readonly<Record<string, string>>,
 ): string | undefined {
   const binding = listeners && `${listeners.http} ${listeners.https}`;
   if (binding) parseEdgeListeners(binding);
-  if (previousLabels && previousLabels[EDGE_LISTENER_LABEL] !== binding)
+  const composeBootstrap = listeners?.active && previousLabels?.["com.docker.compose.service"] === "edge" &&
+    previousLabels[EDGE_LISTENER_LABEL] === undefined;
+  if (previousLabels && previousLabels[EDGE_LISTENER_LABEL] !== binding && !composeBootstrap)
     throw new Error("Edge listener settings changed. Restore the original configuration before repair.");
   return binding;
 }

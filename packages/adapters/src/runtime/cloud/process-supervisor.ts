@@ -1,6 +1,6 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { posix } from "node:path";
-import type { WorkloadInfo } from "oblien";
+import type { DomainRoute, WorkloadInfo } from "oblien";
 import { AppError } from "@repo/core";
 import type { ContainerInfo, LogCallback, LogEntry, RuntimeLogStreamOptions } from "../../types";
 import type { ProcessSupervisor, SupervisorDeployOpts } from "../supervisor/types";
@@ -34,6 +34,7 @@ export class CloudProcessSupervisor implements ProcessSupervisor {
     private readonly server: CloudServerConnection,
     private readonly projectId: string,
     private readonly workDir: string,
+    private readonly ownsRoute?: (route: DomainRoute) => Promise<boolean>,
   ) {}
 
   private id(deploymentId: string) {
@@ -221,7 +222,9 @@ export class CloudProcessSupervisor implements ProcessSupervisor {
 
   private async assertPortsAvailable(ports: number[]) {
     if (!ports.length) return;
-    const reserved = new Set(await this.server.publishedPorts(this.projectId));
+    const reserved = new Set(await this.server.publishedPorts({
+      projectId: this.projectId, ports, ownsRoute: this.ownsRoute,
+    }));
     for (const port of ports) {
       if (reserved.has(port))
         throw new AppError(

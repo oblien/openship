@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@repo/db", async (original) => ({
   ...(await original<typeof import("@repo/db")>()),
+  runOutsideAdvisoryLock: <T>(run: () => T) => run(),
+  withAdvisoryLock: async <T>(_key: string, run: () => Promise<T>) => run(),
   repos: {
     project: mocks.project,
     deployment: mocks.deployment,

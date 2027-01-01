@@ -39,7 +39,7 @@ import {
   resolveLocalDockerSocketPath,
   systemCatalog,
   resolveLocalEnvironmentSync,
-} from "@repo/adapters";
+} from "@repo/adapters/host";
 import { sanitizeEdgeVhosts } from "@repo/adapters/proxy";
 import { DEFAULT_CONTAINER_LOG_CONFIG } from "@repo/adapters/container-logging";
 import {
@@ -653,6 +653,8 @@ ${edgeVolumeYaml("      ")}
     restart: unless-stopped
     logging: *default-logging
     network_mode: host
+    environment:
+      OPENSHIP_EDGE_LISTENERS_FROM_FILE: "1"
     depends_on:
       api: { condition: service_healthy }
       dashboard: { condition: service_healthy }

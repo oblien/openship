@@ -39,6 +39,13 @@ export interface GitRepositoryRef {
   name: string;
 }
 
+/** Only canonical decimal IDs can round-trip through GitHub's numeric API. */
+export function parseGitHubId(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 && String(id) === value ? id : null;
+}
+
 export const GITHUB_PROVIDER = {
   id: "github",
   name: "GitHub",

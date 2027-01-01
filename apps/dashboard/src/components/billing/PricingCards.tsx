@@ -59,13 +59,7 @@ function formatPrice(
   };
 }
 
-/**
- * The two prices a card shows, and whether they differ.
- *
- * `listPrice`/`effectivePrice` are newer than this component's contract, so both
- * fall back to `price.monthly` — an older API sends only that, and reading it as
- * both list and charged keeps the card correct instead of blank.
- */
+// Only eligible referral offers have matching terms in managed checkout.
 function resolveCardPrice(
   plan: ApiPlan,
   interval: "monthly" | "annual",
@@ -76,20 +70,10 @@ function resolveCardPrice(
   discounted: boolean;
 } {
   const listCents = interval === "annual" ? plan.price.annual : plan.listPrice?.monthly ?? plan.price.monthly;
-  const chargedCents = referral
-    ? referralEstimate(listCents!, 0, referral.discountBps).paid
-    : interval === "annual" ? listCents : plan.effectivePrice?.monthly ?? listCents;
-  return {
-    listCents,
-    chargedCents,
-    // A campaign whose arithmetic didn't move the number (1% off a $0 tier) gets
-    // no strike-through — there is nothing to compare.
-    discounted:
-      (referral != null || (interval === "monthly" && plan.campaign != null)) &&
-      listCents != null &&
-      chargedCents != null &&
-      chargedCents !== listCents,
-  };
+  const chargedCents = referral && listCents != null
+    ? referralEstimate(listCents, 0, referral.discountBps).paid
+    : listCents;
+  return { listCents, chargedCents, discounted: chargedCents !== listCents };
 }
 
 /* ------------------------------------------------------------------ */
@@ -119,13 +103,6 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
 }) => {
   const { t, locale } = useI18n();
   const comparisonId = React.useId();
-  // The reader's own calendar for a campaign deadline. Built once per render
-  // rather than per card, and from `locale` (the chosen UI language) rather than
-  // the browser default, which is what every other localized date here uses.
-  const dateFmt = React.useMemo(
-    () => new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric" }),
-    [locale],
-  );
   // A negotiated plan has no list price. Keep it out of the resource comparison;
   // discounted paid plans still belong there, even when the offer costs $0.
   const pricedPlans = plans.filter((plan) => plan.price.monthly !== null && (plan.availableForPurchase !== false || plan.id === currentPlan));
@@ -140,33 +117,19 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
             ? referralOffer : null;
           const { listCents, chargedCents, discounted } = resolveCardPrice(plan, interval, referral);
           const { label, suffix } = formatPrice(
-            discounted ? chargedCents : listCents,
+            chargedCents,
             ui,
             locale,
             interval,
           );
           const listLabel = formatPrice(listCents, ui, locale, interval).label;
-          const campaign = discounted && !referral ? plan.campaign : null;
-          const percentOff = referral ? referral.discountBps / 100 : campaign?.percentOff;
-          // A missing `campaignBadge` still shows the magnitude: "-50%" is a number
-          // and a glyph, so it reads the same in every language.
-          const badgeLabel = discounted
-            ? ui.campaignBadge
-              ? interpolate(ui.campaignBadge, { percentOff: String(percentOff) })
-              : `-${percentOff}%`
-            : null;
-          // No fallback here on purpose: a bare date with no "offer ends" carrier
-          // sentence is unreadable, so the line is dropped rather than guessed.
-          const endsLabel =
-            campaign && ui.campaignEnds
-              ? interpolate(ui.campaignEnds, { date: dateFmt.format(new Date(campaign.endsAt)) })
-              : null;
+          const percentOff = referral ? referral.discountBps / 100 : 0;
+          const badgeLabel = ui.campaignBadge
+            ? interpolate(ui.campaignBadge, { percentOff: String(percentOff) })
+            : `-${percentOff}%`;
           const isCurrent = currentPlan === plan.id;
           const isPopular = plan.popular;
-          // Purchasability reads the LIST price, never the effective one. A 100%-off
-          // campaign leaves `effectivePrice.monthly === 0`, and keying off that would
-          // render a paid tier with the free tier's "Free forever" plate and no
-          // checkout button — the customer could never subscribe.
+          // A fully discounted paid tier still needs a checkout button.
           const isPaid = plan.price[interval] !== null && plan.price[interval]! > 0;
           const isSubscribing = subscribingPlan === plan.id;
           const note = !isPaid
@@ -216,7 +179,6 @@ export const PricingCards: React.FC<PricingCardsProps> = ({
                         })}
                       </span>
                     )}
-                    {endsLabel && <span className="mt-0.5 block font-medium text-success">{endsLabel}</span>}
                   </>
                 }
               />

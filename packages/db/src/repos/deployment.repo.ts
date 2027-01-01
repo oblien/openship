@@ -189,6 +189,22 @@ function hasContentDigest(column: RecordedImageColumn, hashes: string[]) {
 export function createDeploymentRepo(db: Database, encryption: ConfigurationEncryption) {
   const codec = createConfigurationSecrets(encryption);
 
+  // Both the teardown barrier and the Updates feed must include cancelled
+  // deployments whose worker still owns a live build session.
+  async function inFlightForProjects(projectIds: string[]) {
+    if (!projectIds.length) return [];
+    const rows = await db.query.deployment.findMany({
+      where: and(
+        inArray(deployment.projectId, projectIds),
+        or(
+          inArray(deployment.status, ["queued", "building", "deploying"]),
+          liveBuildExecutionCondition(),
+        ),
+      ),
+    });
+    return rows.map(codec.openDeployment);
+  }
+
   const cloudBuildRequestedAt = () => sql`case
     when jsonb_typeof(${deployment.meta}->'cloudBuildRequestedAt') = 'number'
       then (${deployment.meta}->>'cloudBuildRequestedAt')::numeric
@@ -696,6 +712,21 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       return listHistory(eq(deployment.projectId, projectId), opts);
     },
 
+    /** Outcome and build time of a project's deployments, newest first. Statistics
+     * read the whole history, so its configuration snapshots stay in the database. */
+    async listOutcomesByProject(projectId: string, limit: number) {
+      return db
+        .select({
+          status: deployment.status,
+          buildDurationMs: deployment.buildDurationMs,
+          createdAt: deployment.createdAt,
+        })
+        .from(deployment)
+        .where(eq(deployment.projectId, projectId))
+        .orderBy(desc(deployment.createdAt), desc(deployment.id))
+        .limit(limit);
+    },
+
     /** Exact active-work query for the project teardown safety gate.
      *
      * Status alone is not a worker-completion acknowledgement. In particular,
@@ -709,15 +740,13 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
      * status side at one; the EXISTS side covers its still-running cancelled
      * worker without trusting that terminal-looking status. */
     async listInFlightByProject(projectId: string): Promise<Deployment[]> {
-      return (await db.query.deployment.findMany({
-        where: and(
-          eq(deployment.projectId, projectId),
-          or(
-            inArray(deployment.status, ["queued", "building", "deploying"]),
-            liveBuildExecutionCondition(),
-          ),
-        ),
-      })).map(codec.openDeployment);
+      return inFlightForProjects([projectId]);
+    },
+
+    async listInFlightByProjects(projectIds: string[]): Promise<Map<string, Deployment[]>> {
+      const out = new Map<string, Deployment[]>(projectIds.map((id) => [id, []]));
+      for (const row of await inFlightForProjects(projectIds)) out.get(row.projectId)?.push(row);
+      return out;
     },
 
     /** Deployments whose containers may still run outside the active release.
@@ -1890,24 +1919,21 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
 
     /**
      * Batch variant of findLatestByProject — one SQL round trip for
-     * N projects. Used by getHome to eliminate the N+1.
+     * N projects, with the same newest-first order. Used by getHome, the
+     * issue feed and the health watch.
      *
-     * Strategy: fetch all rows for the project set, then pick the
-     * newest per project in JS. Simpler than DISTINCT ON across
-     * drivers (pg, pglite) and correct because the project filter
-     * keeps the set small.
+     * DISTINCT ON picks the newest row in the database: deployment history
+     * is kept, so the project filter alone matches every past release along
+     * with its config snapshot.
      */
     async findLatestByProjects(projectIds: string[]): Promise<Map<string, Deployment>> {
       if (projectIds.length === 0) return new Map();
-      const rows = (await db.query.deployment.findMany({
-        where: inArray(deployment.projectId, projectIds),
-        orderBy: [desc(deployment.createdAt)],
-      })).map(codec.openDeployment);
-      const out = new Map<string, Deployment>();
-      for (const row of rows) {
-        if (!out.has(row.projectId)) out.set(row.projectId, row);
-      }
-      return out;
+      const rows = await db
+        .selectDistinctOn([deployment.projectId])
+        .from(deployment)
+        .where(inArray(deployment.projectId, projectIds))
+        .orderBy(deployment.projectId, desc(deployment.createdAt), desc(deployment.id));
+      return new Map(rows.map((row) => [row.projectId, codec.openDeployment(row)]));
     },
 
     /**

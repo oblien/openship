@@ -4,6 +4,7 @@ import type { ExecutionContext } from "../../../context";
 import { authorization } from "../../lib/authorization";
 import { requireGitCapability } from "../git/provider";
 import { actionRepository } from "./repository";
+import { refreshActionRunAdmission } from "./run-access";
 export { actionRepository } from "./repository";
 import { assertJobServersWritable } from "../jobs/job-access";
 
@@ -77,6 +78,13 @@ export async function authorizeActionRun(
     }
   }
   await authorizeActionRunners(ctx, run.configuration.runnerIds, write);
+}
+
+/** Recheck the caller and current workflow policy before granting execution or identity. */
+export async function authorizeActionExecution(ctx: ExecutionContext, run: ActionRun) {
+  await authorizeActionRun(ctx, run, true);
+  const workflow = await repos.actions.workflow(run.organizationId, run.workflowId);
+  if (workflow?.accessPolicy) await refreshActionRunAdmission(ctx, workflow, run);
 }
 
 export async function visibleAction(check: () => Promise<void>): Promise<boolean> {

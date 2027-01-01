@@ -48,6 +48,14 @@ export class SshDisconnectedError extends Error {
   }
 }
 
+/** The circuit breaker rejected the connection before dialing the server. */
+export class SshCooldownError extends Error {
+  constructor(remainingMs: number) {
+    super(`Server is unreachable — cooling down after repeated failures, retry in ~${Math.ceil(remainingMs / 1000)}s.`);
+    this.name = "SshCooldownError";
+  }
+}
+
 /**
  * `ssh2.Client.exec()` reached the server, but the server rejected the exec
  * request before returning a command stream. The distinction is important:

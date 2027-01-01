@@ -12,7 +12,7 @@
  */
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
-import cronParser from "cron-parser";
+import { parseCron } from "../../../lib/cron";
 import { repos } from "@repo/db";
 import { getJobRunner } from "@repo/platform/engine/lib/job-runner/index";
 import { safeErrorMessage } from "@repo/core";
@@ -27,7 +27,7 @@ export interface CronValidationResult {
 
 export function validateCronExpression(expr: string): CronValidationResult {
   try {
-    const interval = cronParser.parseExpression(expr);
+    const interval = parseCron(expr);
     return {
       valid: true,
       nextRunAt: interval.next().toDate(),

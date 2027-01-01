@@ -38,6 +38,7 @@ interface Recorded {
 
 const h = vi.hoisted(() => ({
   /** Destination contents, keyed exactly as the run recorded them. */
+  recordProgress: vi.fn(async () => {}),
   objects: new Map<string, Buffer>(),
   artifacts: [] as unknown[],
   manifestKey: null as string | null,
@@ -88,6 +89,7 @@ vi.mock("@repo/db", () => ({
       findById: async () => ({ id: "dst_1", organizationId: "org_1", name: "local" }),
     },
     backupRestore: {
+      recordProgress: h.recordProgress,
       findActiveByRunId: async () => undefined,
       create: async (row: Record<string, unknown>) => {
         h.row = { ...row };
@@ -247,6 +249,7 @@ async function prepare() {
 const meta = () => (h.transitions.at(-1)!.patch?.meta ?? {}) as Record<string, unknown>;
 
 beforeEach(() => {
+  h.recordProgress.mockClear();
   h.sourceStatus = "succeeded";
   h.sourceDeletedAt = null;
   h.sourceKind = "service";
@@ -289,6 +292,14 @@ describe("prepare re-hashes what it says it re-hashes", () => {
     // The claim is specific: these many bytes were read back and hashed.
     expect(meta().verifiedBytes).toBe(VOLUME.byteLength);
     expect(h.reads).toEqual([artifact.key]);
+  });
+
+  it("continues verification if a progress write fails", async () => {
+    h.recordProgress.mockRejectedValueOnce(new Error("sample unavailable"));
+    h.artifacts = [recorded()];
+    h.objects.set(recorded().key, VOLUME);
+    expect((await prepare()).status).toBe("prepared");
+    expect(meta().integrity).toBe("sha256");
   });
 
   it("fails on a digest mismatch before any executor is resolved", async () => {
@@ -379,6 +390,9 @@ describe("what happens when a digest was never recorded", () => {
     // however many others were — and the list names which one.
     expect(meta().integrity).toBe("size-only");
     expect(meta().hashedArtifacts).toBe(1);
+    expect(h.recordProgress).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      phase: "preparing", bytesProcessed: VOLUME.length, totalBytes: VOLUME.length,
+    }));
     expect(meta().unverifiableArtifacts).toEqual([not.key]);
   });
 });

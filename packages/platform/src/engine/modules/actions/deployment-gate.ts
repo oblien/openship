@@ -9,7 +9,7 @@ import {
   safeErrorMessage,
 } from "@repo/core";
 import { diagnostics } from "@repo/core/diagnostics";
-import { repos, type ActionDeploymentRequest, type Project } from "@repo/db";
+import { repos, type ActionDeploymentRequest, type ActionWorkflow, type Project } from "@repo/db";
 import type { ExecutionContext } from "../../../context";
 import { deploymentPermission } from "../../../authorization";
 import {
@@ -18,7 +18,10 @@ import {
 } from "../../lib/execution-authority";
 import { projectRepository } from "../git/provider";
 import type { DeploymentTriggerInput } from "../deployments/build.service";
-import { automaticDeploymentIntent } from "../deployments/automatic-deployment-intent";
+import {
+  automaticDeploymentIntent,
+  automaticDeploymentTarget,
+} from "../deployments/automatic-deployment-intent";
 import { requireActionProject, getActionProjectPolicy } from "./project.service";
 import {
   requireActionWorkflow,
@@ -27,6 +30,7 @@ import {
 } from "./action.service";
 import { record } from "./workflow";
 import { assertRequiredPushWorkflow } from "./required-checks";
+import { isPermanentQueueError, processPending, startLeaseRenewal } from "./queue";
 import { authorization } from "../../lib/authorization";
 import { notifyAutoDeployFailed } from "../git/queued-pushes";
 
@@ -68,12 +72,8 @@ export async function queueActionDeployment(
     id: generateId("adep"),
     organizationId: ctx.organizationId,
     projectId: project.id,
-    revision,
-    ref: `refs/heads/${branch}`,
-    requirements: {},
+    ...automaticDeploymentTarget(branch, revision, head),
     authority: await captureExecutionAuthority(ctx),
-    status: head === revision ? "waiting" : "superseded",
-    error: head === revision ? null : "This push is older than the current repository branch.",
     intent: automaticDeploymentIntent(input),
   });
 }
@@ -105,8 +105,7 @@ export class ActionDeploymentController {
   constructor(private readonly ports: ActionDeploymentPorts) {}
   async tick(now = new Date()) {
     const pending = await this.ports.repo.pendingActionDeployments(now);
-    for (let i = 0; i < pending.length; i += 4)
-      await Promise.all(pending.slice(i, i + 4).map((request) => this.reconcile(request, now)));
+    await processPending(pending, (request) => this.reconcile(request, now));
   }
   private async reconcile(candidate: ActionDeploymentRequest, now: Date) {
     const { repo } = this.ports;
@@ -117,26 +116,17 @@ export class ActionDeploymentController {
       now,
     );
     if (!request) return;
-    let lost = false;
-    const timer = setInterval(() => {
-      void repo
-        .renewActionDeployment(request.organizationId, request.id, this.owner)
-        .then((lease) => {
-          if (!lease) lost = true;
-        })
-        .catch((error) => {
-          lost = true;
-          this.ports.reportError(error, request);
-        });
-    }, 30_000);
-    timer.unref?.();
+    const lease = startLeaseRenewal(
+      () => repo.renewActionDeployment(request.organizationId, request.id, this.owner),
+      (error) => this.ports.reportError(error, request),
+    );
     const save = (
       status: ActionDeploymentRequest["status"],
       error: string | null,
       release = true,
       deploymentId?: string,
     ) =>
-      lost
+      lease.lost
         ? Promise.resolve(undefined)
         : repo.updateActionDeployment(
             request.organizationId,
@@ -213,20 +203,52 @@ export class ActionDeploymentController {
         error instanceof AppError &&
         ["ACTIONS_CHECKS_PENDING", "DEPLOYMENT_IN_PROGRESS"].includes(error.code ?? "");
       if (!waiting) this.ports.reportError(error, request);
-      const permanent =
-        error instanceof AppError &&
-        error.statusCode < 500 &&
-        ![408, 429].includes(error.statusCode) &&
-        !["ACTIONS_CHECKS_PENDING", "DEPLOYMENT_IN_PROGRESS"].includes(error.code ?? "");
+      const permanent = !waiting && isPermanentQueueError(error);
       const saved = await save(
         permanent ? "failed" : "waiting",
         waiting ? null : safeErrorMessage(error),
       );
       if (saved && permanent) this.ports.failed?.(request, error);
     } finally {
-      clearInterval(timer);
+      await lease.stop();
     }
   }
+}
+
+function workflowVersions(workflows: ActionWorkflow[]) {
+  return Object.fromEntries(
+    workflows.map((workflow) => [workflow.id, workflow.updatedAt.toISOString()]),
+  );
+}
+
+async function dispatchRequiredCheck(
+  ctx: ExecutionContext,
+  workflow: ActionWorkflow,
+  request: ActionDeploymentRequest,
+) {
+  if (workflow.controller === "github") {
+    // GitHub already owns the push. Reconcile it; dispatching here would
+    // execute a second workflow with different GitHub event semantics.
+    await (await import("./github-sync")).synchronizeGitHubWorkflow(ctx, workflow);
+    return;
+  }
+  await triggerActionWorkflow(ctx, workflow, {
+    eventName: "push",
+    key: request.id,
+    revision: request.revision,
+    ref: request.ref,
+    requiredBranch: request.ref.replace(/^refs\/heads\//, ""),
+    event: {
+      ...request.intent.event,
+      ref: request.ref,
+      after: request.revision,
+      head_commit: {
+        ...record(request.intent.event?.head_commit),
+        id: request.revision,
+        message: request.intent.commitMessage ?? "",
+      },
+    },
+  });
 }
 
 export const actionDeploymentController = new ActionDeploymentController({
@@ -261,9 +283,7 @@ export const actionDeploymentController = new ActionDeploymentController({
     return {
       enabled: !!enabled,
       head: enabled ? await projectRepository(ctx, project).head(branch) : "",
-      requirements: Object.fromEntries(
-        links.map(({ workflow }) => [workflow.id, workflow.updatedAt.toISOString()]),
-      ),
+      requirements: workflowVersions(links.map(({ workflow }) => workflow)),
     };
   },
   async dispatchChecks(request, ids) {
@@ -276,29 +296,7 @@ export const actionDeploymentController = new ActionDeploymentController({
         `actions-required:${request.id}:${id}`,
       );
       const workflow = await requireActionWorkflow(ctx, id, true);
-      if (workflow.controller === "github") {
-        // GitHub already owns the push. Reconcile it; dispatching here would
-        // execute a second workflow with different GitHub event semantics.
-        await (await import("./github-sync")).synchronizeGitHubWorkflow(ctx, workflow);
-        continue;
-      }
-      await triggerActionWorkflow(ctx, workflow, {
-        eventName: "push",
-        key: request.id,
-        revision: request.revision,
-        ref: request.ref,
-        requiredBranch: request.ref.replace(/^refs\/heads\//, ""),
-        event: {
-          ...request.intent.event,
-          ref: request.ref,
-          after: request.revision,
-          head_commit: {
-            ...record(request.intent.event?.head_commit),
-            id: request.revision,
-            message: request.intent.commitMessage ?? "",
-          },
-        },
-      });
+      await dispatchRequiredCheck(ctx, workflow, request);
     }
   },
   async deploy(request, owner) {
@@ -381,25 +379,16 @@ export async function updateActionDeploymentRequest(
   const request = await repos.actions.actionDeployment(ctx.organizationId, input.requestId);
   if (!request || request.projectId !== project.id)
     throw new AppError("Deployment request not found", 404, "ACTIONS_DEPLOYMENT_NOT_FOUND");
-  if (request.deploymentId)
-    throw new AppError(
+  const alreadyStarted = () =>
+    new AppError(
       "This request already started a deployment. Manage it in Deployments.",
       409,
       "ACTIONS_DEPLOYMENT_ACCEPTED",
     );
+  if (request.deploymentId) throw alreadyStarted();
+  let changes: Parameters<typeof repos.actions.resetActionDeployment>[3];
   if (input.action === "cancel") {
-    const cancelled = await repos.actions.resetActionDeployment(
-      ctx.organizationId,
-      project.id,
-      request.id,
-      { status: "cancelled", error: null },
-    );
-    if (!cancelled)
-      throw new AppError(
-        "This request already started a deployment. Manage it in Deployments.",
-        409,
-        "ACTIONS_DEPLOYMENT_ACCEPTED",
-      );
+    changes = { status: "cancelled", error: null };
   } else {
     const branch = request.ref.replace(/^refs\/heads\//, "");
     if (
@@ -417,67 +406,36 @@ export async function updateActionDeploymentRequest(
     );
     if (!links.length && request.intent.kind !== "push")
       throw new AppError("Select required workflows first", 409, "ACTIONS_WORKFLOW_REQUIRED");
-    const requirements: Record<string, string> = {};
+    const workflows: ActionWorkflow[] = [];
     for (const { workflow: saved } of links) {
       const workflow = await requireActionWorkflow(ctx, saved.id, true);
       assertRequiredPushWorkflow(workflow.definition, branch);
-      requirements[workflow.id] = workflow.updatedAt.toISOString();
+      workflows.push(workflow);
     }
+    const requirements = workflowVersions(workflows);
     const runs = await repos.actions.runsForActionDeployment(
       ctx.organizationId,
       Object.keys(requirements),
       request.revision,
       request.ref,
     );
-    for (const run of runs) {
-      if (
-        run.configuration.workflowVersion === requirements[run.workflowId] &&
-        actionFinished(run.status) &&
-        run.status !== "success"
-      )
+    const latest = new Map(runs.map((run) => [run.workflowId, run]));
+    for (const workflow of workflows) {
+      const run = latest.get(workflow.id);
+      if (!run || run.configuration.workflowVersion !== requirements[workflow.id]) {
+        await dispatchRequiredCheck(ctx, workflow, request);
+      } else if (actionFinished(run.status) && run.status !== "success") {
         await rerunActionWorkflow(ctx, run.id, `${request.id}-${input.idempotencyKey}`);
+      }
     }
-    // Changed workflow versions get a new canonical push run, never an old green approval.
-    for (const { workflow } of links) {
-      if (
-        !runs.some(
-          (run) =>
-            run.workflowId === workflow.id &&
-            run.configuration.workflowVersion === requirements[workflow.id],
-        )
-      )
-        if (workflow.controller === "github") {
-          // GitHub already owns the push. Reconcile it; dispatching here would
-          // execute a second workflow with different GitHub event semantics.
-          await (await import("./github-sync")).synchronizeGitHubWorkflow(ctx, workflow);
-          continue;
-        }
-      await triggerActionWorkflow(ctx, workflow, {
-        eventName: "push",
-        key: request.id,
-        revision: request.revision,
-        ref: request.ref,
-        requiredBranch: branch,
-        event: request.intent.event,
-      });
-    }
-    const reset = await repos.actions.resetActionDeployment(
-      ctx.organizationId,
-      project.id,
-      request.id,
-      {
-        status: "waiting",
-        error: null,
-        requirements,
-        authority: await captureExecutionAuthority(ctx),
-      },
-    );
-    if (!reset)
-      throw new AppError(
-        "This request already started a deployment. Manage it in Deployments.",
-        409,
-        "ACTIONS_DEPLOYMENT_ACCEPTED",
-      );
+    changes = {
+      status: "waiting",
+      error: null,
+      requirements,
+      authority: await captureExecutionAuthority(ctx),
+    };
   }
+  const saved = await repos.actions.resetActionDeployment(ctx.organizationId, project.id, request.id, changes);
+  if (!saved) throw alreadyStarted();
   return getActionProjectPolicy(ctx, project.id);
 }

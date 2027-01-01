@@ -9,6 +9,9 @@ import { MailScopeProvider } from "@/context/MailScopeContext";
 import { AuthProvider, type AuthUser } from "@/context/AuthContext";
 import { ModalProvider } from "@/context/ModalContext";
 import { DashboardPaymentsProvider } from "@/components/billing/PendingCheckoutsContext";
+import { clearProjectEndpointCaches } from "@/hooks/useProjectEndpoints";
+import { setActiveOrganizationId, setApiResourceScope } from "@/lib/api/client";
+import { githubApi } from "@/lib/api/github";
 import type { ProductView } from "@/lib/product-view";
 
 interface DashboardProvidersProps {
@@ -30,6 +33,13 @@ interface DashboardProvidersProps {
   hostDomain?: string;
   initialUser?: AuthUser | null;
   initialGithubData?: any;
+}
+
+function clearDashboardSession() {
+  setActiveOrganizationId(null);
+  setApiResourceScope("");
+  clearProjectEndpointCaches();
+  githubApi.invalidateStatus();
 }
 
 export function DashboardProviders({
@@ -54,7 +64,10 @@ export function DashboardProviders({
   // the root layout's provider serves public screens outside this shell.
   const content = <DashboardPaymentsProvider><ModalProvider><LocalePreferenceSync />{children}</ModalProvider></DashboardPaymentsProvider>;
   return (
-    <AuthProvider initialUser={initialUser}>
+    <AuthProvider
+      initialUser={initialUser}
+      onSessionEnd={authMode !== "none" ? clearDashboardSession : undefined}
+    >
       <PlatformProvider
         selfHosted={selfHosted}
         deployMode={deployMode}

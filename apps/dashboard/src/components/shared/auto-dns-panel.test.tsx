@@ -63,6 +63,8 @@ describe("automatic DNS async state", () => {
     await act(async () => state.apply());
     expect(plan).toHaveBeenCalledOnce();
     expect(state.result?.reason).toBe("Token was rejected");
+    await act(async () => state.apply());
+    expect(apply).toHaveBeenCalledOnce();
     await act(async () => state.reload());
     expect(plan).toHaveBeenCalledTimes(2);
     expect(state.result).toBeNull();

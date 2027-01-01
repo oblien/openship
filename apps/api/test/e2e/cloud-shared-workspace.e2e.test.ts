@@ -34,8 +34,10 @@ import {
 import { DockerBackupExecutor } from "../../../../packages/adapters/src/backup/executors/docker";
 import type { ServiceHandle } from "../../../../packages/adapters/src/backup/types";
 import type { MultiServiceDeployConfig } from "../../../../packages/adapters/src/runtime/types";
+import { CloudProcessSupervisor } from "../../../../packages/adapters/src/runtime/cloud/process-supervisor";
 import * as transport from "../../../../packages/adapters/src/runtime/cloud/docker-transport";
 import { CLOUD_DOCKER_BRIDGE_VERSION } from "../../../../packages/adapters/src/runtime/cloud/docker-bridge-source";
+import { managedRouteNetwork } from "../../../../packages/adapters/test/managed-routing-fixture";
 import { createProvisionLock } from "@repo/platform/engine/lib/provision-lock";
 import { describeDockerE2E, requireDocker, dockerSocketPath } from "../helpers/docker-e2e";
 
@@ -67,7 +69,7 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
   const routes = new Map<string, any>();
   const providerDelete = vi.fn();
   const providerResize = vi.fn();
-  let ingress: number[] = [];
+  const vmNetwork = managedRouteNetwork();
   const hostExec = async (script: string) =>
     (
       await command("docker", ["exec", helperId, "chroot", "/host", "/bin/sh", "-c", script], {
@@ -161,16 +163,13 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
       vm: () => ({
         get: async () => vm,
         runtime: async () => providerRuntime,
-        workloads: { list: async () => [] },
+        workloads: {
+          list: async () => [],
+          get: async () => { throw new NotFoundError("missing"); },
+        },
         delete: providerDelete,
         resources: { update: providerResize },
-        network: {
-          get: async () => ({ ingress_ports: ingress }),
-          update: async (input: { ingress_ports: number[] }) => {
-            ingress = input.ingress_ports;
-            return { success: true };
-          },
-        },
+        network: vmNetwork,
       }),
       pages: {
         get: async (slug: string) => {
@@ -211,12 +210,18 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
       },
       domain: {
         routes: async () => ({
-          data: [...pages.values()].map((page) => ({
-            hostname: `${page.slug}.${page.domain}`,
-            namespace,
-            owner_type: "page",
-            owner_id: page.id,
-          })),
+          success: true,
+          data: [...pages.values()].map((page) => {
+            const hostname = `${page.slug}.${page.domain}`;
+            const rules = (routes.get(hostname)?.routes ?? []).map(({ action }: any) => ({
+              a: { k: action.kind, vm: action.vm, backend: `http://192.0.2.1:${action.port}` },
+            }));
+            return {
+              hostname, namespace,
+              owner_type: "page", owner_id: String(page.id), is_custom: false,
+              route_type: "routes", target: JSON.stringify({ v: 1, rules }),
+            };
+          }),
         }),
       },
     };
@@ -348,6 +353,13 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
   it("serves separate routes/ports with independent volumes and enforceable Micro container caps", async () => {
     const [first, second] = await Promise.all([a.getContainerInfo(aId), b.getContainerInfo(bId)]);
     expect(first.hostPortByContainerPort?.[8080]).not.toBe(second.hostPortByContainerPort?.[8080]);
+    for (const app of [first, second]) {
+      expect(vmNetwork.addFirewallRule).toHaveBeenCalledWith({
+        expected_revision: expect.any(Number),
+        port: app.hostPortByContainerPort![8080],
+        exposure: ["edge"],
+      });
+    }
     expect(await exec(aId, "wget -qO- http://127.0.0.1:8080")).toBe("one");
     expect(await exec(bId, "wget -qO- http://127.0.0.1:8080")).toBe("sibling");
     const info = await a.docker.getContainer(aId).inspect();
@@ -363,6 +375,27 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
       port: first.hostPortByContainerPort?.[8080],
     });
   });
+  it("refuses a second hostname when the VM blocks Edge, then publishes on the same port after recovery", async () => {
+    const hostname = `retry-${tag}.opsh.io`;
+    const port = (await a.getContainerInfo(aId)).hostPortByContainerPort![8080]!;
+    const before = await vmNetwork.getFirewall();
+    expect(before.edge_port_ranges).toContainEqual({ start: port, end: port });
+    vmNetwork.get.mockResolvedValueOnce({ public_access: false, ingress_ports: [port] });
+    await expect(routingA.publishRoute(hostname, port, false))
+      .rejects.toMatchObject({ code: "CLOUD_EDGE_INGRESS_UNAVAILABLE" });
+    expect(pages.has(`retry-${tag}`)).toBe(false);
+    expect(routes.has(hostname)).toBe(false);
+
+    await routingA.publishRoute(hostname, port, false);
+    const action = routes.get(hostname).routes[0].action;
+    expect(action).toMatchObject({ kind: "proxy", vm: providerVm, port });
+    expect(await exec(helperId, `wget -qO- http://127.0.0.1:${action.port}/`)).toBe("one");
+    expect(await vmNetwork.getFirewall()).toEqual(before);
+    await routingA.removeRoute(hostname);
+    expect(routes.has(hostname)).toBe(false);
+    expect(routes.has(`${ids[0]}.opsh.io`)).toBe(true);
+  });
+
   it("rejects foreign containers, routes, mounts, network groups and backup sources", async () => {
     await expect(a.stop(bId)).rejects.toMatchObject({ code: "CONTAINER_NOT_FOUND" });
     await expect(a.getContainerInfo(bId)).rejects.toMatchObject({ code: "CONTAINER_NOT_FOUND" });
@@ -439,6 +472,54 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
     expect(providerDelete).not.toHaveBeenCalled();
     expect(providerResize).not.toHaveBeenCalled();
   });
+  it("reserves a removed container's port until the owning project releases its hostname", async () => {
+    const hostname = `retired-${tag}.opsh.io`;
+    const launch = async (runtime: CloudDockerRuntime, group: typeof groupA, serviceName: string) => {
+      const { containerId } = await runtime.deployServiceWorkload(group, {
+        ...configA,
+        projectId: runtime.projectId,
+        slug: runtime.projectId,
+        serviceName,
+        volumes: [],
+        environment: { VERSION: serviceName },
+        cloudEndpoints: [{ hostname: `${serviceName}-${tag}.opsh.io`, port: 8080, custom: false }],
+      });
+      const port = (await runtime.getContainerInfo(containerId)).hostPortByContainerPort![8080]!;
+      return { port, remove: () => local.docker.getContainer(containerId).remove({ force: true, v: true }) };
+    };
+    const retired = await launch(a, groupA, "retired");
+    await routingA.publishRoute(hostname, retired.port, false);
+    await retired.remove();
+    expect(routes.has(hostname)).toBe(true);
+
+    // A Bare release may keep its own port, never a sibling's route.
+    const bare = cloudDockerProjectPaths(b.projectId).bare;
+    const supervisor = new CloudProcessSupervisor(
+      b.connection, b.projectId, bare, route => routingB.ownsProjectRoute(route),
+    );
+    await expect(supervisor.deploy({
+      projectId: b.projectId, deploymentId: "foreign", workDir: `${bare}/foreign`,
+      port: retired.port, startCommand: "exit 1", env: {},
+    })).rejects.toMatchObject({ code: "PORT_IN_USE" });
+    await supervisor.dispose();
+    expect(await a.connection.publishedPorts({
+      projectId: a.projectId, ports: [retired.port], ownsRoute: route => routingA.ownsProjectRoute(route),
+    })).not.toContain(retired.port);
+
+    const replacement = await launch(b, groupB, "replacement");
+    expect(replacement.port).not.toBe(retired.port);
+    const read = (port: number) => exec(helperId, `wget -qO- http://127.0.0.1:${port}/`);
+    expect(await read(replacement.port)).toBe("replacement");
+    await expect(read(retired.port)).rejects.toThrow();
+
+    await routingA.removeRoute(hostname);
+    expect(routes.has(hostname)).toBe(false);
+    const reclaimed = await launch(b, groupB, "reclaimed");
+    expect(reclaimed.port).toBe(retired.port);
+    expect(await read(reclaimed.port)).toBe("reclaimed");
+    await Promise.all([replacement.remove(), reclaimed.remove()]);
+  });
+
   it("mounts generated app config and repository files on the workspace, preserving writable data", async () => {
     const source: BuildConfig = {
       projectId: a.projectId,
@@ -548,6 +629,64 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
       expect(
         (await local.docker.getContainer(bId).inspect()).NetworkSettings.Networks,
       ).not.toHaveProperty(`openship-${alias}`);
+
+      // An application that needs its dependency at process startup gets no retry.
+      const linked: MultiServiceDeployConfig = {
+        ...configA,
+        projectId: b.projectId,
+        slug: b.projectId,
+        serviceName: "startup-consumer",
+        volumes: [],
+        publicPort: undefined,
+        cloudEndpoints: [],
+        restart: "no",
+        commandArgv: [
+          "sh",
+          "-ec",
+          `wget -T 2 -qO- http://${alias}:8080 > /startup && exec sleep 60`,
+        ],
+        beforeStart: async (id) => {
+          await b.attachToExternalNetworks(b.projectId, [`openship-${alias}`], [], {
+            onlyContainerIds: [id],
+            strict: true,
+          });
+        },
+      };
+      const consumer = await b.deployServiceWorkload(groupB, linked);
+      const candidate = local.docker.getContainer(consumer.containerId);
+      try {
+        await expect
+          .poll(() => exec(consumer.containerId, "cat /startup").catch(() => ""), { timeout: 3500 })
+          .toBe("one");
+        const info = await candidate.inspect();
+        expect(info.RestartCount).toBe(0);
+        const primary = Object.values(info.NetworkSettings.Networks)
+          .find((net) => net.NetworkID === groupB.id);
+        expect(primary?.IPAddress).toBeTruthy();
+        expect(consumer.ip).toBe(primary?.IPAddress);
+        expect(await b.getContainerIp(consumer.containerId)).toBe(primary?.IPAddress);
+        expect(
+          (await local.docker.getContainer(bId).inspect()).NetworkSettings.Networks,
+        ).not.toHaveProperty(`openship-${alias}`);
+      } finally {
+        await candidate.remove({ force: true });
+      }
+
+      let refusedId = "";
+      await expect(
+        b.deployServiceWorkload(groupB, {
+          ...linked,
+          serviceName: "denied-consumer",
+          beforeStart: async (id) => {
+            refusedId = id;
+            throw new Error("Cannot attach private service");
+          },
+        }),
+      ).rejects.toThrow("Cannot attach private service");
+      expect(refusedId).not.toBe("");
+      await expect(local.docker.getContainer(refusedId).inspect()).rejects.toMatchObject({
+        statusCode: 404,
+      });
     } finally {
       await a.leaveServiceGroupContainers(alias, [aId]);
       await a.removeNetwork(alias);
@@ -633,17 +772,30 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
       });
       return { platform: bound, owned: true, serverId: null } as never;
     });
+    const managedMeta = {
+      deployTarget: "cloud" as const,
+      managedWorkspaceId: ownerWorkspaceId,
+      managedServer: { projectId: a.projectId, workspaceId: providerVm, ownerWorkspaceId },
+    };
+    // A previous failed Pages build can leave only an image reference to a
+    // directory that no longer exists. It must not block a later Docker teardown.
+    const buildPath = a.staticBuildPath(`failed_${tag}`);
+    expect(await a.executor.exists(buildPath)).toBe(false);
+    await repos.deployment.create({
+      projectId: a.projectId,
+      organizationId,
+      branch: "main",
+      status: "failed",
+      imageRef: buildPath,
+      meta: { ...managedMeta, cloudStaticHosting: "pages" },
+    });
     await repos.deployment.create({
       projectId: a.projectId,
       organizationId,
       branch: "main",
       status: "ready",
       containerId: worker.containerId,
-      meta: {
-        deployTarget: "cloud",
-        managedWorkspaceId: ownerWorkspaceId,
-        managedServer: { projectId: a.projectId, workspaceId: providerVm, ownerWorkspaceId },
-      },
+      meta: managedMeta,
     });
     const project = (await repos.project.findById(a.projectId))!;
     const siblingPort = (await b.getContainerInfo(bId)).hostPortByContainerPort![8080]!;
@@ -654,6 +806,7 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
         .filter((resource) => resource.type === "container")
         .map((resource) => resource.ref),
     ).toContain(worker.containerId);
+    expect(manifest.resources.filter(r => r.ref === buildPath).map(r => r.type)).toEqual(["artifact"]);
     const cleanup = await executeCleanup(manifest);
     expect(cleanup.failed).toEqual([]);
     expect(await routingA.listProjectRouteHostnames()).toEqual([]);
@@ -661,7 +814,10 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
     expect(routes.has(`${ids[1]}.opsh.io`)).toBe(true);
     // Provider network settings belong to the host; deleting an application
     // removes its route and listener without resetting the server's allowlist.
-    expect(ingress).toContain(siblingPort);
+    expect((await vmNetwork.getFirewall()).edge_port_ranges).toContainEqual({
+      start: siblingPort,
+      end: siblingPort,
+    });
     expect(
       await local.docker.listContainers({
         all: true,

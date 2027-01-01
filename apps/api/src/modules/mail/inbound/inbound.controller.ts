@@ -21,6 +21,7 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { Context } from "hono";
 import { safeErrorMessage } from "@repo/core";
+import { installerError } from "../installer-error";
 import { repos, type MailInboundScope } from "@repo/db";
 import { getRequestContext } from "../../../lib/request-context";
 import { permission } from "../../../lib/permission";
@@ -42,7 +43,7 @@ function errorJson(c: Context, err: unknown) {
   if (err instanceof ForeignBccError) {
     return c.json({ error: err.message, code: "MAIL_FOREIGN_BCC" }, 409);
   }
-  return c.json({ error: safeErrorMessage(err) }, 500);
+  return c.json(installerError(c, err) ?? { error: safeErrorMessage(err) }, 500);
 }
 
 /**

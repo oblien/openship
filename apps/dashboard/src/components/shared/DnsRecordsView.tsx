@@ -94,14 +94,7 @@ export function DnsRecordCard({
   return (
     <div className="min-w-0 rounded-2xl bg-card px-4 py-3">
       <div className="mb-1 flex flex-wrap items-center gap-2">
-        <span className="rounded-md bg-muted px-2 py-1 font-mono text-xs font-medium uppercase">
-          {rec.type}
-        </span>
-        {rec.type === "MX" && rec.priority !== undefined && (
-          <span className="text-xs text-muted-foreground">
-            {interpolate(w.priority, { n: String(rec.priority) })}
-          </span>
-        )}
+        <DnsRecordType type={rec.type} priority={rec.priority} />
         {rec.required === false && (
           <span className="text-xs text-muted-foreground ms-auto">
             {w.recommended}
@@ -116,6 +109,22 @@ export function DnsRecordCard({
   );
 }
 
+export function DnsRecordType({ type, priority }: { type: string; priority?: number }) {
+  const { t } = useI18n();
+  return (
+    <>
+      <span className="rounded-md bg-muted px-2 py-1 font-mono text-xs font-medium uppercase">
+        {type}
+      </span>
+      {type === "MX" && priority !== undefined && (
+        <span className="text-xs text-muted-foreground">
+          {interpolate(t.widgets.shared.dnsRecords.priority, { n: String(priority) })}
+        </span>
+      )}
+    </>
+  );
+}
+
 function DnsRecordFields({ rec, domain }: { rec: DnsRecord; domain?: string }) {
   const { t } = useI18n();
   const { name, value } = t.widgets.shared.dnsRecords;
@@ -127,13 +136,13 @@ function DnsRecordFields({ rec, domain }: { rec: DnsRecord; domain?: string }) {
   );
 }
 
-function DnsRecordField({ label, value }: { label: string; value: string }) {
+export function DnsRecordField({ label, value, copyable = true }: { label: string; value: string; copyable?: boolean }) {
   return (
     <div className="relative -mx-2 min-w-0 space-y-1 rounded-lg py-2.5 ps-2 pe-11 transition-colors has-[[data-copied=true]]:bg-success-bg">
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="break-all text-start font-mono text-[13px] leading-relaxed">
-        <bdi dir="ltr">{value}</bdi>
-        <RecordCopy value={value} label={label} className="absolute end-1 top-1/2 -translate-y-1/2" />
+        <bdi dir="ltr" className="whitespace-pre-wrap">{value}</bdi>
+        {copyable && <RecordCopy value={value} label={label} className="absolute end-1 top-1/2 -translate-y-1/2" />}
       </dd>
     </div>
   );

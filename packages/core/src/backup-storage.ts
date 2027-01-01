@@ -3,9 +3,30 @@ export const BACKUP_CHUNK_BYTES = 8 * 1024 * 1024;
 export const MAX_BACKUP_CHUNKS = 131_072;
 export const MAX_BACKUP_INDEX_BYTES = 32 * 1024 * 1024;
 
+/** Physical layout shared by the destination adapter and storage accounting.
+ * Tink AES256_GCM_HKDF_1MB uses a RAW header in the first segment. */
+const saltBytes = 32;
+export const ENCRYPTED_BACKUP_FORMAT = {
+  suffix: ".openship-enc",
+  segmentBytes: 1024 * 1024,
+  tagBytes: 16,
+  saltBytes,
+  headerBytes: 1 + saltBytes + 7,
+} as const;
+
+export function isEncryptedBackupObject(key: string): boolean {
+  return key.endsWith(ENCRYPTED_BACKUP_FORMAT.suffix);
+}
+
+export function encryptedBackupSize(payloadBytes: number): number {
+  const { headerBytes, tagBytes, segmentBytes } = ENCRYPTED_BACKUP_FORMAT;
+  const framed = payloadBytes + headerBytes;
+  return framed + tagBytes * Math.ceil(framed / (segmentBytes - tagBytes));
+}
+
 export interface BackupChunk {
   key: string;
-  /** Size and digest of the gzip object at the destination. */
+  /** Size and digest of the gzip payload before optional destination encryption. */
   sizeBytes: number;
   sha256: string;
   contentBytes: number;
@@ -91,9 +112,12 @@ export function incrementalBackupStorage(
 /** Every physical object a restore point needs; shared blocks appear only once. */
 export function backupArtifactObjects(artifact: StoredBackupArtifact): Map<string, number> {
   const storage = incrementalBackupStorage(artifact);
-  const objects = new Map<string, number>([
-    [artifact.key, storage?.indexSizeBytes ?? artifact.sizeBytes],
-  ]);
-  for (const chunk of storage?.chunks ?? []) objects.set(chunk.key, chunk.sizeBytes);
+  const objects = new Map<string, number>();
+  // A policy may have changed since capture. The recorded object key is authoritative.
+  function add(key: string, size: number) {
+    objects.set(key, isEncryptedBackupObject(key) ? encryptedBackupSize(size) : size);
+  }
+  add(artifact.key, storage?.indexSizeBytes ?? artifact.sizeBytes);
+  for (const chunk of storage?.chunks ?? []) add(chunk.key, chunk.sizeBytes);
   return objects;
 }

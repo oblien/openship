@@ -257,7 +257,11 @@ export function selectDnsRecord(existing: DnsRecord[], content: string, input: D
   if (policy) {
     const matches = existing.filter(record => mailTxtPolicy(input.name, record.content) === policy);
     const target = matches[0];
-    return { target, conflict: matches.length > 1 || (!!target && target.content !== content && !isOpenshipManaged(target)) };
+    return {
+      target,
+      conflict: matches.length > 1 || (!!target && target.content !== content && !isOpenshipManaged(target)),
+      policyRecords: matches,
+    };
   }
   if (existing.length <= 1) return { target: existing[0], conflict: false };
   // The preview and the provider write must select the same managed record

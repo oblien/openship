@@ -31,26 +31,38 @@ describe("private route credentials", () => {
     encryption.close();
   });
 
+  it("keeps the origin restriction when a password is removed", async () => {
+    const host = "proxied.test";
+    await repos.routeProtection.save(projectId, host, "one", "policy", true);
+    await repos.routeProtection.save(projectId, host, "two", null);
+    expect(await repos.routeProtection.readPrivate(projectId, host)).toMatchObject({
+      cloudflareOnly: true, enabled: false, secret: null, appliedRevision: null,
+    });
+    await repos.routeProtection.save(projectId, host, "three", null, false);
+    expect(await repos.routeProtection.readPrivate(projectId, host)).toMatchObject({ cloudflareOnly: false });
+  });
+
   it("seals credentials, scopes private reads, and only acknowledges the current revision", async () => {
     await repos.routeProtection.save(projectId, "private.test", "first", "secret-policy-one");
+    const status = async () => (await repos.routeProtection.list(projectId)).find(row => row.hostname === "private.test")!;
     const first = await repos.routeProtection.readPrivate(projectId, "private.test");
     expect(first?.secret).toBe("secret-policy-one");
     expect(await repos.routeProtection.readPrivate("another-project", "private.test")).toBeNull();
-    const [stored] = await connection.db.select().from(schema.routeProtection);
+    const stored = (await connection.db.select().from(schema.routeProtection)).find(row => row.hostname === "private.test")!;
     expect(stored.secret).not.toContain("secret-policy");
     expect(JSON.stringify(await repos.routeProtection.list(projectId))).not.toContain("secret");
 
     await repos.routeProtection.save(projectId, "private.test", "second", "secret-policy-two");
     await repos.routeProtection.markApplied(projectId, "private.test", "first");
-    expect((await repos.routeProtection.list(projectId))[0].appliedRevision).toBeNull();
+    expect((await status()).appliedRevision).toBeNull();
     await repos.routeProtection.markApplied(projectId, "private.test", "second");
-    expect((await repos.routeProtection.list(projectId))[0].appliedRevision).toBe("second");
+    expect((await status()).appliedRevision).toBe("second");
     expect((await repos.routeProtection.readPrivate(projectId, "private.test"))?.id).toBe(
       first?.id,
     );
 
     await repos.routeProtection.save(projectId, "private.test", "unlock", null);
-    expect((await repos.routeProtection.list(projectId))[0]).toMatchObject({
+    expect(await status()).toMatchObject({
       enabled: false,
       appliedRevision: null,
     });

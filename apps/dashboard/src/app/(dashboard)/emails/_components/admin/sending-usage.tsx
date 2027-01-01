@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import type { MailQueueSnapshot } from "@repo/contracts/managed-mail";
 import { Icon } from "@repo/ui/icons";
 import { interpolate, useI18n } from "@/components/i18n-provider";
@@ -8,6 +8,8 @@ import { mailRateFacts } from "@/components/billing/plan-presentation";
 import { ResourceRing } from "@/components/billing/ResourceMeter";
 import { OverviewStatCard } from "@/components/shared/OverviewStatCard";
 import { Button } from "@/components/ui/button";
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
+import { SkeletonBlock } from "@/components/ui/Skeleton";
 import { useScopedResource } from "@/hooks/use-scoped-resource";
 import { managedMailApi } from "@/lib/api/managed-mail";
 import { useSendingApi } from "../mail-sending-context";
@@ -39,7 +41,7 @@ export function useSendingQueue(enabled: boolean) {
 
 function Rows({ rows }: { rows: [string, string][] }) {
   return (
-    <dl className="mt-2 divide-y divide-border/40 text-xs tabular-nums">
+    <dl className="mt-2 divide-y divide-border/40 text-sm tabular-nums">
       {rows.map(([label, value]) => (
         <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2 last:pb-0">
           <dt className="text-muted-foreground">{label}</dt>
@@ -64,11 +66,6 @@ function QueueActivity({ queue }: { queue: MailQueueSnapshot }) {
   return (
     <div className="mt-3 border-t border-border/50 pt-3">
       <h4 className="text-sm font-medium">{q.title}</h4>
-      {limit.hold && (
-        <p role="status" className="mt-2 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
-          {q[limit.hold]} {q.review}
-        </p>
-      )}
       <Rows rows={[
         [c.newsletterRate, limit.hold ? c.marketingPaused : !limit.enabled ? c.marketingOff : paused ? c.marketingPaused
           : interpolate(c.recipientRate, { amount: number(limit.effectivePerSecond) })],
@@ -78,7 +75,7 @@ function QueueActivity({ queue }: { queue: MailQueueSnapshot }) {
       <div role="group" aria-label={q.title} className="mt-4 flex flex-wrap gap-1 rounded-lg bg-muted/60 p-1">
         {(["total", "transactional", "marketing"] as const).map(key => (
           <button type="button" key={key} aria-pressed={key === category} onClick={() => select(key)}
-            className="flex-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm">
+            className="flex-1 rounded-md px-2 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm">
             {q[key]}
           </button>
         ))}
@@ -89,7 +86,7 @@ function QueueActivity({ queue }: { queue: MailQueueSnapshot }) {
         [q.accepted, number(stats.acceptedRecipients) + " · " + interpolate(c.recipientRate, { amount: number(stats.recipientsPerSecond) })],
         [q.unknown, number(stats.unknownMessages)],
       ]} />
-      <details className="mt-3 border-t border-border/50 pt-3 text-xs">
+      <details className="mt-3 border-t border-border/50 pt-3 text-sm">
         <summary className="cursor-pointer font-medium">{q.outcomes}</summary>
         <Rows rows={[
           [q.submissionFailures, number(stats.submissionFailures)],
@@ -111,27 +108,53 @@ export function SendingActivity({ usage, loading, queue }: {
 }) {
   const { t, locale } = useI18n();
   const c = t.emails.cloudClient;
+  const hold = queue.data?.marketingLimit.hold;
   const showUsage = usage?.used24h != null && usage.reserved24h != null;
-  if (!showUsage && !loading && !queue.data && !queue.loading && !queue.error) return null;
+  const recent = showUsage
+    ? interpolate(c.sentUsage, {
+        used: usage.used24h.toLocaleString(locale),
+        pending: usage.reserved24h.toLocaleString(locale),
+      })
+    : undefined;
+  if (!recent && !loading && !queue.data && !queue.loading && !queue.error) return null;
   return (
-    <section aria-label={c.sendingActivity} className="rounded-xl border border-border/50 bg-card px-3.5 py-3">
-      <h3 className="text-sm font-medium">{c.sendingActivity}</h3>
-      {loading && <div className="mt-2 h-20 motion-safe:animate-pulse rounded-lg bg-muted/50" aria-busy="true" />}
-      {showUsage && <Rows rows={[
-        [c.recipients24h, interpolate(c.sentUsage, {
-          used: usage.used24h.toLocaleString(locale), pending: usage.reserved24h.toLocaleString(locale),
-        })],
-        [c.dailyRemaining, Math.max(0, usage.policy.daily - usage.used24h - usage.reserved24h).toLocaleString(locale)],
-        ...mailRateFacts(usage.policy.recipientsPerMinute, c, locale),
-        [c.workspaceRate, interpolate(c.recipientRate, { amount: usage.policy.burst.toLocaleString(locale) })],
-      ]} />}
-      {queue.loading && <div className="mt-3 h-48 motion-safe:animate-pulse rounded-lg bg-muted/50" aria-busy="true" />}
-      {queue.error ? (
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/50 pt-3 text-xs">
+    <section aria-label={c.sendingActivity} className="min-w-0 rounded-2xl bg-card px-5 py-4">
+      <details>
+        <DisclosureSummary className="flex-row-reverse justify-between gap-2 py-0 text-foreground">
+          <span className="min-w-0 space-y-1">
+            <span className="flex items-center gap-2 text-base font-medium">
+              <Icon name="activity" className="size-4 shrink-0 text-muted-foreground" />{c.sendingActivity}
+            </span>
+            {recent ? (
+              <span title={c.recipients24h} className="block text-sm tabular-nums text-muted-foreground">{c.last24h} · {recent}</span>
+            ) : loading || queue.loading ? (
+              <SkeletonBlock className="h-4 w-44 max-w-full" />
+            ) : queue.data && (
+              <span className="block text-sm tabular-nums text-muted-foreground">
+                {c.queue.pending} · {queue.data.total.pendingRecipients.toLocaleString(locale)}
+              </span>
+            )}
+          </span>
+        </DisclosureSummary>
+        {showUsage && <Rows rows={[
+          [c.dailyRemaining, Math.max(0, usage.policy.daily - usage.used24h - usage.reserved24h).toLocaleString(locale)],
+          ...mailRateFacts(usage.policy.recipientsPerMinute, c, locale),
+          [c.workspaceRate, interpolate(c.recipientRate, { amount: usage.policy.burst.toLocaleString(locale) })],
+        ]} />}
+        {queue.loading && <SkeletonBlock className="mt-3 h-32 w-full" />}
+        {!queue.error && queue.data && <QueueActivity queue={queue.data} />}
+      </details>
+      {hold && (
+        <p role="status" className="mt-3 text-sm leading-relaxed text-warning">
+          {c.queue[hold]} {c.queue.review}
+        </p>
+      )}
+      {queue.error && (
+        <div className="mt-3 flex items-center justify-between gap-2 text-sm">
           <span>{c.queue.unavailable}</span>
           <Button variant="ghost" size="sm" onClick={queue.refresh}>{t.actions.refresh}</Button>
         </div>
-      ) : queue.data && <QueueActivity queue={queue.data} />}
+      )}
     </section>
   );
 }
@@ -184,6 +207,7 @@ export function QuotaRing({
 
 interface SendingQuotaCardProps {
   compact?: boolean;
+  children?: ReactNode;
   usage?: SendingUsage | null;
   allowance?: number;
   inactive?: boolean;
@@ -193,6 +217,7 @@ interface SendingQuotaCardProps {
 
 export function SendingQuotaCard({
   compact = false,
+  children,
   usage,
   allowance,
   inactive,
@@ -221,6 +246,8 @@ export function SendingQuotaCard({
   );
   return (
     <OverviewStatCard
+      panel={!compact}
+      footer={children}
       label={c.monthlySending}
       hint={!loading && <>{compact && breakdown}<span className="block">{c.attachmentCost}</span></>}
       icon={<Icon name="send" />}

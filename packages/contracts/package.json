@@ -5,6 +5,10 @@
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
+  "sideEffects": [
+    "./src/mail-security.ts",
+    "./src/settings.ts"
+  ],
   "exports": {
     "./managed-mail": "./src/managed-mail.ts",
     "./git-repo-list": "./src/git-repo-list.ts",

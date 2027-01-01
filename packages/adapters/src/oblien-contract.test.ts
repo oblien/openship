@@ -28,6 +28,14 @@ it("inherits the published SDK default for the adapter and official client", asy
   expect(urls).toEqual([`${DEFAULT_API_BASE_URL}/vms`, `${DEFAULT_API_BASE_URL}/vms`]);
 });
 
+it("rejects a retired control-plane mount before sending a request", () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  expect(() => new Oblien({ token: "fixture", baseUrl: "https://proxy.example.org/api/v1" }))
+    .toThrow(/v2/);
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
 it("keeps version and proxy mounts in real SDK JSON, Page, route and SSE requests without replaying a failed create", async () => {
   const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
   const server = createServer(async (req, res) => {

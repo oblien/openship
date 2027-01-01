@@ -55,6 +55,7 @@ import {
 } from "@repo/platform/engine/modules/mail/admin/aliases.service";
 import { getMailServerStats } from "./stats.service";
 import { workerTenant } from "../account-path";
+import { installerError, mailWorkerError } from "../installer-error";
 import { scanDns } from "./dns-scan.service";
 import { sendTestEmail, TestEmailError } from "./test-email.service";
 import { AppError, isRelayProviderId, safeErrorMessage } from "@repo/core";
@@ -981,11 +982,10 @@ function errorJson(c: Context, err: unknown) {
   // The central mapper owns that translation; don't restate it per error type.
   if (workerTenant(c) && (!(err instanceof AppError) || err.statusCode >= 500)) {
     errorDiagnostics.error("api/modules/mail/admin/admin.controller", `[MAIL ADMIN ERROR] ${requestTag(c)}`, err);
-    return c.json({ error: "The mail server could not complete this operation." }, 500);
+    return c.json(mailWorkerError, 500);
   }
   if (err instanceof AppError) return handleApiError(err, c);
 
-  const message = safeErrorMessage(err);
   // The SSH+psql layer throws plain Error for any non-shape error
   // (connection failure, SQL syntax, validation). 500 is the right default;
   // typed errors above are caught and mapped to 4xx individually.
@@ -995,5 +995,5 @@ function errorJson(c: Context, err: unknown) {
   // nothing but hono's `--> … 500` (the second half of GH-562). The AppError branch
   // above logs through `handleApiError`, so no path logs twice.
   errorDiagnostics.error("api/modules/mail/admin/admin.controller", `[MAIL ADMIN ERROR] ${requestTag(c)}`, err);
-  return c.json({ error: message }, 500);
+  return c.json(installerError(c, err) ?? { error: safeErrorMessage(err) }, 500);
 }

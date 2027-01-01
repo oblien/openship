@@ -375,7 +375,7 @@ export const LOCAL_SERVICE_CATALOG: ImageCatalogEntry[] = [
   {
     id: "authentik",
     name: "Authentik",
-    image: "ghcr.io/goauthentik/server:2026.8.3",
+    image: "ghcr.io/goauthentik/server:2026.11.1",
     commandArgv: ["server"],
     logo: gh("goauthentik"),
     category: "auth",

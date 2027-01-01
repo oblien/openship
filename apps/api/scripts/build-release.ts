@@ -56,6 +56,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stageActionRunnerAssets } from "../../../packages/actions-runner/assets.mjs";
+import { stageVolumeArchiveAssets } from "../../../packages/adapters/volume-archive/build.mjs";
 
 const API_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = resolve(API_DIR, "../..");
@@ -281,7 +282,7 @@ function buildRootPackageJson(version: string): Record<string, unknown> {
   };
 }
 
-/** Source releases reinstall dependencies, so ship the same patches as the repo. */
+/** Source releases reinstall dependencies, so keep patches paired with their dependency overrides. */
 export async function writeReleaseRootPackage(dist: string, version: string): Promise<void> {
   const source = await readJson(join(REPO_ROOT, "package.json"));
   const patches = (source.patchedDependencies ?? {}) as Record<string, string>;
@@ -292,6 +293,7 @@ export async function writeReleaseRootPackage(dist: string, version: string): Pr
   }
   await writeJson(join(dist, "package.json"), {
     ...buildRootPackageJson(version),
+    overrides: source.overrides,
     ...(Object.keys(patches).length ? { patchedDependencies: patches } : {}),
   });
 }
@@ -551,8 +553,9 @@ async function main(): Promise<void> {
   });
 
   await copyReleaseTransferScripts(DIST);
-  await step("staging Actions runners", async () => {
+  await step("staging Actions runners and volume backup helpers", async () => {
     stageActionRunnerAssets(join(DIST, "packages/actions-runner/dist"));
+    stageVolumeArchiveAssets(join(DIST, "packages/adapters/volume-archive/dist"));
   });
 
   // 4. Copy each workspace package source + (for db) drizzle/. We

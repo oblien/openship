@@ -1,5 +1,5 @@
 import { diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
-import { MailConsole } from "./emails/_components/mail-console";
+import { MailHome } from "./emails/_components/mail-home";
 import { serverApi } from "@/lib/server/api";
 import { getDeploymentInfoOrNull } from "@/lib/server/session";
 import { resolveRequestProductView } from "@/lib/server/product-view";
@@ -29,7 +29,7 @@ import DashboardHomeClient from "./DashboardHomeClient";
 export default async function DashboardHome() {
   const deploymentInfo = await getDeploymentInfoOrNull();
   if ((await resolveRequestProductView(deploymentInfo)) === "mail") {
-    return <MailConsole />;
+    return <MailHome />;
   }
 
   let initialData = null;

@@ -1,4 +1,10 @@
-# Oblien edge-routing requirements (for openship cloud / SaaS)
+# Historical Oblien routing proposal
+
+The following design notes predate the Cloud routing implementation. For current
+operations, follow [managed route checks](managed-cloud-servers.md#managed-route-checks)
+and [provider setup](openship-cloud-launch.md#oblien-provider-setup).
+
+## Original requirements
 
 **Audience:** Oblien platform team.
 **Why:** openship parses each repo's `vercel.json` routing config and, on **self-hosted**,

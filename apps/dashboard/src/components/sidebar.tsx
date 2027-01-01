@@ -6,9 +6,9 @@ import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics"
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { authClient, signOut } from "@/lib/auth-client";
+import { authClient } from "@/lib/auth-client";
 import { useTheme } from "@/components/theme-provider";
 import { ThemeIcon } from "@/components/theme-icon";
 import { useBrandName, useI18n, interpolate } from "@/components/i18n-provider";
@@ -79,7 +79,7 @@ export function Sidebar({
   onCloseMobile?: () => void;
   securityCount?: number;
 } = {}) {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const { selfHosted, deployMode, authMode, machineName, productView } = usePlatform();
   const { connected: cloudConnected, cloudUser } = useCloud();
   const isDesktop = deployMode === "desktop";
@@ -125,7 +125,6 @@ export function Sidebar({
     : getNavSections(isSaaS, selfHosted, supportAvailable);
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const router = useRouter();
   const { toggle } = useTheme();
   const { t } = useI18n();
   const brand = useBrandName();
@@ -291,8 +290,7 @@ export function Sidebar({
         await (window as any).desktop.reset();
         return;
       }
-      await signOut();
-      router.push("/login");
+      await logout();
     } catch (diagnosticFailure) {
       observeCaughtError(diagnosticFailure, "dashboard/components/sidebar");
       setLoggingOut(false);

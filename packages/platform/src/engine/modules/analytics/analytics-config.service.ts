@@ -27,9 +27,13 @@
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { repos } from "@repo/db";
-import { safeErrorMessage } from "@repo/core";
+import { normalizeTrackedDomain, safeErrorMessage } from "@repo/core";
 import { resolveProjectTrafficSources } from "../../lib/project-analytics";
 import { postEdgeMgmt } from "../../lib/edge-management";
+
+function hostConfig(host: string, projectId: string, paths: boolean) {
+  return paths ? { host, paths, projectId } : { host, paths };
+}
 
 /**
  * Push the current setting to every hostname the project serves.
@@ -54,11 +58,12 @@ export async function pushProjectAnalyticsConfig(
   if (project.workspaceId) return;
 
   const paths = project.collectPaths === true;
+  const active = new Set(domains.map((d) => normalizeTrackedDomain(d.hostname)));
   const hosts = new Set<string>([
-    ...domains.map((d) => d.hostname.toLowerCase()),
+    ...active,
     // A hostname whose domain row was removed still has a stale key on the box; clearing
     // it costs one call and avoids collecting for a host the project no longer owns.
-    ...priorHostnames.map((h) => h.toLowerCase()),
+    ...priorHostnames.map(normalizeTrackedDomain),
   ]);
   if (hosts.size === 0) return;
 
@@ -68,7 +73,7 @@ export async function pushProjectAnalyticsConfig(
   await postEdgeMgmt(
     serverId,
     "/analytics/config",
-    { hosts: Array.from(hosts).map((host) => ({ host, paths })) },
+    { hosts: Array.from(hosts, host => hostConfig(host, projectId, paths && active.has(host))) },
     // Resolves a null serverId to the "This Server" row; there is no loopback fallback.
     project.organizationId,
   ).catch((err) =>
@@ -109,7 +114,7 @@ export async function reconcileAnalyticsConfig(): Promise<{ servers: number; hos
    */
   const byServer = new Map<
     string,
-    { hosts: Array<{ host: string; paths: boolean }>; organizationId: string }
+    { hosts: ReturnType<typeof hostConfig>[]; organizationId: string }
   >();
 
   for (const p of projects) {
@@ -121,7 +126,7 @@ export async function reconcileAnalyticsConfig(): Promise<{ servers: number; hos
       if (src.kind !== "self-hosted") continue;
       const key = src.serverId ?? "";
       const slot = byServer.get(key) ?? { hosts: [], organizationId: p.organizationId };
-      slot.hosts.push({ host: src.domain.toLowerCase(), paths: p.collectPaths === true });
+      slot.hosts.push(hostConfig(normalizeTrackedDomain(src.domain), p.id, p.collectPaths === true));
       byServer.set(key, slot);
     }
   }

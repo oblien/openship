@@ -19,6 +19,7 @@ export function createRouteProtectionRepo(db: Database, encryption: Configuratio
           updatedAt: routeProtection.updatedAt,
           // Return no encrypted secret through this status-only interface either.
           enabled: routeProtection.enabled,
+          cloudflareOnly: routeProtection.cloudflareOnly,
           hasSecret: isNotNull(routeProtection.secret),
         })
         .from(routeProtection)
@@ -30,12 +31,13 @@ export function createRouteProtectionRepo(db: Database, encryption: Configuratio
         ? { ...row, secret: row.secret === null ? null : encryption.decrypt(row.secret) }
         : null;
     },
-    async save(projectId: string, hostname: string, revision: string, secret: string | null) {
+    async save(projectId: string, hostname: string, revision: string, secret: string | null, cloudflareOnly?: boolean) {
       const values = {
         projectId,
         hostname,
         revision,
         enabled: secret !== null,
+        ...(cloudflareOnly !== undefined && { cloudflareOnly }),
         secret: secret === null ? null : encryption.encrypt(secret),
         appliedRevision: null,
         updatedAt: new Date(),

@@ -936,6 +936,21 @@ describe("getBuildCommand", () => {
     ).toBe("npm run build");
   });
 
+  it.each([
+    ["the pinned manager over a stale lockfile", { packageManager: "yarn@1.22.22" }],
+    ["the devEngines manager over a stale lockfile", { devEngines: { packageManager: { name: "yarn" } } }],
+    ["yarn.lock over package-lock.json without a pin", {}],
+  ])("builds PHP assets with %s", (_label, manifest) => {
+    expect(
+      getBuildCommand(
+        "composer",
+        "laravel",
+        { ...manifest, scripts: { build: "vite build" } },
+        files("composer.json", "artisan", "package.json", "package-lock.json", "yarn.lock"),
+      ),
+    ).toBe("yarn install && yarn build");
+  });
+
   it("falls back to STACKS[stack].defaultBuildCommand when no build script", () => {
     expect(getBuildCommand("pnpm", "nextjs", { scripts: {} })).toBe("next build");
   });
@@ -1576,6 +1591,35 @@ describe("resolvePackageJson", () => {
     expect(resolvePackageJson(undefined, { "package.json": "null" })).toBeUndefined();
     expect(resolvePackageJson(undefined, {})).toBeUndefined();
     expect(resolvePackageJson(undefined, undefined)).toBeUndefined();
+  });
+});
+
+describe("detectStack - JS app beside another language's manifest", () => {
+  it.each(["requirements.txt", "Gemfile", "pyproject.toml", "Cargo.toml"])(
+    "installs and runs a Next.js app from package.json beside %s",
+    (manifest) => {
+      const result = detectStack(
+        files("package.json", "pnpm-lock.yaml", "next.config.ts", manifest),
+        JSON.parse(NEXT_PACKAGE_JSON),
+        { [manifest]: "" },
+      );
+      expect(result).toMatchObject({
+        stack: "nextjs",
+        packageManager: "pnpm",
+        installCommand: "pnpm install",
+        buildCommand: "pnpm build",
+        startCommand: "pnpm start",
+      });
+    },
+  );
+
+  it("keeps bundler when openship.json declares a Ruby app that ships package.json", () => {
+    const result = detectStack(
+      files("Gemfile", "package.json", "openship.json"),
+      { scripts: { build: "vite build" } },
+      { Gemfile: "", "openship.json": JSON.stringify({ framework: "sinatra" }) },
+    );
+    expect(result).toMatchObject({ stack: "sinatra", installCommand: "bundle install" });
   });
 });
 

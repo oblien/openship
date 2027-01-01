@@ -106,6 +106,12 @@ One project alert can include up to 64 failure groups. OpenShip skips groups tha
 waiting for a reminder before applying this limit. Remaining groups can appear in the next
 scan if their log lines are still in the five-minute window.
 
+Each failure keeps its own clock. If checkout triggers an alert at 09:00 and a new search
+error appears after a deployment at 09:05, the next alert contains only the search error.
+At 09:15, checkout can trigger a reminder while search is still waiting. When several groups
+are due together, a webhook receives the highest-priority error first and the others in
+[`additionalFailures`](/docs/api/notifications#application-failure-subscriptions).
+
 ### Check that an alert arrived
 
 Use a test project with a production deployment and a channel you control. After deployment settles,
@@ -119,10 +125,32 @@ If the line is visible but there's no alert, check the following:
 - The scanner reads running production containers on scheduled checks. Manual and filtered checks
   skip this scan. Scanning also pauses during deployment and for two minutes afterward.
 - Only the latest 500 lines per scanned container are read. A burst of logs can push a failure
-  out of view before the five-minute window ends. Each scan reads at most 60 containers per server group. With a
-  stable scan order, containers beyond that limit can be missed repeatedly.
+  out of view before the five-minute window ends. Each scan reads at most 60 containers per server group. The next scan
+  resumes after the last container read. On a busy server the log window can still expire before
+  the next turn. Restarting the controller resets the rotation.
 - Check the last alert for that project and failure. A new deployment keeps the same reminder
   schedule. Multiple failures due in one scan appear together in a single project alert.
+
+## Slow response alerts
+
+For apps behind a self-hosted OpenShip edge, turn on **Top Paths** for your project.
+In **Settings → Notifications**, enable **Slow responses** on a verified channel.
+You can also [subscribe to a single project](/docs/api/notifications#slow-response-subscriptions).
+Both switches start off.
+
+The edge measures how long your app takes to send the first response headers. A stream
+that starts right away can stay open for hours without triggering an alert. An upload
+can count toward the wait if you disable request buffering.
+
+- `openship edge analytics -p prj_123` lists today's slow routes, starting at one second.
+- Production routes that take at least 10 seconds can trigger an alert once per week.
+  The scheduled scrape runs every 30 minutes and groups alerts by project.
+- Timings cover verified domains on the updated self-hosted edge. Static files served
+  directly by the edge and managed Cloud traffic have no upstream timing here.
+
+The route label includes the HTTP method and masked path. Keep secrets out of URLs.
+For a response that stalls after the first headers, report an
+[application failure](#application-failure-alerts) from your app.
 
 ## Request logs — the **Server** sub-tab
 

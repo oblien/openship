@@ -199,7 +199,9 @@ export class NohupSupervisor implements ProcessSupervisor {
     const signal = async (name: "TERM" | "KILL") => {
       const targets = running.filter(row => !ownsGroup || row.group !== pid).map(row => row.pid);
       if (ownsGroup && running.some(row => row.group === pid)) targets.unshift(-pid);
-      if (targets.length) await this.executor.exec(`kill -${name} -- ${targets.join(" ")} 2>/dev/null || true`);
+      // dash rejects `--` after a signal. All operands are numeric PIDs
+      // or the negative PGID of the verified isolated group.
+      if (targets.length) await this.executor.exec(`kill -${name} ${targets.join(" ")} 2>/dev/null || true`);
     };
     const waitForExit = async (timeoutMs: number) => {
       const deadline = Date.now() + timeoutMs;

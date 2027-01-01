@@ -224,7 +224,7 @@ export class Oblien extends OblienSdk {
     return [...ips.values()];
   }
 
-  constructor(options: OblienOptions & {
+  constructor(options: Extract<OblienOptions, { token: string }> & {
     tokenRefresh?: {
       expiresAt: string;
       refresh(): Promise<{ token: string; expiresAt: string }>;
@@ -232,10 +232,14 @@ export class Oblien extends OblienSdk {
     };
   }) {
     const base = oblienApiBaseUrl(options.baseUrl);
+    if (!options.token?.trim()) throw new Error("An Oblien bearer token is required");
     super(options);
-    const original = new Headers();
-    if ("token" in options) { if (options.token) original.set("Authorization", `Bearer ${options.token}`); }
-    else { original.set("X-Client-ID", options.clientId); original.set("X-Client-Secret", options.clientSecret); }
+    // The SDK validates the account at construction. Keep that selection
+    // fixed for both the JSON and metrics transports across auth changes.
+    const account = new Headers();
+    if (options.accountId !== undefined) account.set("X-Oblien-Account", options.accountId);
+    const original = new Headers(account);
+    original.set("Authorization", `Bearer ${options.token}`);
     let auth = new Headers(original);
     const setToken = this._http.setToken.bind(this._http);
     const restoreAuth = this._http.restoreAuth.bind(this._http);
@@ -243,7 +247,9 @@ export class Oblien extends OblienSdk {
     let refreshing: Promise<void> | undefined;
     const ensureAuth = () => {
       if (!options.tokenRefresh || expiresAt - Date.now() > 60_000) return;
+      const originalAuth = auth;
       return (refreshing ??= Promise.resolve().then(() => options.tokenRefresh!.refresh()).then(next => {
+        if (auth !== originalAuth) throw new Error("Cloud execution credentials changed during renewal");
         const expiry = Date.parse(next.expiresAt);
         if (!next.token || !Number.isFinite(expiry) || expiry <= Date.now())
           throw new Error("Cloud returned invalid execution credentials");
@@ -252,10 +258,22 @@ export class Oblien extends OblienSdk {
       }).finally(() => { refreshing = undefined; }));
     };
     this._http.setToken = token => {
-      auth = new Headers({ Authorization: `Bearer ${token}` });
       setToken(token);
+      auth = new Headers(account);
+      auth.set("Authorization", `Bearer ${token}`);
     };
     this._http.restoreAuth = () => { auth = new Headers(original); restoreAuth(); expiresAt = 0; };
+    // The SDK binds runtime handles to the credentials at acquisition. Renew
+    // before acquiring a new handle. Existing handles remain bound to their
+    // original credentials and are never reused after an identity change.
+    if (options.tokenRefresh) {
+      const acquire = this.vms.runtime.bind(this.vms);
+      this.vms.runtime = async (...args) => {
+        const renewal = ensureAuth();
+        if (renewal) await renewal;
+        return acquire(...args);
+      };
+    }
     const invalidateRejectedToken = async (rejectedAuthorization: string | null) => {
       if (!options.tokenRefresh) return;
       // Invalidate for the next explicit operation; never replay a mutation or
@@ -289,7 +307,7 @@ export class Oblien extends OblienSdk {
       const headers = new Headers(request.headers);
       const parent = diagnosticTraceparent();
       if (parent) headers.set("traceparent", parent);
-      for (const key of ["Authorization", "X-Client-ID", "X-Client-Secret"]) headers.delete(key);
+      for (const key of ["Authorization", "X-Client-ID", "X-Client-Secret", "X-Oblien-Account"]) headers.delete(key);
       headers.set("Accept", "application/json");
       headers.set("Content-Type", "application/json");
       for (const [key, value] of auth) headers.set(key, value);

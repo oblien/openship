@@ -50,6 +50,8 @@ What the handler does, per request:
   host (see [Top Paths is opt-in](#top-paths-is-opt-in)).
 - **one `set`** into a fixed 1000-slot ring buffer holding recent raw requests, for the
   Logs tab and the live map.
+- **slow requests only:** a request that took a second or longer also records its route and
+  how long the app needed to start answering. A fast request pays one number comparison.
 
 There is no socket, no HTTP client, no file handle and no database driver anywhere in it.
 Two things follow: it cannot block on a network round trip, and it cannot fail in a way
@@ -73,13 +75,18 @@ only the numbers in them differ.
 
 ### Everything unbounded is bounded
 
-Counter keys are fixed per (domain, minute) and (domain, day), but three things could grow
+Counter keys are fixed per (domain, minute) and (domain, day), but four things could grow
 with hostile input, so each is capped:
 
 - **Paths** — off by default (below); when on, a URL-fuzzing scanner would otherwise mint a
-  permanent key per probed URL, so query strings are stripped, numeric and UUID segments
-  collapse to `:id`, and past 2000 distinct paths per domain per day the tail folds into a
-  single `other` bucket.
+  permanent key per probed URL, so query strings are stripped, segments that look like an
+  id (numbers, UUIDs, random ids, email addresses) collapse to `:id`, and past 2000
+  distinct paths per domain per day the tail folds into a single `other` bucket.
+- **Slow routes** share the Top Paths switch and route masking. The self-hosted edge
+  stores counts and peak upstream wait times for up to 200 routes per project and
+  hostname each UTC day. Further new routes are skipped. Only today's timings are
+  available through the analytics API. Turning off path collection hides them.
+  The edge keeps the counters in memory for up to 48 hours for the midnight scrape.
 - **Raw request log** — a fixed 1000-slot ring, 1-hour TTL. Slot 1001 overwrites slot 1;
   the zone never grows.
 - **Distinct visitors** — a per-day salted hash per visitor, in its own 64 MB zone (≈1M
@@ -214,12 +221,14 @@ rollups). A scheduled job moves them out before they expire.
 **`analytics:scrape`**, every 30 minutes (`13,43 * * * *`):
 
 1. One connection per server — not per project, not per domain.
-2. One `POST /analytics/collect` covering **every** domain on that box, served from a
-   single shared-dict scan. (This used to be 2N+1 unbounded scans for N domains; on a
-   50-domain box that was 101 full scans of a 256 MB zone per sweep.)
+2. Each scrape reads today's counters for all domains in one batch. The first successful
+   scrape after UTC midnight reads yesterday's final totals in a second batch. An
+   incomplete response is retried on the next scrape.
 3. Minute buckets are flushed — read and deleted atomically — and bulk-upserted.
 4. The daily rollup is *not* flushed: the edge keeps running totals for the day, so each
    scrape re-reads the whole day and the upsert overwrites. Re-scraping is idempotent.
+   Yesterday is read again for what it counted after its last scrape, and a total that
+   shrank because the edge restarted does not replace the stored one.
 
 Servers are processed **serially**. Each one means an SSH connect or a `docker exec`, and
 hammering fifty boxes at once is how a metrics sweep becomes an outage. Nothing is waiting

@@ -98,6 +98,15 @@ describe("attachLinkedNetworks", () => {
     expect(listByDeployment).not.toHaveBeenCalled();
   });
 
+  it("skips Docker for a new candidate without private links", async () => {
+    listByTarget.mockResolvedValue([{ mode: "public", sourceProjectId: "external" }]);
+    const attachToExternalNetworks = vi.fn();
+    const runtime = { attachToExternalNetworks, joinServiceGroupContainers: vi.fn() };
+    await attachLinkedNetworks("target", runtime, undefined, "candidate", ["created"]);
+    expect(attachToExternalNetworks).not.toHaveBeenCalled();
+    expect(findById).not.toHaveBeenCalled();
+  });
+
   it("fails release preparation when its links cannot be read", async () => {
     listByTarget.mockRejectedValueOnce(new Error("db down"));
     await expect(attachLinkedNetworks("target", { attachToExternalNetworks: vi.fn() },

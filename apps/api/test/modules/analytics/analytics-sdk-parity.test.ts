@@ -122,6 +122,50 @@ describe("analytics and issues shared SDK/HTTP operations", () => {
     expect(events.every(row => row.actorUserId === owner.userId)).toBe(true);
   });
 
+  it("counts the whole deployment history without opening its configuration", async () => {
+    const owner = await seedOwner(),
+      p = await project(owner, "history"),
+      c = await clients(owner);
+    const deployment = (
+      id: string,
+      status: string,
+      buildDurationMs: number | null,
+      createdAt = new Date(),
+    ) => ({
+      id: `${p.id}-${id}`,
+      projectId: p.id,
+      organizationId: owner.orgId,
+      branch: "main",
+      status,
+      buildDurationMs,
+      createdAt,
+    });
+    await db.insert(schema.deployment).values([
+      deployment("fast", "ready", 1_000),
+      deployment("slow", "ready", 4_000),
+      deployment("unmeasured", "ready", null),
+      deployment("unchanged", "no_changes", 9_000),
+      deployment("broken", "failed", 9_000),
+      // Sealed by a key this installation does not have; its outcome still counts.
+      {
+        ...deployment("old", "ready", 1_000, new Date("2020-01-01")),
+        meta: { composeServices: "openship:config:v1:unreadable" },
+      },
+    ]);
+    const stats = await c.remote.analytics.deploymentStats(p.id);
+    expect(stats).toMatchObject({
+      totalDeployments: 6,
+      successfulDeployments: 5,
+      failedDeployments: 1,
+      avgBuildDurationMs: 2_000,
+    });
+    expect(stats.dailyCounts).toHaveLength(30);
+    const recent = stats.dailyCounts.filter((day) => day.total > 0);
+    expect(recent.reduce((sum, day) => sum + day.total, 0)).toBe(5);
+    expect(recent.reduce((sum, day) => sum + day.success, 0)).toBe(3);
+    expect(recent.reduce((sum, day) => sum + day.failed, 0)).toBe(1);
+  });
+
   it("checks project access as well as analytics access and filters aggregate counts", async () => {
     const owner = await seedOwner(), p = await project(owner, "visible"), hidden = await project(owner, "hidden"), c = await clients(owner);
     await repos.deployment.create({ projectId: hidden.id, organizationId: owner.orgId, branch: "main", status: "failed" });

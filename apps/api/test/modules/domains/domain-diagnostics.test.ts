@@ -29,6 +29,17 @@ const domain = (patch: Partial<Domain> = {}): Domain =>
   }) as Domain;
 
 describe("domain details reflect the persisted check and actual schedule", () => {
+  it("keeps a hidden DNS target pending while HTTPS is active and checks are scheduled", () => {
+    const row = domain({
+      status: "dns_unconfirmed", sslStatus: "active", verifyAttempts: 2,
+      lastCheckedAt: now, lastVerifyError: "Public DNS shows only IP addresses",
+      sslExpiresAt: new Date("2030-01-01T00:00:00Z"),
+    });
+    expect(domainDiagnostics(row, project, schedule, true, now)).toMatchObject({
+      state: "pending", reason: "verification", retryAction: "verify", automaticRetry: "scheduled",
+    });
+  });
+
   it.each([
     { pending: true, health: false, action: "verify", next: "2026-09-23T00:15:00.000Z" },
     { pending: false, health: true, action: "verify_ssl", next: "2026-09-23T00:17:00.000Z" },

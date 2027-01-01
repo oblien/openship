@@ -84,24 +84,27 @@ export const ProjectIncidentsSchema = Type.Object({
   open: Type.Array(ServiceIncidentSchema), resolved: Type.Array(ServiceIncidentSchema),
   historyDays: Type.Integer(), serverUnreachable: Type.Union([ServiceIncidentSchema, Type.Null()]), watching: Type.Boolean(),
 });
+const { hostname } = HostingDomainInput.properties;
 export const ConnectProjectDomainInputSchema = Type.Object({
-  domain: Type.String({ minLength: 1, maxLength: 253 }), includeWww: Type.Optional(Type.Boolean()),
+  domain: hostname, includeWww: Type.Optional(Type.Boolean()),
   externalIngress: Type.Optional(Type.Boolean()), operatorManagedOrigin: Type.Optional(Type.Boolean()),
   sslChallenge: Type.Optional(Type.Union([Type.Literal("http-01"), Type.Literal("dns-01")])),
 }, { additionalProperties: false });
 export const RouteProtectionStatusSchema = Type.Object({
+  cloudflareOnly: Type.Optional(Type.Boolean()),
   hostname: Type.String(), enabled: Type.Boolean(),
   status: Type.Union([Type.Literal("pending"), Type.Literal("applied")]),
   options: Type.Optional(RouteProtectionOptionsSchema),
 }, { additionalProperties: false });
 export type RouteProtectionStatus = Static<typeof RouteProtectionStatusSchema>;
 export const RouteProtectionInputSchema = Type.Union([
-  Type.Object({ hostname: Type.String({ minLength: 1, maxLength: 253 }), action: Type.Literal("protect"),
+  Type.Object({ hostname, action: Type.Literal("cloudflare"), cloudflareOnly: Type.Boolean() }, { additionalProperties: false }),
+  Type.Object({ hostname, action: Type.Literal("protect"),
     password: Type.String({ minLength: 12, maxLength: 256, writeOnly: true }),
     options: Type.Optional(RouteProtectionOptionsSchema) }, { additionalProperties: false }),
-  Type.Object({ hostname: Type.String({ minLength: 1, maxLength: 253 }), action: Type.Literal("configure"),
+  Type.Object({ hostname, action: Type.Literal("configure"),
     options: RouteProtectionOptionsSchema }, { additionalProperties: false }),
-  Type.Object({ hostname: Type.String({ minLength: 1, maxLength: 253 }),
+  Type.Object({ hostname,
     action: Type.Union([Type.Literal("unlock"), Type.Literal("revoke"), Type.Literal("retry")]) }, { additionalProperties: false }),
 ]);
 export type RouteProtectionInput = Static<typeof RouteProtectionInputSchema>;

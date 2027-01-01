@@ -6,6 +6,7 @@ import { repos } from "@repo/db";
 import { z } from "zod";
 import { createProvisionLock, tryWithProvisionLock } from "../../lib/provision-lock";
 import { env } from "../../config/env";
+import { temporarySshConnection } from "../../lib/oblien-ssh";
 import { getOblienClient } from "../../lib/oblien-client";
 import { resolveDnsProvider } from "../dns/registry";
 import { dedicatedCoverage, orderLock } from "./dedicated";
@@ -75,9 +76,7 @@ export function enrolledMailEngine(row: Service, fleet = dedicatedFleet()): Mail
   const hostname = mailHostname(domain);
   const expiry = row.order.worker.sshExpiresAt;
   return {
-    ...(expiry && { dedicatedServiceId: row.id, ensureInstallerAccess: async () => {
-      if (Date.parse(expiry) <= Date.now()) await renewDedicatedWorkerAccess(row, fleet, new Date(), true);
-    } }),
+    ...(expiry && { dedicatedServiceId: row.id, ensureInstallerAccess: installerAccess(row, fleet, expiry) }),
     origin: fleet.origin,
     token: fleet.token,
     serverId: row.order.worker.id,
@@ -124,31 +123,56 @@ async function fundedMailVm(row: Service) {
   return { client, owned, vm: client.vm(owned.id) };
 }
 
-/** Renew even after installation, while this same order still covers the VM. */
-export async function renewDedicatedWorkerAccess(row: Service, fleet: DedicatedMailFleet, before: Date, waitForAccess = false) {
+const leaseKey = (row: Service) => "managed-mail:ssh-lease:" + row.id;
+
+function installerAccess(row: Service, fleet: DedicatedMailFleet, initialExpiry: string) {
+  const lock = createProvisionLock(leaseKey(row));
+  let expiry = initialExpiry;
+  return async (signal: AbortSignal, failedLease?: string) => {
+    if (!failedLease && Date.parse(expiry) > Date.now()) return expiry;
+    // Compare the lease each request used. A concurrent replacement can expire sooner.
+    const due = (current: string) => current === failedLease || Date.parse(current) <= Date.now();
+    expiry = await lock.run(() => renewWorkerLease(row, fleet, due, signal), signal);
+    return expiry;
+  };
+}
+
+/** Scheduled maintenance skips busy services and renews tickets nearing expiry. */
+export function renewDedicatedWorkerAccess(row: Service, fleet: DedicatedMailFleet, before: Date) {
+  return tryWithProvisionLock(leaseKey(row), () =>
+    renewWorkerLease(row, fleet, current => Date.parse(current) <= before.getTime()));
+}
+
+async function renewWorkerLease(
+  row: Service,
+  fleet: DedicatedMailFleet,
+  due: (current: string) => boolean,
+  signal?: AbortSignal,
+) {
   const org = row.organizationId;
   const assigned = row.order?.worker;
   if (!org || !assigned?.sshExpiresAt) throw new AppError("Dedicated worker access is unavailable.", 409);
-  const renew = async () => {
-    const latest = await repos.managedMail.service(org, row.id);
-    const worker = latest?.order?.worker;
-    if (!latest || latest.orderState !== "funded" || latest.cloudServerId !== row.cloudServerId ||
-        !worker?.sshExpiresAt || worker.id !== assigned.id || worker.origin !== fleet.origin)
-      throw new AppError("The dedicated VM assignment has changed.", 409);
-    if (Date.parse(worker.sshExpiresAt) > before.getTime()) return;
-    const target = await fundedMailVm(latest);
-    if (!target) throw new AppError("The dedicated mail VM is no longer covered.", 409);
-    const ticket = await target.vm.ssh.connection();
-    // The gateway may return the current ticket until it expires. Keep live connections in that case.
-    if (ticket.ssh.username === target.owned.id && ticket.expires_at === worker.sshExpiresAt &&
-        Date.parse(worker.sshExpiresAt) > Date.now()) return;
-    const renewed = await connectDedicatedWorkerServer(fleet, row.id, target.owned.id, ticket, worker.id);
-    if (!await repos.managedMail.recordWorkerSshExpiry(org, row.id, target.owned.id, worker, renewed.expiresAt))
-      throw new AppError("The dedicated VM assignment changed during renewal.", 409);
-  };
-  const key = "managed-mail:ssh-lease:" + row.id;
-  if (waitForAccess) await createProvisionLock(key).run(renew);
-  else await tryWithProvisionLock(key, renew);
+  signal?.throwIfAborted();
+  const latest = await repos.managedMail.service(org, row.id);
+  const worker = latest?.order?.worker;
+  if (!latest || latest.orderState !== "funded" || latest.cloudServerId !== row.cloudServerId ||
+      !worker?.sshExpiresAt || worker.id !== assigned.id || worker.origin !== fleet.origin)
+    throw new AppError("The dedicated VM assignment has changed.", 409);
+  if (!due(worker.sshExpiresAt)) return worker.sshExpiresAt;
+  const target = await fundedMailVm(latest);
+  if (!target) throw new AppError("The dedicated mail VM is no longer covered.", 409);
+  signal?.throwIfAborted();
+  const ticket = await temporarySshConnection(target.vm.ssh);
+  // The gateway may return the current ticket until it expires. Keep live connections in that case.
+  const expiry = Date.parse(worker.sshExpiresAt);
+  if (ticket.ssh.username === target.owned.id && Date.parse(ticket.expires_at) === expiry && expiry > Date.now())
+    return worker.sshExpiresAt;
+  // Once a worker update starts, keep the lock through recording the matching expiry.
+  signal?.throwIfAborted();
+  const renewed = await connectDedicatedWorkerServer(fleet, row.id, target.owned.id, ticket, worker.id);
+  if (!await repos.managedMail.recordWorkerSshExpiry(org, row.id, target.owned.id, worker, renewed.expiresAt))
+    throw new AppError("The dedicated VM assignment changed during renewal.", 409);
+  return renewed.expiresAt;
 }
 
 export async function enrollDedicatedVm(row: Service, fleet: DedicatedMailFleet) {
@@ -180,7 +204,7 @@ export async function enrollDedicatedVm(row: Service, fleet: DedicatedMailFleet)
       throw new AppError("Mail worker registration belongs to a different VM.", 409);
     workerId = existing.id;
   } else {
-    const saved = await connectDedicatedWorkerServer(fleet, row.id, owned.id, await vm.ssh.connection(), existing?.id);
+    const saved = await connectDedicatedWorkerServer(fleet, row.id, owned.id, await temporarySshConnection(vm.ssh), existing?.id);
     workerId = saved.id;
     sshExpiresAt = saved.expiresAt;
   }

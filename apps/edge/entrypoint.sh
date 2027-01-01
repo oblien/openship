@@ -3,7 +3,7 @@ set -eu
 
 conf=/usr/local/openresty/nginx/conf
 # Only publish missing files on the shared mount, even during a concurrent start.
-publish_default() {
+publish_default() (
     [ ! -f "$2" ] || return 0
     tmp=$(mktemp "$2.tmp.XXXXXX")
     trap 'rm -f "$tmp"' EXIT
@@ -12,21 +12,38 @@ publish_default() {
     ln "$tmp" "$2" || [ -f "$2" ]
     rm -f "$tmp"
     trap - EXIT
-}
+)
 
 listeners="$conf/sites-enabled/_openship-listeners.txt"
+if [ "${OPENSHIP_EDGE_LISTENERS_FROM_FILE:-}" = 1 ] && [ "$#" = 3 ] &&
+   [ "$1" = openresty ] && [ "$2" = -g ] && [ "$3" = "daemon off;" ] &&
+   [ -f "$listeners" ] && [ ! -L "$listeners" ]; then
+    set -- openship-bind "$(head -c 128 "$listeners")"
+fi
 if [ "${1:-}" = openship-bind ]; then
     # Only the host operator sets these values. Never read or execute shell or
     # nginx directives from the mount. An old image cannot run this subcommand.
     binding=$2
-    [ -f "$listeners" ] && [ ! -L "$listeners" ] && [ "$(cat "$listeners")" = "$binding" ] || exit 1
     case "$binding" in *[!0-9.:\ ]*) exit 1 ;; esac
+    [ -f "$listeners" ] && [ ! -L "$listeners" ] && [ "$(head -c 128 "$listeners")" = "$binding" ] || exit 1
+    # Match parseEdgeListeners even when Compose starts before the API.
+    awk -v binding="$binding" '
+        function port(endpoint, pair, ip, i, p) {
+            if (split(endpoint, pair, ":") != 2 || split(pair[1], ip, "[.]") != 4) exit 1
+            for (i = 1; i <= 4; i++)
+                if (ip[i] !~ /^(0|[1-9][0-9]*)$/ || ip[i] + 0 > 255) exit 1
+            p = pair[2]
+            if (p !~ /^[1-9][0-9]*$/ || p + 0 > 65535 || p == 9145 || p == 49180) exit 1
+            return p
+        }
+        NR != 1 || $0 != binding || length > 64 || $0 !~ /^[0-9.:]+ [0-9.:]+$/ || port($1) == port($2) { exit 1 }
+        END { if (NR != 1) exit 1 }
+    ' "$listeners"
+    if [ -e "$listeners.active" ] || [ -L "$listeners.active" ]; then
+        [ -f "$listeners.active" ] && [ ! -L "$listeners.active" ] && cmp -s "$listeners" "$listeners.active" || exit 1
+    fi
     http=${binding% *}
     https=${binding#* }
-    [ "$http" != "$https" ]
-    for endpoint in "$http" "$https"; do
-        printf '%s\n' "$endpoint" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}:[1-9][0-9]{0,4}$'
-    done
     for site in "$conf"/sites-enabled/*.conf; do
         [ -e "$site" ] || continue
         if grep -Eq '^[[:space:]]*listen[[:space:]]' "$site"; then
@@ -55,10 +72,29 @@ if [ "${1:-}" = openship-bind ]; then
     # Replacement preflight uses read-only mounts. Only startup may record
     # the active setting, and an existing record must agree on every restart.
     if [ "${3:-}" = -t ]; then exec openresty -t; fi
-    publish_default "$listeners" "$listeners.active"
-    [ ! -L "$listeners.active" ] && cmp -s "$listeners" "$listeners.active" || exit 1
+    if [ ! -e "$listeners.active" ]; then
+        # OpenResty writes its master PID after binding the sockets. Discard
+        # stale PIDs on container restart, and keep the master as PID 1.
+        pidfile="$conf/../logs/nginx.pid"
+        rm -f "$pidfile"
+        master=$$
+        (
+            trap 'kill -QUIT "$master" 2>/dev/null || true' EXIT
+            attempts=0
+            until [ -f "$pidfile" ] && [ "$(cat "$pidfile")" = "$master" ]; do
+                kill -0 "$master" 2>/dev/null || exit 1
+                attempts=$((attempts + 1))
+                [ "$attempts" -lt 150 ] || exit 1
+                sleep 0.1
+            done
+            [ ! -L "$listeners" ] && [ "$(head -c 128 "$listeners")" = "$binding" ] || exit 1
+            publish_default "$listeners" "$listeners.active"
+            [ ! -L "$listeners.active" ] && cmp -s "$listeners" "$listeners.active" || exit 1
+            trap - EXIT
+        ) &
+    fi
     set -- openresty -g 'daemon off;'
-elif [ -e "$listeners" ] || [ -e "$listeners.active" ]; then
+elif [ -e "$listeners" ] || [ -L "$listeners" ] || [ -e "$listeners.active" ] || [ -L "$listeners.active" ]; then
     echo "Custom listeners require a matching OpenShip edge command." >&2
     exit 1
 else

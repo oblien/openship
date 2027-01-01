@@ -19,7 +19,14 @@ vi.mock("@/context/ProjectSettingsContext", () => ({
     projectData: {
       id: "proj",
       deployTarget: "server",
-      domains: [{ domain: "first.test" }, { hostname: "second.test" }],
+      domains: [
+        { domain: "first.test", domainType: "custom" },
+        { hostname: "external.test", domainType: "custom", externalIngress: true },
+        { hostname: "second.test", domainType: "custom" },
+        { hostname: "operator.test", domainType: "custom", operatorManagedOrigin: true },
+        { hostname: "*.wildcard.test", domainType: "custom" },
+        { hostname: "managed.test", domainType: "free" },
+      ],
     },
     setProjectData: vi.fn(),
   }),
@@ -53,6 +60,7 @@ afterEach(async () => {
 
 it("opens the linked hostname inline and keeps hostname selection in the URL", async () => {
   await act(async () => root.render(<DomainSection section="access" />));
+  expect(container.textContent).toContain("Only accept traffic from Cloudflare");
   expect(container.querySelector('[role="status"]')?.textContent).toContain(
     "Password protection is active",
   );
@@ -71,6 +79,15 @@ it("opens the linked hostname inline and keeps hostname selection in the URL", a
     scroll: false,
   });
 });
+
+it.each(["external.test", "operator.test", "*.wildcard.test", "managed.test"])(
+  "keeps the Cloudflare restriction off unsupported hostname %s",
+  async (hostname) => {
+    state.query = new URLSearchParams({ hostname }).toString();
+    await act(async () => root.render(<DomainSection section="access" />));
+    expect(container.textContent).not.toContain("Only accept traffic from Cloudflare");
+  },
+);
 
 it("clears a hostname's unfinished password when navigation selects another hostname", async () => {
   await act(async () => root.render(<DomainSection section="access" />));

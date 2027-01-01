@@ -23,7 +23,7 @@
 
 import { diagnosticTraceparent, observedAllSettled, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { observeBackground } from "@repo/core/diagnostics/node";
-import cronParser from "cron-parser";
+import { parseCron } from "../cron";
 import { repos } from "@repo/db";
 import { safeErrorMessage } from "@repo/core";
 import type { JobRunner, JobRunnerStartOptions } from "./types";
@@ -160,7 +160,7 @@ export class InProcessJobRunner implements JobRunner {
     if (this.shuttingDown || !this.started || this.recurring.get(entry.jobId) !== entry) return;
     let nextMs: number;
     try {
-      const interval = cronParser.parseExpression(entry.cronExpression);
+      const interval = parseCron(entry.cronExpression);
       nextMs = Math.max(0, interval.next().getTime() - Date.now());
     } catch (err) {
       errorDiagnostics.warn("platform/engine/lib/job-runner/in-process",

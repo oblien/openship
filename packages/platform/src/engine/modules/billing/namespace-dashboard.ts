@@ -46,15 +46,8 @@ export async function namespaceDashboard(
     input.purchase && workspace.planTierId === "free"
       ? await purchaseOptions(ctx, workspace.id, namespace)
       : undefined;
-  const namespaces = getOblienClient().namespaces;
-  if (!("dashboardLink" in namespaces) || typeof namespaces.dashboardLink !== "function")
-    throw new AppError(
-      "The installed Oblien SDK needs namespace dashboard support.",
-      503,
-      "OBLIEN_SDK_UPGRADE_REQUIRED",
-    );
   const reply = replySchema.parse(
-    await namespaces.dashboardLink({
+    await getOblienClient().namespaces.dashboardLink({
       subject: ctx.userId,
       namespace,
       billing: !purchase,

@@ -1012,6 +1012,7 @@
   },
   "domains": {
     "status": {
+      "dnsUnconfirmed": "DNS hedefi doğrulanmadı",
       "verified": "Doğrulandı",
       "active": "Aktif",
       "failed": "Başarısız",

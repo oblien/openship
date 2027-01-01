@@ -8,8 +8,7 @@ const h = vi.hoisted(() => ({
     PORT: 4051,
     OPENSHIP_SYSTEM_MAIL_API_KEY: undefined as string | undefined,
     CLOUD_MODE: true,
-    OBLIEN_CLIENT_ID: "fixture-owner",
-    OBLIEN_CLIENT_SECRET: "fixture-secret",
+    OBLIEN_TOKEN: "fixture-owner",
     OBLIEN_API_URL: "https://mail.example.test/v2",
     SMTP_HOST: "smtp.example.test",
     SMTP_PORT: 587,
@@ -39,7 +38,7 @@ beforeEach(() => {
   h.target = "local";
   h.env.CLOUD_MODE = true;
   h.env.OPENSHIP_SYSTEM_MAIL_API_KEY = undefined;
-  h.env.OBLIEN_CLIENT_SECRET = "fixture-secret";
+  h.env.OBLIEN_TOKEN = "fixture-secret";
   h.smtp.mockReset();
   h.relay.mockReset();
 });
@@ -100,7 +99,7 @@ it("keeps a failed Cloud submission on the API path even with working SMTP confi
 
 it.each([undefined, "fixture-domain-key"])("reports Cloud mail unavailable when its provider credentials are missing", async (key) => {
   h.env.OPENSHIP_SYSTEM_MAIL_API_KEY = key;
-  h.env.OBLIEN_CLIENT_SECRET = "";
+  h.env.OBLIEN_TOKEN = "";
   const { canSendMail, sendMail } = await import("@repo/platform/engine/lib/mail");
   expect(await canSendMail()).toBe(false);
   expect(await sendMail(message)).toBe(false);

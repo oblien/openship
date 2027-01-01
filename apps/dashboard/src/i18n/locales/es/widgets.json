@@ -230,7 +230,10 @@
         "invalidRetention": "Introduce un número entero mayor que cero o deja el campo vacío para conservar todas las copias."
       },
       "incrementalLabel": "Copias incrementales",
-      "incrementalHint": "Sube solo los bloques modificados. Cada copia sigue siendo un punto de restauración completo; las exportaciones de bases de datos pueden ahorrar menos espacio."
+      "incrementalHint": "Sube solo los bloques modificados. Cada copia sigue siendo un punto de restauración completo; las exportaciones de bases de datos pueden ahorrar menos espacio.",
+      "encryptionLabel": "Cifrar copias de seguridad",
+      "encryptionHint": "Guarda fuera del servidor los metadatos de cada ejecución, incluidos el valor original de organizationId y las claves de los objetos. OpenShip Cloud gestiona el secreto de las copias en la nube. Restáuralas desde la organización original de Cloud.",
+      "encryptionSelfHostedHint": "En instalaciones autohospedadas, el operador debe guardar el valor original de BETTER_AUTH_SECRET por separado y no compartirlo nunca."
     }
   },
   "cloud": {
@@ -509,6 +512,13 @@
       "dnsPropagation": "Los cambios de DNS pueden tardar hasta 48 horas."
     },
     "protection": {
+      "cloudflareOnly": "Aceptar solo tráfico de Cloudflare",
+      "cloudflareHint": "Activa primero el proxy de Cloudflare para este dominio. Las solicitudes directas recibirán un error 403, salvo la validación HTTP de certificados.",
+      "cloudflareActive": "La protección de origen de Cloudflare está activa",
+      "allowDirect": "Permitir tráfico directo",
+      "allowDirectConfirm": "Las conexiones directas omitirán los controles de seguridad de Cloudflare. La configuración de la contraseña no cambiará.",
+      "keepCloudflare": "¿Quitar la contraseña y mantener la restricción de Cloudflare?",
+      "removePassword": "Quitar contraseña",
       "unknown": "No se pudo comprobar el estado de la protección.",
       "title": "Protección con contraseña",
       "chooseHostname": "Primero elige un nombre de host",

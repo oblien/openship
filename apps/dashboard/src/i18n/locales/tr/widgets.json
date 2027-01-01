@@ -230,7 +230,10 @@
         "invalidRetention": "Sıfırdan büyük bir tam sayı girin veya tüm yedekleri saklamak için boş bırakın."
       },
       "incrementalLabel": "Artımlı yedekler",
-      "incrementalHint": "Yalnızca değişen blokları yükleyin. Her yedek tam bir geri yükleme noktası olarak kalır; veritabanı dışa aktarımları daha az alan tasarrufu sağlayabilir."
+      "incrementalHint": "Yalnızca değişen blokları yükleyin. Her yedek tam bir geri yükleme noktası olarak kalır; veritabanı dışa aktarımları daha az alan tasarrufu sağlayabilir.",
+      "encryptionLabel": "Yedekleri şifrele",
+      "encryptionHint": "Özgün organizationId değerini ve nesne anahtarlarını içeren her çalıştırmanın meta verilerini sunucunun dışında saklayın. Bulut yedeklerinin gizli değerini OpenShip Cloud yönetir. Bu yedekleri ilk oluşturuldukları Cloud kuruluşundan geri yükleyin.",
+      "encryptionSelfHostedHint": "Kendi sunucunuzda barındırılan yedekler için yönetici, özgün BETTER_AUTH_SECRET değerini ayrı bir yerde saklamalı ve asla paylaşmamalıdır."
     }
   },
   "cloud": {
@@ -509,6 +512,13 @@
       "dnsPropagation": "DNS değişiklikleri 48 saate kadar sürebilir."
     },
     "protection": {
+      "cloudflareOnly": "Yalnızca Cloudflare trafiğine izin ver",
+      "cloudflareHint": "Önce bu alan adı için Cloudflare proxy özelliğini açın. HTTP sertifika doğrulaması dışında doğrudan istekler 403 yanıtı alır.",
+      "cloudflareActive": "Cloudflare kaynak koruması etkin",
+      "allowDirect": "Doğrudan trafiğe izin ver",
+      "allowDirectConfirm": "Doğrudan bağlantılar Cloudflare güvenlik kontrollerini atlayacak. Parola ayarları değişmeyecek.",
+      "keepCloudflare": "Parola kaldırılsın ve Cloudflare kısıtlaması korunsun mu?",
+      "removePassword": "Parolayı kaldır",
       "unknown": "Koruma durumu denetlenemedi.",
       "title": "Parola koruması",
       "chooseHostname": "Önce bir ana makine adı seçin",

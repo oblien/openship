@@ -59,7 +59,7 @@ vi.mock("@repo/adapters/proxy", () => ({
   sanitizeEdgeVhosts: async () => {},
 }));
 
-vi.mock("@repo/adapters", async () => {
+vi.mock("@repo/adapters/host", async () => {
   const lua = await import("../../../../packages/adapters/src/infra/openresty-lua");
   const { dockerSocketMock } = await import("../helpers/harness");
   return {
@@ -168,6 +168,13 @@ describe("composeUp — from-source install", () => {
 describe("composeUp — edge bind mounts", () => {
   const composeYaml = () =>
     [...h.written.entries()].find(([p]) => p.endsWith("docker-compose.yml"))?.[1] ?? "";
+
+  it("lets only the edge service bootstrap listeners from its shared settings file", async () => {
+    await composeUp({ version: "0.3.0" });
+    const [others, edge] = composeYaml().split("\n  edge:\n");
+    expect(others).not.toContain("OPENSHIP_EDGE_LISTENERS_FROM_FILE");
+    expect(edge).toContain('    environment:\n      OPENSHIP_EDGE_LISTENERS_FROM_FILE: "1"');
+  });
 
   it("gives BOTH api and edge every mount in EDGE_CONTAINER_MOUNTS", async () => {
     await composeUp({ version: "0.3.0" });

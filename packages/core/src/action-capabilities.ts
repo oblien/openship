@@ -11,6 +11,28 @@ export const ACTION_CONTAINER_PLATFORMS: Record<ActionArchitecture, ActionContai
   arm64: "linux/arm64",
 };
 
+const openshipLabels = ["self-hosted", "openship"];
+
+/** Only explicitly opted-in jobs may allocate customer infrastructure. */
+export function requestsOpenshipRunner(labels: readonly string[]) {
+  const normalized = new Set(labels.map((label) => label.toLowerCase()));
+  return openshipLabels.every((label) => normalized.has(label));
+}
+
+function platformArchitecture(platform: ActionContainerPlatform): ActionArchitecture {
+  return platform === "linux/arm64" ? "arm64" : "x64";
+}
+
+function requestedArchitectures(job: Pick<ActionJobSpec, "labels">) {
+  return job.labels
+    .map((label) => label.toLowerCase())
+    .filter((label): label is ActionArchitecture => label === "x64" || label === "arm64");
+}
+
+function runnerOs(capabilities: ActionCapabilities, config: ActionRunnerConfig) {
+  return config.mode === "container" ? "linux" : capabilities.os;
+}
+
 export function actionDockerPlatforms(capabilities: ActionCapabilities): ActionContainerPlatform[] {
   if (!capabilities.docker) return [];
   return [
@@ -27,9 +49,7 @@ export function actionRunnerArchitectures(
 ): ActionArchitecture[] {
   return config.mode === "native"
     ? [capabilities.architecture]
-    : actionDockerPlatforms(capabilities).map((platform) =>
-        platform === "linux/arm64" ? "arm64" : "x64",
-      );
+    : actionDockerPlatforms(capabilities).map(platformArchitecture);
 }
 
 /** The job selects one architecture using standard runs-on labels. */
@@ -39,11 +59,9 @@ export function actionContainerPlatform(
   job: Pick<ActionJobSpec, "labels">,
 ): ActionContainerPlatform | undefined {
   if (config.mode === "native") return undefined;
-  const architectures = job.labels
-    .map((label) => label.toLowerCase())
-    .filter((label): label is ActionArchitecture => label === "x64" || label === "arm64");
+  const [requested] = requestedArchitectures(job);
   return ACTION_CONTAINER_PLATFORMS[
-    architectures[0] ?? capabilities.dockerArchitecture ?? capabilities.architecture
+    requested ?? capabilities.dockerArchitecture ?? capabilities.architecture
   ];
 }
 
@@ -51,7 +69,7 @@ export function incompatibleActionLabels(
   capabilities: ActionCapabilities,
   config: ActionRunnerConfig,
 ): string[] {
-  const os = config.mode === "container" ? "linux" : capabilities.os;
+  const os = runnerOs(capabilities, config);
   const architectures = actionRunnerArchitectures(capabilities, config);
   return config.labels
     .map((label) => label.toLowerCase())
@@ -64,20 +82,53 @@ export function incompatibleActionLabels(
     );
 }
 
+function runnerLabels(
+  os: ActionCapabilities["os"],
+  architectures: ActionArchitecture[],
+  custom: string[],
+  job?: Pick<ActionJobSpec, "labels">,
+) {
+  const labels = new Set([...openshipLabels, os, ...architectures]);
+  for (const label of custom.map((label) => label.toLowerCase())) {
+    if (!["arm64", "x64", "linux", "macos", "windows"].includes(label)) labels.add(label);
+  }
+  // A native Mac supports this alias, but only advertise it to GitHub when requested.
+  if (
+    os === "macos" &&
+    (!job || job.labels.some((label) => label.toLowerCase() === "macos-latest"))
+  )
+    labels.add("macos-latest");
+  return [...labels];
+}
+
 export function actionRunnerLabels(
   capabilities: ActionCapabilities,
   config: ActionRunnerConfig,
 ): string[] {
-  const os = config.mode === "container" ? "linux" : capabilities.os;
-  const labels = new Set([
-    "self-hosted",
-    "openship",
+  return runnerLabels(
+    runnerOs(capabilities, config),
+    actionRunnerArchitectures(capabilities, config),
+    config.labels,
+  );
+}
+
+/** One registration advertises only the architecture of the selected runner binary. */
+export function actionRunnerRegistration(
+  capabilities: ActionCapabilities,
+  config: ActionRunnerConfig,
+  job: Pick<ActionJobSpec, "labels">,
+) {
+  const containerPlatform = actionContainerPlatform(capabilities, config, job);
+  const architecture = containerPlatform
+    ? platformArchitecture(containerPlatform)
+    : capabilities.architecture;
+  const os = runnerOs(capabilities, config);
+  return {
     os,
-    ...actionRunnerArchitectures(capabilities, config),
-    ...config.labels.map((l) => l.toLowerCase()),
-  ]);
-  if (os === "macos") labels.add("macos-latest");
-  return [...labels];
+    architecture,
+    containerPlatform,
+    labels: runnerLabels(os, [architecture], config.labels, job),
+  };
 }
 
 /** A label is a routing hint, never proof that a host can execute a job. */
@@ -98,12 +149,7 @@ export function actionRunnerMismatch(
     return "Install Node.js on this server to run JavaScript actions.";
   if (job.requiresDocker && (config.mode !== "container" || !capabilities.docker))
     return "This job uses containers or services. Choose a Docker runner.";
-  const requestedArchitectures = new Set(
-    job.labels
-      .map((label) => label.toLowerCase())
-      .filter((label) => label === "x64" || label === "arm64"),
-  );
-  if (requestedArchitectures.size > 1)
+  if (new Set(requestedArchitectures(job)).size > 1)
     return "A job can select one CPU architecture. Use a matrix to run on both x64 and ARM64.";
   const labels = new Set(actionRunnerLabels(capabilities, config));
   const missing = job.labels.filter((label) => !labels.has(label.toLowerCase()));

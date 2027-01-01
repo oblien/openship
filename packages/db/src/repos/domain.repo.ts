@@ -332,6 +332,16 @@ export function createDomainRepo(db: Database) {
       });
     },
 
+    /** An alias owned by another project must disqualify the shared edge key.
+     * Read just the ownership fields for the complete set in a single query. */
+    async listHostnameOwners(hostnames: string[]) {
+      if (!hostnames.length) return [];
+      return db.query.domain.findMany({
+        columns: { hostname: true, projectId: true, verified: true, status: true },
+        where: inArray(domain.hostname, hostnames.map(host => host.toLowerCase())),
+      });
+    },
+
     /**
      * Every hostname Openship tracks, instance-wide.
      *
@@ -700,8 +710,8 @@ export function createDomainRepo(db: Database) {
      * this runs, so a half-applied row is pure drift: the box serves the domain
      * while Openship shows it pending.
      *
-     * `promote` demotes the project's other primaries first, and is skipped when
-     * the caller has decided this row shouldn't take primary.
+     * `promote` requests automatic promotion when the project still lacks
+     * a custom primary. Explicit primary changes use their own operation.
      */
     async markVerifiedActive(
       id: string,
@@ -727,8 +737,12 @@ export function createDomainRepo(db: Database) {
           ...ssl,
         };
         if (promote) {
-          const promoted = await promotePrimaryInTransaction(tx, promote.projectId, id, patch);
-          if (promoted) return;
+          // The project row is locked above. Concurrent checks may both have
+          // observed a free primary before their DNS requests completed.
+          const [current] = await tx.select({ id: domain.id }).from(domain).where(and(
+            eq(domain.projectId, promote.projectId), eq(domain.isPrimary, true), eq(domain.domainType, "custom"),
+          )).limit(1);
+          if (!current && await promotePrimaryInTransaction(tx, promote.projectId, id, patch)) return;
         }
         await tx
           .update(domain)
@@ -737,19 +751,58 @@ export function createDomainRepo(db: Database) {
       });
     },
 
+    /** The provider owns a live binding for this project and HTTPS was observed.
+     * Keep DNS unverified and retryable. Never promote, grant access, or publish
+     * a certificate observation for a replaced deployment or moved hostname. */
+    async recordUnconfirmedDns(id: string, observation: {
+      projectId: string; deploymentId: string; hostname: string; serviceId: string | null;
+      message: string; issuer: string; expiresAt: Date;
+    }) {
+      const now = new Date();
+      const [row] = await withProjectConfigurationWrite(db, eq(project.id, observation.projectId), async (tx) => tx
+        .update(domain)
+        .set({
+          status: "dns_unconfirmed",
+          sslStatus: "active",
+          sslIssuer: observation.issuer,
+          sslExpiresAt: observation.expiresAt,
+          verifyAttempts: sql`${domain.verifyAttempts} + 1`,
+          lastVerifyError: observation.message,
+          lastCheckedAt: now,
+          updatedAt: now,
+        })
+        .where(and(
+          eq(domain.id, id), eq(domain.hostname, observation.hostname),
+          eq(domain.projectId, observation.projectId), eq(domain.verified, false),
+          observation.serviceId ? eq(domain.serviceId, observation.serviceId) : isNull(domain.serviceId),
+          ne(domain.status, "removing"), eq(domain.manualSsl, false), eq(domain.externalIngress, false),
+          inArray(domain.projectId, tx.select({ id: project.id }).from(project).where(and(
+            eq(project.id, observation.projectId), eq(project.activeDeploymentId, observation.deploymentId),
+          ))),
+        ))
+        .returning());
+      return row?.verifyAttempts;
+    },
+
     /** A completed failed check is failed, even while its next retry is scheduled.
      * One SQL update prevents lost counters; a stale check cannot undo success. */
-    async recordVerifyFailure(id: string, error: string): Promise<number> {
+    async recordVerifyFailure(id: string, error: string, opts?: { clearObservedTls?: boolean }): Promise<number> {
       const [row] = await withProjectConfigurationWrite(db, ownerPredicate(id), async (tx) => tx
         .update(domain)
         .set({
           verifyAttempts: sql`${domain.verifyAttempts} + 1`,
+          // A fresh negative inspection supersedes the earlier project observation.
+          // Transport errors and unrelated failures leave certificate metadata alone.
+          ...(opts?.clearObservedTls ? { sslStatus: "none", sslIssuer: null, sslExpiresAt: null } : {}),
           lastVerifyError: error,
           lastCheckedAt: new Date(),
           status: "failed",
           updatedAt: new Date(),
         })
-        .where(and(eq(domain.id, id), eq(domain.verified, false), ne(domain.status, "removing")))
+        .where(and(
+          eq(domain.id, id), eq(domain.verified, false), ne(domain.status, "removing"),
+          opts?.clearObservedTls ? eq(domain.status, "dns_unconfirmed") : undefined,
+        ))
         .returning());
       return row?.verifyAttempts ?? 0;
     },
@@ -822,6 +875,42 @@ export function createDomainRepo(db: Database) {
       await this.update(id, { status });
     },
 
+    /** A delayed Edge removal must never release a reclaimed name. Match the
+     * observed rows and the service revision under the project write lock. */
+    async removeReleasedServiceAliases(input: {
+      projectId: string;
+      workspaceId: string;
+      serviceId: string;
+      serviceUpdatedAt: Date;
+      publicEndpoints: typeof service.$inferSelect.publicEndpoints;
+      aliases: ReadonlyArray<Pick<Domain, "id" | "hostname">>;
+    }) {
+      if (!input.aliases.length) return;
+      await withProjectConfigurationWrite(db, eq(project.id, input.projectId), async (tx) => {
+        const [owner] = await tx.select({ compositeRoutes: project.compositeRoutes })
+          .from(project).innerJoin(service, eq(service.projectId, project.id))
+          .where(and(
+            eq(project.id, input.projectId), eq(project.workspaceId, input.workspaceId),
+            eq(service.id, input.serviceId), eq(service.updatedAt, input.serviceUpdatedAt),
+            input.publicEndpoints === null ? isNull(service.publicEndpoints) : eq(service.publicEndpoints, input.publicEndpoints),
+            eq(service.enabled, true), eq(service.exposed, true),
+          )).for("update");
+        if (!owner) return;
+
+        const protectedHosts = new Set(owner.compositeRoutes?.map(r => r.hostname.toLowerCase()));
+        const aliases = input.aliases.filter(a => !protectedHosts.has(a.hostname.toLowerCase()));
+        if (!aliases.length) return;
+        await tx.delete(domain).where(and(
+          eq(domain.projectId, input.projectId), eq(domain.serviceId, input.serviceId),
+          eq(domain.ownerType, "project"), eq(domain.domainType, "free"),
+          eq(domain.isPrimary, false), eq(domain.externalIngress, false),
+          eq(domain.operatorManagedOrigin, false), isNull(domain.webhookSourceId),
+          ne(domain.status, "removing"),
+          or(...aliases.map(a => and(eq(domain.id, a.id), eq(domain.hostname, a.hostname)))),
+        ));
+      });
+    },
+
     async remove(id: string) {
       await db.transaction((tx) => removeInTransaction(tx, id));
     },
@@ -867,7 +956,10 @@ export function createDomainRepo(db: Database) {
      * excluded. A transient renewal error must not strand an expiring cert. */
     async findExpiringSsl(beforeDate: Date) {
       return db.query.domain.findMany({
-        where: and(inArray(domain.sslStatus, ["active", "error"]), lt(domain.sslExpiresAt, beforeDate), ne(domain.sslDnsMode, "manual")),
+        where: and(
+          ne(domain.status, "dns_unconfirmed"),
+          inArray(domain.sslStatus, ["active", "error"]), lt(domain.sslExpiresAt, beforeDate), ne(domain.sslDnsMode, "manual"),
+        ),
       });
     },
 
@@ -935,7 +1027,7 @@ export function createDomainRepo(db: Database) {
       const conds = [
         domainId ? eq(domain.id, domainId) : undefined,
         eq(domain.verified, false),
-        inArray(domain.status, ["pending", "failed"]),
+        inArray(domain.status, ["pending", "dns_unconfirmed", "failed"]),
         eq(domain.domainType, "custom"),
         ne(domain.sslDnsMode, "manual"),
         lte(domain.createdAt, beforeDate),

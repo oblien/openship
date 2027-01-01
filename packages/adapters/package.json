@@ -20,6 +20,10 @@
       "types": "./src/system/proxy/cli.ts",
       "import": "./src/system/proxy/cli.ts"
     },
+    "./host": {
+      "types": "./src/host.ts",
+      "import": "./src/host.ts"
+    },
     "./container-logging": {
       "types": "./src/container-logging.ts",
       "import": "./src/container-logging.ts"
@@ -28,6 +32,7 @@
   "scripts": {
     "build": "tsup src/index.ts --format esm --dts --clean",
     "dev": "tsup src/index.ts --format esm --dts --watch",
+    "embed:watchdog": "bun scripts/embed-watchdog.ts",
     "embed:lua": "bun scripts/embed-lua.ts",
     "embed:catalog": "bun scripts/embed-catalog.ts",
     "edge:conf": "bun scripts/generate-edge-conf.ts",
@@ -86,7 +91,7 @@
     "fflate": "0.8.3",
     "ignore": "^7.0.5",
     "ioredis": "^5.10.0",
-    "oblien": "5.9.0",
+    "oblien": "7.0.0",
     "ssh2": "^2.0.0",
     "tar-fs": "^2.1.4",
     "undici": "^7.30.2",

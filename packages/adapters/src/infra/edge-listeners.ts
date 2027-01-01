@@ -5,7 +5,7 @@ import { ACME_HTTP01_PORT, EDGE_HOST_PATHS, OPENRESTY_DEFAULT_PATHS, OPENRESTY_M
 import { edgeIpv6Include } from "./edge-ipv6";
 
 export const EDGE_LISTENER_FILE = "_openship-listeners.txt";
-export type EdgeListeners = Readonly<{ http: string; https: string }>;
+export type EdgeListeners = Readonly<{ http: string; https: string; active?: boolean }>;
 export const DEFAULT_EDGE_PORTS = [80, 443] as const;
 
 export function listenerPort(endpoint: string) {
@@ -34,17 +34,20 @@ export async function readEdgeListeners(
   const result = await executor.exec(
     `dir=${shellQuote(sitesDir)}
 file="$dir/${EDGE_LISTENER_FILE}"
+listener_state=bind
 if [ -d "$dir" ] && [ ! -x "$dir" ]; then exit 1; fi
 if [ -e "$file.active" ] || [ -L "$file.active" ]; then
   [ -f "$file.active" ] && [ ! -L "$file.active" ] && [ -f "$file" ] && [ ! -L "$file" ] &&
     cmp -s "$file.active" "$file" || exit 1
+  listener_state=active
 fi
 if [ -e "$file" ] || [ -L "$file" ]; then
-  [ -f "$file" ] && [ ! -L "$file" ] && printf 'bind ' && head -c 128 "$file"
+  [ -f "$file" ] && [ ! -L "$file" ] && printf '%s ' "$listener_state" && head -c 128 "$file"
 fi`,
     { timeout: 5_000 },
   );
   if (!result) return;
+  if (result.startsWith("active ")) return { ...parseEdgeListeners(result.slice(7)), active: true };
   if (!result.startsWith("bind ")) throw new Error(`Cannot read ${EDGE_LISTENER_FILE} safely.`);
   return parseEdgeListeners(result.slice(5));
 }
@@ -64,7 +67,8 @@ export function bindEdgeVhost(content: string) {
 export function edgeHealthCommand(listeners?: EdgeListeners) {
   if (!listeners) return "curl -sS --max-time 2 -o /dev/null http://127.0.0.1:80/";
   const endpoints = parseEdgeListeners(`${listeners.http} ${listeners.https}`);
-  return Object.entries(endpoints).map(([kind, endpoint]) => {
+  return (["http", "https"] as const).map(kind => {
+    const endpoint = endpoints[kind];
     const [ip, port] = endpoint.split(":");
     const bytes = ip!.split(".").map(n => Number(n).toString(16).padStart(2, "0"));
     const address = bytes.reverse().join("").toUpperCase();

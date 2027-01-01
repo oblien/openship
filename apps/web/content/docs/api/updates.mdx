@@ -57,6 +57,18 @@ usable GitHub credential, or hourly without one, using conditional requests and
 rate-limit backoff. Checks run only while Openship is running. Missing inventory
 is reported as unknown rather than safe.
 
+### What the workspace scan covers
+
+A static release served directly from a verified directory has no application
+process to inspect. If that project runs services, each enabled service still
+needs its own evidence. A failed runtime probe leaves the affected app partially checked.
+
+On self-hosted installations, the OpenShip control plane is managed separately.
+Its tracked services can retain unknown observations, but the workspace overview
+counts only application projects. A completed workspace scan says nothing about
+the patch level of OpenShip itself. Check the installed version against
+[OpenShip releases](https://github.com/oblien/openship/releases) separately.
+
 Openship reuses existing deployed image digests and keeps one current runtime
 observation per project. New or changed runtime advisory rules, a deployment
 change, an explicit check, or patch admission refresh that observation. Ordinary
