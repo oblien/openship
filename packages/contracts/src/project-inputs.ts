@@ -663,7 +663,8 @@ export const MergeEnvVarsBody = Type.Object({
     Type.Object({
       key: Type.String({ minLength: 1, maxLength: 256 }),
       value: Type.String({ maxLength: 10000 }),
-      isSecret: Type.Optional(Type.Boolean({ default: false })),
+      // Omission preserves the saved flag. Only an explicit false clears it.
+      isSecret: Type.Optional(Type.Boolean()),
     }),
     { minItems: 0, maxItems: 100 },
   ),
