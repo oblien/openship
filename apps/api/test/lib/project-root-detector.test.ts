@@ -205,6 +205,22 @@ describe("selectPreferredProjectRoot", () => {
     expect(singleApp?.stack.stack).toBe("vite");
   });
 
+  it("only promotes matching workspaces and never probes pattern syntax as a path", () => {
+    const hints = discoverProjectRootHints(
+      [
+        { path: "package.json", type: "file" },
+        { path: "apps/web/package.json", type: "file" },
+        { path: "apps/demo/package.json", type: "file" },
+      ],
+      {},
+      { packageManager: "yarn@4.5.3", workspaces: ["apps/{web,demo}", "!apps/demo"] },
+    );
+    expect(hints).toEqual([
+      { rootDirectory: "apps/web", source: "workspace" },
+      { rootDirectory: "apps/demo", source: "discovered" },
+    ]);
+  });
+
   it("prefers an app workspace over a package library in a recursive repo tree", () => {
     const hints = discoverProjectRootHints(
       [
