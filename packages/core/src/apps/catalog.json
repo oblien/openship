@@ -11091,7 +11091,7 @@
     },
     {
       "$schema": "https://openship.io/app.schema.json",
-      "available": true,
+      "available": false,
       "category": "mail",
       "configFields": [
         {
@@ -11264,7 +11264,7 @@
             ],
             "timeout": "5s"
           },
-          "image": "ghcr.io/mailquilt/mailquilt:latest",
+          "image": "ghcr.io/mailquilt/mailquilt:0.12.0@sha256:7328aa3ce041faae6f5ed400faf45046524e597d2032af6fef3b5f93fbc06dd6",
           "name": "mailquilt",
           "ports": [
             "8227:3000"
@@ -11503,7 +11503,7 @@
         "smtp",
         "ses"
       ],
-      "verified": true
+      "verified": false
     }
   ]
 }
