@@ -20,15 +20,16 @@ async function tenantClient(organizationId: string, workspaceId?: string | null)
 }
 
 /** Remove only this project's route anchor; the subscribed server is retained. */
-export async function removeCloudProjectRoute(project: CloudRouteProject, input: { hostname: string; isCustomDomain: boolean }): Promise<void> {
+export async function removeCloudProjectRoute(project: CloudRouteProject, input: { hostname: string; isCustomDomain: boolean }): Promise<boolean> {
   const binding = await repos.cloudDockerWorkspace.find(project.id, project.organizationId);
-  if (!binding?.workspaceId) return;
+  if (!binding?.workspaceId) return false;
   const { client, namespace, adminProxy } = await tenantClient(project.organizationId, project.workspaceId);
   if (binding.namespace !== namespace) throw new Error("Cloud workspace namespace changed");
   await new CloudInfraProvider(client, { namespace, adminProxy, workspaceId: binding?.workspaceId ?? undefined,
     routeRoot: cloudDockerProjectPaths(project.id).routes,
     lock: createProvisionLock(`cloud:server:${binding.workspaceId}`),
   }).removeRoute(input.hostname);
+  return true;
 }
 
 async function cloudProjectRouteReader(project: CloudRouteProject, workspaceId: string) {

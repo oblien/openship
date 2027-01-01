@@ -44,7 +44,10 @@ vi.mock("@repo/platform/engine/lib/cloud-workspace-lock", () => ({
   withCloudWorkspaceActivity: async (_id: unknown, work: () => Promise<unknown>) => work(),
 }));
 vi.mock("@repo/platform/engine/lib/cloud-route.service", () => ({
-  removeCloudProjectRoute: async (_project: unknown, route: { hostname: string }) => h.fixture.infra.removeRoute(route.hostname),
+  removeCloudProjectRoute: async (_project: unknown, route: { hostname: string }) => {
+    await h.fixture.infra.removeRoute(route.hostname);
+    return true;
+  },
 }));
 vi.mock("@repo/platform/engine/lib/platform-config", () => ({
   platform: () => ({ target: "cloud", runtime: h.runtime }),
@@ -188,6 +191,13 @@ describe("managed Cloud route port edits and repair", () => {
       ["app.opsh.io", { kind: "proxy", vm: h.fixture.workspaceId, port: 32000 }],
       ["console.opsh.io", { kind: "proxy", vm: h.fixture.workspaceId, port: 32001 }],
     ]);
+  });
+
+  it("returns confirmed Cloud hostname releases to the service editor", async () => {
+    const applied = await reconcileProjectRoutes(h.project, {
+      deployment: h.deployment, removes: [{ hostname: "old.opsh.io", isCustomDomain: false }],
+    });
+    expect(applied?.removedHostnames).toEqual(new Set(["old.opsh.io"]));
   });
 
   it("refuses a deployment from another project before any provider write", async () => {

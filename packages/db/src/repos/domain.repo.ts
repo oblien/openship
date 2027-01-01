@@ -875,6 +875,42 @@ export function createDomainRepo(db: Database) {
       await this.update(id, { status });
     },
 
+    /** A delayed Edge removal must never release a reclaimed name. Match the
+     * observed rows and the service revision under the project write lock. */
+    async removeReleasedServiceAliases(input: {
+      projectId: string;
+      workspaceId: string;
+      serviceId: string;
+      serviceUpdatedAt: Date;
+      publicEndpoints: typeof service.$inferSelect.publicEndpoints;
+      aliases: ReadonlyArray<Pick<Domain, "id" | "hostname">>;
+    }) {
+      if (!input.aliases.length) return;
+      await withProjectConfigurationWrite(db, eq(project.id, input.projectId), async (tx) => {
+        const [owner] = await tx.select({ compositeRoutes: project.compositeRoutes })
+          .from(project).innerJoin(service, eq(service.projectId, project.id))
+          .where(and(
+            eq(project.id, input.projectId), eq(project.workspaceId, input.workspaceId),
+            eq(service.id, input.serviceId), eq(service.updatedAt, input.serviceUpdatedAt),
+            input.publicEndpoints === null ? isNull(service.publicEndpoints) : eq(service.publicEndpoints, input.publicEndpoints),
+            eq(service.enabled, true), eq(service.exposed, true),
+          )).for("update");
+        if (!owner) return;
+
+        const protectedHosts = new Set(owner.compositeRoutes?.map(r => r.hostname.toLowerCase()));
+        const aliases = input.aliases.filter(a => !protectedHosts.has(a.hostname.toLowerCase()));
+        if (!aliases.length) return;
+        await tx.delete(domain).where(and(
+          eq(domain.projectId, input.projectId), eq(domain.serviceId, input.serviceId),
+          eq(domain.ownerType, "project"), eq(domain.domainType, "free"),
+          eq(domain.isPrimary, false), eq(domain.externalIngress, false),
+          eq(domain.operatorManagedOrigin, false), isNull(domain.webhookSourceId),
+          ne(domain.status, "removing"),
+          or(...aliases.map(a => and(eq(domain.id, a.id), eq(domain.hostname, a.hostname)))),
+        ));
+      });
+    },
+
     async remove(id: string) {
       await db.transaction((tx) => removeInTransaction(tx, id));
     },
