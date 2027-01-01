@@ -225,7 +225,7 @@ Scanned **822 files**. Found **692 declarations in 179 files**. These counts des
 | [dashboard/components/overview/AttentionCards.tsx](../apps/dashboard/src/components/overview/AttentionCards.tsx#L37) | 1 | 12px |
 | [dashboard/components/overview/EmptyState.tsx](../apps/dashboard/src/components/overview/EmptyState.tsx#L81) | 1 | 10px |
 | [dashboard/components/overview/HomeWelcome.tsx](../apps/dashboard/src/components/overview/HomeWelcome.tsx#L68) | 2 | 7px, 10px |
-| [dashboard/components/overview/OverviewHeroChart.tsx](../apps/dashboard/src/components/overview/OverviewHeroChart.tsx#L327) | 1 | 10px |
+| [dashboard/components/overview/OverviewHeroChart.tsx](https://github.com/oblien/openship/blob/c9d1bc062ec33a000b35879639b1e5d212f20bd7/apps/dashboard/src/components/overview/OverviewHeroChart.tsx#L327) | 1 | 10px |
 | [dashboard/components/permissions/AccessScopeEditor.tsx](../apps/dashboard/src/components/permissions/AccessScopeEditor.tsx#L105) | 2 | 11px |
 | [dashboard/components/permissions/AccessScopeSummary.tsx](../apps/dashboard/src/components/permissions/AccessScopeSummary.tsx#L96) | 5 | 10px, 11px |
 | [dashboard/components/permissions/AccessTemplateCards.tsx](../apps/dashboard/src/components/permissions/AccessTemplateCards.tsx#L150) | 1 | 10px |
