@@ -8,11 +8,6 @@
  * Singapore is invisible at 40%. The donut encodes share as angle, so "one country is
  * most of my traffic" reads instantly, which is the actual question.
  *
- * recharts, matching the live billing charts. Deliberately not the chart.js `Doughnut`
- * in `components/overview/OverviewHeroChart.tsx`: that file is in the dead, pre-theme
- * cluster, and pulling a second chart library into a live path when recharts is already
- * here would make the existing three-library situation worse.
- *
  * Colors are `--primary` at the same opacity steps the map uses, so a country's slice
  * and its landmass are visibly the same thing.
  */
