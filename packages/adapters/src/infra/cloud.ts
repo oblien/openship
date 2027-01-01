@@ -515,6 +515,17 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
         throw new AppError("Invalid routing port", 409, "CLOUD_ROUTE_TARGET_INVALID");
       await this.scope.resolveUrl(`http://127.0.0.1:${port}`);
     }
+    // A listed port is ineffective when host ingress is blocked, even on a split
+    // firewall. Check before staging files, creating a Page or binding a domain.
+    if (ports.size) {
+      const { network } = this.client.vm(this.scope.workspaceId);
+      if ((await network.get()).public_access !== true)
+        throw new AppError(
+          "The managed server blocks Oblien Edge access. Restore host ingress before publishing.",
+          409,
+          "CLOUD_EDGE_INGRESS_UNAVAILABLE",
+        );
+    }
     return ports;
   }
 
@@ -523,8 +534,7 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     const { network } = this.client.vm(this.scope.workspaceId);
     let state: FirewallState = await network.getFirewall();
     const combined = state.edge_port_ranges === undefined;
-    // Opening the source gate would also expose unrelated ports on a combined host.
-    if (combined && (state.edge_separated || (await network.get()).public_access !== true))
+    if (combined && state.edge_separated)
       throw new Error("The managed server firewall does not allow Oblien Edge access");
 
     for (const port of ports) {
