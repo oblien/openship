@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useState, type ComponentProps } from "react";
 import { Icon } from "@repo/ui/icons";
 import { useI18n, interpolate } from "@/components/i18n-provider";
@@ -15,10 +16,32 @@ import { getApiBaseUrl, getApiErrorMessage } from "@/lib/api/client";
 import { dockerMigrationApi } from "@/lib/api/server-migration";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/button";
-import { ServerMigrationWizard } from "./ServerMigrationWizard";
 import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureProviderLogo";
-import { ProviderImportWizard } from "./ProviderImportWizard";
-import { PlatformMigrationWizard } from "./PlatformMigrationWizard";
+
+// Hosts show the source list first and may never open a flow, so each one is its own chunk.
+const ServerMigrationWizard = dynamic(
+  () => import("./ServerMigrationWizard").then((module) => module.ServerMigrationWizard),
+  { loading: MigrationLoading },
+);
+const ProviderImportWizard = dynamic(
+  () => import("./ProviderImportWizard").then((module) => module.ProviderImportWizard),
+  { loading: MigrationLoading },
+);
+const PlatformMigrationWizard = dynamic(
+  () => import("./PlatformMigrationWizard").then((module) => module.PlatformMigrationWizard),
+  { loading: MigrationLoading },
+);
+
+function MigrationLoading() {
+  const { t } = useI18n();
+  return (
+    <div className="rounded-2xl bg-card p-5">
+      <p role="status" className="text-sm text-muted-foreground">
+        {t.migration.platform.source.loading}
+      </p>
+    </div>
+  );
+}
 
 type Props = ComponentProps<typeof ServerMigrationWizard> & {
   source?: MigrationSourceKind | null;
