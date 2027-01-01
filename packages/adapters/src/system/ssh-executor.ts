@@ -62,6 +62,12 @@ const SFTP_OPERATION_TIMEOUT_MS = 30_000;
  * can no longer receive mutations before the deployment lock is released. */
 const CHANNEL_CLOSE_GRACE_MS = 750;
 const TRANSPORT_CLOSE_GRACE_MS = 250;
+/** Archive bytes that may wait for a reply at once: 2 MiB, OpenSSH's channel window. */
+const SFTP_UPLOAD_BUFFER_BYTES = 2 * 1024 * 1024;
+/** One write packet, below ssh2's default limit for non-OpenSSH peers too. */
+const SFTP_WRITE_CHUNK_BYTES = 31 * 1024;
+/** The most one interrupted batch of writes can cover, so what a resume must resend. */
+const SFTP_UPLOAD_REWIND_BYTES = SFTP_UPLOAD_BUFFER_BYTES + SFTP_WRITE_CHUNK_BYTES;
 
 /**
  * ssh2 exposes SSH_MSG_CHANNEL_FAILURE for an exec request as one untyped
@@ -1250,7 +1256,7 @@ export class SshExecutor implements CommandExecutor {
   /**
    * Resumable SFTP upload (the fallback when rsync isn't available — password
    * auth with no `sshpass`). Each attempt `stat`s the remote to learn how much
-   * already landed and streams the REST from that offset (append), so a dropped
+   * already landed and streams the REST from just before that offset, so a dropped
    * or stalled connection continues instead of restarting from 0. A watchdog
    * aborts the attempt if no bytes flow for `STALL_MS`, and the loop retries
    * (resuming) up to `MAX_ATTEMPTS`.
@@ -1274,8 +1280,9 @@ export class SshExecutor implements CommandExecutor {
         const size = await new Promise<number>((resolve, reject) =>
           sftp.stat(remoteArchive, (err, stats) => (err ? reject(err) : resolve(stats.size))),
         );
-        if (size === totalBytes) return; // already fully uploaded
-        if (size < totalBytes) offset = size; // resume from here (size > total → restart at 0)
+        // One refused write can leave a gap below later ones, so the size alone does not
+        // prove the tail. Resend what may still have been in flight (size > total → restart at 0).
+        if (size <= totalBytes) offset = Math.max(0, size - SFTP_UPLOAD_REWIND_BYTES);
       } catch (diagnosticFailure) {
         observeCaughtError(diagnosticFailure, "adapters/system/ssh-executor");
         offset = 0; // no remote file yet
@@ -1303,9 +1310,9 @@ export class SshExecutor implements CommandExecutor {
     throw lastErr ?? new Error("SFTP upload failed");
   }
 
-  /** Stream `localArchive` (from `offset`) into `remoteArchive`, appending when
-   *  resuming. Rejects on error, on a stall (no bytes for `stallMs`), or if the
-   *  stream closes before `totalBytes` land. */
+  /** Stream `localArchive` (from `offset`) into `remoteArchive`, overwriting from
+   *  that offset when resuming. Rejects on error, on a stall (nothing acknowledged for
+   *  `stallMs`), or if the stream closes before `totalBytes` land. */
   private sftpStreamFrom(
     sftp: SFTPWrapper,
     localArchive: string,
@@ -1316,12 +1323,22 @@ export class SshExecutor implements CommandExecutor {
     onLog?: (log: LogEntry) => void,
   ): Promise<void> {
     return new Promise((resolve, reject) => {
-      const read = createReadStream(localArchive, { start: offset });
-      const write = sftp.createWriteStream(remoteArchive, { flags: offset > 0 ? "a" : "w" });
+      // ssh2 waits for the reply to each write unless several are queued, which capped
+      // the upload at one chunk per round trip. Queue small chunks so it overlaps them.
+      const read = createReadStream(localArchive, {
+        start: offset,
+        highWaterMark: SFTP_WRITE_CHUNK_BYTES,
+      });
+      const write = sftp.createWriteStream(remoteArchive, {
+        flags: offset > 0 ? "r+" : "w",
+        start: offset,
+        highWaterMark: SFTP_UPLOAD_BUFFER_BYTES,
+      });
+      // Count what the server acknowledged. Bytes read locally may only be queued.
+      const stored = () => offset + (write as unknown as { bytesWritten: number }).bytesWritten;
       let transferred = offset;
       let lastProgressAt = Date.now();
       const startedAt = Date.now();
-      let lastReportedAt = startedAt;
       let settled = false;
 
       const finish = (fn: () => void) => {
@@ -1332,33 +1349,29 @@ export class SshExecutor implements CommandExecutor {
       };
 
       const watch = setInterval(() => {
-        if (Date.now() - lastProgressAt > stallMs) {
-          read.destroy();
-          write.end();
-          finish(() => reject(new Error(`stalled — no data for ${Math.round(stallMs / 1000)}s`)));
-        }
-      }, 5_000);
-      (watch as { unref?: () => void }).unref?.();
-
-      read.on("data", (chunk: string | Buffer) => {
-        transferred += chunk.length;
-        lastProgressAt = Date.now();
         const now = Date.now();
-        if (now - lastReportedAt >= 2500) {
-          lastReportedAt = now;
+        if (stored() > transferred) {
+          transferred = stored();
+          lastProgressAt = now;
           const elapsed = (now - startedAt) / 1000;
           const mbps = elapsed > 0 ? (transferred - offset) / 1024 / 1024 / elapsed : 0;
           const pct = totalBytes > 0 ? Math.min(Math.floor((transferred / totalBytes) * 100), 100) : 0;
           onLog?.(logEntry(`  ~${pct}% · ${formatBytes(transferred)} · ${mbps.toFixed(1)} MB/s`));
+        } else if (now - lastProgressAt > stallMs) {
+          read.destroy();
+          write.destroy(); // Drop the queue: the next attempt sends those bytes itself.
+          finish(() => reject(new Error(`stalled — no data for ${Math.round(stallMs / 1000)}s`)));
         }
-      });
+      }, 2_500);
+      (watch as { unref?: () => void }).unref?.();
+
       read.on("error", (e) => { observeCaughtError(e, "adapters/system/ssh-executor"); return finish(() => reject(e)); });
       write.on("error", (e: Error) => { observeCaughtError(e, "adapters/system/ssh-executor"); return finish(() => reject(e)); });
       write.on("close", () =>
         finish(() =>
-          transferred >= totalBytes
+          stored() >= totalBytes
             ? resolve()
-            : reject(new Error(`incomplete upload: ${transferred}/${totalBytes} bytes`)),
+            : reject(new Error(`incomplete upload: ${stored()}/${totalBytes} bytes`)),
         ),
       );
       read.pipe(write);
