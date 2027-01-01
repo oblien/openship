@@ -3,7 +3,7 @@ import { managedNodeEnvironment } from "./node-listener";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import type { Oblien } from "oblien";
-import type { CloudAdminProxy } from "../../infra/cloud-admin";
+import { listCloudDomainRoutes, type CloudAdminProxy } from "../../infra/cloud-admin";
 import { AppError, SYSTEM, safeErrorMessage, isHostPathSource } from "@repo/core";
 import { DockerRuntime } from "../docker";
 import { isExactContainerId } from "../docker-container-removal";
@@ -632,11 +632,9 @@ export class CloudDockerRuntime extends DockerRuntime {
   // direct traffic for the old hostname to the replacement service.
   private async routedHostPorts(): Promise<Set<number>> {
     const ports = new Set<number>();
-    if (!this.options.domainRoutes) return ports;
-    const inventory = await this.options.domainRoutes();
-    if (!inventory.success) throw new Error("Could not verify managed server routes");
-    for (const route of inventory.data) {
-      if (route.namespace !== this.options.namespace || route.route_type !== "routes") continue;
+    const routes = await listCloudDomainRoutes(this.client, this.options.namespace, this.options.domainRoutes);
+    for (const route of routes) {
+      if (route.route_type !== "routes") continue;
       let config;
       try {
         config = JSON.parse(route.target);

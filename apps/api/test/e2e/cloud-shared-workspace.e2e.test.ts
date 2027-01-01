@@ -206,12 +206,18 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
       },
       domain: {
         routes: async () => ({
-          data: [...pages.values()].map((page) => ({
-            hostname: `${page.slug}.${page.domain}`,
-            namespace,
-            owner_type: "page",
-            owner_id: page.id,
-          })),
+          success: true,
+          data: [...pages.values()].map((page) => {
+            const hostname = `${page.slug}.${page.domain}`;
+            const rules = (routes.get(hostname)?.routes ?? []).map(({ action }: any) => ({
+              a: { k: action.kind, vm: action.vm, backend: `http://192.0.2.1:${action.port}` },
+            }));
+            return {
+              hostname, namespace,
+              owner_type: "page", owner_id: page.id,
+              route_type: "routes", target: JSON.stringify({ v: 1, rules }),
+            };
+          }),
         }),
       },
     };
@@ -441,6 +447,40 @@ describeDockerE2E("multiple projects on one subscribed Docker workspace", () => 
     expect(providerDelete).not.toHaveBeenCalled();
     expect(providerResize).not.toHaveBeenCalled();
   });
+  it("reserves a removed container's port until the owning project releases its hostname", async () => {
+    const hostname = `retired-${tag}.opsh.io`;
+    const launch = async (runtime: CloudDockerRuntime, group: typeof groupA, serviceName: string) => {
+      const { containerId } = await runtime.deployServiceWorkload(group, {
+        ...configA,
+        projectId: runtime.projectId,
+        slug: runtime.projectId,
+        serviceName,
+        volumes: [],
+        environment: { VERSION: serviceName },
+        cloudEndpoints: [{ hostname: `${serviceName}-${tag}.opsh.io`, port: 8080, custom: false }],
+      });
+      const port = (await runtime.getContainerInfo(containerId)).hostPortByContainerPort![8080]!;
+      return { port, remove: () => local.docker.getContainer(containerId).remove({ force: true, v: true }) };
+    };
+    const retired = await launch(a, groupA, "retired");
+    await routingA.publishRoute(hostname, retired.port, false);
+    await retired.remove();
+    expect(routes.has(hostname)).toBe(true);
+
+    const replacement = await launch(b, groupB, "replacement");
+    expect(replacement.port).not.toBe(retired.port);
+    const read = (port: number) => exec(helperId, `wget -qO- http://127.0.0.1:${port}/`);
+    expect(await read(replacement.port)).toBe("replacement");
+    await expect(read(retired.port)).rejects.toThrow();
+
+    await routingA.removeRoute(hostname);
+    expect(routes.has(hostname)).toBe(false);
+    const reclaimed = await launch(b, groupB, "reclaimed");
+    expect(reclaimed.port).toBe(retired.port);
+    expect(await read(reclaimed.port)).toBe("reclaimed");
+    await Promise.all([replacement.remove(), reclaimed.remove()]);
+  });
+
   it("mounts generated app config and repository files on the workspace, preserving writable data", async () => {
     const source: BuildConfig = {
       projectId: a.projectId,

@@ -401,6 +401,12 @@ describe("containers on one Oblien Docker workspace", () => {
     expect(captures).toHaveLength(0);
   });
 
+  it("does not treat an unsuccessful inventory as an empty namespace", async () => {
+    domainRoutes.mockResolvedValueOnce({ success: false, data: [] });
+    await expect(runtime.deployServiceWorkload(group, config)).rejects.toThrow("Could not verify managed server routes");
+    expect(captures).toHaveLength(0);
+  });
+
   it("allocates distinct edge ports for services sharing a container port, and reuses them on redeploy", async () => {
     const first = await runtime.deployServiceWorkload(group, { ...config, cloudEndpoints: [...config.cloudEndpoints!, { hostname: "console.opsh.io", port: 9090, custom: false }] });
     const peer = await runtime.deployServiceWorkload(group, { ...config, serviceName: "peer", cloudEndpoints: [{ hostname: "peer.opsh.io", port: 8080, custom: false }] });
@@ -677,7 +683,7 @@ describe("containers on one Oblien Docker workspace", () => {
       Ports: [{ PrivatePort: 8080, PublicPort: 30001, Type: "tcp" }] }];
     await infra.publishRoute("project-a.opsh.io", 30001, false);
     const cleanup = new CloudInfraProvider(provider as unknown as Oblien, { namespace: "namespace-a", scope: runtime.routingScope(),
-      adminProxy: { pages: pages as never, domainRoutes: async () => ({ data: [{ hostname: "project-a.opsh.io", namespace: "namespace-a", owner_type: "page", owner_id: "project-a" }] }) as never } });
+      adminProxy: { pages: pages as never, domainRoutes: async () => ({ success: true, data: [{ hostname: "project-a.opsh.io", namespace: "namespace-a", owner_type: "page", owner_id: "project-a" }] }) as never } });
     await cleanup.removeRoute("project-a.opsh.io");
     expect(pages.delete).toHaveBeenCalledWith("project-a");
     pageRows.get("project-a")!.source_vm_id = "workspace-other";
