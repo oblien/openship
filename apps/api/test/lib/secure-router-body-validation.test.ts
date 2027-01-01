@@ -23,9 +23,6 @@ vi.mock("../../src/middleware/auth", () => ({
     return next();
   },
 }));
-vi.mock("../../src/lib/request-context", () => ({
-  getRequestContext: (c: { get: (k: string) => unknown }) => c.get("ctx"),
-}));
 vi.mock("../../src/lib/route-permission", async original => ({
   ...await original<typeof import("../../src/lib/route-permission")>(),
   requirePermission: () => (_c: unknown, next: () => unknown) => next(),

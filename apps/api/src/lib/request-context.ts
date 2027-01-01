@@ -32,6 +32,11 @@ export interface RequestContext extends ExecutionContext {
   readonly hono?: Context;
 }
 
+/** Observers may also run on routes with their own authentication. */
+export function getOptionalRequestContext(c: Context): RequestContext | undefined {
+  return c.get("ctx" as never) as RequestContext | undefined;
+}
+
 /**
  * Read the RequestContext from a Hono context. Throws if missing — i.e.
  * the route forgot authMiddleware. This is the SOLE supported reader of
@@ -40,7 +45,7 @@ export interface RequestContext extends ExecutionContext {
  * the migration. Services never call this — they take `ctx` as a param.
  */
 export function getRequestContext(c: Context): RequestContext {
-  const ctx = c.get("ctx" as never) as RequestContext | undefined;
+  const ctx = getOptionalRequestContext(c);
   if (!ctx) {
     throw new Error(
       "No RequestContext in Hono context. authMiddleware must run before any handler that reads ctx.",

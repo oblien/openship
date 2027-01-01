@@ -46,6 +46,8 @@ it.each([
   ["pat", "rest", "project:write", 200, "project:write"],
   ["pat", "rest", "audit:read", 200, null],
   ["pat", "rest", "project:read", 404, "api.request"],
+  ["oauth", "rest", "project:write", 500, "api.request"],
+  ["pat", "operation", "project:read", 500, "api.request"],
   ["pat", "operation", "project:read", 200, null],
   ["oauth", "rest", "project:read", 200, "project:read"],
   ["pat", "forged", "project:read", 200, "project:read"],

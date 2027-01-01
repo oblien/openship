@@ -832,8 +832,6 @@ export const AUDIT_EVENTS: Record<string, AuditEventDef> = {
     tone: "warning",
     description: "An administrator requested a hosted control plane on a selected server.",
   },
-  // Written by the audit module itself. "disabled" is recorded before the switch
-  // flips, so turning recording off always leaves this one row behind.
   "api.request": {
     category: "security",
     action: "made an unsuccessful API request to",
@@ -842,6 +840,8 @@ export const AUDIT_EVENTS: Record<string, AuditEventDef> = {
     description:
       "A token-authenticated REST request was refused or failed. The event includes the method, route and HTTP status.",
   },
+  // Written by the audit module itself. "disabled" is recorded before the switch
+  // flips, so turning recording off always leaves this one row behind.
   "audit.disabled": {
     category: "security",
     action: "turned off activity recording",
