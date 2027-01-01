@@ -11,6 +11,8 @@ import {
 } from "@repo/adapters";
 import { isDevWatchReload } from "@repo/db";
 import { app } from "./app";
+import { closeControllerStreams } from "./lib/sse";
+import { closeControllerSockets } from "./lib/ws";
 import { drainErrorResponses } from "./middleware/error-observation";
 import {
   cloudRuntimeTarget,
@@ -219,6 +221,11 @@ async function shutdown(signal: NodeJS.Signals, exitCode = 0): Promise<void> {
     errorDiagnostics.warn("api/server", "[shutdown] job runner close failed:", err);
   }
 
+  // Subscribers can outlive the controller. After workers finish, fence late
+  // subscriptions and let connected clients reconnect to the next process.
+  // Normal HTTP requests still drain through server.close().
+  closeControllerStreams();
+  closeControllerSockets();
   await new Promise<void>((resolve) => {
     server.close((err) => {
       if (err) errorDiagnostics.warn("api/server", "[shutdown] server close failed:", err);
