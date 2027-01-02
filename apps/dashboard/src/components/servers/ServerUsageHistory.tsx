@@ -174,6 +174,7 @@ export function ServerUsageHistory({ serverId }: { serverId: string }) {
     let active = true;
     const hours = RANGES.find((r) => r.key === range)!.hours;
     const to = new Date();
+    setHistory(null);
     setError(null);
     setPicked(null);
     systemApi

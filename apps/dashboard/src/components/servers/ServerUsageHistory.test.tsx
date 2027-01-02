@@ -5,15 +5,8 @@ import { expect, it, vi } from "vitest";
 import { systemApi } from "@/lib/api/system";
 import { ServerUsageHistory } from "./ServerUsageHistory";
 
-it.each([
-  { width: 480, name: "API" },
-  { width: 280, name: "productionanalyticsbackgroundprocessingservice0123456789" },
-])("keeps CPU and memory tooltips readable at $width px", async ({ width, name }) => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 0, width, 170),
-  );
-  vi.spyOn(systemApi, "serverUsageHistory").mockResolvedValue({
+function usageHistory(name: string) {
+  return {
     granularityMinutes: 10,
     projects: [{ id: "api", name }],
     buckets: [
@@ -35,10 +28,55 @@ it.each([
         otherCpuPercent: 5,
         otherMemoryMb: 256,
         processMinute: 100,
-        processes: [],
+        processes: [{ pid: 1, name, cpuPercent: 20, memoryMb: 512 }],
       },
     ],
-  });
+  };
+}
+
+it("hides the previous range while loading and ignores late results", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const week = Promise.withResolvers<ReturnType<typeof usageHistory>>();
+  vi.spyOn(systemApi, "serverUsageHistory")
+    .mockResolvedValueOnce(usageHistory("day-only"))
+    .mockReturnValueOnce(week.promise)
+    .mockResolvedValueOnce(usageHistory("month-only"));
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<ServerUsageHistory serverId="server" />));
+    expect(host.querySelector("tbody")?.textContent).toContain("day-only");
+
+    const buttons = Array.from(host.querySelectorAll("button"));
+    const weekButton = buttons.find((button) => button.textContent === "7 days")!;
+    await act(async () => weekButton.click());
+    expect(weekButton.getAttribute("aria-pressed")).toBe("true");
+    expect(host.textContent).not.toContain("day-only");
+    expect(host.querySelector('[role="status"][aria-busy="true"]')).not.toBeNull();
+
+    const monthButton = buttons.find((button) => button.textContent === "30 days")!;
+    await act(async () => monthButton.click());
+    expect(host.querySelector("tbody")?.textContent).toContain("month-only");
+    await act(async () => week.resolve(usageHistory("week-only")));
+    expect(host.querySelector("tbody")?.textContent).toContain("month-only");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  { width: 480, name: "API" },
+  { width: 280, name: "productionanalyticsbackgroundprocessingservice0123456789" },
+])("keeps CPU and memory tooltips readable at $width px", async ({ width, name }) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, width, 170),
+  );
+  vi.spyOn(systemApi, "serverUsageHistory").mockResolvedValue(usageHistory(name));
   const host = document.createElement("div");
   host.style.setProperty("--th-card-bg-solid", "white");
   host.style.setProperty("--color-popover", "white");
