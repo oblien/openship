@@ -303,6 +303,31 @@
         "failed": "プロジェクト名の変更に失敗しました"
       }
     },
+    "moveWorkspace": {
+      "open": "別のワークスペースへ移動",
+      "title": "別のワークスペースへ移動",
+      "summary": "このプロジェクトとすべての環境を、このインスタンスの別のワークスペースへ移します。",
+      "description": "デプロイ、ドメイン、変数、履歴はそのまま引き継がれます。コンテナ、ボリューム、データベースはサーバー上に残ります。",
+      "destination": "移動先のワークスペース",
+      "choose": "選択…",
+      "loading": "ワークスペースを読み込み中…",
+      "noWorkspaces": "このインスタンスに他のワークスペースはありません。",
+      "loadFailed": "ワークスペースを読み込めませんでした。",
+      "checking": "移動できるか確認中…",
+      "previewFailed": "この移動を確認できませんでした。",
+      "environments": "{count} 個の環境がまとめて移動します。",
+      "serverFor": "{server} の移動先サーバー",
+      "blockersTitle": "移動前に解決してください",
+      "warningsTitle": "移動後",
+      "workloadNote": "このプロジェクトが動作する各サーバーは、同じホストとして移動先ワークスペースに追加済みである必要があります。再デプロイは行われません。",
+      "cancel": "キャンセル",
+      "move": "プロジェクトを移動",
+      "moving": "移動中…",
+      "toast": {
+        "moved": "{workspace} へ移動しました",
+        "failed": "プロジェクトを移動できませんでした"
+      }
+    },
     "statusActive": "有効",
     "statusDisabled": "無効",
     "hostedCloud": "OpenShip Cloud",

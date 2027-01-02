@@ -325,6 +325,31 @@
         "failed": "Failed to rename the project"
       }
     },
+    "moveWorkspace": {
+      "open": "Move to another workspace",
+      "title": "Move to another workspace",
+      "summary": "Hand this project and all its environments to another workspace on this instance.",
+      "description": "The project keeps its deployments, domains, variables and history. Containers, volumes and databases stay on their servers.",
+      "destination": "Destination workspace",
+      "choose": "Choose…",
+      "loading": "Loading workspaces…",
+      "noWorkspaces": "You have no other workspace on this instance.",
+      "loadFailed": "Could not load your workspaces.",
+      "checking": "Checking what can move…",
+      "previewFailed": "Could not check this move.",
+      "environments": "{count} environments move together.",
+      "serverFor": "Destination server for {server}",
+      "blockersTitle": "Fix these before moving",
+      "warningsTitle": "After the move",
+      "workloadNote": "Each server this project runs on must already be added to the destination workspace for the same host. Nothing is redeployed.",
+      "cancel": "Cancel",
+      "move": "Move project",
+      "moving": "Moving…",
+      "toast": {
+        "moved": "Moved to {workspace}",
+        "failed": "Could not move the project"
+      }
+    },
     "statusActive": "Active",
     "statusDisabled": "Disabled",
     "hostedCloud": "OpenShip Cloud",

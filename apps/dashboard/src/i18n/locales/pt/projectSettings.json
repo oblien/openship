@@ -303,6 +303,31 @@
         "failed": "Falha ao renomear o projeto"
       }
     },
+    "moveWorkspace": {
+      "open": "Mover para outro espaço de trabalho",
+      "title": "Mover para outro espaço de trabalho",
+      "summary": "Passe este projeto e todos os seus ambientes para outro espaço de trabalho nesta instância.",
+      "description": "O projeto mantém implantações, domínios, variáveis e histórico. Contêineres, volumes e bancos de dados permanecem em seus servidores.",
+      "destination": "Espaço de trabalho de destino",
+      "choose": "Escolher…",
+      "loading": "Carregando espaços de trabalho…",
+      "noWorkspaces": "Você não tem outro espaço de trabalho nesta instância.",
+      "loadFailed": "Não foi possível carregar seus espaços de trabalho.",
+      "checking": "Verificando o que pode ser movido…",
+      "previewFailed": "Não foi possível verificar esta movimentação.",
+      "environments": "{count} ambientes são movidos juntos.",
+      "serverFor": "Servidor de destino para {server}",
+      "blockersTitle": "Corrija isto antes de mover",
+      "warningsTitle": "Depois da movimentação",
+      "workloadNote": "Cada servidor em que este projeto roda já deve estar adicionado ao espaço de trabalho de destino para o mesmo host. Nada é reimplantado.",
+      "cancel": "Cancelar",
+      "move": "Mover projeto",
+      "moving": "Movendo…",
+      "toast": {
+        "moved": "Movido para {workspace}",
+        "failed": "Não foi possível mover o projeto"
+      }
+    },
     "statusActive": "Ativo",
     "statusDisabled": "Desativado",
     "hostedCloud": "OpenShip Cloud",

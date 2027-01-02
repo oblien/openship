@@ -303,6 +303,31 @@
         "failed": "Projekt konnte nicht umbenannt werden"
       }
     },
+    "moveWorkspace": {
+      "open": "In anderen Workspace verschieben",
+      "title": "In anderen Workspace verschieben",
+      "summary": "Dieses Projekt mit allen Umgebungen an einen anderen Workspace dieser Instanz übergeben.",
+      "description": "Das Projekt behält Deployments, Domains, Variablen und Verlauf. Container, Volumes und Datenbanken bleiben auf ihren Servern.",
+      "destination": "Ziel-Workspace",
+      "choose": "Auswählen…",
+      "loading": "Workspaces werden geladen…",
+      "noWorkspaces": "Du hast keinen anderen Workspace auf dieser Instanz.",
+      "loadFailed": "Deine Workspaces konnten nicht geladen werden.",
+      "checking": "Prüfe, was verschoben werden kann…",
+      "previewFailed": "Diese Verschiebung konnte nicht geprüft werden.",
+      "environments": "{count} Umgebungen werden zusammen verschoben.",
+      "serverFor": "Zielserver für {server}",
+      "blockersTitle": "Vor dem Verschieben beheben",
+      "warningsTitle": "Nach dem Verschieben",
+      "workloadNote": "Jeder Server, auf dem dieses Projekt läuft, muss im Ziel-Workspace bereits für denselben Host hinzugefügt sein. Es wird nichts neu deployt.",
+      "cancel": "Abbrechen",
+      "move": "Projekt verschieben",
+      "moving": "Wird verschoben…",
+      "toast": {
+        "moved": "Nach {workspace} verschoben",
+        "failed": "Das Projekt konnte nicht verschoben werden"
+      }
+    },
     "statusActive": "Aktiv",
     "statusDisabled": "Deaktiviert",
     "hostedCloud": "OpenShip Cloud",

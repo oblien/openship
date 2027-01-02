@@ -303,6 +303,31 @@
         "failed": "重命名项目失败"
       }
     },
+    "moveWorkspace": {
+      "open": "移动到其他工作区",
+      "title": "移动到其他工作区",
+      "summary": "将此项目及其所有环境移交给此实例上的另一个工作区。",
+      "description": "项目保留其部署、域名、变量和历史记录。容器、卷和数据库保留在各自的服务器上。",
+      "destination": "目标工作区",
+      "choose": "选择…",
+      "loading": "正在加载工作区…",
+      "noWorkspaces": "你在此实例上没有其他工作区。",
+      "loadFailed": "无法加载你的工作区。",
+      "checking": "正在检查可以移动的内容…",
+      "previewFailed": "无法检查此次移动。",
+      "environments": "{count} 个环境将一起移动。",
+      "serverFor": "{server} 的目标服务器",
+      "blockersTitle": "移动前请先解决以下问题",
+      "warningsTitle": "移动之后",
+      "workloadNote": "此项目运行的每台服务器都必须已作为同一主机添加到目标工作区。不会重新部署任何内容。",
+      "cancel": "取消",
+      "move": "移动项目",
+      "moving": "正在移动…",
+      "toast": {
+        "moved": "已移动到 {workspace}",
+        "failed": "无法移动项目"
+      }
+    },
     "statusActive": "已激活",
     "statusDisabled": "已禁用",
     "hostedCloud": "OpenShip Cloud",

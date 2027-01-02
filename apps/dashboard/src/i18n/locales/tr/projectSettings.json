@@ -325,6 +325,31 @@
         "failed": "Proje yeniden adlandırılamadı"
       }
     },
+    "moveWorkspace": {
+      "open": "Başka bir çalışma alanına taşı",
+      "title": "Başka bir çalışma alanına taşı",
+      "summary": "Bu projeyi tüm ortamlarıyla bu örnekteki başka bir çalışma alanına devret.",
+      "description": "Proje dağıtımlarını, alan adlarını, değişkenlerini ve geçmişini korur. Konteynerler, birimler ve veritabanları sunucularında kalır.",
+      "destination": "Hedef çalışma alanı",
+      "choose": "Seç…",
+      "loading": "Çalışma alanları yükleniyor…",
+      "noWorkspaces": "Bu örnekte başka bir çalışma alanınız yok.",
+      "loadFailed": "Çalışma alanlarınız yüklenemedi.",
+      "checking": "Nelerin taşınabileceği kontrol ediliyor…",
+      "previewFailed": "Bu taşıma kontrol edilemedi.",
+      "environments": "{count} ortam birlikte taşınır.",
+      "serverFor": "{server} için hedef sunucu",
+      "blockersTitle": "Taşımadan önce düzeltin",
+      "warningsTitle": "Taşımadan sonra",
+      "workloadNote": "Bu projenin çalıştığı her sunucu, aynı ana makine için hedef çalışma alanına zaten eklenmiş olmalıdır. Hiçbir şey yeniden dağıtılmaz.",
+      "cancel": "İptal",
+      "move": "Projeyi taşı",
+      "moving": "Taşınıyor…",
+      "toast": {
+        "moved": "{workspace} alanına taşındı",
+        "failed": "Proje taşınamadı"
+      }
+    },
     "statusActive": "Aktif",
     "statusDisabled": "Pasif",
     "hostedCloud": "OpenShip Bulut",

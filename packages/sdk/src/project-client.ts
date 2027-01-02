@@ -63,6 +63,14 @@ export function createRemoteProjectOperations(
         path: (id) => path(id) + "/transfer/to-self-hosted",
         body: () => ({}),
       },
+      previewWorkspaceMove: {
+        method: "POST",
+        path: (id) => path(id) + "/transfer/workspace/preview",
+      },
+      moveToWorkspace: {
+        method: "POST",
+        path: (id) => path(id) + "/transfer/workspace",
+      },
       getServerLogStreamToken: {
         method: "GET",
         path: (id) => path(id) + "/server-logs/stream-token",
