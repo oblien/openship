@@ -3,6 +3,7 @@ import { normalizeSubdomain } from "@/utils/subdomain";
 import { serviceExposedPort } from "@/utils/compose-ports";
 import {
   createPublicEndpoint,
+  DEFAULT_CONFIG,
   resolveBuildImageForDeploymentMode,
   type ComposeServiceInfo,
   type DeploymentConfig,
@@ -55,7 +56,7 @@ function buildSingleModeSnapshotFromPrimary(args: {
   const { config, defaults, primary, endpoints, productionPort, sourceSignature } = args;
   const existingSnapshot = config.modeSnapshots?.single;
   const buildStrategy = existingSnapshot?.buildStrategy ?? defaults?.buildStrategy ?? config.buildStrategy;
-  const runtimeMode = existingSnapshot?.runtimeMode ?? defaults?.runtimeMode ?? "docker";
+  const runtimeMode = existingSnapshot?.runtimeMode ?? defaults?.runtimeMode ?? DEFAULT_CONFIG.runtimeMode;
 
   return {
     framework: primary.framework,
@@ -64,7 +65,6 @@ function buildSingleModeSnapshotFromPrimary(args: {
     buildImage: primary.buildImage,
     buildStrategy,
     runtimeMode,
-    runtimeModeExplicit: existingSnapshot?.runtimeModeExplicit,
     publicEndpoints: clonePublicEndpoints(endpoints),
     options: {
       ...config.options,
@@ -98,7 +98,6 @@ function captureModeSnapshot(
     | "buildImage"
     | "buildStrategy"
     | "runtimeMode"
-    | "runtimeModeExplicit"
     | "publicEndpoints"
     | "options"
   >,
@@ -111,7 +110,6 @@ function captureModeSnapshot(
     buildImage: config.buildImage,
     buildStrategy: config.buildStrategy,
     runtimeMode: config.runtimeMode,
-    runtimeModeExplicit: config.runtimeModeExplicit,
     publicEndpoints: clonePublicEndpoints(config.publicEndpoints),
     options: { ...config.options },
   };
@@ -136,7 +134,6 @@ function restoreModeSnapshot(
     buildImage: snapshot.buildImage,
     buildStrategy: snapshot.buildStrategy,
     runtimeMode: snapshot.runtimeMode,
-    runtimeModeExplicit: snapshot.runtimeModeExplicit,
     publicEndpoints: clonePublicEndpoints(snapshot.publicEndpoints),
     options: { ...snapshot.options },
   };
@@ -584,8 +581,7 @@ export function getModeSwitchUpdates(
   if (!singleSnapshot) {
     return {
       serviceDeploymentMode: "single",
-      // Sandboxed default — see DEFAULT_CONFIG.runtimeMode.
-      runtimeMode: existingSingleSnapshot?.runtimeMode ?? "docker",
+      runtimeMode: existingSingleSnapshot?.runtimeMode ?? DEFAULT_CONFIG.runtimeMode,
       buildStrategy: existingSingleSnapshot?.buildStrategy ?? config.buildStrategy,
       buildImage: resolveBuildImageForDeploymentMode(config, "single"),
     };

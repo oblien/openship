@@ -334,9 +334,6 @@
     "buildLocal": "このマシン",
     "buildRemote": "リモート",
     "runtimeStatic": "Static · edge-served",
-    "runtimeSandboxed": "Sandboxed",
-    "runtimeDirectWarning": "Not sandboxed",
-    "runtimeDirectHint": "Runs directly on the host — not sandboxed.",
     "rollbackOne": "{count} バージョン",
     "rollbackOther": "{count} バージョン",
     "rollbackAuto": "ロールバック: 自動",
@@ -369,15 +366,13 @@
   },
   "runtime": {
     "heading": "ランタイム",
-    "subtitle": "このアプリがサーバー上でどのように分離されるか",
-    "subtitleRam": "このアプリがどのように分離されるか — RAM {ram} GB。",
+    "subtitle": "サーバーの規模にかかわらず、新規アプリの既定は Docker です。",
     "recommended": "推奨",
-    "sandboxedLabel": "サンドボックス",
-    "sandboxedDesc": "分離されたコンテナ — 侵害されてもホストには到達できません。オーバーヘッドはごくわずかです。",
-    "directLabel": "ダイレクト",
-    "directDesc": "ホスト上で直接実行します。オーバーヘッドは最小ですが、侵害されるとホストへの完全なアクセスを許します。",
-    "caveatLowRam": "このサーバーはRAMが限られているため、ここではダイレクトをおすすめします — サンドボックスは約50〜80 MBを追加します。余裕があれば、サンドボックスの方が安全です。",
-    "caveat": "ダイレクトはアプリをホスト上で直接実行します — 悪用されるとホストへの完全なアクセスを意味します。サンドボックスはCPUを約1〜2%、RAMを数十MB追加します。ほとんどのアプリでは、このトレードオフは比較になりません。"
+    "dockerLabel": "Docker",
+    "dockerDesc": "コンテナ内でアプリを実行します。",
+    "bareLabel": "Bare",
+    "bareDesc": "専用の仮想マシンまたはサンドボックス内で直接実行します。",
+    "caveat": "Bare はホストのファイルシステムとネットワークを共有します。仮想マシンまたはサンドボックスで隔離された環境で、信頼できるコードにのみ使用してください。"
   },
   "mail": {
     "title": "ウェブメールをデプロイ",

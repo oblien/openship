@@ -42,11 +42,11 @@ container workloads retain their service resource settings.
 
 For supported server deployments, review:
 
-- **Runtime** — how the app is isolated on the server.
-  - **Sandboxed** (recommended) — runs in a container with its own dependencies and
-    runtime isolation. Host updates, restricted privileges and careful mounts still matter.
-  - **Direct** — runs as a host process and shares the machine's environment. Its access
-    depends on the process user and host permissions. Picking it shows a security caveat.
+- **Runtime** controls how the app runs.
+  - **Docker** is selected by default for new apps, regardless of server memory.
+  - **Bare** runs the app directly on the host. Choose it only for trusted code inside a
+    dedicated VM or sandbox that already provides [isolation](/docs/security/isolation).
+    The wizard preserves an existing project’s saved choice.
 - **Build location** — **This Machine** (build locally, then transfer the output — faster
   on a powerful machine) or **Remote** (build on the deploy target — best when your machine
   is limited).

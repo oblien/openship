@@ -334,9 +334,6 @@
     "buildLocal": "Esta máquina",
     "buildRemote": "Remoto",
     "runtimeStatic": "Static · edge-served",
-    "runtimeSandboxed": "Sandboxed",
-    "runtimeDirectWarning": "Not sandboxed",
-    "runtimeDirectHint": "Runs directly on the host — not sandboxed.",
     "rollbackOne": "{count} versión",
     "rollbackOther": "{count} versiones",
     "rollbackAuto": "Rollback: automático",
@@ -369,15 +366,13 @@
   },
   "runtime": {
     "heading": "Entorno de ejecución",
-    "subtitle": "Cómo se aísla esta aplicación en el servidor",
-    "subtitleRam": "Cómo se aísla esta aplicación — {ram} GB de RAM.",
+    "subtitle": "Docker es la opción predeterminada para las aplicaciones nuevas en servidores de cualquier tamaño.",
     "recommended": "Recomendado",
-    "sandboxedLabel": "Aislado",
-    "sandboxedDesc": "Contenedor aislado: una vulneración no puede alcanzar el host. Sobrecarga mínima.",
-    "directLabel": "Directo",
-    "directDesc": "Se ejecuta directamente en el host. La menor sobrecarga, pero acceso total al host si se ve comprometido.",
-    "caveatLowRam": "Aquí sugerimos Directo porque este servidor tiene RAM limitada — el modo Aislado añade ~50–80 MB. Si puedes permitírtelo, el modo Aislado sigue siendo más seguro.",
-    "caveat": "El modo Directo ejecuta la aplicación directamente en el host: un exploit significa acceso total al host. El modo Aislado añade quizá un 1–2 % de CPU y unas pocas decenas de MB de RAM. Para la mayoría de aplicaciones, la diferencia no está ni cerca."
+    "dockerLabel": "Docker",
+    "dockerDesc": "Ejecuta la aplicación en un contenedor.",
+    "bareLabel": "Bare",
+    "bareDesc": "Ejecuta la aplicación directamente en una máquina virtual dedicada o un entorno aislado.",
+    "caveat": "Bare comparte el sistema de archivos y la red del servidor. Úsalo solo con código de confianza cuando la máquina virtual o el entorno ya proporcionen aislamiento."
   },
   "mail": {
     "title": "Desplegar webmail",

@@ -718,7 +718,7 @@ async function createPlatformForResolvedServer(
 
 export async function resolveTargetPlatform(
   target: "local" | "server",
-  runtimeMode: RuntimeMode = "bare",
+  runtimeMode: RuntimeMode = "docker",
   serverId?: string,
   organizationId?: string,
 ): Promise<Platform> {

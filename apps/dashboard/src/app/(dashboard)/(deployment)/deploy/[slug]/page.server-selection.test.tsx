@@ -39,7 +39,6 @@ vi.mock("./components/DeployTargetStep", () => ({
   default: () => null,
   DeployTargetSummary: () => null,
 }));
-vi.mock("./components/ServerRuntimePicker", () => ({ useServerRuntimeSelection: () => ({}) }));
 vi.mock("./components/SkeletonLoader", () => ({ default: () => <div>Loading</div> }));
 vi.mock("@/components/import-project/ProjectSettings", () => ({
   default: () => <div>Project configuration</div>,

@@ -334,9 +334,6 @@
     "buildLocal": "Cette machine",
     "buildRemote": "Distant",
     "runtimeStatic": "Static · edge-served",
-    "runtimeSandboxed": "Sandboxed",
-    "runtimeDirectWarning": "Not sandboxed",
-    "runtimeDirectHint": "Runs directly on the host — not sandboxed.",
     "rollbackOne": "{count} version",
     "rollbackOther": "{count} versions",
     "rollbackAuto": "Rollback : auto",
@@ -369,15 +366,13 @@
   },
   "runtime": {
     "heading": "Runtime",
-    "subtitle": "Comment cette application est isolée sur le serveur",
-    "subtitleRam": "Comment cette application est isolée — {ram} Go de RAM.",
+    "subtitle": "Docker est le choix par défaut pour les nouvelles applications, quelle que soit la taille du serveur.",
     "recommended": "Recommandé",
-    "sandboxedLabel": "Isolé (sandbox)",
-    "sandboxedDesc": "Conteneur isolé — une compromission ne peut pas atteindre l'hôte. Surcoût minime.",
-    "directLabel": "Direct",
-    "directDesc": "S'exécute directement sur l'hôte. Surcoût le plus faible, mais accès complet à l'hôte en cas de compromission.",
-    "caveatLowRam": "Nous suggérons Direct ici car ce serveur dispose d'une RAM limitée — le mode isolé ajoute ~50–80 Mo. Si vous pouvez vous le permettre, le mode isolé reste plus sûr.",
-    "caveat": "Le mode Direct exécute l'application directement sur l'hôte — un exploit signifie un accès complet à l'hôte. Le mode isolé ajoute peut-être 1–2 % de CPU et quelques dizaines de Mo de RAM. Pour la plupart des applications, le compromis n'est pas discutable."
+    "dockerLabel": "Docker",
+    "dockerDesc": "Exécutez l’application dans un conteneur.",
+    "bareLabel": "Bare",
+    "bareDesc": "Exécutez l’application directement dans une machine virtuelle dédiée ou un bac à sable.",
+    "caveat": "Bare partage le système de fichiers et le réseau de l’hôte. Réservez-le au code de confiance lorsque la machine virtuelle ou le bac à sable assure déjà l’isolation."
   },
   "mail": {
     "title": "Déployer le webmail",

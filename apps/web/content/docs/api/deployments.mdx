@@ -120,7 +120,7 @@ curl -X POST "$OPENSHIP_URL/api/deployments/build/access" \
     buildStrategy: { type: '"server" | "local"', description: 'Where the build runs.' },
     deployTarget: { type: '"local" | "server" | "cloud"', description: 'Usually omit for folder uploads — the upload session mode decides.' },
     serverId: { type: 'string', description: "Target server id when deployTarget = 'server'." },
-    runtimeMode: { type: '"bare" | "docker"', description: 'How the app runs on the target.' },
+    runtimeMode: { type: '"bare" | "docker"', description: 'New apps default to Docker. Bare runs directly inside a VM or sandbox that you isolate. Existing projects retain their runtime unless you override it.' },
     serviceDeploymentMode: { type: '"services" | "single"', description: 'Multi-service (compose/monorepo) or single app.' },
     services: { type: 'BuildService[]', description: 'Compose / multi-service definitions (services mode). Omit on a folder upload and the services the scan parsed for that upload session are used.' },
     cloudResourceTier: { type: '"unlimited" | "micro" | "low" | "medium" | "high" | "xlarge" | "custom"', description: 'Optional container limits. The default uses the selected server’s available capacity.' },

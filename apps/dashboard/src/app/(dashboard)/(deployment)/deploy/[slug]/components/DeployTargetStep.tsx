@@ -28,7 +28,7 @@ import { settingsApi, type DefaultDeployTarget } from "@/lib/api/settings";
 import { useToast } from "@/context/ToastContext";
 import type { DeployTarget, BuildStrategy, CloneStrategy, RuntimeMode, CloudResourceTier } from "@/context/deployment/types";
 import { CloudStaticHosting } from "@/components/project-settings/CloudStaticHosting";
-import ServerRuntimePicker, { type ServerRuntimeSelection } from "./ServerRuntimePicker";
+import ServerRuntimePicker from "./ServerRuntimePicker";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureProviderLogo";
 import { describeBuildTarget, describeBuildStrategy, resolveBuildLocation } from "@/components/import-project/deploy-target-label";
@@ -129,17 +129,8 @@ export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
   const buildDest = buildsHere ? "local" : deployTarget;
   const sameDestination = showBuildStrategy && !managed && buildDest === deployTarget;
 
-  // Right-hand chip on the summary — one at a time, by workload shape:
-  //   - Static (files served from the edge, any target): neutral info chip.
-  //     No machine to size, no process to sandbox.
-  //   - Cloud + server: the picked resource tier (Zap).
-  //   - Self-hosted server: the runtime — "bare" carries a persistent WARNING
-  //     (runs directly on the host, unsandboxed) so it's visible even when the
-  //     user reads only the summary; "docker" a neutral Sandboxed chip.
+  // Keep host execution visible even when the destination editor is closed.
   const runtimeChip = managed ? null : isServices ? (
-    // A service stack (compose) always runs sandboxed containers — never static
-    // edge-served files — regardless of the project-level hasServer/framework
-    // (which are unset for compose). Show the tier on cloud, else Sandboxed.
     deployTarget === "cloud" && cloudResourceTier ? (
       <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground shrink-0">
         <UiIcon name="bolt" className="size-4" />
@@ -148,7 +139,7 @@ export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
     ) : (
       <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground shrink-0">
         <UiIcon name="shield-check" className="size-4" />
-        {t.deploy.summary.runtimeSandboxed}
+        {t.deploy.runtime.dockerLabel}
       </span>
     )
   ) : !hasServer ? (
@@ -168,15 +159,15 @@ export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
   ) : (deployTarget === "server" || deployTarget === "cloud") && runtimeMode === "bare" ? (
     <span
       className="inline-flex items-center gap-1.5 text-xs font-medium text-warning shrink-0"
-      title={t.deploy.summary.runtimeDirectHint}
+      title={t.deploy.runtime.caveat}
     >
       <UiIcon name="shield-alert" className="size-4" />
-      {t.deploy.summary.runtimeDirectWarning}
+      {t.deploy.runtime.bareLabel}
     </span>
   ) : (deployTarget === "server" || deployTarget === "cloud") && runtimeMode === "docker" ? (
     <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground shrink-0">
       <UiIcon name="shield-check" className="size-4" />
-      {t.deploy.summary.runtimeSandboxed}
+      {t.deploy.runtime.dockerLabel}
     </span>
   ) : null;
 
@@ -224,7 +215,7 @@ export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
             {showRuntime && (
               <div className="flex flex-wrap justify-between gap-2">
                 <dt className="text-muted-foreground">{t.deploy.runtime.heading}</dt>
-                <dd className="font-medium text-foreground">{isServices || runtimeMode !== "bare" ? t.deploy.runtime.sandboxedLabel : t.deploy.runtime.directLabel}</dd>
+                <dd className="font-medium text-foreground">{isServices || runtimeMode !== "bare" ? t.deploy.runtime.dockerLabel : t.deploy.runtime.bareLabel}</dd>
               </div>
             )}
             {resourceTier && (
@@ -307,7 +298,6 @@ interface DeployTargetStepProps {
   pricing?: PricingState;
   children?: React.ReactNode;
   serverSelection: ServerSelection;
-  runtimeSelection: ServerRuntimeSelection;
   onContinue: () => void;
   onBack?: () => void;
   guided?: boolean;
@@ -315,7 +305,7 @@ interface DeployTargetStepProps {
   onPendingChange?: (pending: boolean) => void;
 }
 
-const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, serverSelection, runtimeSelection, onContinue, onBack, guided = false, sidebarHeader, onPendingChange }) => {
+const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, serverSelection, onContinue, onBack, guided = false, sidebarHeader, onPendingChange }) => {
   const { config, updateConfig } = useDeployment();
   const { selfHosted, deployMode } = usePlatform();
   const managed = isProviderManagedRelease(config);
@@ -595,7 +585,10 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
               )}
               {showRuntimeIsolation && (
                 <section className="rounded-2xl bg-card p-5" aria-label={t.deploy.runtime.heading}>
-                  <ServerRuntimePicker selection={runtimeSelection} />
+                  <ServerRuntimePicker
+                    selected={config.runtimeMode}
+                    onSelect={(runtimeMode) => updateConfig({ runtimeMode })}
+                  />
                 </section>
               )}
               {showResourceLimits && (

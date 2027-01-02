@@ -12,7 +12,6 @@ import {
 import DeployTargetStep from "@/app/(dashboard)/(deployment)/deploy/[slug]/components/DeployTargetStep";
 import BuildSummary from "@/app/(dashboard)/(deployment)/deploy/[slug]/components/BuildSummary";
 import type { ServerSelection } from "@/components/shared/ServerSelector";
-import type { ServerRuntimeSelection } from "@/app/(dashboard)/(deployment)/deploy/[slug]/components/ServerRuntimePicker";
 
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 vi.mock("@/components/i18n-provider", () => ({
@@ -72,7 +71,6 @@ async function render(
   children: ReactNode = (
     <DeployTargetStep
       serverSelection={selection}
-      runtimeSelection={{} as ServerRuntimeSelection}
       onContinue={() => {}}
       onBack={() => {}}
     />

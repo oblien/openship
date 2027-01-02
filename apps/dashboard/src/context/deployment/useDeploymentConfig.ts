@@ -704,9 +704,6 @@ function resolvePreparedSingleModeDefaults(
     projectType: DeploymentConfig["projectType"],
     stackDef: StackDefinition | undefined,
   ) => BuildStrategy,
-  normalizeRuntimeMode: (
-    projectType: DeploymentConfig["projectType"],
-  ) => DeploymentConfig["runtimeMode"],
 ): Pick<DeploymentModeSnapshot, "buildStrategy" | "runtimeMode"> | undefined {
   if (!context.singleAppCandidate) {
     return undefined;
@@ -717,7 +714,7 @@ function resolvePreparedSingleModeDefaults(
       context.singleAppCandidate.projectType,
       context.singleStackDef,
     ),
-    runtimeMode: normalizeRuntimeMode(context.singleAppCandidate.projectType),
+    runtimeMode: DEFAULT_CONFIG.runtimeMode,
   };
 }
 
@@ -911,16 +908,6 @@ export function useDeploymentConfig() {
     [resolveInitialStrategy],
   );
 
-  const normalizeRuntimeMode = useCallback(
-    (projectType: DeploymentConfig["projectType"]): DeploymentConfig["runtimeMode"] => {
-      if (projectType === "docker" || projectType === "services") {
-        return "docker";
-      }
-      return DEFAULT_CONFIG.runtimeMode;
-    },
-    [],
-  );
-
   const buildPreparedConfig = useCallback(
     (prev: DeploymentConfig, args: PreparedConfigArgs): DeploymentConfig => {
       const {
@@ -937,6 +924,9 @@ export function useDeploymentConfig() {
         uploadSessionId,
       } = args;
       const preparedContext = resolvePreparedProjectContext(response, newEndpointDomainType);
+      // Only a new app can take its initial runtime from openship.json.
+      const requestedRuntime = projectId ? project?.runtimeMode : response.runtimeMode;
+      const supportsBare = preparedContext.projectType !== "services" && preparedContext.projectType !== "docker";
       const routingState = resolvePreparedRoutingState(
         response,
         project,
@@ -1109,30 +1099,7 @@ export function useDeploymentConfig() {
             preparedContext.projectType,
             preparedContext.stackDef,
           ),
-          // Same hydration rule as framework: for an EXISTING project keep the
-          // SAVED runtime isolation so a config-save can't silently rewrite a
-          // chosen "docker" back to the "bare" default. resolvePreparedRuntimeConfig
-          // hydrates every OTHER options field from the project but not this one,
-          // so without this the wizard would re-send the default and clobber it.
-          //
-          // When the column is UNSET (legacy projects — 0021 added runtime_mode
-          // nullable with no backfill), default an existing project to "docker":
-          // the historical default runtime was the sandbox, so an un-chosen project
-          // must NOT be silently downgraded to Direct-on-host (bare) on save. Only
-          // brand-new deploys (no projectId) use the projectType-derived default.
-          runtimeMode:
-            projectId && (project?.runtimeMode === "bare" || project?.runtimeMode === "docker")
-              ? project.runtimeMode
-              : projectId
-                ? "docker"
-                : // Brand-new deploy: honor a declared runtime (openship.json) for a
-                  // single app; services/docker stay pinned to "docker" by normalize.
-                  response.runtimeMode &&
-                    preparedContext.projectType !== "services" &&
-                    preparedContext.projectType !== "docker"
-                  ? response.runtimeMode
-                  : normalizeRuntimeMode(preparedContext.projectType),
-          runtimeModeExplicit: !!projectId || !!response.runtimeMode,
+          runtimeMode: supportsBare && requestedRuntime === "bare" ? "bare" : DEFAULT_CONFIG.runtimeMode,
           packageManager: runtimeConfig.packageManager,
           buildImage: runtimeConfig.buildImage,
           runtimeVersion: project
@@ -1167,14 +1134,10 @@ export function useDeploymentConfig() {
             projectId ? (project?.resources?.production ?? project?.resources) : response.resources,
           ),
         },
-        resolvePreparedSingleModeDefaults(
-          preparedContext,
-          normalizeBuildStrategy,
-          normalizeRuntimeMode,
-        ),
+        resolvePreparedSingleModeDefaults(preparedContext, normalizeBuildStrategy),
       );
     },
-    [normalizeBuildStrategy, normalizePreparedConfig, normalizeRuntimeMode],
+    [normalizeBuildStrategy, normalizePreparedConfig],
   );
 
   // ── Prepare from GitHub repo ───────────────────────────────────────────────

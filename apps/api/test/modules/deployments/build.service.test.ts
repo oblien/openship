@@ -1,3 +1,4 @@
+import { env } from "@repo/platform/engine/config/index";
 import { composeSourceRevision } from "@repo/platform/engine/modules/deployments/compose-review";
 import { createConfigurationSecrets } from "@repo/db/configuration-secrets";
 import { createEncryption } from "@repo/db/encryption";
@@ -549,7 +550,7 @@ describe("resolveSnapshotTarget", () => {
 
   it("uses the durable project.serverId even when there is no active deployment", async () => {
     const t = await resolveSnapshotTarget(project({ serverId: "srv_1" }));
-    expect(t).toMatchObject({ deployTarget: "server", serverId: "srv_1" });
+    expect(t).toMatchObject({ deployTarget: "server", serverId: "srv_1", runtimeMode: "docker" });
     expect(repos.deployment.findById).not.toHaveBeenCalled();
   });
 
@@ -571,6 +572,39 @@ describe("resolveSnapshotTarget", () => {
     const t = await resolveSnapshotTarget(project({ workspaceId: "ws_1", serverId: "srv_1" }));
     expect(t.deployTarget).toBe("cloud");
     expect(t.serverId).toBe("srv_1");
+    expect(t.runtimeMode).toBe("docker");
+  });
+
+  it("only applies a native Bare installation's explicit runtime to its local workloads", async () => {
+    const mode = env.DEPLOY_MODE;
+    try {
+      env.DEPLOY_MODE = "bare";
+      vi.stubEnv("OPENSHIP_NATIVE", "false");
+      expect((await resolveSnapshotTarget(project())).runtimeMode).toBe("docker");
+      vi.stubEnv("OPENSHIP_NATIVE", "true");
+      vi.stubEnv("OPENSHIP_NATIVE_ALLOW_HOST_EXECUTION", "true");
+      expect((await resolveSnapshotTarget(project())).runtimeMode).toBe("bare");
+      expect((await resolveSnapshotTarget(project({ serverId: "srv_1" }))).runtimeMode).toBe("docker");
+    } finally {
+      env.DEPLOY_MODE = mode;
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps the saved runtime and respects explicit changes in either direction", async () => {
+    const saved = project({ serverId: "srv_1", runtimeMode: "bare" });
+    expect((await resolveSnapshotTarget(saved)).runtimeMode).toBe("bare");
+    expect((await resolveSnapshotTarget(saved, { runtimeMode: "docker" })).runtimeMode).toBe("docker");
+    expect((await resolveSnapshotTarget(project(), { runtimeMode: "bare" })).runtimeMode).toBe("bare");
+  });
+
+  it("keeps an existing Bare release when the project has no saved choice", async () => {
+    repos.deployment.findById.mockResolvedValue({
+      id: "dep_old", projectId: "project-1", organizationId: "org-1",
+      meta: { deployTarget: "server", serverId: "srv_1", runtimeMode: "bare" },
+    });
+    const target = await resolveSnapshotTarget(project({ activeDeploymentId: "dep_old" }));
+    expect(target).toMatchObject({ serverId: "srv_1", runtimeMode: "bare" });
   });
 
   it("lets an explicit override win over the durable binding", async () => {
@@ -598,6 +632,7 @@ describe("resolveSnapshotTarget", () => {
     const t = await resolveSnapshotTarget(project());
     expect(t.deployTarget).toBeUndefined();
     expect(t.serverId).toBeUndefined();
+    expect(t.runtimeMode).toBe("docker");
   });
   it("freezes the ready Kubernetes installation and replica intent, clearing a former Docker host", async () => {
     requireClusterDeploymentTarget.mockResolvedValue({ runtime: { id: "runtime-1" } });

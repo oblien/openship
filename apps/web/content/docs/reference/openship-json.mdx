@@ -176,7 +176,7 @@ setting. Openship Edge, TLS, routing and resource monitoring continue through th
     runtime: {
       type: '"bare" | "docker"',
       description:
-        'Runtime isolation for a single app. Services/docker projects are always "docker".',
+        'New apps default to "docker". Choose "bare" only for trusted workloads inside an isolated VM or sandbox. Compose and Docker image deployments require "docker".',
     },
     productionMode: {
       type: '"host" | "static" | "standalone"',

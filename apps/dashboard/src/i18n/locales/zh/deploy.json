@@ -334,9 +334,6 @@
     "buildLocal": "此机器",
     "buildRemote": "远程",
     "runtimeStatic": "Static · edge-served",
-    "runtimeSandboxed": "Sandboxed",
-    "runtimeDirectWarning": "Not sandboxed",
-    "runtimeDirectHint": "Runs directly on the host — not sandboxed.",
     "rollbackOne": "{count} 个版本",
     "rollbackOther": "{count} 个版本",
     "rollbackAuto": "回滚：自动",
@@ -369,15 +366,13 @@
   },
   "runtime": {
     "heading": "运行时",
-    "subtitle": "此应用在服务器上如何隔离",
-    "subtitleRam": "此应用如何隔离——{ram} GB 内存。",
+    "subtitle": "无论服务器规格如何，新应用都默认使用 Docker。",
     "recommended": "推荐",
-    "sandboxedLabel": "沙盒",
-    "sandboxedDesc": "隔离的容器——即使被攻破也无法触及主机。开销极小。",
-    "directLabel": "直接",
-    "directDesc": "直接在主机上运行。开销最低，但一旦被攻破将获得对主机的完全访问权限。",
-    "caveatLowRam": "我们在此建议使用“直接”，因为此服务器内存有限——沙盒会额外占用约 50–80 MB。如果你能腾出这些资源，沙盒仍然更安全。",
-    "caveat": "“直接”会让应用直接在主机上运行——一次漏洞利用即意味着对主机的完全访问权限。沙盒大约额外占用 1–2% 的 CPU 和几十 MB 的内存。对大多数应用而言，这个取舍并不难选。"
+    "dockerLabel": "Docker",
+    "dockerDesc": "在容器中运行应用。",
+    "bareLabel": "Bare",
+    "bareDesc": "直接在专用虚拟机或沙箱中运行应用。",
+    "caveat": "Bare 与主机共享文件系统和网络。仅当虚拟机或沙箱已提供隔离时，才可使用此模式运行可信代码。"
   },
   "mail": {
     "title": "部署 Webmail",

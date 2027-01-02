@@ -558,8 +558,6 @@
       "composePath": "Compose 文件",
       "startCommand": "启动命令",
       "staticNoServer": "静态（无服务器）",
-      "modeSandboxed": "沙盒化（容器）",
-      "modeDirect": "直接（主机进程）",
       "modeDefault": "默认（部署时解析）",
       "modeStatic": "无 — 以静态文件形式提供",
       "saved": "配置已保存。请部署以应用更改。",

@@ -13,7 +13,6 @@ import { ConfigDiagnostics } from "@/components/import-project/ConfigDiagnostics
 import { RepositoryBranchSelect } from "@/components/github/RepositoryBranchSelect";
 import { DeploymentSetup } from "./components/DeploymentSetup";
 import type { SetupView } from "./components/SetupLayout";
-import { useServerRuntimeSelection } from "./components/ServerRuntimePicker";
 import { decodeSlug } from "@/utils/repoSlug";
 import { useDeployment } from "@/context/DeploymentContext";
 import { usePlatform } from "@/context/PlatformContext";
@@ -154,11 +153,6 @@ const DeployRepository: React.FC = () => {
             buildStrategy: "server",
         }),
     }, !loading && savedTargetState !== "pending" && config.deployTarget !== "cluster" && !isProviderManagedRelease(config));
-
-    const runtimeSelection = useServerRuntimeSelection({
-        memoryMb: serverSelection.selected?.managed?.resources?.memoryMb,
-        enabled: !loading && !isRescanning && !state.isDeploying && savedTargetState !== "pending" && config.deployTarget !== "cluster" && !isProviderManagedRelease(config),
-    });
 
     // Cloud always builds in the cloud runtime. The full target step enforces
     // buildStrategy="server" for a cloud target while it's open; replicate just
@@ -390,7 +384,7 @@ const DeployRepository: React.FC = () => {
 
     return (
         <DeploymentSetup key={JSON.stringify([slug, projectId])}
-            serverSelection={serverSelection} runtimeSelection={runtimeSelection}
+            serverSelection={serverSelection}
             reviewDestination={reviewDestination} projectId={projectId}
             view={view} onViewChange={setView} configureFirst={configureFirst} />
     );
