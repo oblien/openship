@@ -608,8 +608,6 @@
       "composePath": "Compose File",
       "startCommand": "Start command",
       "staticNoServer": "Static (no server)",
-      "modeSandboxed": "Sandboxed (container)",
-      "modeDirect": "Direct (host process)",
       "modeDefault": "Default (resolved at deploy)",
       "modeStatic": "None — served as static files",
       "saved": "Configuration saved. Deploy to apply your changes.",

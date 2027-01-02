@@ -12,7 +12,6 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { ServerSelection } from "@/components/shared/ServerSelector";
 import { ProjectNameCard, SetupColumns, SetupViewSwitch, type SetupView } from "./SetupLayout";
 import { WizardSteps } from "@/components/ui/WizardSteps";
-import type { ServerRuntimeSelection } from "./ServerRuntimePicker";
 import { deploymentRoutingIssue } from "@/lib/deployment-dns";
 import { DeploymentDomains } from "./DeploymentDomains";
 import { RoutingDraftContext } from "@/components/domains/RoutingCustomDomain";
@@ -73,7 +72,6 @@ interface DeploymentSetupProps {
     view: SetupView;
     onViewChange: (next: SetupView) => void;
     serverSelection: ServerSelection;
-    runtimeSelection: ServerRuntimeSelection;
     reviewDestination?: ServerSelection;
     projectId?: string;
     configureFirst: boolean;
@@ -108,7 +106,7 @@ function AwsRouteNotice() {
 }
 
 export function DeploymentSetup({
-    serverSelection, runtimeSelection, reviewDestination, projectId, configureFirst, view, onViewChange,
+    serverSelection, reviewDestination, projectId, configureFirst, view, onViewChange,
 }: DeploymentSetupProps) {
     const { t } = useI18n();
     const { config, updateConfig, state, isRescanning } = useDeployment();
@@ -334,7 +332,6 @@ export function DeploymentSetup({
           <DeployTargetStep
             pricing={pricing}
             serverSelection={serverSelection}
-            runtimeSelection={runtimeSelection}
             guided={guided}
             sidebarHeader={sidebarHeader}
             onPendingChange={setDestinationPending}

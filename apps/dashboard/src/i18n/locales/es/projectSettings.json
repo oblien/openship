@@ -558,8 +558,6 @@
       "composePath": "Archivo Compose",
       "startCommand": "Comando de inicio",
       "staticNoServer": "Estático (sin servidor)",
-      "modeSandboxed": "En sandbox (contenedor)",
-      "modeDirect": "Directo (proceso del host)",
       "modeDefault": "Predeterminado (resuelto en el despliegue)",
       "modeStatic": "Ninguno: se sirve como archivos estáticos",
       "saved": "Configuración guardada. Despliega para aplicar los cambios.",

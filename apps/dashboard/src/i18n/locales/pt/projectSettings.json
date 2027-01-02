@@ -558,8 +558,6 @@
       "composePath": "Arquivo Compose",
       "startCommand": "Comando de arranque",
       "staticNoServer": "Estático (sem servidor)",
-      "modeSandboxed": "Isolado (contentor)",
-      "modeDirect": "Direto (processo do anfitrião)",
       "modeDefault": "Predefinido (resolvido na implementação)",
       "modeStatic": "Nenhum — servido como ficheiros estáticos",
       "saved": "Configuração salva. Implante para aplicar as alterações.",

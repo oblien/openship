@@ -558,8 +558,6 @@
       "composePath": "Fichier Compose",
       "startCommand": "Commande de démarrage",
       "staticNoServer": "Statique (sans serveur)",
-      "modeSandboxed": "En bac à sable (conteneur)",
-      "modeDirect": "Direct (processus hôte)",
       "modeDefault": "Par défaut (résolu au déploiement)",
       "modeStatic": "Aucun — servi en fichiers statiques",
       "saved": "Configuration enregistrée. Déployez pour appliquer vos modifications.",

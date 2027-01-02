@@ -112,9 +112,6 @@ const Sidebar: React.FC<SidebarProps> = ({
     router.push(`/projects/${config.projectId}?${params.toString()}`);
   }, [config.branch, config.projectId, router]);
 
-  // Runtime isolation (Direct/Sandbox) for self-hosted server apps is now an
-  // inline setting in the target step (ServerRuntimePicker) — config.runtimeMode
-  // already carries the choice, so deploy proceeds with no interruption.
   const doDeploy = useCallback(async (overrides?: { buildStrategy?: BuildStrategy }) => {
     const deploymentId = await startDeployment(overrides);
     if (deploymentId) {

@@ -33,10 +33,15 @@ SSH-based management does not mean an empty target machine.
 
 ## Container, host process, static site or worker
 
-- **Docker** packages application dependencies in a container and provides runtime isolation. Keep the
-  host and container runtime maintained, and restrict privileges and mounts.
-- **Bare runtime** runs a supported application as a host process. It shares the host environment;
-  supervision and available operations depend on the operating system and runtime.
+**Docker is the default for new applications**, including on small connected and managed servers.
+OpenShip keeps the runtime saved for an existing project. Installing the controller with
+`openship up --bare` has no effect on the runtime of an application deployed to a connected server.
+
+- **Docker** packages application dependencies in a container. Keep the host and container runtime
+  maintained, and restrict privileges and mounts.
+- **Bare** runs the application directly as a host process. Choose it explicitly for trusted code
+  inside a dedicated VM or sandbox that already isolates the workload. The process shares the
+  host filesystem and network, subject to the host account’s permissions.
 - **Static sites** publish built files. On supported self-hosted paths, OpenShip extracts the build into
   a retained release served by the edge, without keeping an application container running.
 - **Workers** run without requiring a public HTTP port. Their logs and resource settings remain part
@@ -47,6 +52,20 @@ SSH-based management does not mean an empty target machine.
 Kubernetes has its own application, database and shared-storage workflows. See
 [clusters and scaling](/docs/guides/mcp-clusters-and-scaling) for supported operations and prerequisites.
 Hosted Cloud does not expose customer-managed cluster administration.
+
+## When to choose Bare
+
+For example, a platform that provisions a fresh VM for each workload can use Bare to start the app
+inside that VM. The platform supplies the VM and its isolation. Choosing Bare creates no sandbox.
+On a server shared by independent projects, keep Docker selected.
+
+For a supported single app, choose **Bare** in the [deployment wizard](/docs/dashboard/deploy-wizard)
+or set `"runtime": "bare"` in [openship.json](/docs/reference/openship-json). The native SDK
+also lets the operator explicitly select the [local runtime](/docs/api/sdk/native).
+If Docker is unavailable, configure Docker on the target or choose another destination.
+
+Bare project backups use the app’s persistent storage. Backup hooks, custom commands and
+folder archives require a runtime that supports isolated execution.
 
 ## Build first, then hand off
 

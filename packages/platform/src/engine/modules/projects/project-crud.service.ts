@@ -909,12 +909,8 @@ function buildProductionProjectInput(
     readiness: data.readiness ?? null,
     isApp: data.isApp ?? false,
     appTemplateId: data.appTemplateId ?? null,
-    // Services / docker(-compose) projects can only run on the Docker runtime, so
-    // pin it at creation — same rule the deploy wizard applies via
-    // normalizeRuntimeMode. Without this the row's runtime_mode is null, the
-    // deploy resolves to "bare", and a compose deploy fails with "services are
-    // not supported on the bare runtime". Git apps/monorepos stay null (chosen at
-    // deploy time).
+    // Pin container-only sources. For other apps the deployment resolver
+    // applies a saved or explicit choice and otherwise defaults to Docker.
     runtimeMode:
       isReleaseImage || data.projectType === "services" || data.projectType === "docker"
         ? "docker"

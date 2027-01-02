@@ -608,8 +608,6 @@
       "composePath": "Compose dosyası",
       "startCommand": "Başlatma komutu",
       "staticNoServer": "Statik (sunucu yok)",
-      "modeSandboxed": "Korumalı Alan (konteyner)",
-      "modeDirect": "Doğrudan (ana makine süreci)",
       "modeDefault": "Varsayılan (dağıtımda çözümlenir)",
       "modeStatic": "Yok — statik dosya olarak sunulur",
       "saved": "Yapılandırma kaydedildi. Değişiklikleri uygulamak için dağıtım yapın.",

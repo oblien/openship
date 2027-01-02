@@ -68,7 +68,8 @@ try {
 }
 ```
 
-Bare builds run directly on the host. Use a trusted operator account with
+This example explicitly selects Bare for local execution inside an isolated VM or sandbox.
+Bare builds run directly on that host. Use a trusted operator account with
 `instanceAdmin: true` when creating its identity and explicitly enable
 `policy.allowHostExecution`. Existing identities keep their assigned role.
 Use isolated builds for code submitted by customers.

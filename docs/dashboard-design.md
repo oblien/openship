@@ -805,9 +805,10 @@ check retryable before starting the move.
   native database is selected. Connection errors must remain visible and allow retry.
 - Destination, runtime and resource choices share [OptionCard](../apps/dashboard/src/components/shared/OptionCard.tsx),
   including its selected border and radio marker. Do not introduce a separate switch style.
-  New single-app setups default to Direct on servers with less than 2 GiB RAM, using
-  purchased capacity when available and live monitoring otherwise. Preserve saved projects
-  and explicit source/user choices; Compose and image workloads keep their Docker runtime.
+  Default new applications to Docker regardless of server memory. Preserve saved
+  runtimes and explicit choices. Describe Bare as host execution inside an existing
+  dedicated VM or sandbox and show the isolation warning when selected.
+  Compose and image workloads require Docker.
 - Base grids on the available container width so expanded navigation does not squeeze fields.
   Routing cards use two columns when their controls fit comfortably and one column otherwise.
   For AWS deployments, show the included CloudFront address, DNS providers, and manual DNS

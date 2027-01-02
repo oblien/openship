@@ -1252,7 +1252,7 @@ export async function resolveRollbackContext(
  *       > undefined (host default, resolved later by the pipeline's resolver).
  *   - serverId: kept for connected servers and managed Cloud hosts. Direct
  *       Cloud/local targets discard stale server IDs from older snapshots.
- *   - runtimeMode: override > project.runtimeMode column > active-meta.
+ *   - runtimeMode: override > saved project > active release > explicit local SDK runtime > Docker.
  */
 export async function resolveSnapshotTarget(
   project: Project,
@@ -1306,11 +1306,14 @@ export async function resolveSnapshotTarget(
   if (deployTarget === "cloud" && (!project.workspaceId || !serverId))
     throw new AppError("Choose a managed server for this project before deploying", 409, "DEPLOYMENT_SERVER_REQUIRED");
 
-  const runtimeMode =
-    override?.runtimeMode ?? toRuntimeMode(project.runtimeMode) ?? activeMeta?.runtimeMode;
+  // A native SDK host explicitly selects its local executor. A controller's
+  // installation mode never selects Bare for a new application on another host.
+  const native = process.env.OPENSHIP_NATIVE === "true";
+  const local = deployTarget === "local" || (!deployTarget && !env.CLOUD_MODE && env.DEPLOY_MODE !== "cloud");
+  const runtimeMode = override?.runtimeMode ?? toRuntimeMode(project.runtimeMode) ??
+    activeMeta?.runtimeMode ?? (native && local && env.DEPLOY_MODE === "bare" ? "bare" : "docker");
 
-  if (process.env.OPENSHIP_NATIVE === "true" && process.env.OPENSHIP_NATIVE_ALLOW_HOST_EXECUTION !== "true") {
-    const local = deployTarget === "local" || (!deployTarget && !env.CLOUD_MODE && env.DEPLOY_MODE !== "cloud");
+  if (native && process.env.OPENSHIP_NATIVE_ALLOW_HOST_EXECUTION !== "true") {
     const server = serverId ? await requireOrgServer(serverId, project.organizationId) : null;
     const { isLocalHostRow } = await import("../../lib/box-org");
     if (local || (server && await isLocalHostRow(server)))

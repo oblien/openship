@@ -558,8 +558,6 @@
       "composePath": "Compose-Datei",
       "startCommand": "Startbefehl",
       "staticNoServer": "Statisch (kein Server)",
-      "modeSandboxed": "Sandbox (Container)",
-      "modeDirect": "Direkt (Host-Prozess)",
       "modeDefault": "Standard (beim Deploy aufgelöst)",
       "modeStatic": "Keine – als statische Dateien ausgeliefert",
       "saved": "Konfiguration gespeichert. Stelle die App bereit, um die Änderungen anzuwenden.",

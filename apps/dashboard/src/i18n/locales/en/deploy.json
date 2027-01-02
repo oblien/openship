@@ -329,9 +329,6 @@
     "deploy": "Deploy:",
     "static": "Static",
     "runtimeStatic": "Static · edge-served",
-    "runtimeSandboxed": "Sandboxed",
-    "runtimeDirectWarning": "Not sandboxed",
-    "runtimeDirectHint": "Runs directly on the host — not sandboxed.",
     "targetLocal": "This Machine",
     "targetServer": "My Server",
     "targetCloud": "OpenShip Cloud",
@@ -369,15 +366,13 @@
   },
   "runtime": {
     "heading": "Runtime",
-    "subtitle": "How it's isolated",
-    "subtitleRam": "How it's isolated · {ram} GB RAM",
+    "subtitle": "Docker is the default for new apps on all server sizes.",
     "recommended": "Recommended",
-    "sandboxedLabel": "Sandboxed",
-    "sandboxedDesc": "Isolated container. Tiny overhead.",
-    "directLabel": "Direct",
-    "directDesc": "Runs on the host. Lowest overhead.",
-    "caveatLowRam": "Limited RAM here — Sandboxed adds ~50–80 MB. Direct is lighter, Sandboxed is safer.",
-    "caveat": "Direct means full host access if compromised. Sandboxed adds ~1–2% CPU for real isolation."
+    "dockerLabel": "Docker",
+    "dockerDesc": "Run the app in a container.",
+    "bareLabel": "Bare",
+    "bareDesc": "Run directly inside a dedicated VM or sandbox.",
+    "caveat": "Bare shares the host’s filesystem and network. Only use it for trusted code when the VM or sandbox already provides isolation."
   },
   "serveMode": {
     "heading": "How it's served",

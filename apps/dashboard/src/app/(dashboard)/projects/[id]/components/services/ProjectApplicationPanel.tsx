@@ -77,8 +77,8 @@ export function ProjectApplicationPanel({
     workload === "static"
       ? t.projectSettings.build.runtime.modeStatic
       : projectData.runtimeMode === "bare"
-        ? t.projectSettings.build.runtime.modeDirect
-        : t.projectSettings.build.runtime.modeSandboxed;
+        ? t.deploy.runtime.bareLabel
+        : t.deploy.runtime.dockerLabel;
   const details = [
     [t.projectSettings.build.runtime.framework, projectData.framework],
     [t.projectSettings.build.runtime.runtimeIsolation, runtimeLabel],

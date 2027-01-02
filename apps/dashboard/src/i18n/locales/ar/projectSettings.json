@@ -558,8 +558,6 @@
       "composePath": "ملف Compose",
       "startCommand": "أمر البدء",
       "staticNoServer": "ثابت (بدون خادم)",
-      "modeSandboxed": "معزول (حاوية)",
-      "modeDirect": "مباشر (عملية على المضيف)",
       "modeDefault": "افتراضي (يُحدَّد عند النشر)",
       "modeStatic": "لا شيء — يُقدَّم كملفات ثابتة",
       "saved": "تم حفظ الإعدادات. انشر لتطبيق التغييرات.",

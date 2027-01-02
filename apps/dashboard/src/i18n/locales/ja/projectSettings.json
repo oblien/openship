@@ -558,8 +558,6 @@
       "composePath": "Compose ファイル",
       "startCommand": "起動コマンド",
       "staticNoServer": "静的（サーバーなし）",
-      "modeSandboxed": "サンドボックス化（コンテナ）",
-      "modeDirect": "ダイレクト（ホストプロセス）",
       "modeDefault": "デフォルト（デプロイ時に解決）",
       "modeStatic": "なし（静的ファイルとして配信）",
       "saved": "設定を保存しました。変更を適用するにはデプロイしてください。",

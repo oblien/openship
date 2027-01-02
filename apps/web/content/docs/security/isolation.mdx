@@ -69,6 +69,11 @@ See [resource settings](/docs/guides/sleep-mode-resources) and [Cloud spaces](/d
 
 ## How the runtimes compare
 
+Docker is the default for new applications. Use [Bare](/docs/architecture/runtime-model#when-to-choose-bare)
+only for trusted workloads inside a dedicated VM or an existing sandbox. Choose a host account
+with access limited to that workload. A project or organization boundary alone provides no
+process isolation.
+
 | Runtime | Boundary | Operational responsibility |
 | --- | --- | --- |
 | Docker / Compose | Containers and configured project networks on a shared host kernel. | Host patching, daemon access, mounts, network exposure, and limits. |

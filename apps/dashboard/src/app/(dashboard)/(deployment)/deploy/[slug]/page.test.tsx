@@ -117,7 +117,6 @@ vi.mock("@/lib/api/credentials", () => ({
 vi.mock("@/lib/api/dns", () => ({ dnsApi: { inspectRoute: async () => ({ records: [] }), listCredentialZones: async () => ({data: [{ id: "zone", name: "example.com", accountId: "1".repeat(32) }, { id: "foreign", name: "other.com", accountId: "2".repeat(32) }]}) } }));
 vi.mock("@/lib/api/settings", () => ({ settingsApi: { updateDeployDefaults: api.updateDeployDefaults } }));
 vi.mock("./components/ServerRuntimePicker", () => ({
-  useServerRuntimeSelection: () => ({}),
   default: () => null,
 }));
 vi.mock("./components/Sidebar", async (original) => {

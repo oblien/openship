@@ -1483,6 +1483,18 @@ describe("deploy branch detection", () => {
     });
   });
 
+  it.each([
+    [undefined, "docker"],
+    ["docker", "docker"],
+    ["bare", "bare"],
+  ] as const)("resolves a new app's declared runtime %s independently of memory", async (runtimeMode, expected) => {
+    api.folderScan.mockResolvedValueOnce({
+      ...scan("main"), serverId: "server-1", runtimeMode, resources: { memoryMb: 512 },
+    });
+    await act(async () => { await current.initializeFromUpload("runtime-test"); });
+    expect(current.config.runtimeMode).toBe(expected);
+  });
+
   it("uses detected folder commands, workload and destination in the deploy wizard", async () => {
     api.folderScan.mockResolvedValue({
       ...scan("main"),

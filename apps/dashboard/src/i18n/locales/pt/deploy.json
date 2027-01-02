@@ -334,9 +334,6 @@
     "buildLocal": "Esta máquina",
     "buildRemote": "Remoto",
     "runtimeStatic": "Static · edge-served",
-    "runtimeSandboxed": "Sandboxed",
-    "runtimeDirectWarning": "Not sandboxed",
-    "runtimeDirectHint": "Runs directly on the host — not sandboxed.",
     "rollbackOne": "{count} versão",
     "rollbackOther": "{count} versões",
     "rollbackAuto": "Rollback: automático",
@@ -369,15 +366,13 @@
   },
   "runtime": {
     "heading": "Runtime",
-    "subtitle": "Como este aplicativo é isolado no servidor",
-    "subtitleRam": "Como este aplicativo é isolado — {ram} GB de RAM.",
+    "subtitle": "O Docker é a opção padrão para novos aplicativos em servidores de qualquer tamanho.",
     "recommended": "Recomendado",
-    "sandboxedLabel": "Isolado",
-    "sandboxedDesc": "Contêiner isolado — um comprometimento não consegue alcançar o host. Sobrecarga mínima.",
-    "directLabel": "Direto",
-    "directDesc": "Roda diretamente no host. Menor sobrecarga, mas acesso total ao host se comprometido.",
-    "caveatLowRam": "Sugerimos Direto aqui porque este servidor tem RAM limitada — o modo Isolado adiciona ~50–80 MB. Se você puder dispor disso, o modo Isolado ainda é mais seguro.",
-    "caveat": "O modo Direto roda o aplicativo diretamente no host — uma exploração significa acesso total ao host. O modo Isolado adiciona talvez 1–2% de CPU e algumas dezenas de MB de RAM. Para a maioria dos aplicativos, o custo-benefício não é sequer próximo."
+    "dockerLabel": "Docker",
+    "dockerDesc": "Execute o aplicativo em um contêiner.",
+    "bareLabel": "Bare",
+    "bareDesc": "Execute diretamente em uma máquina virtual dedicada ou em uma sandbox.",
+    "caveat": "O Bare compartilha o sistema de arquivos e a rede do host. Use apenas com código confiável quando a máquina virtual ou a sandbox já oferecer isolamento."
   },
   "mail": {
     "title": "Implantar webmail",
