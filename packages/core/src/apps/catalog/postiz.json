@@ -67,8 +67,10 @@
       "service": "postiz",
       "title": "Create the administrator",
       "description": "Registers the first account through Postiz's own API. Postiz then closes registration, so nobody else can sign up.",
-      "command": "cd /app && node <<'OPENSHIP_JS'\nconst E = process.env;\nconst base = \"http://127.0.0.1:5000/api\";\nconst email = E.POSTIZ_ADMIN_EMAIL;\nconst password = E.POSTIZ_ADMIN_PASSWORD;\nconst call = (path, body) =>\n  fetch(base + path, { method: \"POST\", headers: { \"content-type\": \"application/json\" }, body: JSON.stringify(body) });\n(async () => {\n  let r = await call(\"/auth/login\", { provider: \"LOCAL\", email, password });\n  if (!r.ok) {\n    r = await call(\"/auth/register\", { provider: \"LOCAL\", email, password, company: \"Openship\" });\n    if (!r.ok) throw new Error(\"register failed (\" + r.status + \"): \" + (await r.text()).slice(0, 120));\n    r = await call(\"/auth/login\", { provider: \"LOCAL\", email, password });\n    if (!r.ok) throw new Error(\"sign-in after register failed (\" + r.status + \")\");\n  }\n  console.log(\"postiz administrator ready\");\n})().catch((x) => {\n  console.error(\"ERR:\", x.message);\n  process.exit(1);\n});\nOPENSHIP_JS",
+      "command": "set -e\ncd /app && node <<'OPENSHIP_JS'\nconst E = process.env;\nconst base = \"http://127.0.0.1:5000/api\";\nconst email = E.POSTIZ_ADMIN_EMAIL;\nconst password = E.POSTIZ_ADMIN_PASSWORD;\nconst call = (path, body) =>\n  fetch(base + path, { method: \"POST\", headers: { \"content-type\": \"application/json\" }, body: JSON.stringify(body) });\n(async () => {\n  let r = await call(\"/auth/login\", { provider: \"LOCAL\", email, password });\n  if (!r.ok) {\n    r = await call(\"/auth/register\", { provider: \"LOCAL\", email, password, company: \"Openship\" });\n    if (!r.ok) throw new Error(\"register failed (\" + r.status + \"): \" + (await r.text()).slice(0, 120));\n    r = await call(\"/auth/login\", { provider: \"LOCAL\", email, password });\n    if (!r.ok) throw new Error(\"sign-in after register failed (\" + r.status + \")\");\n  }\n  console.log(\"postiz administrator ready\");\n})().catch((x) => {\n  console.error(\"ERR:\", x.message);\n  process.exit(1);\n});\nOPENSHIP_JS\necho openship_setup=done",
       "capture": "postiz_admin_setup",
+      "capturePattern": "openship_setup=(done)",
+      "persistAs": { "key": "OPENSHIP_ADMIN_SETUP" },
       "once": true,
       "mustSucceed": true,
       "phase": "post-ready",
@@ -260,6 +262,7 @@
         "postiz_uploads:/uploads/"
       ],
       "environment": {
+        "POSTIZ_ADMIN_EMAIL": "admin@example.com",
         "MAIN_URL": "{{publicUrl:postiz}}",
         "FRONTEND_URL": "{{publicUrl:postiz}}",
         "NEXT_PUBLIC_BACKEND_URL": "{{publicUrl:postiz}}/api",
