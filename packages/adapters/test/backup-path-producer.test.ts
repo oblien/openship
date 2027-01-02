@@ -81,10 +81,11 @@ async function capture(
   paths: string[],
   codec: "zstd" | "gzip" | "none" = "zstd",
   extra: Record<string, unknown> = {},
+  source = service(),
 ) {
   const { cmds, executor } = recorder(codec);
   const out: Artifact[] = [];
-  for await (const a of PathArchiveProducer.produce(service(), executor, {
+  for await (const a of PathArchiveProducer.produce(source, executor, {
     paths,
     ...extra,
   } as never)) {
@@ -242,6 +243,16 @@ describe("the generated gate behaves as claimed under /bin/sh", () => {
     const run = await runCapture(missing);
     expect(run.status).toBe(66);
     expect(run.stderr.toString()).toContain("does not exist inside service web");
+  });
+
+  it("reports folder and service names literally, including punctuation", async () => {
+    const path = "/tmp/openship-missing/Team's 100% archive";
+    const name = "Reports $USD";
+    const { cmds } = await capture([path], "none", {}, service({ name }));
+    const result = spawnSync("/bin/sh", ["-c", scriptOf(cmds.at(-1)!)], { env: { ...process.env, USD: "dollars" } });
+    expect(result.status).toBe(66);
+    expect(result.stdout.length).toBe(0);
+    expect(result.stderr.toString()).toContain(path + " does not exist inside service " + name);
   });
 
   it("exits 67 on a folder that exists and is empty", async () => {
