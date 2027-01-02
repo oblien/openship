@@ -26,6 +26,9 @@ const IMAGE = "ghcr.io/oblien/openship-edge:1.2.3";
 const TAKEOVER: InstallerConfig = { edgePolicy: { mode: "takeover", stopTargets: [] } };
 
 interface BoxOpts {
+  listeners?: string;
+  desktop?: boolean;
+  busyCustomPort?: boolean;
   /** An edge container already present. */
   edgeContainer?: string;
   /** Image ref that container was created from. */
@@ -111,6 +114,11 @@ function box(opts: BoxOpts = {}) {
 
   const answer = async (cmd: string): Promise<string> => {
     commands.push(cmd);
+    if (cmd.includes("_openship-listeners.txt")) return opts.listeners ? `bind ${opts.listeners}` : "";
+    if (cmd.startsWith("uname -s && docker info")) return opts.desktop ? "Linux\nDocker Desktop" : "Linux\nDebian";
+    if (cmd.includes("openship-bind/http.inc") && opts.notListening) throw new Error("missing socket");
+    if (opts.busyCustomPort && cmd.includes("sport = :8080"))
+      return 'LISTEN 0 511 *:8080 *:* users:(("nginx",pid=555,fd=6))';
     if (cmd.includes("{{json .Swarm}}")) return '{"LocalNodeState":"inactive"}';
     if (opts.replacementPending && cmd.includes("--filter name='openship-edge-update-'")) return "openship-edge-update-fixture-next";
 
@@ -181,10 +189,10 @@ function box(opts: BoxOpts = {}) {
     // systemd unit. Without the cgroup→unit hop the stop target degrades to a raw
     // `kill`, which the master just respawns past.
     if (opts.hostOpenResty && unitUp) {
-      if (cmd.includes("sport = :80")) {
+      if (/sport = :80\b/.test(cmd)) {
         return 'LISTEN 0 511 *:80 *:* users:(("nginx",pid=555,fd=6))';
       }
-      if (cmd.includes("sport = :443")) {
+      if (/sport = :443\b/.test(cmd)) {
         return 'LISTEN 0 511 *:443 *:* users:(("nginx",pid=555,fd=8))';
       }
       if (cmd.includes("-p 555 -o args=")) {
@@ -367,6 +375,45 @@ describe("resolveEdgeContainerMounts", () => {
     const exec = vi.fn(async () => batchOutput(canonical.slice(0, 2)));
 
     await expect(resolveEdgeContainerMounts({ exec })).rejects.toThrow(/expected 4 paths/);
+  });
+});
+
+describe("custom Docker edge bindings", () => {
+  const listeners = "127.0.0.1:8080 127.0.0.1:8443";
+
+  it("leaves the public proxy running and verifies both configured sockets", async () => {
+    const { executor, commands, onLog } = box({ hostOpenResty: true, listeners });
+    const result = await ensureContainerEdge(executor, { onLog, image: IMAGE, config: TAKEOVER, verifyTimeoutMs: 0 });
+    expect(result.converted).toBe(false);
+    expect(commands.join("\n")).not.toMatch(/disable --now|sport = :(80|443)\b/);
+    expect(commands.find(c => c.startsWith("docker run"))).toContain(`openship-bind '${listeners}'`);
+    expect(commands.some(c => c.includes("0100007F:1F90") && c.includes("0100007F:20FB"))).toBe(true);
+  });
+
+  it("refuses takeover on a busy custom port even with an existing consent policy", async () => {
+    const { executor, commands, onLog } = box({ listeners, busyCustomPort: true });
+    await expect(ensureContainerEdge(executor, { onLog, image: IMAGE, config: TAKEOVER })).rejects.toThrow("8080");
+    expect(commands.join("\n")).not.toMatch(/docker run|docker rm|disable --now/);
+  });
+
+  it("fails before touching a VM-backed Docker host", async () => {
+    const { executor, commands, onLog } = box({ listeners, desktop: true });
+    await expect(ensureContainerEdge(executor, { onLog, image: IMAGE })).rejects.toThrow("native Linux");
+    expect(commands.join("\n")).not.toMatch(/docker run|docker rm|docker pull/);
+  });
+
+  it("blocks a repair after a lost host setting before removing the old container", async () => {
+    const { executor, commands, onLog } = box({
+      edgeContainer: "openship-edge", edgeStatus: "restarting",
+      identityLabels: { "io.openship.edge.listeners": listeners },
+    });
+    await expect(ensureContainerEdge(executor, { onLog, image: IMAGE })).rejects.toThrow("listener settings changed");
+    expect(commands.join("\n")).not.toMatch(/docker run|docker rm/);
+  });
+
+  it("cannot mistake a working public proxy for the configured edge", async () => {
+    const { executor, onLog } = box({ listeners, hostOpenResty: true, notListening: true });
+    await expect(ensureContainerEdge(executor, { onLog, image: IMAGE, verifyTimeoutMs: 0 })).rejects.toThrow("8443");
   });
 });
 

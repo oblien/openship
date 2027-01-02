@@ -653,6 +653,8 @@ ${edgeVolumeYaml("      ")}
     restart: unless-stopped
     logging: *default-logging
     network_mode: host
+    environment:
+      OPENSHIP_EDGE_LISTENERS_FROM_FILE: "1"
     depends_on:
       api: { condition: service_healthy }
       dashboard: { condition: service_healthy }

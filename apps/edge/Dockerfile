@@ -10,7 +10,7 @@
 # `docker exec`. Three dirs are SHARED VOLUMES (api writes, edge reads):
 #   • /usr/local/openresty/nginx/conf/sites-enabled  — managed vhosts
 #   • /etc/letsencrypt                                — issued certs
-# nginx.conf + the openship Lua are BAKED here (complete, no runtime edits), so
+# nginx.conf + the openship Lua are BAKED here (the default configuration), so
 # the api never installs OpenResty or Lua in docker mode.
 # ─────────────────────────────────────────────────────────────────────────────
 # OpenResty 1.31.9.1 includes upstream fixes for the November 2026 NGINX advisories.
@@ -50,7 +50,7 @@ COPY packages/adapters/src/infra/lua/ /usr/local/openresty/site/lualib/openship/
 COPY apps/api/assets/geoip/GeoLite2-Country.mmdb /usr/share/GeoIP/GeoLite2-Country.mmdb
 
 # Complete config: shared dicts, lua path, ACME/default catch-all, the loopback
-# management API, and the dynamic sites-enabled include. No runtime sed.
+# management API, and the dynamic sites-enabled include. Private listeners change only the two catch-alls.
 COPY apps/edge/nginx.conf /usr/local/openresty/nginx/conf/nginx.conf
 COPY apps/edge/real-ip-default.inc /usr/local/openresty/nginx/conf/real-ip-default.inc
 COPY apps/edge/setup-ipv6.sh /usr/local/openresty/nginx/conf/setup-ipv6.sh

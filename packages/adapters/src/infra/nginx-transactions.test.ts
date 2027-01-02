@@ -37,6 +37,7 @@ function provider() {
     certDir: join(root, "certs", "live"),
     challengeDir: join(root, "tokens"),
     executor: rootChecked(executor, "test: temporary filesystem with a simulated proxy"),
+    hostExecutor: new LocalExecutor(),
     pinPaths: true,
     containerEdge: true,
   });

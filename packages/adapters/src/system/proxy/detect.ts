@@ -38,8 +38,7 @@ import type {
   ImportedSite,
   ProxyKind,
 } from "../types";
-
-const EDGE_PORTS = [80, 443] as const;
+import { DEFAULT_EDGE_PORTS, listenerPort, readEdgeListeners } from "../../infra/edge-listeners";
 
 /** Thrown when a foreign owner holds 80/443 and no policy authorizes takeover. */
 export class EdgeConflictError extends AppError {
@@ -534,9 +533,11 @@ async function probeEdgePort(
   };
 }
 
-/** Detect and classify what owns ports 80/443. Read-only. */
+/** Detect and classify what owns the configured HTTP and HTTPS ports. Read-only. */
 export async function probeEdge(executor: CommandExecutor): Promise<EdgeStatus> {
-  const swarmPorts = await swarmEdgePorts(executor);
+  const bindings = await readEdgeListeners(executor);
+  const ports = bindings ? [listenerPort(bindings.http), listenerPort(bindings.https)] : DEFAULT_EDGE_PORTS;
+  const swarmPorts = await swarmEdgePorts(executor, ports);
   // ONE "ours" signal: a HEALTHY edge CONTAINER (the self-takeover lock).
   //
   // The health gate is load-bearing, not defensive: a crash-looping edge is still
@@ -549,7 +550,7 @@ export async function probeEdge(executor: CommandExecutor): Promise<EdgeStatus> 
   const containerRunning = Boolean(container) && !(await edgeIsBroken(executor, container!));
 
   const occupants: EdgeOccupant[] = [];
-  for (const port of EDGE_PORTS) {
+  for (const port of ports) {
     if (swarmPorts.has(port)) {
       occupants.push({
         port,
@@ -564,6 +565,11 @@ export async function probeEdge(executor: CommandExecutor): Promise<EdgeStatus> 
   }
 
   const foreign = occupants.filter((o) => !o.managedByOpenship);
+  if (bindings && foreign.length)
+    throw new AppError(
+      `Edge cannot bind configured port(s) ${foreign.map(o => o.port).join(", ")}. Choose unused ports. Existing services were left running.`,
+      409, "EDGE_LISTENER_CONFLICT",
+    );
 
   let classification: EdgeStatus["classification"];
   if (occupants.length === 0) classification = "free";
@@ -658,6 +664,8 @@ export async function freeEdgeTargets(
 ): Promise<EdgeFreeResult> {
   // Validate the whole batch before stopping its first owner. Fresh mesh inspection
   // also protects old/client-supplied policies that have no Swarm ownership marker.
+  if (await readEdgeListeners(executor))
+    throw new AppError("Custom edge listeners do not support taking over other services.", 409, "EDGE_LISTENER_CONFLICT");
   const swarmPorts = await swarmEdgePorts(executor);
   assertNoSwarmEdge({
     occupants: [...swarmPorts].map(([port, swarmService]) => ({
@@ -703,7 +711,7 @@ export async function freeEdgeTargets(
   // are what we were freeing.
   const named = [...new Set(targets.map((t) => t.port).filter((p): p is number => typeof p === "number"))];
   const stillBound: number[] = [];
-  for (const port of named.length ? named : [...EDGE_PORTS]) {
+  for (const port of named.length ? named : [...DEFAULT_EDGE_PORTS]) {
     const { free, checked } = await waitForPortFree(executor, port, {
       ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
     });

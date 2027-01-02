@@ -239,6 +239,10 @@ services:
     restart: unless-stopped
     logging: *default-logging
     network_mode: host
+    # Compose starts the stock image command. Use the same operator-owned
+    # listener file as the installer when bootstrapping a new host.
+    environment:
+      OPENSHIP_EDGE_LISTENERS_FROM_FILE: "1"
     volumes:
       - /var/lib/openship/edge/sites-enabled:/usr/local/openresty/nginx/conf/sites-enabled:z
       - /etc/letsencrypt:/etc/letsencrypt:z

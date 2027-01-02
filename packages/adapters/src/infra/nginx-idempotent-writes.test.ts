@@ -18,9 +18,10 @@ import { rootChecked } from "../system/privilege";
 import { makeTestCert } from "../system/proxy/test-certs";
 import { OPENRESTY_DEFAULT_PATHS } from "./openresty-lua";
 import { EDGE_CONTAINER_REAL_IP_CONF_NAME } from "./edge-real-ip";
+import { EDGE_LISTENER_FILE } from "./edge-listeners";
 import type { RouteConfig } from "../types";
 
-// Real files and renames; only the running edge is simulated, so every `exec` is a reload.
+// Real files and renames; the host reads listener files separately from the simulated edge reload.
 const DOMAIN = "shop.example.com";
 const route = (port = 3001): RouteConfig => ({
   domain: DOMAIN,
@@ -45,6 +46,7 @@ function provider() {
     certDir,
     challengeDir: join(root, "tokens"),
     executor: rootChecked(executor, "test: temporary filesystem with a simulated edge"),
+    hostExecutor: new LocalExecutor(),
     pinPaths: true,
     containerEdge: true,
   });
@@ -78,6 +80,25 @@ afterEach(async () => {
 });
 
 describe("unchanged edge writes", () => {
+  it("keeps the private route intact when the listener file no longer matches the running edge", async () => {
+    const file = join(sites, EDGE_LISTENER_FILE);
+    const binding = "127.0.0.1:8080 127.0.0.1:8443\n";
+    await writeFile(file, binding);
+    await writeFile(file + ".active", binding);
+    const nginx = provider();
+    await nginx.registerRoute(route());
+    const original = await readFile(confPath(), "utf8");
+    expect(original).toContain("include openship-bind/http.inc;");
+    expect(original).not.toMatch(/^\s*listen\s/m);
+    resetCounts();
+
+    await rm(file);
+    await expect(nginx.registerRoute(route(3002))).rejects.toThrow();
+    expect(writes).not.toHaveBeenCalled();
+    expect(reloads).not.toHaveBeenCalled();
+    expect(await readFile(confPath(), "utf8")).toBe(original);
+  });
+
   it("re-registering an unchanged route writes nothing and confirms the running config", async () => {
     const nginx = provider();
     await nginx.registerRoute(route());
