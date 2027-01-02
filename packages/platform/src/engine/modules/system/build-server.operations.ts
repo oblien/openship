@@ -150,10 +150,10 @@ export async function designateBuildServer(ctx: ExecutionContext, id: string) {
       )
         throw new AppError("Choose a remote SSH host.", 400, "INVALID_BUILD_SERVER");
       await assertUnused(id);
-      const { hostKey } = await verifyIdle(row, row.sshHostKey ?? undefined);
+      const { settings, hostKey } = await verifyIdle(row, row.sshHostKey ?? undefined);
       await admin(ctx, id);
       await assertUnused(id);
-      const updated = await repos.server.designateBuildServer(row, ctx.userId, hostKey);
+      const updated = await repos.server.designateBuildServer(row, ctx.userId, hostKey, settings);
       await invalidateRemovedServer(ctx.organizationId, id);
       audit.recordAsync(operationAuditContext(ctx), {
         eventType: "server:write",

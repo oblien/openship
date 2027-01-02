@@ -90,15 +90,14 @@ echo idle`);
       } else {
         // Inspection must never trigger worker image delivery or bootstrap.
         status.reason = "worker";
-        const image = await run(
-          "docker image inspect --format '{{json .Config}}' " +
-            shellQuote(resolveBuildKitImage()) +
-            " 2>/dev/null || true",
-        );
-        if (image.trim()) {
-          status.buildKit = isProtectedBuildKitConfig(JSON.parse(image));
-          if (status.buildKit) status.reason = null;
-        }
+        const image = await run(`if config=$(docker image inspect --format '{{json .Config}}' ${shellQuote(resolveBuildKitImage())} 2>&1); then
+  printf '%s' "$config"
+else
+  case "$config" in *"No such image:"*|*"No such object:"*) echo missing ;; *) exit 1 ;; esac
+fi`);
+        // The first build delivers the worker. Only an absent image can defer verification.
+        status.buildKit = image.trim() === "missing" ? null : isProtectedBuildKitConfig(JSON.parse(image));
+        if (status.buildKit !== false) status.reason = null;
       }
     }
   }

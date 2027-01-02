@@ -210,11 +210,20 @@ export function createServerRepo(db: Database) {
       });
     },
 
-    designateBuildServer(server: Server, userId: string, sshHostKey: string) {
+    designateBuildServer(
+      server: Server, userId: string, sshHostKey: string,
+      verified: { sshHost: string; sshPort: number; sshUser: string },
+    ) {
       return db.transaction(async tx => {
         await lockIdleServer(tx, server, userId);
         const [updated] = await tx.update(servers)
-          .set({ purpose: "build_only", sshHostKey, updatedAt: new Date() })
+          .set({
+            purpose: "build_only", sshHostKey, updatedAt: new Date(),
+            sshHost: verified.sshHost, sshPort: verified.sshPort, sshUser: verified.sshUser,
+            sshPassword: server.sshAuthMethod === "password" ? server.sshPassword : null,
+            sshPrivateKey: server.sshAuthMethod === "key" ? server.sshPrivateKey : null,
+            sshKeyPassphrase: server.sshAuthMethod === "key" ? server.sshKeyPassphrase : null,
+          })
           .where(and(eq(servers.id, server.id), eq(servers.purpose, "deployment"))).returning();
         if (!updated) throw new AppError("Server cannot be converted", 409, "SERVER_CHANGED");
         return updated;

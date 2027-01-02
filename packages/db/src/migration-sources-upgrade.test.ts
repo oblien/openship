@@ -71,11 +71,14 @@ it("upgrades existing SSH/managed projects and migration history without changin
   await expect(client.query("UPDATE servers SET purpose = 'deployment' WHERE id = $1", [builder.id])).rejects.toThrow("role transition");
   await client.exec(`INSERT INTO "user" (id,name,email) VALUES ('admin','Owner','test@example.org');
     INSERT INTO member (id,organization_id,user_id,role) VALUES ('m','org','admin','owner');`);
-  const host = await inventory.create({ ...data, purpose: "deployment" });
+  const host = await inventory.create({ ...data, purpose: "deployment", sshPort: null, sshUser: null,
+    sshHost: " 192.168.1.2 ", sshPrivateKey: "" });
+  const verified = { sshHost: data.sshHost, sshPort: 22, sshUser: "root" };
   await client.query("UPDATE project SET server_id = $1 WHERE id = 'project-ssh'", [host.id]);
-  await expect(inventory.designateBuildServer(host, "admin", "key")).rejects.toMatchObject({ code: "BUILD_SERVER_BUSY" });
+  await expect(inventory.designateBuildServer(host, "admin", "key", verified)).rejects.toMatchObject({ code: "BUILD_SERVER_BUSY" });
   await client.exec("UPDATE project SET server_id = 'ssh' WHERE id = 'project-ssh'");
-  const converted = await inventory.designateBuildServer(host, "admin", "key");
+  const converted = await inventory.designateBuildServer(host, "admin", "key", verified);
+  expect(converted).toMatchObject({ ...verified, sshPrivateKey: null, sshPassword: data.sshPassword });
   await expect(inventory.update(host.id, { sshHost: "elsewhere" })).rejects.toMatchObject({ code: "SERVER_CHANGED" });
   await expect(inventory.delete(host.id)).rejects.toMatchObject({ code: "SERVER_CHANGED" });
   await inventory.updateBuildBudget(host.id, "org", "admin", 2 ** 30);
