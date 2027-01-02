@@ -20,6 +20,7 @@ import { Switch } from "@/components/ui/Switch";
 import { getApiErrorMessage, projectsApi } from "@/lib/api";
 import type { Service } from "@/lib/api/services";
 import type { TopologyProject } from "./model";
+import { canPlaceProject } from "@/components/migration/project-placement";
 import { TopologyClusterScaling } from "./TopologyClusterScaling";
 import type { ProjectCluster } from "@repo/contracts";
 
@@ -78,11 +79,7 @@ export function TopologyScaling({
   }, [project.id, service?.id, revision]);
 
   const duplicateLabel = service ? "Duplicate service" : "Duplicate environment";
-  const canPlace =
-    (project.deployTarget === "server" || project.deployTarget === "cloud") &&
-    !!project.serverId &&
-    project.appTemplateId !== "openship" &&
-    !!project.activeDeploymentId;
+  const canPlace = canPlaceProject(project);
   const databaseService =
     !!service && clusterWorkloadNeedsOperator(service.framework, service.image);
   const staticApplication =

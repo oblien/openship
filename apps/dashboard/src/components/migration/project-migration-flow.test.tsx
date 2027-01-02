@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectMigrationCard } from "./ProjectMigrationCard";
@@ -21,18 +21,19 @@ vi.mock("@/context/ModalContext", () => ({
   useModal: () => ({ showModal: h.modal, hideModal: h.hide }),
 }));
 vi.mock("@/components/shared/ServerSelector", () => ({
-  default: ({ excludeIds, onSelect, disabled, value }: any) => (
-    <div>
+  default: ({ excludeIds, onSelect, disabled, value, onReadyChange }: any) => {
+    useEffect(() => onReadyChange(!!value), [value, onReadyChange]);
+    return <div>
       <span data-target>{value ?? "No target"}</span>
       {["source", "other"]
         .filter((id) => !excludeIds.includes(id))
         .map((id) => (
-          <button key={id} disabled={disabled} onClick={() => onSelect({ id, name: id })}>
+          <button key={id} disabled={disabled} onClick={() => onSelect({ id, name: id, raw: { managed: { id } } })}>
             {id}
           </button>
         ))}
-    </div>
-  ),
+    </div>;
+  },
 }));
 let host: HTMLDivElement, root: Root;
 const services = [
@@ -88,6 +89,23 @@ const click = async (node: HTMLElement) => {
 const review = () => h.modal.mock.calls.at(-1)![0];
 
 describe("duplicate selection, review, submission and recovery", () => {
+  it("reviews a whole-project move between plans and opens the shared run", async () => {
+    await render({ fixedIntent: "move", sourceIsCloud: true });
+    expect(button("source")).toBeUndefined();
+    expect(host.textContent).toContain("Both subscriptions stay active");
+    expect(button("Migrate").disabled).toBe(true);
+    await click(button("other"));
+    expect(host.querySelector('button[aria-label="Transfer"]')).toBeNull();
+    await click(button("Migrate"));
+    expect(review().message).toContain("Both subscriptions stay active");
+    expect(review().message).not.toContain("DNS still points");
+    expect(h.start).not.toHaveBeenCalled();
+    await act(async () => review().buttons[1].onClick());
+    expect(h.start).toHaveBeenCalledExactlyOnceWith({
+      projectId: "project", targetServerId: "other", intent: "move", transferMode: "auto",
+    });
+    expect(h.started).toHaveBeenCalledExactlyOnceWith("copy-run");
+  });
   it("reviews a same-server scoped copy, then opens the durable run", async () => {
     await render();
     await click(button("source"));

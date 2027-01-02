@@ -26,6 +26,7 @@ type Props = {
   projectName: string;
   sourceServerId: string;
   sourceServerName?: string | null;
+  sourceIsCloud?: boolean;
   onStarted: (runId: string) => void;
   fixedIntent?: "move" | "copy";
   initialServiceNames?: string[];
@@ -41,6 +42,7 @@ function MigrationForm({
   projectName,
   sourceServerId,
   sourceServerName,
+  sourceIsCloud = false,
   onStarted,
   fixedIntent,
   initialServiceNames,
@@ -50,11 +52,14 @@ function MigrationForm({
   const { showToast } = useToast();
   const { showModal, hideModal } = useModal();
   const [target, setTarget] = useState<ServerOption | null>(null);
+  const [targetReady, setTargetReady] = useState(false);
+  const betweenPlans = sourceIsCloud && (!target || !!target.raw?.managed);
   const [chosenIntent, setIntent] = useState<"move" | "copy">("move");
   const intent = fixedIntent ?? chosenIntent;
   const [transferChoice, setTransferChoice] = useState<MigrationTransferChoice>("");
   const crossServer = !!target && target.id !== sourceServerId;
-  const transferMode = crossServer ? transferChoice : "";
+  // A saved SSH relay preference only applies to connected servers.
+  const transferMode = !crossServer ? "" : betweenPlans ? "auto" : transferChoice;
   const [copyName, setCopyName] = useState(`${projectName}-copy`);
   const [services, setServices] = useState<Array<{
     name: string;
@@ -124,7 +129,7 @@ function MigrationForm({
   const selectionValid = validMigrationServiceScope(scoped, serviceNames);
   const scopeValid = services !== null && selectionValid && !missingDependencies.length;
   const valid =
-    !!target &&
+    !!target && targetReady &&
     (intent === "copy"
       ? scopeValid && !servicesError && !!copyName.trim()
       : target.id !== sourceServerId);
@@ -177,7 +182,7 @@ function MigrationForm({
           ? [scopeForRequest?.join(", "), mg.downtimeNoteCopy, mg.copyNoDomainsNote]
               .filter(Boolean)
               .join(" · ")
-          : [mg.confirmSubtitle, mg.downtimeNote, mg.dnsNote].join(" "),
+          : [mg.confirmSubtitle, mg.downtimeNote, betweenPlans ? mg.planNote : mg.dnsNote].join(" "),
       icon: intent === "copy" ? "copy" : "warning",
       maxWidth: "560px",
       onClose: () => requestAnimationFrame(() => action.current?.focus()),
@@ -192,6 +197,7 @@ function MigrationForm({
     });
   }, [
     target,
+    betweenPlans,
     valid,
     intent,
     projectName,
@@ -223,12 +229,12 @@ function MigrationForm({
         />
       )}
       <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-        {intent === "move" ? mg.intentMoveHint : mg.intentCopyHint}
+        {intent === "copy" ? mg.intentCopyHint : betweenPlans ? mg.planNote : mg.intentMoveHint}
       </p>
       <div className="grid items-start gap-5 @2xl/migration:grid-cols-2">
         <section className="min-w-0 space-y-3 rounded-2xl bg-muted/35 p-4">
           <div className="flex items-center gap-3">
-            <UiIcon name="server" className="size-5 shrink-0 text-muted-foreground" />
+            <UiIcon name={sourceIsCloud ? "cloud" : "server"} className="size-5 shrink-0 text-muted-foreground" />
             <p className="min-w-0 truncate text-sm font-medium">
               <span className="me-2 text-muted-foreground">{mg.fromLabel}</span>
               {sourceServerName || mg.currentServer}
@@ -349,12 +355,14 @@ function MigrationForm({
             <ServerSelector
               compact
               forDeployment
+              migrationTarget
+              onReadyChange={setTargetReady}
               requiredCapability="exec"
               disabled={busy}
               value={target?.id ?? null}
               onSelect={setTarget}
               excludeIds={intent === "move" ? [sourceServerId] : []}
-              emptyHint={intent === "move" ? mg.noOtherServers : undefined}
+              emptyHint={intent === "move" ? (sourceIsCloud ? mg.noOtherPlans : mg.noOtherServers) : undefined}
             />
           </div>
           {intent === "copy" && (
@@ -374,7 +382,7 @@ function MigrationForm({
               )}
             </>
           )}
-          {crossServer && (
+          {crossServer && !betweenPlans && (
             <MigrationTransferSelect
               value={transferChoice}
               onChange={setTransferChoice}

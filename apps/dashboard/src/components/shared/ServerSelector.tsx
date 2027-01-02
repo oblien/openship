@@ -48,6 +48,8 @@ export interface ServerSelectorProps {
   requiredCapability?: keyof NonNullable<ServerDetail["capabilities"]>;
   /** Cloud import sources use this same picker with a restricted inventory. */
   migrationSource?: boolean;
+  /** Moves need a specific, usable destination before the source can be stopped. */
+  migrationTarget?: boolean;
   /**
    * The deployment has a service that asks for a GPU. GPU servers are listed (and auto-selected)
    * first; no server is hidden, because a manual mark and the deploy-time warning are how the
@@ -94,6 +96,7 @@ export function useServerSelection({
   forDeployment = false,
   requiredCapability,
   migrationSource = false,
+  migrationTarget = false,
   needsGpu = false,
   selfHostedOnly = false,
   destinationKind,
@@ -101,7 +104,8 @@ export function useServerSelection({
   const { selfHosted, deployMode } = usePlatform();
   const restrictedSource = migrationSource && !selfHosted;
   const connectedOnly = selfHostedOnly || requiredCapability === "ssh" || restrictedSource || destinationKind === "server";
-  const requiresExplicitChoice = forDeployment && destinationKind === "server";
+  const managedOnly = destinationKind === "cloud" || (migrationTarget && !selfHosted);
+  const requiresExplicitChoice = migrationTarget || (forDeployment && destinationKind === "server");
   const shouldUseSavedDefault = useSavedDefault && !requiresExplicitChoice;
   const { data, loading: destinationsLoading, error, refresh, contextKey, resourceKey } = useServerDestinations(enabled && !readOnly, restrictedSource ? "migration-source" : "deployment");
   const [linking, setLinking] = useState(false);
@@ -116,7 +120,7 @@ export function useServerSelection({
   const openAddServer = useAddServerModal({
     connectedOnly,
     migrationSource: restrictedSource,
-    initialMode: destinationKind === "server" ? "connected" : destinationKind === "cloud" ? "managed" : undefined,
+    initialMode: destinationKind === "server" ? "connected" : managedOnly ? "managed" : undefined,
   });
   const requestedId = value === undefined ? internalId : value;
   const selectedId = data?.servers.find(server => matchesServer(server, requestedId))?.id ?? requestedId;
@@ -174,22 +178,28 @@ export function useServerSelection({
     return () => { active = false; };
   }, [enabled, readOnly, shouldUseSavedDefault, contextKey]);
 
-  const rows = sortForGpu(data?.servers ?? [], needsGpu).filter((server) => {
-    if (destinationKind === "cloud" && !server.managed) return false;
+  function isEligible(server: ServerInfo) {
+    if (managedOnly && !server.managed) return false;
     if (destinationKind === "server" && server.managed) return false;
     if (selfHostedOnly && server.managed) return false;
     if (!restrictedSource && requiredCapability && !server.capabilities?.[requiredCapability]) return false;
-    if (excludeIds?.includes(server.id)) return false;
+    if (excludeIds?.some(id => matchesServer(server, id))) return false;
     if (!server.managed) return true;
+    if (migrationTarget) {
+      const { state, connectionIssue, operation } = server.managed;
+      return !connectionIssue && !["needs_plan", "deleting", "failed", "unreachable", "stopping"].includes(state) &&
+        !(operation?.kind === "resize" && operation.status !== "succeeded");
+    }
     return (
       server.id === selectedId ||
       !forDeployment ||
       server.managed.state !== "deleting"
     );
-  });
+  }
+  const rows = sortForGpu(data?.servers ?? [], needsGpu).filter(isEligible);
   const ids = rows.map((row) => row.id).join(",");
   const automaticCloud =
-    destinationKind !== "server" && !selfHostedOnly && !selfHosted && forDeployment &&
+    !migrationTarget && destinationKind !== "server" && !selfHostedOnly && !selfHosted && forDeployment &&
     (destinationKind === "cloud" ? rows.length === 0 : data?.servers.length === 0) && !selectedId;
   useEffect(() => {
     // Reopening the selector can reveal a space created by the last upload.
@@ -236,7 +246,7 @@ export function useServerSelection({
     const owner = resourceKey;
     openAddServer((server) => {
       if (selectionContext.current !== owner) return;
-      if ((!restrictedSource && requiredCapability && !server.capabilities?.[requiredCapability]) || excludeIds?.includes(server.id)) {
+      if (!isEligible(server)) {
         refresh();
         return;
       }
@@ -387,5 +397,5 @@ export function ServerSelectorView({
 /** Standalone forms use the same selection state and view. */
 export default function ServerSelector(props: ServerSelectorProps) {
   const selection = useServerSelection(props);
-  return <ServerSelectorView selection={selection} label={props.label} compact={props.compact} emptyHint={props.emptyHint} />;
+  return <ServerSelectorView selection={selection} deploymentReview={props.migrationTarget} label={props.label} compact={props.compact} emptyHint={props.emptyHint} />;
 }

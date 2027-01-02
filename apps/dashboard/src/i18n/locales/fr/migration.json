@@ -243,6 +243,7 @@
   "run": {
     "title": "Migration de votre stack",
     "queued": "En file d'attente…",
+    "preparingMove": "Préparation de la destination…",
     "adopting": "Création du projet OpenShip…",
     "moving_data": "Transfert des données de volume vers la cible…",
     "deploying": "Déploiement sur le serveur cible…",

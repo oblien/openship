@@ -3,7 +3,7 @@ import { posix } from "node:path";
 import { AppError, formatVolumeMount, isHostPathSource, parseVolumeMount } from "@repo/core";
 import { cloudDockerProjectPaths, ensureScopedVolumeName, scopedVolumeName } from "@repo/adapters";
 import { repos } from "@repo/db";
-import { isMovableBind } from "./migration-preflight";
+import { canonicalMigrationPath, isMovableBind } from "./migration-preflight";
 import type { DiscoveredVolumeMount } from "./docker-reconcile";
 
 /** One destination map for both direct and streamed copies, and their resume
@@ -58,6 +58,25 @@ export function clonedVolumeMountWrites(
     if (changed) writes.push({ id: service.id, name: service.name, volumes, mappings });
   }
   return writes;
+}
+
+/** An owned move keeps all service rows. A missing source cannot be treated as
+ * a new repo service or its storage would silently start empty on the target. */
+export function assertProjectMoveStorage(
+  services: readonly { name: string; volumes?: readonly string[] | null }[],
+  liveMounts: ReadonlyMap<string, DiscoveredVolumeMount[]>,
+) {
+  for (const service of services) {
+    if (!service.volumes?.length) continue;
+    // Docker resolves relative binds and namespaces volume names. Compare the
+    // mount points inside the container, which stay stable across hosts.
+    const targets = new Set(liveMounts.get(service.name)
+      ?.filter(mount => mount.source)
+      .map(mount => canonicalMigrationPath(mount.target)));
+    if (service.volumes.some(spec => !targets.has(canonicalMigrationPath(parseVolumeMount(spec).target)))) {
+      throw new Error(`Cannot move ${service.name}: a configured mount is missing from the source. Verify its container and storage before moving the project.`);
+    }
+  }
 }
 
 /** Persist the same mount names the transfer writes before a managed deploy

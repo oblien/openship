@@ -538,18 +538,18 @@ export async function loadProjectMoveWorkload(
       .map((mount) => mount.source)
       .filter(Boolean),
   );
-  if (input.intent === "copy" && sources.size) {
+  if (sources.size) {
     // A cheap container listing exposes mounts without rescanning other
-    // projects' configuration or secrets. External writers cannot be stopped
-    // as part of this project's operation, so refuse before creating the copy.
+    // projects' configuration or secrets. Only selected containers will be
+    // stopped, so a writer missed during discovery must also block the move.
     const source = await createServerDockerRuntime(project.serverId, input.organizationId);
     try {
-      const owned = new Set(ourContainerIds);
+      const selected = new Set(workload.chosen.map(service => service.containerId));
       const containers = await source.docker.listContainers();
       if (
         containers.some(
           (container) =>
-            !owned.has(container.Id) &&
+            !selected.has(container.Id) &&
             container.Mounts?.some(
               (mount) => mount.RW !== false && sources.has(mount.Name || mount.Source),
             ),
@@ -557,7 +557,7 @@ export async function loadProjectMoveWorkload(
       ) {
         throw new ProjectMoveRefused(
           "shared_data",
-          "Other running containers outside this project write to its storage. Stop those writers before duplicating so the snapshot stays consistent. No containers have been stopped.",
+          "Running containers outside this project's selection write to its storage. Stop those writers before moving or copying the project. No containers have been stopped.",
         );
       }
     } finally {

@@ -17,6 +17,7 @@ import { repos } from "@repo/db";
 import { mintPatToken } from "@repo/platform/engine/lib/pat";
 import { decryptSecretField, encryptSecretField } from "@repo/platform/engine/lib/credential-encryption";
 import { buildSshConfig } from "@repo/platform/engine/lib/ssh-manager";
+import { migrationOrchestrator } from "@repo/platform/engine/modules/migration/migration.orchestrator";
 import { migrationRoutes } from "../../../src/modules/migration/migration.routes";
 import { handleApiError } from "../../../src/middleware/error-handler";
 import { seedOrg, seedProject, type SeededOrg } from "../../helpers/seed";
@@ -92,6 +93,45 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("Cloud migration HTTP boundaries", () => {
+  it("requires the project and both Cloud plans to be writable in the same organization", async () => {
+    const owner = await seedOrg();
+    async function plan(org: SeededOrg, name: string) {
+      const workspace = await repos.cloudWorkspace.create({ organizationId: org.organizationId, name });
+      return (await repos.server.findByWorkspace(workspace.id, org.organizationId))!;
+    }
+    const source = await plan(owner, "Source");
+    const target = await plan(owner, "Destination");
+    const foreign = await plan(await seedOrg(), "Other organization");
+    const project = await seedProject(owner.organizationId, { serverId: source.id });
+    const begin = vi.spyOn(migrationOrchestrator, "begin").mockResolvedValue({
+      migrationId: "mig_test", confirmationToken: "fixture-confirmation",
+    });
+    const move = (auth: string, targetServerId = target.id) => request("POST", "/project", auth, {
+      projectId: project.id, targetServerId, intent: "move", transferMode: "auto",
+    });
+    const auth = await token(owner);
+    expect((await move(auth, foreign.id)).status).toBe(404);
+    expect((await move(auth, source.id)).status).toBe(400);
+    const grants: Grants = [
+      { resourceType: "server", resourceId: "*", permissions: ["read", "write"] },
+      { resourceType: "project", resourceId: project.id, permissions: ["read", "write"] },
+    ];
+    for (const id of [source.id, target.id]) {
+      const scoped = await token(owner, [...grants, { resourceType: "server", resourceId: id, permissions: ["read"] }]);
+      expect((await move(scoped)).status).toBe(404);
+    }
+    const serversOnly = await token(owner, grants.slice(0, 1));
+    expect((await move(serversOnly)).status).toBe(404);
+    expect(begin).not.toHaveBeenCalled();
+    const allowed = await move(await token(owner, grants));
+    expect(allowed.status, JSON.stringify(allowed.body)).toBe(200);
+    expect(begin).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      organizationId: owner.organizationId, sourceServerId: source.id, targetServerId: target.id,
+      projectMove: expect.objectContaining({ projectId: project.id, intent: "move" }),
+      killOriginals: false,
+    }));
+  });
+
   it("requires authentication before source operations or scanning", async () => {
     for (const [method, path, body] of [["GET", "/sources"], ["POST", "/sources", input],
       ["POST", "/sources/test", input], ["POST", "/scan", { serverId: "unknown" }]] as const) {

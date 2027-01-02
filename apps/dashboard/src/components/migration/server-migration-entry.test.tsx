@@ -285,6 +285,31 @@ it("opens shared billing recovery and retries the same import after admission fa
   });
 });
 
+it("describes a move of an existing project without prompting to recreate its domains", async () => {
+  useCloud();
+  const run = {
+    id: "run", mode: "project_move", projectName: "Storefront", projectId: "shop",
+    sourceServerId: "original", targetServerId: "managed", confirmationToken: "this-run-only",
+  };
+  h.getMigration.mockResolvedValue({ run: { ...run, status: "awaiting_cutover" } });
+  h.confirmCutover.mockImplementationOnce(async () => {
+    h.getMigration.mockResolvedValue({ run: { ...run, status: "succeeded" } });
+    return { success: true };
+  });
+  await act(async () => root.render(
+    <ServerMigrationWizard isOpen origin="project" initialRunId="run" onClose={vi.fn()} />,
+  ));
+  expect(document.body.textContent).toContain("Storefront");
+  expect(document.body.textContent).toContain("Preparing the destination");
+  expect(document.body.textContent).not.toContain("Creating the OpenShip project");
+  expect(document.body.textContent).not.toContain("Inspect this server");
+  const keep = Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Keep originals");
+  await act(async () => keep!.click());
+  expect(document.body.textContent).toContain("Open project");
+  expect(document.body.textContent).not.toContain("Add domains");
+  expect(document.body.textContent).not.toContain("Your services are private");
+});
+
 it("uses the reopened run's cutover token without a server prop or a second active-run lookup", async () => {
   useCloud();
   h.getMigration.mockResolvedValue({

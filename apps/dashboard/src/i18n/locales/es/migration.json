@@ -306,6 +306,7 @@
     "routeHint": "Tus servicios siguen siendo privados hasta configurar rutas. Añade o revisa sus dominios en la pestaña Dominios del proyecto.",
     "title": "Migrando tu stack",
     "queued": "En cola…",
+    "preparingMove": "Preparando el destino…",
     "adopting": "Creando el proyecto OpenShip…",
     "moving_data": "Moviendo datos de volúmenes al destino…",
     "deploying": "Desplegando en el servidor de destino…",
