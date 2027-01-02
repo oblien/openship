@@ -69,6 +69,7 @@
         "openproject_assets:/var/openproject/assets"
       ],
       "environment": {
+        "OPENPROJECT_SEED_ADMIN_USER_MAIL": "admin@example.com",
         "PUBLIC_URL": "{{publicUrl:openproject}}",
         "DATABASE_URL": "postgres://openproject:{{config:DB_PASSWORD}}@openproject-db:5432/openproject",
         "OPENPROJECT_SEED_ADMIN_USER_NAME": "OpenProject Admin",
