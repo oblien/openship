@@ -76,10 +76,11 @@ export class BareBackupExecutor implements BackupExecutor {
     const source = requireCaptureSource(await this.listSources(service), sourceId, service.name, opts?.expectedSource);
     await this.assertSource(service, source.source);
     const excludeArgs = (opts?.exclude ?? []).map((p) => `--exclude=${shellQuote(p)}`).join(" ");
-    const tarCmd = `tar ${compression === "gzip" ? "-cz" : "-c"} -C ${shellQuote(source.source)} ${excludeArgs} .`;
+    // BSD tar can pad a gzip stream with trailing bytes that gzip rejects on restore.
+    const tarCmd = `tar -c -C ${shellQuote(source.source)} ${excludeArgs} .`;
     return this.execStream(
       service,
-      safeDumpCommand(tarCmd, compression === "zstd" ? "zstd" : "none"),
+      safeDumpCommand(tarCmd, compression),
       {
         timeoutMs: opts?.timeoutMs,
         idleTimeoutMs: opts?.idleTimeoutMs,
