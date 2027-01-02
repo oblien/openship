@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Oblien } from "oblien";
 
+import { fakeDockerVolumes } from "./helpers/docker-volumes";
 import { DockerRuntime } from "../src/runtime/docker";
 import { CloudDockerRuntime, type CloudDockerOptions } from "../src/runtime/cloud/docker";
 import { BareRuntime } from "../src/runtime/bare";
@@ -52,6 +53,7 @@ async function fakeDaemon(opts: { startError?: Error; removeError?: Error } = {}
     return { id: "c".repeat(64), start, remove };
   });
   (runtime as unknown as { _docker: unknown })._docker = {
+    ...fakeDockerVolumes().docker,
     createContainer,
     getImage: () => ({ inspect: async () => ({ Config: {} }) }),
   };

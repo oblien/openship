@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DockerRuntime } from "../src/runtime/docker";
+import { projectVolumePrefix } from "../src/runtime/docker-project-volume";
+import { fakeDockerVolumes } from "./helpers/docker-volumes";
 import type { DeployConfig } from "../src/types";
 
 /**
@@ -13,6 +15,7 @@ import type { DeployConfig } from "../src/types";
  */
 async function captureCreate(config: Partial<DeployConfig>) {
   const runtime = await DockerRuntime.create();
+  Object.assign(runtime.docker, fakeDockerVolumes().docker);
   runtime.docker.getImage = (() => ({ inspect: async () => ({ Config: {} }) })) as any;
   let created: any = null;
   runtime.docker.createContainer = (async (opts: any) => {
@@ -38,9 +41,15 @@ async function captureCreate(config: Partial<DeployConfig>) {
 }
 
 describe("DockerRuntime.deploy persistent storage", () => {
+  const prefix = projectVolumePrefix("proj_1");
+
   it("mounts declared volumes, project-scoped so two projects can't collide", async () => {
-    const created = await captureCreate({ volumes: ["storage:/app/storage"] });
-    expect(created.HostConfig.Binds).toEqual(["openship-my-app-storage:/app/storage"]);
+    const volumes = ["storage:/app/storage"];
+    const created = await captureCreate({ volumes });
+    const other = await captureCreate({ volumes, projectId: "proj_2" });
+    expect(created.HostConfig.Binds).toEqual([`${prefix}storage:/app/storage`]);
+    expect(other.HostConfig.Binds).toEqual([`${projectVolumePrefix("proj_2")}storage:/app/storage`]);
+    expect(other.HostConfig.Binds).not.toEqual(created.HostConfig.Binds);
   });
 
   it("leaves Binds unset when nothing is declared (no empty-array noise)", async () => {
@@ -63,13 +72,13 @@ describe("DockerRuntime.deploy persistent storage", () => {
       volumes: ["assets:/app/assets:ro,nocopy", "/srv/config:/app/config:ro,Z"],
     });
     expect(created.HostConfig.Binds).toEqual([
-      "openship-my-app-assets:/app/assets:ro,nocopy",
+      `${prefix}assets:/app/assets:ro,nocopy`,
       "/srv/config:/app/config:ro,Z",
     ]);
   });
 
-  it("falls back to runtimeName for the scope when slug is absent", async () => {
+  it("keeps the project identity when the slug is absent", async () => {
     const created = await captureCreate({ slug: undefined, volumes: ["storage:/app/storage"] });
-    expect(created.HostConfig.Binds).toEqual(["openship-my-app-storage:/app/storage"]);
+    expect(created.HostConfig.Binds).toEqual([`${prefix}storage:/app/storage`]);
   });
 });

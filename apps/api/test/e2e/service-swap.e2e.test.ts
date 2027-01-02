@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { DockerRuntime } from "@repo/adapters";
+import { DockerRuntime, projectVolumeName } from "@repo/adapters";
 import { repos, type Project } from "@repo/db";
 import { resolveInheritedResources } from "@repo/platform/engine/lib/resources";
 import { resolveFromReader } from "@repo/platform/engine/modules/deployments/prepare.service";
@@ -25,7 +25,7 @@ describeDockerE2E("service swap limits survive source sync and real container re
     if (runtime && project) {
       for (const id of await runtime.listProjectContainerIds(project.id)) await runtime.destroy(id);
       await runtime.removeNetwork(project.slug);
-      await runtime.removeVolume(`openship-${project.slug}-state`);
+      await runtime.removeVolume(projectVolumeName(project.id, project.slug, "state"));
     }
     await runtime?.dispose();
   });

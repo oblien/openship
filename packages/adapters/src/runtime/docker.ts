@@ -184,7 +184,7 @@ import { materializeGitSsh, shellGitSshWriter, type GitSshMaterial } from "./git
 import { isArtifactPathRef, removeManagedArtifact } from "./managed-artifact";
 import { githubTarballUrl, downloadTarballOnRemote } from "./source-tarball";
 import { exactCommitFetchArgs, GIT_SUBMODULE_UPDATE_ARGS } from "./git-clone";
-import { scopeVolumeBinds, isHostPathSource } from "./volume-namespace";
+import { checkHostBackupVolumes, prepareHostVolumeBinds } from "./docker-project-volume";
 import { resolveImageVolumeBinds } from "./docker-image-volumes";
 import { buildInContainerExecCmd, serviceShellCommand } from "./docker-exec-watchdog";
 export { buildInContainerExecCmd } from "./docker-exec-watchdog";
@@ -4216,7 +4216,9 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
   }
 
   protected async deploymentVolumeBinds(config: DeployConfig): Promise<string[]> {
-    const binds = scopeVolumeBinds(
+    const binds = await prepareHostVolumeBinds(
+      this.docker,
+      config.projectId,
       config.slug || config.runtimeName || config.projectId,
       config.volumes ?? [],
       true,
@@ -4236,7 +4238,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     const image = await this.inspectDeploymentImage(config.image);
     return resolveImageVolumeBinds(
       this.docker,
-      scopeVolumeBinds(config.slug, config.volumes, config.namespaceVolumes),
+      await prepareHostVolumeBinds(this.docker, config.projectId, config.slug, config.volumes, config.namespaceVolumes),
       Object.keys(image.Config?.Volumes ?? {}),
       {
         projectId: config.projectId,
@@ -4256,14 +4258,14 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     void containerId;
   }
 
-  /** Backup helpers use raw Docker APIs too. Managed hosts can enforce the same
-   * project boundary before a helper reads environment, mounts or database data. */
+  /** Validate concrete mounts as well as the names resolved during deployment. */
   async assertBackupAccess(
     projectId: string,
-    input: { containerId?: string | null; sources?: readonly string[] },
+    input: { containerId?: string | null; sources?: readonly string[]; restore?: boolean },
   ): Promise<void> {
-    void projectId;
-    void input;
+    if (input.sources?.length) {
+      await checkHostBackupVolumes(this.docker, projectId, input.sources, input.restore);
+    }
   }
 
   protected networkLabels(slug: string): Record<string, string> {
@@ -6215,62 +6217,6 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
   }
 
   /**
-   * Guard for GRANDFATHERED (non-namespaced) services: a bare named volume that
-   * another project's container already mounts is a cross-project collision —
-   * the exact bug (two projects sharing one postgres volume) this change
-   * prevents for new services. New namespaced services can't hit this (their
-   * volume name is project-unique by construction).
-   *
-   * Only a FRESH claim is blocked: if THIS project already mounts the name
-   * (it's the incumbent) a redeploy is never blocked — otherwise, during an
-   * active collision, whichever owner redeployed first would be locked out of
-   * its own release. Best-effort on the list call; throws ONLY on a real
-   * newcomer collision so the operator renames it.
-   */
-  private async assertNoForeignNamedVolumeCollision(
-    config: MultiServiceDeployConfig,
-  ): Promise<void> {
-    const named = new Set<string>();
-    for (const spec of config.volumes) {
-      const { source } = parseVolumeMount(spec);
-      if (!source || isHostPathSource(source)) continue;
-      named.add(source);
-    }
-    if (named.size === 0) return;
-
-    let containers: Awaited<ReturnType<typeof this.docker.listContainers>>;
-    try {
-      containers = await this.docker.listContainers({ all: true });
-    } catch (diagnosticFailure) {
-      observeCaughtError(diagnosticFailure, "adapters/runtime/docker");
-      return; // never block a deploy on a docker list hiccup
-    }
-
-    // Names THIS project already mounts → it's the incumbent, never blocked.
-    // Only a name held solely by ANOTHER project is a collision.
-    const ownNames = new Set<string>();
-    const foreign = new Map<string, string>(); // volume name → other container name
-    for (const c of containers) {
-      const owner = c.Labels?.[OPENSHIP_LABEL.project];
-      if (!owner) continue;
-      for (const m of c.Mounts ?? []) {
-        if (m.Type !== "volume" || !m.Name || !named.has(m.Name)) continue;
-        if (owner === config.projectId) ownNames.add(m.Name);
-        else if (!foreign.has(m.Name))
-          foreign.set(m.Name, c.Names?.[0]?.replace(/^\//, "") ?? owner);
-      }
-    }
-    for (const [name, other] of foreign) {
-      if (ownNames.has(name)) continue; // incumbent — allow the owner's redeploy
-      throw new Error(
-        `Volume "${name}" is already used by another project's container "${other}". ` +
-          `Rename this service's volume to a project-unique name before deploying, ` +
-          `to avoid overwriting the other project's data.`,
-      );
-    }
-  }
-
-  /**
    * Ensure every container belonging to this project is attached to
    * `networkId` with its service-name alias. Idempotent (already-connected is a
    * no-op) and best-effort (never throws). Normal/partial/smart redeploys don't
@@ -6490,9 +6436,6 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     const ownsProjectEndpoint = ownsNetworkEndpoint(sharedNetwork);
     const sharedPid = config.namespaces?.pid;
     const { exposedPorts, portBindings } = parsePortBindings(config.ports);
-    if (!config.namespaceVolumes) {
-      await this.assertNoForeignNamedVolumeCollision(config);
-    }
     const restartPolicy = resolveRestartPolicy(config.restart);
     const healthcheck = toDockerHealthcheck(config.advanced?.healthcheck);
     const stopConfig = toStopConfig(config.advanced);

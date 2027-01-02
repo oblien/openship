@@ -1,17 +1,7 @@
 import type Dockerode from "dockerode";
 import { AppError } from "@repo/core";
 import { ensureScopedVolumeName } from "../volume-namespace";
-import { projectVolumePrefix, ensureProjectVolume } from "../docker-project-volume";
-
-async function inspectVolume(docker: Pick<Dockerode, "getVolume">, name: string) {
-  try {
-    return await docker.getVolume(name).inspect();
-  } catch (error) {
-    const status = error as { statusCode?: number; status?: number } | null;
-    if (status?.statusCode === 404 || status?.status === 404) return null;
-    throw error;
-  }
-}
+import { projectVolumePrefix, ensureProjectVolume, inspectVolume } from "../docker-project-volume";
 
 /** Resolve without creating storage, so deployment and container-less backups
  * select the same volume. Keep owned legacy/imported names; fresh logical names

@@ -1,6 +1,8 @@
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 
+import { fakeDockerVolumes } from "../../test/helpers/docker-volumes";
+import { projectVolumePrefix } from "./docker-project-volume";
 import { DockerRuntime } from "./docker";
 import type { DeployConfig } from "../types";
 
@@ -42,6 +44,7 @@ function fakeDaemon(opts: { statusCode?: number; log?: string; chunks?: Buffer[]
     remove: vi.fn(async (o?: Record<string, unknown>) => { removed.push(o); }),
   };
   const docker = {
+    ...fakeDockerVolumes().docker,
     getImage: () => ({ inspect: async () => ({ Config: {} }) }),
     createContainer: vi.fn(async (args: Record<string, unknown>) => {
       created.push(args);
@@ -141,7 +144,7 @@ describe("DockerRuntime.runReleaseCommand", () => {
     // Same mounts the app gets, project-scoped — a migration has to write to the
     // volume the app will read from.
     const hostConfig = args.HostConfig as Record<string, unknown>;
-    expect(hostConfig.Binds).toEqual(["openship-my-app-storage:/app/storage"]);
+    expect(hostConfig.Binds).toEqual([`${projectVolumePrefix("proj_1")}storage:/app/storage`]);
     // The two things it must NOT inherit from the deploy.
     expect(hostConfig.PortBindings).toBeUndefined();
     expect(hostConfig.RestartPolicy).toBeUndefined();

@@ -132,6 +132,7 @@ export {
   waitForCloudWorkspaceStopped,
 } from "./runtime/cloud/workspace-ready";
 export { cloudDockerProjectPaths, isCloudProjectMountSource } from "./runtime/cloud/docker-paths";
+export { projectVolumeName } from "./runtime/docker-project-volume";
 export { ensureCloudProjectVolume } from "./runtime/cloud/docker-volume";
 export { updateCloudWorkspaceResources } from "./runtime/cloud/workspace-resources";
 export { CloudWorkspaceExecutor } from "./runtime/cloud/workspace-executor";

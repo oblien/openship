@@ -1,23 +1,19 @@
+import type Dockerode from "dockerode";
 import { describe, expect, it, vi } from "vitest";
+import { fakeDockerVolumes, type FixtureVolume } from "../../../test/helpers/docker-volumes";
+import { checkHostBackupVolumes, prepareHostVolumeBinds, projectVolumePrefix, resolveHostVolume } from "../docker-project-volume";
 import { ensureCloudProjectVolume, resolveCloudProjectVolumeName } from "./docker-volume";
 
-type Volume = { Labels?: Record<string, string> };
 type Container = { Labels: Record<string, string>; Mounts: Array<{ Type: string; Name: string }> };
 
-function fixture(initial: Record<string, Volume> = {}, containers: Container[] = []) {
-  const volumes = new Map(Object.entries(initial));
-  const createVolume = vi.fn(async (input: { Name: string; Labels: Record<string, string> }) => {
-    if (!volumes.has(input.Name)) volumes.set(input.Name, { Labels: input.Labels });
-  });
-  const getVolume = vi.fn((name: string) => ({
-    inspect: async () => {
-      const volume = volumes.get(name);
-      if (!volume) throw Object.assign(new Error("missing volume"), { statusCode: 404 });
-      return volume;
-    },
-  }));
-  const docker = { getVolume, createVolume, listContainers: vi.fn(async () => containers) };
-  return { docker: docker as never, volumes, createVolume, getVolume };
+function fixture(initial: Record<string, FixtureVolume> = {}, containers: Container[] = []) {
+  const { volumes, docker: storage } = fakeDockerVolumes(initial);
+  const docker = { ...storage, listContainers: vi.fn(async () => containers) };
+  return {
+    docker: docker as unknown as Pick<Dockerode, "getVolume" | "createVolume" | "listContainers">,
+    volumes,
+    ...storage,
+  };
 }
 
 describe("Cloud project volume identity", () => {
@@ -132,5 +128,74 @@ describe("Cloud project volume identity", () => {
       resolveCloudProjectVolumeName(f.docker, "project-a", "wordpress", "data"),
     ).rejects.toBe(error);
     expect(f.createVolume).not.toHaveBeenCalled();
+  });
+});
+
+describe("self-hosted project volume identity", () => {
+  const legacy = "openship-shop-data";
+  const mount = (owner: string) => ({
+    Labels: { "openship.project": owner }, Mounts: [{ Type: "volume", Name: legacy }],
+  });
+  const prepare = (f: ReturnType<typeof fixture>, id = "project-a") =>
+    prepareHostVolumeBinds(f.docker, id, "shop", ["data:/db:ro,nocopy", "./assets:/files", "/cache"], true);
+
+  it("keeps separate immutable storage and preserves bind options", async () => {
+    const f = fixture();
+    for (const id of ["project-a", "project-b"]) {
+      const name = projectVolumePrefix(id) + "data";
+      expect(await prepare(f, id)).toEqual([name + ":/db:ro,nocopy", "./assets:/files", "/cache"]);
+      expect(f.volumes.get(name)?.Labels?.["openship.project"]).toBe(id);
+      for (const source of [name, legacy, "data"]) {
+        expect(await resolveHostVolume(f.docker, id, "shop", source, true)).toEqual({ name, exists: true });
+      }
+    }
+    expect(f.createVolume).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains a verified legacy mount for deployment and backup without creating anything", async () => {
+    const f = fixture({ [legacy]: {} }, [mount("project-a")]);
+    expect((await prepare(f))[0]).toBe(legacy + ":/db:ro,nocopy");
+    expect((await resolveHostVolume(f.docker, "project-a", "shop", "data", true)).name).toBe(legacy);
+    expect(f.createVolume).not.toHaveBeenCalled();
+  });
+
+  it("refuses detached, disputed and foreign legacy data before cutover", async () => {
+    for (const containers of [[], [mount("project-b")], [mount("project-a"), mount("project-b")]]) {
+      const f = fixture({ [legacy]: {} }, containers);
+      await expect(prepare(f)).rejects.toMatchObject({ code: "PROJECT_VOLUME_CONFLICT" });
+      await expect(resolveHostVolume(f.docker, "project-a", "shop", legacy, false))
+        .rejects.toMatchObject({ code: "PROJECT_VOLUME_CONFLICT" });
+      expect(f.createVolume).not.toHaveBeenCalled();
+    }
+  });
+
+  it("keeps inventory read-only and records ownership on a restore into missing storage", async () => {
+    const f = fixture();
+    const name = projectVolumePrefix("project-a") + "data";
+    await checkHostBackupVolumes(f.docker, "project-a", [name, "/opt/files"]);
+    expect(f.createVolume).not.toHaveBeenCalled();
+    await checkHostBackupVolumes(f.docker, "project-a", [name, "/opt/files"], true);
+    expect(f.createVolume).toHaveBeenCalledOnce();
+    expect(f.volumes.get(name)?.Labels?.["openship.project"]).toBe("project-a");
+    await expect(checkHostBackupVolumes(f.docker, "project-b", [name], true))
+      .rejects.toMatchObject({ code: "PROJECT_VOLUME_CONFLICT" });
+  });
+
+  it("checks actual legacy mounts on backup while allowing external imports", async () => {
+    const external = fixture({ [legacy]: {} });
+    await checkHostBackupVolumes(external.docker, "project-a", [legacy]);
+    const shared = fixture({ [legacy]: {} }, [mount("project-a"), mount("project-b")]);
+    await expect(checkHostBackupVolumes(shared.docker, "project-a", [legacy]))
+      .rejects.toMatchObject({ code: "PROJECT_VOLUME_CONFLICT" });
+  });
+
+  it("checks persisted labels even when another request created the volume first", async () => {
+    const f = fixture();
+    f.createVolume.mockImplementationOnce(async input => {
+      f.volumes.set(input.Name, { Labels: { "openship.project": "project-b" } });
+    });
+    await expect(prepare(f)).rejects.toMatchObject({ code: "PROJECT_VOLUME_CONFLICT" });
+    await expect(prepare(f)).rejects.toMatchObject({ code: "PROJECT_VOLUME_CONFLICT" });
+    expect(f.createVolume).toHaveBeenCalledOnce();
   });
 });

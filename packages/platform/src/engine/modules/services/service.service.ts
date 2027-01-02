@@ -49,7 +49,7 @@ import {
   type RuntimeAdapter,
   type RuntimeLogStreamOptions,
 } from "@repo/adapters";
-import { scopedVolumeName, type CommandExecutor } from "@repo/adapters";
+import { projectVolumeName, ensureScopedVolumeName, type CommandExecutor } from "@repo/adapters";
 import { isArtifactRef } from "../../lib/container-ref";
 import { assertValidGeneratedConfigFiles } from "../../lib/generated-config-files";
 import { advisoryWork } from "../../lib/advisory-work";
@@ -1889,12 +1889,14 @@ export function clearServiceVolumeSizeCache(): void {
  *  fallback when the container isn't running to report authoritative mounts. */
 async function namedVolumeBytesByName(
   exec: CommandExecutor,
+  projectId: string,
   slug: string,
   name: string,
   namespaced: boolean,
 ): Promise<number | null> {
-  const scoped = scopedVolumeName(slug, name);
-  const candidates = namespaced ? [scoped, name] : [name, scoped];
+  const candidates = namespaced
+    ? [projectVolumeName(projectId, slug, name), ensureScopedVolumeName(slug, name)]
+    : [name];
   const seen = new Set<string>();
   for (const c of candidates) {
     if (!c || seen.has(c)) continue;
@@ -2030,6 +2032,7 @@ export async function getServiceVolumeSizes(
       } else if (p.kind === "named" && p.source) {
         bytes = await namedVolumeBytesByName(
           executor,
+          project.id,
           project.slug,
           p.source,
           !!svc.namespaceVolumes,

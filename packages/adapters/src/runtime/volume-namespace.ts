@@ -1,22 +1,7 @@
 /**
- * Project-scoped Docker volume naming.
- *
- * Docker auto-creates a named volume from the bare source token in a container's
- * `HostConfig.Binds` (e.g. `postgres_data:/var/lib/postgresql/data` → a global
- * volume literally named `postgres_data`). Two projects that both author a common
- * name therefore share ONE daemon-level volume — silent cross-project data
- * corruption. Real `docker compose` avoids this by prefixing volume names with
- * the compose project; openship never did.
- *
- * This module is the single canonical place that maps a raw compose volume spec
- * to the actual Docker volume name, applying an `openship-<slug>-` prefix to
- * NAMED volumes (mirroring the existing `openship-<slug>` network +
- * `openship-<slug>-<service>` container conventions). Bind mounts (host paths)
- * and anonymous volumes are left untouched. It's imported by both the runtime
- * (at container-create) and the backup executor (fallback path) so the scoped
- * name can never drift between deploy, teardown, backup, and restore.
- *
- * Pure string logic, no dependencies — trivially unit-testable.
+ * Slug-scoped names for legacy Docker volumes, migration and Swarm.
+ * Docker deployment and backup resolve these names together with immutable
+ * project names and verify ownership in docker-project-volume.ts.
  */
 
 import { formatVolumeMount, isHostPathSource, parseVolumeMount } from "@repo/core";

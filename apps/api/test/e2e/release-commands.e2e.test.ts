@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { DockerRuntime, type DeployConfig, type ReleaseCommandOptions } from "@repo/adapters";
+import { DockerRuntime, projectVolumeName, type DeployConfig, type ReleaseCommandOptions } from "@repo/adapters";
 import { runReleasePhase } from "@repo/platform/engine/modules/deployments/release-phase";
 import { describeDockerE2E, requireDocker, dockerSocketPath } from "../helpers/docker-e2e";
 
@@ -13,7 +13,7 @@ const projectId = `release-e2e-${process.pid}`;
 const slug = projectId;
 const sourceName = `${slug}-database`;
 const externalNetwork = `openship-${sourceName}`;
-const volume = `openship-${slug}-data`;
+const volume = projectVolumeName(projectId, slug, "data");
 const baseImage = "busybox:1.37";
 const image = `openship-release-e2e:${process.pid}`;
 let runtime: DockerRuntime;

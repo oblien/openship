@@ -179,7 +179,7 @@ describeDockerE2E("backup → wipe → restore, real volume", () => {
     serviceId = service.id;
     volumeName = scopedVolumeName(slug, VOLUME_SPEC.split(":")[0]);
 
-    await runtime.docker.createVolume({ Name: volumeName });
+    await runtime.docker.createVolume({ Name: volumeName, Labels: { "openship.project": projectId } });
     await inVolume(
       `set -e; mkdir -p /mnt/nested; printf %s '${SENTINEL}' > /mnt/sentinel.txt; ` +
         `printf %s '${NESTED}' > /mnt/nested/deep.txt`,

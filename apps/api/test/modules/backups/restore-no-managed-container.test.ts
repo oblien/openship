@@ -260,6 +260,13 @@ class TestExecutor extends DockerBackupExecutor {
 }
 
 const fakeDaemon = {
+  // Existing restores here all use verified legacy volume names.
+  getVolume: (name: string) => ({
+    inspect: async () => {
+      if (!name.startsWith("openship-shop-")) throw Object.assign(new Error("missing"), { statusCode: 404 });
+      return { Labels: { "openship.project": "prj_1" } };
+    },
+  }),
   getContainer: (id: string) => ({
     inspect: async () => {
       const found = h.containers.get(id);

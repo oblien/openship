@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import type Dockerode from "dockerode";
+import { fakeDockerVolumes } from "../../test/helpers/docker-volumes";
 import { resolveImageVolumeBinds } from "./docker-image-volumes";
 
 const missing = () => Object.assign(new Error("Not found"), { statusCode: 404 });
 const owner = { projectId: "project-a", workload: "app" };
 
 function daemon() {
-  const volumes = new Map<string, { Labels: Record<string, string> }>();
+  const { volumes, docker: storage } = fakeDockerVolumes();
   const containers = new Map<string, unknown>();
   const docker = {
     getContainer: vi.fn((id: string) => ({
@@ -15,15 +16,7 @@ function daemon() {
         return containers.get(id);
       }),
     })),
-    getVolume: vi.fn((name: string) => ({
-      inspect: vi.fn(async () => {
-        if (!volumes.has(name)) throw missing();
-        return volumes.get(name);
-      }),
-    })),
-    createVolume: vi.fn(async (config: { Name: string; Labels: Record<string, string> }) => {
-      if (!volumes.has(config.Name)) volumes.set(config.Name, { Labels: config.Labels });
-    }),
+    ...storage,
   };
   const resolve = (
     declared: string[],
