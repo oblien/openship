@@ -254,18 +254,8 @@ const GIT_SOURCE_IDENTITY_KEYS = new Set([
   "releaseSource",
 ]);
 
-/**
- * The project's INFRASTRUCTURE identity — settable at creation, immutable after.
- * `slug` names the `openship-<slug>` network, the `openship-<slug>-<svc>`
- * containers, the `openship-<slug>-<vol>` named volumes, and the monorepo app row
- * (matched by `service.name === project.slug`). Repointing it via PATCH renamed
- * nothing on the host: the live containers kept the old name while the next deploy
- * recreated them under the new slug against EMPTY volumes, and the free
- * `<slug>.opsh.io` hostname moved out from under the running app. It had no caller
- * and no collision check. Creation still accepts an explicit slug
- * (CreateProjectBody/EnsureProjectBody, both guarded); the free hostname is edited
- * on its own terms in the Domains tab.
- */
+/** The slug identifies Docker networks, service containers, legacy volumes
+ * and the monorepo app row. Only creation chooses this value. */
 const PROJECT_IDENTITY_KEYS = new Set(["slug"]);
 
 /** Derived from the route validator so the accepted fields can't drift from it. */
@@ -1750,6 +1740,10 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
     throw new NotFoundError("Project", data.projectId ?? desiredSlug);
   }
   if (project?.staticPublisherKey) throw staticUploadProjectError();
+  if (project && data.slug !== undefined && data.slug !== project.slug)
+    throw new ConflictError(
+      "The project slug is fixed at creation. Omit slug or use the existing slug. Change public hostnames in Domains.",
+    );
   const source = prepareProjectUpload(data, organizationId, ctx, project);
   data = source.data;
   if (project?.providerImport)
@@ -1929,19 +1923,6 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
     }
     if (data.cloudStaticHosting !== undefined) update.cloudStaticHosting = data.cloudStaticHosting;
     if (data.routingConfig !== undefined) update.routingConfig = data.routingConfig;
-    if (data.slug !== undefined && data.slug !== project.slug) {
-      const existingProject = await repos.project.findBySlugInOrg(organizationId, data.slug);
-      if (existingProject && existingProject.id !== project.id) {
-        throw new ConflictError(`Project slug "${data.slug}" already exists`);
-      }
-
-      const existingApp = await repos.projectGroup.findBySlugInOrg(organizationId, data.slug);
-      if (existingApp && existingApp.id !== project.groupId) {
-        throw new ConflictError(`Project slug "${data.slug}" already exists`);
-      }
-
-      update.slug = data.slug;
-    }
     if (data.gitBranch !== undefined && (data.projectId || !project.gitBranch)) {
       update.gitBranch = data.gitBranch;
     }
@@ -1969,10 +1950,10 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
 
     // Validate explicit route changes before saving any of the accompanying
     // field edits. In particular, ensure must not silently accept a refused URL.
-    const nextRoutes = data.publicEndpoints !== undefined || update.slug !== undefined || update.port !== undefined
+    const nextRoutes = data.publicEndpoints !== undefined || update.port !== undefined
       ? await prepareProjectRouteState(project, {
           nextPublicEndpoints: data.publicEndpoints,
-          slug: typeof update.slug === "string" ? update.slug : project.slug,
+          slug: project.slug,
         })
       : null;
     if (data.services?.length) {
@@ -1995,17 +1976,9 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
       try {
         await persistProjectRouteState(project.id, nextRoutes.publicEndpoints, nextRoutes.projectDomains);
       } catch (err) {
-        if (data.publicEndpoints !== undefined || update.slug !== undefined) throw err;
+        if (data.publicEndpoints !== undefined) throw err;
         errorDiagnostics.warn("platform/engine/modules/projects/project-crud.service", `[ensureProject] route sync failed (non-fatal): ${safeErrorMessage(err)}`, err);
       }
-    }
-
-    if (
-      project.groupId &&
-      typeof update.slug === "string" &&
-      project.environmentSlug === "production"
-    ) {
-      await repos.projectGroup.update(project.groupId, { slug: update.slug });
     }
 
     // Re-sync monorepo sub-apps if the request carries them. The sync method
@@ -2206,19 +2179,8 @@ async function updateProjectUnlocked(
   await assertProjectBuildUpdate(p, update);
   if (data.runtimeInstallCommand !== undefined)
     update.runtimeInstallCommand = data.runtimeInstallCommand?.trim() || null;
-  // A rename changes the DISPLAY NAME only — `slug` is deliberately NOT
-  // recomputed. The slug is this project's infrastructure identity, not a label:
-  // it names the `openship-<slug>` docker network, the `openship-<slug>-<svc>`
-  // service containers, the `openship-<slug>-<vol>` named volumes
-  // (scopeVolumeBinds), the monorepo app row (matched by `service.name ===
-  // project.slug`), and it seeded the free `<slug>.opsh.io` hostname. Writing a
-  // new slug here moved the LIVE public URL (deregistering the old hostname)
-  // while the running containers kept the old name — and the next deploy then
-  // recreated them under the new slug against brand-new EMPTY volumes. The URL
-  // stays editable on its own terms in the Domains tab.
-  //
-  // The collision check stays: the slug namespace remains reserved per org, so
-  // names can't silently converge (same rule as createProject).
+  // Display names still reserve their slug within the organization. A rename
+  // leaves the infrastructure slug and public endpoints unchanged.
   if (data.name && data.name !== p.name) {
     const existing = await repos.project.findBySlugInOrg(organizationId, slugify(data.name));
     if (existing && existing.id !== projectId) {
