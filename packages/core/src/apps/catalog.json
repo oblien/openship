@@ -11139,6 +11139,7 @@
             "invoiceninja_storage:/var/www/html/storage"
           ],
           "environment": {
+            "IN_USER_EMAIL": "admin@example.com",
             "APP_URL": "{{publicUrl:invoiceninja-web}}",
             "APP_ENV": "production",
             "APP_DEBUG": "false",
