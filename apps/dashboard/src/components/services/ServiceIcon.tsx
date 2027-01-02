@@ -57,6 +57,7 @@ const IMAGE_BRAND: Record<string, string> = {
   "victoria-metrics": "victoriametrics",
   beszel: "beszel",
   listmonk: "listmonk",
+  mailquilt: "mailquilt",
   appwrite: "appwrite",
   pgadmin4: "pgadmin4",
   "opentelemetry-collector-contrib": "opentelemetry",

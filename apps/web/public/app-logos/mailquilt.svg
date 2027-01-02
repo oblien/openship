@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Mailquilt">
+  <title>Mailquilt</title>
+  <defs>
+    <mask id="mq-lift" maskUnits="userSpaceOnUse" x="-10" y="-10" width="128" height="128">
+      <rect x="-10" y="-10" width="128" height="128" fill="white" />
+      <rect x="58" y="0" width="50" height="50" rx="9" fill="black" />
+    </mask>
+  </defs>
+  <rect width="128" height="128" fill="#111113" />
+  <g transform="translate(15, 13) scale(0.91)">
+    <rect x="0" y="12" width="44" height="44" rx="6" fill="#F0F6FC" />
+    <rect x="0" y="64" width="44" height="44" rx="6" fill="#F0F6FC" />
+    <rect x="52" y="64" width="44" height="44" rx="6" fill="#F0F6FC" />
+    <g mask="url(#mq-lift)">
+      <rect x="53.5" y="13.5" width="41" height="41" rx="5" fill="none" stroke="#6E7681" stroke-width="3" stroke-dasharray="6 4.36" />
+    </g>
+    <rect x="61" y="3" width="44" height="44" rx="6" fill="#D4380F" />
+    <polyline points="68,11 83,24 98,11" fill="none" stroke="white" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+</svg>
