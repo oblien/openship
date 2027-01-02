@@ -11094,6 +11094,7 @@
             "serpbear_data:/app/data"
           ],
           "environment": {
+            "USER_NAME": "admin",
             "SESSION_DURATION": "24",
             "NEXT_PUBLIC_APP_URL": "{{publicUrl:serpbear}}"
           },
