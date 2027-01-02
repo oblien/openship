@@ -75,7 +75,7 @@ vi.mock("@repo/adapters", async () => {
 
 vi.mock("@repo/db", () => {
   const row = (id: string) => ({
-    id, organizationId: "org", isLocal: id === "local",
+    id, organizationId: "org", purpose: "deployment", isLocal: id === "local",
     sshHost: id === "local" ? "127.0.0.1" : "remote.invalid",
     sshUser: "root", sshPort: h.invalidSsh ? 0 : 22, sshAuthMethod: "password", sshPassword: "test-password",
   });

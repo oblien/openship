@@ -44,7 +44,7 @@ export async function assistantTargets(ctx: ExecutionContext): Promise<Assistant
   // in a Docker install this host is the API container, which holds the Docker socket.
   const result: AssistantTarget[] = env.CLOUD_MODE ? [] : [localAssistantTarget()];
   for (const server of await repos.server.listByOrganization(ctx.organizationId, true)) {
-    if (server.isLocal || server.purpose === "migration_source") continue;
+    if (server.isLocal || server.purpose !== "deployment") continue;
     // A loopback row is this same host reached over SSH; "local" already represents it.
     if (!env.CLOUD_MODE && (await isLocalHostRow(server))) continue;
     try {

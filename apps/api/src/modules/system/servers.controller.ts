@@ -10,6 +10,16 @@ const operations = () => getPlatformKernel().servers;
 export async function serverDestinations(c: Context) {
   return c.json(await operationData(c, operations().destinations(operationContext(c))));
 }
+export async function buildServers(c: Context) {
+  return c.json(await operationData(c, operations().buildServers(operationContext(c))));
+}
+export async function buildServerStatus(c: Context) {
+  c.header("Cache-Control", "private, no-store");
+  return c.json(await operationData(c, operations().buildServerStatus(operationContext(c), param(c, "id"))));
+}
+export async function designateBuildServer(c: Context) {
+  return c.json(await operationData(c, operations().designateBuildServer(operationContext(c), param(c, "id"))));
+}
 export async function listServers(c: Context) {
   return c.json(await operationData(c, operations().list(operationContext(c))));
 }

@@ -220,7 +220,7 @@ describe("terminal.controller WS upgrade", () => {
       { userId: "user_1", organizationId: "org_ticket" } as RequestContext,
       "server_1",
     );
-    server.getInOrganization.mockResolvedValue({
+    server.getInOrganization.mockResolvedValue({ purpose: "deployment",
       id: "server_1",
     } as unknown as null);
 

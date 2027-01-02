@@ -151,6 +151,11 @@ export async function testConnection(ctx: ExecutionContext, body: SshServerInput
     return failSystem({ error: "Insufficient permissions" }, 403);
   }
 
+  if (body.purpose === "build_only") {
+    if (env.CLOUD_MODE || body.sourceMachine) return failSystem({ error: "Choose a remote SSH host" }, 400);
+    const ok = await verifyCustomerSshConnection(body, "build_only", body.sshHostFingerprint).then(() => true, () => false);
+    return { ok, message: ok ? "SSH connection verified" : "Verify SSH credentials and host identity" };
+  }
   if (env.CLOUD_MODE) {
     await assertManagementActive(ctx.organizationId);
     await verifyCustomerSshConnection(body);

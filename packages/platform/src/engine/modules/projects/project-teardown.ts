@@ -380,7 +380,7 @@ async function teardownProjectLocked(
     let recordOnly = !!opts.recordOnly && !project.workspaceId;
     if (recordOnly && env.CLOUD_MODE) {
       const server = project.serverId ? await repos.server.getInOrganization(project.serverId, ctx.organizationId) : null;
-      if (!server || server.isLocal || server.purpose === "migration_source")
+      if (!server || server.isLocal || server.purpose !== "deployment")
         throw new AppError("Cannot verify the server to disconnect. No resources were removed.", 409, "SERVER_CONNECTION_MISSING");
       recordOnly = !server.workspaceId;
     }

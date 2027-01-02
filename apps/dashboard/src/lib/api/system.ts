@@ -43,6 +43,7 @@ const SSH_PROBE_TIMEOUT_MS = 45_000;
  * `buildEphemeralSshConfig`, so a field one of them accepts is a field both do.
  */
 export interface SshProbeInput {
+  purpose?: "build_only";
   sshHost: string;
   sshPort?: number;
   sshUser?: string;
@@ -729,6 +730,9 @@ export const systemApi = {
 
   // ── Servers CRUD ─────────────────────────────────────────────────────────
 
+  buildServers: () => checkedResponse(ServerCollectionSchemas.buildServers, api.get(`${endpoints.system.servers}/build-only`)),
+  designateBuildServer: (id: string) => checkedResponse(ServerResourceSchemas.designateBuildServer, api.post(`${endpoints.system.server(id)}/build-only`, {}, { timeout: 60_000 })),
+  buildServerStatus: (id: string) => checkedResponse(ServerResourceSchemas.buildServerStatus, api.get(`${endpoints.system.server(id)}/build-status`, { timeout: 60_000 })),
   listServerDestinations: () => checkedResponse(ServerCollectionSchemas.destinations, api.get(`${endpoints.system.servers}/destinations`)),
   managedInfo: (id: string) => checkedResponse(ServerResourceSchemas.managedInfo, api.get(`${endpoints.system.server(id)}/managed/info`)),
   managedBootLogs: (id: string, input: Parameters<ServerOperations["managedBootLogs"]>[1]) => checkedResponse(ServerResourceSchemas.managedBootLogs, api.post(`${endpoints.system.server(id)}/managed/boot-logs`, input)),

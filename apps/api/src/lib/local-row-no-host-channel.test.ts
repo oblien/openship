@@ -21,7 +21,7 @@ vi.mock("@repo/db", () => ({
     server: {
       getInOrganization: async (id: string) => ({
         id,
-        isLocal: true,
+        purpose: "deployment", isLocal: true,
         sshHost: "127.0.0.1",
         sshPort: 22,
         sshUser: "root",

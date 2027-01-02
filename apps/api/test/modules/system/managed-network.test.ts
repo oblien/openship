@@ -194,7 +194,7 @@ beforeEach(() => {
           organizationId,
           name: id,
           sshHost: id === "server-a" ? "192.0.2.10" : "192.0.2.11",
-          isLocal: false,
+          purpose: "deployment", isLocal: false,
         },
   );
   h.executor.mockImplementation(async (id, fn) => fn({ id }));
@@ -1194,7 +1194,7 @@ describe("managed network authority and dry-run planning", () => {
       organizationId,
       name: id,
       sshHost: "2001:db8::1",
-      isLocal: false,
+      purpose: "deployment", isLocal: false,
     }));
     const input = managedPlanInputFixture();
     input.members = input.members.map((member, index) => ({

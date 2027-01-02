@@ -208,7 +208,7 @@ export async function updateDeployDefaults(ctx: ExecutionContext, body: Static<t
       throw new ValidationError("Choose a server for the deployment default");
     }
     const server = await repos.server.getInOrganization(rawServerId, ctx.organizationId);
-    if (!server || (server.workspaceId ? "cloud" : "server") !== target)
+    if (!server || server.purpose !== "deployment" || (server.workspaceId ? "cloud" : "server") !== target)
       throw new ValidationError("The deployment default does not match the selected server");
     serverId = rawServerId;
   }

@@ -1,4 +1,27 @@
 {
+  "builder": {
+    "role": "サーバーの用途",
+    "deployment": "デプロイ",
+    "title": "ビルド専用",
+    "convert": "ビルド専用にする",
+    "trust": "ソースコードとビルド用の秘密情報を託せる未使用の Linux Docker ホストのみ接続してください。元に戻せません。Edge の導入やデプロイは行いません。",
+    "notice": "現在は登録のみで、ビルドは送信されません。",
+    "disconnect": "接続と保存された認証情報を削除します。ホスト上のファイルとキャッシュは残ります。",
+    "unknown": "不明",
+    "ready": "準備完了",
+    "unavailable": "利用不可",
+    "free": "空き",
+    "disk": "ディスク",
+    "reasons": {
+      "ssh": "SSH 接続とホストの識別情報を確認してください。",
+      "docker": "ローカルの Docker デーモンを確認できません。",
+      "platform": "x64 または ARM64 の Linux が必要です。",
+      "buildx": "Buildx が利用できません。",
+      "privileges": "root での Docker 実行と root またはパスワード不要の sudo が必要です。",
+      "worker": "保護された BuildKit イメージを確認できません。",
+      "unknown": "一部の機能を確認できません。"
+    }
+  },
   "accountInventory": {
     "emptyResources": "このアカウントにリンクされたリソースはまだありません。",
     "noInventory": "この接続ではリソース一覧を表示できません。",

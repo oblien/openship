@@ -126,8 +126,8 @@ const domain = {
 };
 
 describe("domain DNS plan/apply mapping", () => {
-  const local = { id: "server_local", isLocal: true, sshHost: "203.0.113.10" };
-  const remote = { id: "server_new", isLocal: false, sshHost: "198.51.100.42" };
+  const local = { id: "server_local", purpose: "deployment", isLocal: true, sshHost: "203.0.113.10" };
+  const remote = { id: "server_new", purpose: "deployment", isLocal: false, sshHost: "198.51.100.42" };
   const ipv6 = "2606:4700:100::8";
 
   function enableIpv6() {

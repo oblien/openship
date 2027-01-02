@@ -207,7 +207,7 @@ describe("resolveEnvPublicUrls", () => {
 
 describe("resolvePortOnlyEnvHost", () => {
   it("uses the server row's address and never pays for a public-IP probe", async () => {
-    getInOrganization.mockResolvedValue({ sshHost: "203.0.113.9" });
+    getInOrganization.mockResolvedValue({ purpose: "deployment", sshHost: "203.0.113.9" });
 
     await expect(resolvePortOnlyEnvHost("org1", { serverId: "srv1" })).resolves.toEqual({
       host: "203.0.113.9",
@@ -216,7 +216,7 @@ describe("resolvePortOnlyEnvHost", () => {
   });
 
   it("keeps a private LAN address — a container on the same box reaches it", async () => {
-    getInOrganization.mockResolvedValue({ sshHost: "192.168.1.50" });
+    getInOrganization.mockResolvedValue({ purpose: "deployment", sshHost: "192.168.1.50" });
 
     await expect(resolvePortOnlyEnvHost("org1", { serverId: "srv1" })).resolves.toEqual({
       host: "192.168.1.50",
@@ -226,7 +226,7 @@ describe("resolvePortOnlyEnvHost", () => {
   it.each(["127.0.0.1", "127.0.1.1", "localhost", "0.0.0.0", "::1", "  127.0.0.1  "])(
     "refuses the display address %s and asks the edge resolver for the box's real one",
     async (sshHost) => {
-      getInOrganization.mockResolvedValue({ sshHost });
+      getInOrganization.mockResolvedValue({ purpose: "deployment", sshHost });
       resolveEdgeTargetHost.mockResolvedValue({ host: "203.0.113.5" });
 
       await expect(resolvePortOnlyEnvHost("org1", { serverId: "srv1" })).resolves.toEqual({
@@ -238,7 +238,7 @@ describe("resolvePortOnlyEnvHost", () => {
   it.each(["127.0.0.1", "localhost", "0.0.0.0", "::1"])(
     "reports unresolved rather than handing a container %s",
     async (sshHost) => {
-      getInOrganization.mockResolvedValue({ sshHost });
+      getInOrganization.mockResolvedValue({ purpose: "deployment", sshHost });
       resolveEdgeTargetHost.mockResolvedValue({ host: null, reason: "no public address" });
 
       const result = await resolvePortOnlyEnvHost("org1", { serverId: "srv1" });
@@ -249,7 +249,7 @@ describe("resolvePortOnlyEnvHost", () => {
   );
 
   it("cloud publishes no host port, so it never consults the edge resolver", async () => {
-    getInOrganization.mockResolvedValue({ sshHost: "127.0.0.1" });
+    getInOrganization.mockResolvedValue({ purpose: "deployment", sshHost: "127.0.0.1" });
 
     const result = await resolvePortOnlyEnvHost("org1", {
       serverId: "srv1",
@@ -262,7 +262,7 @@ describe("resolvePortOnlyEnvHost", () => {
   });
 
   it("explains the loopback case when the edge resolver has nothing to add", async () => {
-    getInOrganization.mockResolvedValue({ sshHost: "127.0.0.1" });
+    getInOrganization.mockResolvedValue({ purpose: "deployment", sshHost: "127.0.0.1" });
     resolveEdgeTargetHost.mockResolvedValue({ host: null });
 
     const result = await resolvePortOnlyEnvHost("org1", { serverId: "srv1" });
@@ -272,7 +272,7 @@ describe("resolvePortOnlyEnvHost", () => {
   });
 
   it("a throwing edge resolver reports unresolved instead of failing the deploy", async () => {
-    getInOrganization.mockResolvedValue({ sshHost: "127.0.0.1" });
+    getInOrganization.mockResolvedValue({ purpose: "deployment", sshHost: "127.0.0.1" });
     resolveEdgeTargetHost.mockRejectedValue(new Error("probe exploded"));
 
     await expect(resolvePortOnlyEnvHost("org1", { serverId: "srv1" })).resolves.toMatchObject({
@@ -286,7 +286,7 @@ describe("the Convex regression, end to end", () => {
     resolveServiceEndpointUrls.mockImplementation((_p: Project, s: Service) =>
       s.name === "backend" ? [{ port: 3210, url: "https://api.example.com" }] : [],
     );
-    getInOrganization.mockResolvedValue({ sshHost: "203.0.113.5" });
+    getInOrganization.mockResolvedValue({ purpose: "deployment", sshHost: "203.0.113.5" });
 
     const { host } = await resolvePortOnlyEnvHost("org1", { serverId: "srv1" });
     const map = buildServicePublicUrlMap(project, [backend, dashboard], host);
@@ -306,7 +306,7 @@ describe("the Convex regression, end to end", () => {
   });
 
   it("a box with only a loopback display address warns instead of self-referencing", async () => {
-    getInOrganization.mockResolvedValue({ sshHost: "127.0.0.1" });
+    getInOrganization.mockResolvedValue({ purpose: "deployment", sshHost: "127.0.0.1" });
     resolveEdgeTargetHost.mockResolvedValue({ host: null, reason: "no public address" });
 
     const { host } = await resolvePortOnlyEnvHost("org1", { serverId: "srv1" });

@@ -10,7 +10,7 @@ import { audit, operationAuditContext } from "../../lib/audit-emitter";
 export async function managedWorkspaceId(ctx: ExecutionContext, id: string) {
   const server = await repos.server.getInOrganization(id, ctx.organizationId);
   if (!server) throw new NotFoundError("Server", id);
-  if (!server.workspaceId || server.purpose === "migration_source")
+  if (!server.workspaceId || server.purpose !== "deployment")
     throw new AppError(
       "These controls require a managed Cloud server",
       409,

@@ -22,7 +22,7 @@ vi.mock("@repo/db", () => ({
   repos: {
     server: { getInOrganization: async (id: string, organizationId: string) =>
       organizationId === "org1" && ["srv-1", "srv-managed"].includes(id)
-        ? { id, organizationId, workspaceId: id === "srv-managed" ? "ws-1" : null } : null },
+        ? { id, organizationId, purpose: "deployment", workspaceId: id === "srv-managed" ? "ws-1" : null } : null },
     settings: {
       findByUser: async () => h.row,
       upsert: async (values: Record<string, unknown>) => {

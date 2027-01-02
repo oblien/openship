@@ -1,4 +1,27 @@
 {
+  "builder": {
+    "role": "服务器用途",
+    "deployment": "部署",
+    "title": "仅构建",
+    "convert": "设为仅构建",
+    "trust": "仅连接你信任的空闲 Linux Docker 主机。构建时可能接触源码和密钥。指定后不能改回部署用途，不安装 Edge，也不接受部署。",
+    "notice": "目前仅支持登记，尚不会向此主机分发构建。",
+    "disconnect": "移除连接及保存的凭据。主机上的文件和缓存将保留。",
+    "unknown": "未知",
+    "ready": "就绪",
+    "unavailable": "不可用",
+    "free": "可用",
+    "disk": "磁盘",
+    "reasons": {
+      "ssh": "请检查 SSH 连接和主机身份。",
+      "docker": "无法验证主机的 Docker 守护进程。",
+      "platform": "需要 x64 或 ARM64 Linux。",
+      "buildx": "Buildx 不可用。",
+      "privileges": "需要以 root 运行 Docker，登录用户须为 root 或可免密使用 sudo。",
+      "worker": "无法验证受保护的 BuildKit 镜像。",
+      "unknown": "无法确认全部能力。"
+    }
+  },
   "accountInventory": {
     "emptyResources": "此账户尚未关联任何资源。",
     "noInventory": "此连接不提供可浏览的资源清单。",

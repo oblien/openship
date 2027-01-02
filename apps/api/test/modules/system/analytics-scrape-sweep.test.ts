@@ -64,7 +64,7 @@ vi.mock("@repo/platform/engine/lib/edge-management", () => ({
 const { runAnalyticsScrapeSweep } = await import("@repo/platform/engine/modules/system/analytics-scraper");
 
 beforeEach(() => {
-  h.servers = [{ id: "s1" }, { id: "s2" }, { id: "s3" }];
+  h.servers = [{ id: "s1", purpose: "deployment" }, { id: "s2", purpose: "deployment" }, { id: "s3", purpose: "deployment" }];
   h.cloudMode = false;
   h.throttled = new Set();
   h.scraped = [];
@@ -116,7 +116,7 @@ describe("runAnalyticsScrapeSweep", () => {
 
   it("collects hosted customer edges, excluding provider VMs, import connections and the API host", async () => {
     h.cloudMode = true;
-    h.servers = [{ id: "customer" }, { id: "provider", workspaceId: "cloud" }, { id: "local", isLocal: true }, { id: "import", purpose: "migration_source" }];
+    h.servers = [{ id: "customer", purpose: "deployment" }, { id: "provider", workspaceId: "cloud" }, { id: "local", isLocal: true }, { id: "import", purpose: "migration_source" }, { id: "builder", purpose: "build_only" }];
     const r = await runAnalyticsScrapeSweep();
     expect(r).toEqual({ servers: 1, skipped: 0 });
     expect(h.scraped).toEqual(["customer"]);
@@ -133,7 +133,7 @@ describe("runAnalyticsScrapeSweep", () => {
     // resolved promise stayed in the map and every later call short-circuited on
     // it — one throttled read permanently disabled scraping for that server until
     // the API restarted, presenting as "analytics stopped updating".
-    h.servers = [{ id: "s1" }];
+    h.servers = [{ id: "s1", purpose: "deployment" }];
     h.throttled.add("s1");
     await runAnalyticsScrapeSweep();
     expect(h.scraped).toEqual([]); // throttled, as intended

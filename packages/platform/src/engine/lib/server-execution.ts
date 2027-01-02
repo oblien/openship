@@ -12,7 +12,7 @@ import { withCloudWorkspaceActivity, holdCloudWorkspaceActivity } from "./cloud-
 export async function acquireServerExecution(organizationId: string, serverId: string, options?: { migration: true }) {
   const server = await repos.server.getInOrganization(serverId, organizationId);
   if (!server) throw new NotFoundError("Server", serverId);
-  if (!options?.migration) assertDeploymentServer(server);
+  if (!options?.migration || server.purpose !== "migration_source") assertDeploymentServer(server);
   let executor: CommandExecutor;
   let dispose: () => void | Promise<void>;
   if (server.workspaceId) {

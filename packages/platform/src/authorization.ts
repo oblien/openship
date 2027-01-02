@@ -109,7 +109,7 @@ export interface PermissionRepositories {
     findById(id: string): Lookup<Owned & { providerImport?: unknown }>;
     findEnvVarById(id: string): Lookup<ProjectChild>;
   };
-  server: { get(id: string): Lookup<Owned> };
+  server: { get(id: string, includeBuildOnly?: boolean): Lookup<Owned> };
   managedMail?: { owner(id: string): Lookup<string> };
   backupDestination: { findById(id: string): Lookup<Owned> };
   deployment: {
@@ -235,7 +235,7 @@ export function createAuthorization(deps: AuthorizationDependencies) {
       case "server":
       case "mail_server":
         if (type === "mail_server" && isManagedMailId(id)) return await repos.managedMail?.owner(id) ?? null;
-        return (await repos.server.get(id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/authorization"); return null; }))?.organizationId ?? null;
+        return (await repos.server.get(id, type === "server").catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/authorization"); return null; }))?.organizationId ?? null;
       case "backup_destination":
         return (await repos.backupDestination.findById(id))?.organizationId ?? null;
       case "billing":

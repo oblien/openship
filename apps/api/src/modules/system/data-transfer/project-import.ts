@@ -301,7 +301,7 @@ export async function planProjectImport(
   const destinationProjects = await reader.select().from(schema.project);
   const destinationGroups = await reader.select().from(schema.projectGroup);
   const destinationServers = (await reader.select().from(schema.servers)).filter(
-    (server) => server.organizationId === context.organizationId || server.organizationId === null,
+    (server) => server.purpose === "deployment" && (server.organizationId === context.organizationId || server.organizationId === null),
   );
   const availableServers = destinationServers.map((server) => transferServer(server));
   const maps = new Map<string, Map<string, string>>();
@@ -472,6 +472,8 @@ export async function planProjectImport(
     const exact = matches.find((target) => target.id === id);
     const target = exact ?? (matches.length === 1 ? matches[0] : undefined);
     const row = (file.dump.tables.servers ?? []).find((row) => row.id === id);
+    if (row?.purpose !== undefined && row.purpose !== "deployment")
+      blockers.push("Only deployment servers can be imported with projects.");
     if (mappedId && !target)
       blockers.push(
         `The selected destination server for ${source.name} is unavailable in this workspace.`,

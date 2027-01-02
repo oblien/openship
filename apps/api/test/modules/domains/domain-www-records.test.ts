@@ -64,7 +64,7 @@ beforeEach(() => {
   cloudVerifyDomain.mockResolvedValue({
     requiredRecords: { cname: { target: "edge.opsh.io" } },
   });
-  resolveSelectedServer.mockResolvedValue({ id: "server_remote", sshHost: "198.51.100.42" });
+  resolveSelectedServer.mockResolvedValue({ purpose: "deployment", id: "server_remote", sshHost: "198.51.100.42" });
 });
 
 describe("previewRecords — self-hosted", () => {

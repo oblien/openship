@@ -64,7 +64,7 @@ r.post(
     auditHandledByOperation: true,
     mcp: {
       description:
-        "Connect a deployment server using SSH settings or a previously authorized Oblien VM connection belonging to this organization.",
+        "Register a deployment server using SSH or an authorized Oblien VM. Self-hosted admins can set purpose to build_only for an idle direct SSH host.",
     },
   },
   serversCtrl.createServer,
@@ -77,7 +77,7 @@ r.delete(
     auditHandledByOperation: true,
     mcp: {
       description:
-        "Remove this registered server and its managed records. Read deletion-preview first. query.destroyOnSource explicitly selects remote workload destruction; without it, workloads are left on the source.",
+        "Remove this registered server and its managed records. For deployment servers, read deletion-preview first. Build-only servers can only be disconnected. query.destroyOnSource explicitly selects remote workload destruction; without it, workloads are left on the source.",
     },
     query: RemoveServerInputSchema,
   },

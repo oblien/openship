@@ -101,6 +101,9 @@ export async function setup(c: Context) {
       ? await repos.server.get(body.serverId)
       : ((await repos.server.list()).find((s) => s.sshHost === body.sshHost) ?? null);
 
+    if (body.serverId && existing?.purpose !== "deployment")
+      return c.json({ error: "Server not found" }, 404);
+
     // Encrypt SSH secrets at rest. Decrypted only inside `buildSshConfig`
     // when the ssh2 client needs them. See lib/credential-encryption.
     const encryptedPassword = encryptSecretField(body.sshPassword);

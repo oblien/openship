@@ -41,7 +41,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: null }) }));
 vi.mock("@/lib/api", () => ({
-  systemApi: { getInstallSession: h.installSession, getServerById: h.getServer, checkServer: h.checkServer },
+  systemApi: { buildServers: async () => ({ servers: [], canRegister: true }), getInstallSession: h.installSession, getServerById: h.getServer, checkServer: h.checkServer },
   getApiErrorMessage: (error: Error) => error.message,
 }));
 vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ showToast: vi.fn() }) }));

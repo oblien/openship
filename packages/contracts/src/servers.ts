@@ -185,6 +185,7 @@ const connectionFields = {
 export const SshServerInputSchema = Type.Object(
   {
     ...connectionFields,
+    purpose: Type.Optional(Type.Union([Type.Literal("deployment"), Type.Literal("build_only")])),
     sourceMachine: Type.Optional(SourceMachineSchema),
     sshHost: Type.String({ minLength: 1 }),
   },
@@ -261,7 +262,7 @@ const serverFields = {
     serverId: Type.String(),
     workspaceId: Type.String(),
   }, { additionalProperties: false })),
-  purpose: Type.Optional(Type.Union([Type.Literal("deployment"), Type.Literal("migration_source")])),
+  purpose: Type.Optional(Type.Union([Type.Literal("deployment"), Type.Literal("migration_source"), Type.Literal("build_only")])),
   name: nullableString,
   isLocal: Type.Boolean(),
   sshHost: nullableString,
@@ -312,6 +313,26 @@ export const ServerDetailSchema = Type.Object(
 );
 export type PublicServer = Static<typeof ServerSchema>;
 export type ServerDetail = Static<typeof ServerDetailSchema>;
+const optionalMeasurement = Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]);
+const readiness = Type.Union([Type.Boolean(), Type.Null()]);
+export const BuildServerStatusSchema = Type.Object({
+  online: Type.Boolean(),
+  fingerprint: Type.String(),
+  daemonId: nullableString,
+  os: nullableString,
+  architecture: Type.Union([Type.Literal("x64"), Type.Literal("arm64"), Type.Null()]),
+  docker: readiness,
+  buildKit: readiness,
+  driver: Type.Union([Type.Literal("docker"), Type.Literal("docker-container")]),
+  cpus: optionalMeasurement,
+  freeMemoryBytes: optionalMeasurement,
+  freeDiskBytes: optionalMeasurement,
+  reason: Type.Union([
+    Type.Literal("ssh"), Type.Literal("docker"), Type.Literal("platform"), Type.Literal("buildx"),
+    Type.Literal("privileges"), Type.Literal("worker"), Type.Literal("unknown"), Type.Null(),
+  ]),
+}, { additionalProperties: false });
+export type BuildServerStatus = Static<typeof BuildServerStatusSchema>;
 export const ServerReachabilitySchema = Type.Object({
   reachable: Type.Boolean(),
   code: Type.String(),
@@ -637,6 +658,10 @@ export const ServerCollectionSchemas = {
     output: ApplyAllServerContainersResultSchema,
   },
   list: { action: "read", scope: "list", output: Type.Array(ServerDetailSchema) },
+  buildServers: { action: "read", scope: "list", output: Type.Object({
+    canRegister: Type.Boolean(),
+    servers: Type.Array(Type.Object({ server: ServerSchema, canUse: Type.Boolean(), canManage: Type.Boolean() })),
+  }) },
   destinations: { action: "read", scope: "list", output: Type.Object({ servers: Type.Array(ServerDetailSchema) }) },
   create: { action: "write", input: CreateServerInputSchema, output: ServerSchema },
   createManaged: { action: "admin", input: CreateManagedServerInputSchema, output: CloudWorkspaceSchema },
@@ -765,6 +790,8 @@ export const ServerResourceSchemas = {
     output: ServerContainerApplySessionSchema,
   },
   get: { action: "read", output: ServerDetailSchema },
+  designateBuildServer: { action: "admin", output: ServerSchema },
+  buildServerStatus: { action: "read", output: BuildServerStatusSchema },
   reachability: { action: "read", output: ServerReachabilitySchema },
   update: { action: "write", input: UpdateServerInputSchema, output: ServerSchema },
   deletionPreview: { action: "read", output: ServerDeletionPreviewSchema },

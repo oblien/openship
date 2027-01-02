@@ -113,7 +113,7 @@ describe("ensureProject compose services", () => {
     projectGroupRepo.create.mockResolvedValue({ id: "grp_new" });
     serviceRepo.listByProject.mockResolvedValue([]);
     serviceRepo.syncFromCompose.mockResolvedValue([]);
-    serverRepo.getInOrganization.mockResolvedValue({ id: "srv_remote" });
+    serverRepo.getInOrganization.mockResolvedValue({ purpose: "deployment", id: "srv_remote" });
   });
 
   it("persists the scanned services on the project it creates", async () => {
@@ -264,7 +264,7 @@ describe("ensureProject compose services — masked env", () => {
     projectGroupRepo.create.mockResolvedValue({ id: "grp_new" });
     serviceRepo.listByProject.mockResolvedValue([]);
     serviceRepo.syncFromCompose.mockResolvedValue([]);
-    serverRepo.getInOrganization.mockResolvedValue({ id: "srv_remote" });
+    serverRepo.getInOrganization.mockResolvedValue({ purpose: "deployment", id: "srv_remote" });
   });
 
   it("restores masked values from the upload session that captured them", async () => {

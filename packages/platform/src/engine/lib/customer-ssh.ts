@@ -7,7 +7,7 @@ import { validateSshConnectionOptions } from "./ssh-validation";
  * the public host key. Saved sources check that key on every reconnect. */
 export async function verifyCustomerSshConnection(
   input: SshSettingsInput,
-  purpose: "deployment" | "migration_source" = "deployment",
+  purpose: "deployment" | "migration_source" | "build_only" = "deployment",
   expectedHostKey?: string,
 ) {
   validateSshConnectionOptions(input);

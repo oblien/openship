@@ -45,6 +45,12 @@ function placeholders(html: string) {
  * of fields, and these tests fail if a variant starts growing its own.
  */
 describe("ServerForm variants", () => {
+  it("reserves the role selector for independent self-hosted SSH registration", () => {
+    expect(render({ allowBuildOnly: true })).toContain("server-purpose");
+    expect(render({ variant: "modal" })).not.toContain("server-purpose");
+    expect(render({ migrationSource: true, allowBuildOnly: true })).not.toContain("server-purpose");
+  });
+
   it("opens discovered VMs in SSH key create mode using only their public connection hints", () => {
     const page = render({ defaults: { name: "Inventory machine", sshHost: "192.0.2.8", sshUser: "deploy" } });
     expect(page).toContain('value="Inventory machine"');

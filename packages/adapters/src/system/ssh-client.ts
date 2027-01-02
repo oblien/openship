@@ -55,8 +55,9 @@ function toConnectConfig(config: SshConfig): ConnectConfig {
 
 export async function connectSshClient(config: SshConfig): Promise<StreamLocalCapableClient> {
   assertSshDestination(config);
-  // ssh-keyscan cannot reach an Access application over its public SSH port.
-  if (config.sshTransport !== "cloudflare") await reconcileKnownHosts(config);
+  // Pinned connections verify the negotiated key directly. Scanning also risks
+  // editing the operator's known_hosts and triggering sshd's pre-auth penalties.
+  if (!config.hostVerifier && config.sshTransport !== "cloudflare") await reconcileKnownHosts(config);
 
   const client = new Client() as StreamLocalCapableClient;
   const transport = config.sshTransport === "cloudflare" ? openCloudflareSshStream(config.host) : undefined;

@@ -1,4 +1,27 @@
 {
+  "builder": {
+    "role": "Serverrolle",
+    "deployment": "Bereitstellung",
+    "title": "Nur Builds",
+    "convert": "Nur für Builds verwenden",
+    "trust": "Nur einen freien Linux-Docker-Host verbinden, dem du Quellcode und Build-Geheimnisse anvertraust. Die Änderung ist endgültig. Keine Edge-Installation oder Bereitstellung.",
+    "notice": "Nur Registrierung. Noch keine Builds auf diesem Host.",
+    "disconnect": "Verbindung und Zugangsdaten entfernen. Dateien und Caches bleiben erhalten.",
+    "unknown": "Unbekannt",
+    "ready": "Bereit",
+    "unavailable": "Nicht verfügbar",
+    "free": "Frei",
+    "disk": "Speicherplatz",
+    "reasons": {
+      "ssh": "SSH-Verbindung und Hostidentität prüfen.",
+      "docker": "Lokaler Docker-Daemon nicht verifizierbar.",
+      "platform": "Linux auf x64 oder ARM64 erforderlich.",
+      "buildx": "Buildx ist nicht verfügbar.",
+      "privileges": "Docker als root und root-Zugang oder sudo ohne Passwort erforderlich.",
+      "worker": "Geschütztes BuildKit-Image nicht verifizierbar.",
+      "unknown": "Einige Funktionen konnten nicht geprüft werden."
+    }
+  },
   "accountInventory": {
     "emptyResources": "Mit diesem Konto sind noch keine Ressourcen verknüpft.",
     "noInventory": "Für diese Verbindung ist keine Ressourcenliste verfügbar.",
