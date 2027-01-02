@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
-import { BuildLogger, DockerRuntime, type ResourceConfig } from "@repo/adapters";
+import { BuildLogger, DockerRuntime, projectVolumeName, type ResourceConfig } from "@repo/adapters";
 import { createShip } from "@repo/sdk/native";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { repos, type Project } from "@repo/db";
@@ -34,8 +34,8 @@ describeDockerE2E("unchanged Compose database deployments (#986)", () => {
         await runtime.destroy(id);
       }
       await runtime.removeNetwork(project.slug);
-      await runtime.removeVolume(`openship-${project.slug}-pgdata`);
-      await runtime.removeVolume(`openship-${project.slug}-appdata`);
+      await runtime.removeVolume(projectVolumeName(project.id, project.slug, "pgdata"));
+      await runtime.removeVolume(projectVolumeName(project.id, project.slug, "appdata"));
     }
   });
 
@@ -246,7 +246,7 @@ describeDockerE2E("unchanged Compose database deployments (#986)", () => {
     expect(await repos.service.listByDeployment(first.app.deploymentId)).toEqual(expect.arrayContaining([
       expect.objectContaining({ serviceId: first.app.serviceId, containerId: first.app.containerId }),
     ]));
-    expect((await runtime.listAllVolumes()).map(volume => volume.name)).toContain(`openship-${fixture.project.slug}-appdata`);
+    expect((await runtime.listAllVolumes()).map(volume => volume.name)).toContain(projectVolumeName(fixture.project.id, fixture.project.slug, "appdata"));
     fixture.parsed[1] = original;
     const restored = await fixture.deploy();
     expect(restored.app.serviceId).toBe(first.app.serviceId);

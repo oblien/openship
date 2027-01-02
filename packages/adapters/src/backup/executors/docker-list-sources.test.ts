@@ -13,8 +13,14 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
+import { projectVolumePrefix } from "../../runtime/docker-project-volume";
 import { DockerBackupExecutor } from "./docker";
 import type { ServiceHandle } from "../types";
+
+const prefix = projectVolumePrefix("prj_1");
+const getVolume = () => ({
+  inspect: async () => { throw Object.assign(new Error("Missing"), { statusCode: 404 }); },
+});
 
 const DIRECTORY_MODE = 2 ** 31 + 0o755;
 const FILE_MODE = 0o600;
@@ -73,7 +79,7 @@ function executorForDeclaredBinds(
   return {
     executor: new DockerBackupExecutor({
       assertBackupAccess: async () => {},
-      docker: { createContainer },
+      docker: { createContainer, getVolume },
       pullImage,
     } as never),
     createContainer,
@@ -83,10 +89,11 @@ function executorForDeclaredBinds(
 }
 
 const executor = new DockerBackupExecutor({
-      assertBackupAccess: async () => {},
+  assertBackupAccess: async () => {},
   docker: {
+    getVolume,
     getContainer() {
-      throw new Error("listSources must not touch the daemon when containerId is null");
+      throw new Error("listSources must not inspect a container when containerId is null");
     },
   },
 } as never);
@@ -110,8 +117,8 @@ describe("DockerBackupExecutor.listSources", () => {
     const sources = await executor.listSources(handle(["pgdata:/var/lib/postgresql/data"]));
     expect(sources).toEqual([
       {
-        id: "openship-clincai-pgdata-0",
-        source: "openship-clincai-pgdata",
+        id: `${prefix}pgdata-0`,
+        source: `${prefix}pgdata`,
         target: "/var/lib/postgresql/data",
         type: "volume",
       },
@@ -129,7 +136,7 @@ describe("DockerBackupExecutor.listSources", () => {
     );
     expect(sources).toEqual([
       expect.objectContaining({
-        source: "openship-clincai-assets",
+        source: `${prefix}assets`,
         target: "/app/assets",
         type: "volume",
       }),
@@ -143,11 +150,11 @@ describe("DockerBackupExecutor.listSources", () => {
     );
   });
 
-  it("does NOT re-scope a name already stored scoped", async () => {
+  it("resolves a logical name and its stored slug spelling identically", async () => {
     const sources = await executor.listSources(
       handle(["openship-clincai-pgdata:/var/lib/postgresql/data"]),
     );
-    expect(sources.map((s) => s.source)).toEqual(["openship-clincai-pgdata"]);
+    expect(sources.map((s) => s.source)).toEqual([`${prefix}pgdata`]);
   });
 
   it("leaves bind mounts and grandfathered services alone", async () => {
@@ -161,7 +168,7 @@ describe("DockerBackupExecutor.listSources", () => {
 
   it("keeps another project's prefix distinct rather than adopting it", async () => {
     const sources = await executor.listSources(handle(["openship-other-pgdata:/data"]));
-    expect(sources.map((s) => s.source)).toEqual(["openship-clincai-openship-other-pgdata"]);
+    expect(sources.map((s) => s.source)).toEqual([`${prefix}openship-other-pgdata`]);
   });
 
   it("uses daemon path metadata to exclude remote files and sockets", async () => {
@@ -253,7 +260,7 @@ describe("DockerBackupExecutor.listSources", () => {
       ]),
     );
 
-    expect(sources.map((s) => s.source)).toEqual(["/remote-host/data", "openship-clincai-pgdata"]);
+    expect(sources.map((s) => s.source)).toEqual(["/remote-host/data", `${prefix}pgdata`]);
     expect(fallback.pullImage).toHaveBeenCalledOnce();
     expect(fallback.createContainer).toHaveBeenCalledTimes(4);
     for (const [spec] of fallback.createContainer.mock.calls) {

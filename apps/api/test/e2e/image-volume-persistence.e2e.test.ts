@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   BuildLogger,
   DockerRuntime,
+  projectVolumeName,
   runDeployPipeline,
   type DeployConfig,
   type MultiServiceDeployConfig,
@@ -258,7 +259,7 @@ describeDockerE2E("image-declared data survives real Docker replacement", () => 
     const result = await runtime.deploy(cfg);
     await remember(result.containerId!);
     expect(await runtime.inspectNamedVolumes(result.containerId!)).toEqual([
-      `openship-${cfg.slug}-chosen`,
+      projectVolumeName(cfg.projectId, cfg.slug, "chosen"),
     ]);
   });
 

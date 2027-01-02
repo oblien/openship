@@ -7,7 +7,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db, repos, schema } from "@repo/db";
 import { seedDeployment, seedOrg, seedProject, setActive } from "../helpers/seed";
-import { BuildLogger, DockerRuntime, type DeployConfig } from "@repo/adapters";
+import { BuildLogger, DockerRuntime, projectVolumeName, type DeployConfig } from "@repo/adapters";
 import { SYSTEM, type StackRole } from "@repo/core";
 import {
   rolloutRoles,
@@ -22,7 +22,7 @@ const projectId = `roles-e2e-${process.pid}`;
 const slug = projectId;
 const sourceName = `${slug}-database`;
 const externalNetwork = `openship-${sourceName}`;
-const volume = `openship-${slug}-data`;
+const volume = projectVolumeName(projectId, slug, "data");
 const baseImage = "busybox:1.37";
 const image = `openship-roles-e2e:${process.pid}`;
 let runtime: DockerRuntime;

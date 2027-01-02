@@ -31,7 +31,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
-import { DockerRuntime, NoopInfraProvider, createHostExecutor } from "@repo/adapters";
+import { DockerRuntime, projectVolumeName, NoopInfraProvider, createHostExecutor } from "@repo/adapters";
 import { repos } from "@repo/db";
 import { encrypt } from "@repo/platform/engine/lib/encryption";
 import { buildBackgroundContext } from "@repo/platform/engine/lib/background-context";
@@ -297,7 +297,7 @@ describeDockerE2E("full rollback cycle through the real entry point", () => {
     }
     for (const tag of [TAG_V1, TAG_V2]) await runtime.removeImage(tag).catch(() => {});
     await runtime.docker
-      .getVolume(`openship-${project.slug}-data`)
+      .getVolume(projectVolumeName(project.id, project.slug, "data"))
       .remove({ force: true } as never)
       .catch(() => {});
     await runtime.dispose?.().catch(() => {});
@@ -421,7 +421,7 @@ describeDockerE2E("full rollback cycle through the real entry point", () => {
     expect(await get(`http://127.0.0.1:${restoredPort}/version.txt`)).toBe("v1");
 
     expect(info.Config.Env).toContain("APP_VERSION=v1"); // frozen env, not today's
-    expect(info.HostConfig.Binds ?? []).toContain(`openship-${project.slug}-data:/data`);
+    expect(info.HostConfig.Binds ?? []).toContain(projectVolumeName(project.id, project.slug, "data") + ":/data");
     expect(info.Config.Labels["openship.deployment"]).toBe(restore.id);
 
     // Retention ran as part of the cycle: the restore is retained, v2 stays

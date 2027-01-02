@@ -17,7 +17,7 @@ import {
   startAttachStream,
   startExecStream,
 } from "../../runtime/docker-exec-stream";
-import { ensureScopedVolumeName } from "../../runtime/volume-namespace";
+import { resolveHostVolume } from "../../runtime/docker-project-volume";
 import { resolveCloudProjectVolumeName } from "../../runtime/cloud/docker-volume";
 import {
   HELPER_IMAGE,
@@ -399,27 +399,13 @@ export class DockerBackupExecutor implements BackupExecutor {
           if (parsed.kind === "anonymous") return null;
           if (!parsed.target || parsed.source.includes(":"))
             throw new Error("Cannot identify the source and target of this backup mount.");
-          // Named volumes are project-scoped at deploy time; resolve the SAME
-          // name here so the fallback mounts the real volume (not an empty one
-          // docker would auto-create). Bind mounts and grandfathered services
-          // (namespaceVolumes=false) keep the raw source.
-          //
-          // Idempotent on purpose: the column stores whatever was written at deploy
-          // time, and for services deployed from an already-scoped spec that is the
-          // SCOPED name. Prefixing twice named a volume that never existed, which docker
-          // creates empty on mount. Capture verifies that the resolved volume exists
-          // before mounting it; restore must address the volume the service reads.
-          const source =
-            parsed.kind !== "named" || !service.namespaceVolumes
-              ? parsed.source
-              : this.runtime.transport?.kind === "cloud"
-                ? await resolveCloudProjectVolumeName(
-                    this.dockerode,
-                    service.projectId,
-                    service.projectSlug,
-                    parsed.source,
-                  )
-                : ensureScopedVolumeName(service.projectSlug, parsed.source);
+          // Resolve the same physical storage as deployment without creating it.
+          let source = parsed.source;
+          if (parsed.kind === "named" && service.namespaceVolumes) {
+            source = this.runtime.transport?.kind === "cloud"
+              ? await resolveCloudProjectVolumeName(this.dockerode, service.projectId, service.projectSlug, source)
+              : (await resolveHostVolume(this.dockerode, service.projectId, service.projectSlug, source, true)).name;
+          }
           return {
             id: `${source}-${i}`,
             source,
@@ -746,10 +732,13 @@ export class DockerBackupExecutor implements BackupExecutor {
             // otherwise replay a stale WAL or recreate one during replacement.
             const users = await this.dockerode.listContainers({ filters: { volume: [source.source] } });
             if (users.length) throw new Error("Stop all containers using this volume before restoring.");
-            await this.runtime.assertBackupAccess(service.projectId, { sources: [source.source] });
           }
           await opts?.beforeReplace?.();
           opts?.signal?.throwIfAborted();
+          if (source.type === "volume") {
+            // Reserve a missing volume with its owner before Docker can create it implicitly.
+            await this.runtime.assertBackupAccess(service.projectId, { sources: [source.source], restore: true });
+          }
           if (restore.prepareFile) {
             await this.withHelper(restore.prepareFile, async (file) => {
               await file.start();

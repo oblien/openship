@@ -46,7 +46,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
-import { DockerRuntime } from "@repo/adapters";
+import { DockerRuntime, projectVolumeName } from "@repo/adapters";
 import { repos } from "@repo/db";
 import { describeDockerE2E, requireDocker } from "../helpers/docker-e2e";
 import { seedOrg, seedProject, seedDeployment, setActive } from "../helpers/seed";
@@ -172,7 +172,7 @@ describeDockerE2E("rollback against a real Docker daemon", () => {
     }
     for (const tag of [TAG_V1, TAG_V2]) await runtime.removeImage(tag).catch(() => {});
     await runtime.docker
-      .getVolume(`openship-${project.slug}-data`)
+      .getVolume(projectVolumeName(project.id, project.slug, "data"))
       .remove({ force: true } as never)
       .catch(() => {});
     await runtime.dispose?.().catch(() => {});
@@ -317,7 +317,7 @@ describeDockerE2E("rollback against a real Docker daemon", () => {
     ]);
     // …with the project-scoped volume reattached (the stub dropped binds → the
     // app came back with an empty data directory).
-    expect(info.HostConfig.Binds ?? []).toContain(`openship-${project.slug}-data:/data`);
+    expect(info.HostConfig.Binds ?? []).toContain(projectVolumeName(project.id, project.slug, "data") + ":/data");
     // …labelled, so live state, the image-GC keep set and teardown can all find
     // it (the stub's container was invisible to every one of them).
     expect(info.Config.Labels["openship.project"]).toBe(project.id);

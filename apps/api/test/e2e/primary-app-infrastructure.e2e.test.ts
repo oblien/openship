@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { LOCAL_HOST_PORT_TARGET } from "@repo/platform/engine/lib/host-port-target";
 import { buildBackgroundContext } from "@repo/platform/engine/lib/background-context";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { DockerRuntime, NoopInfraProvider, createHostExecutor } from "@repo/adapters";
+import { DockerRuntime, projectVolumeName, NoopInfraProvider, createHostExecutor } from "@repo/adapters";
 import { parseOpenshipConfig, SYSTEM } from "@repo/core";
 import { repos, type Project, type Deployment } from "@repo/db";
 import { encrypt } from "@repo/platform/engine/lib/encryption";
@@ -276,7 +276,7 @@ describeDockerE2E("primary source app with attached infrastructure (#1312)", () 
       for (const id of await runtime.listProjectContainerIds(project.id))
         await runtime.destroy(id).catch(() => {});
       await runtime.removeNetwork(project.slug).catch(() => {});
-      await runtime.removeVolume(`openship-${project.slug}-pgdata`).catch(() => {});
+      await runtime.removeVolume(projectVolumeName(project.id, project.slug, "pgdata")).catch(() => {});
       await runtime.removeImage(image).catch(() => {});
       for (const built of await runtime.listProjectImages(project.id))
         for (const tag of built.repoTags) await runtime.removeImage(tag).catch(() => {});
