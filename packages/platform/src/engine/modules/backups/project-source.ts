@@ -1,3 +1,4 @@
+import { hasBackupCommands } from "./policy-payload";
 import { resolveProjectVolumes, ValidationError } from "@repo/core";
 import { repos, type Project, type Service } from "@repo/db";
 import type { ServiceHandle } from "@repo/adapters";
@@ -12,7 +13,7 @@ export function assertBackupCommandAccess(
   project: Pick<Project, "appTemplateId"> | null,
   policy: { preHook?: string | null; postHook?: string | null; payloadKind?: string | null },
 ) {
-  if (policy.preHook || policy.postHook || policy.payloadKind === "custom_command") {
+  if (hasBackupCommands(policy)) {
     assertNotControlPlane(project);
   }
 }

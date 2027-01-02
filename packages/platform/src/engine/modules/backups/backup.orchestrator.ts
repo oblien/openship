@@ -71,6 +71,7 @@ import { withBackupDestinationLock, withBackupPolicyLock, withMailBackupLock } f
 import { isControlPlaneProject } from "../../lib/resource-access";
 import { withProjectRuntimeLock } from "../../lib/project-runtime-lock";
 import { serviceHandleFor, withContainerEnv } from "./service-handle";
+import { assertMailBackupPlan } from "./policy-payload";
 import { resolveSourceExecutor } from "./source-platform";
 import { assertBackupCommandAccess, projectBackupVolumes, resolveProjectBackupSource } from "./project-source";
 import type { prepareMailBackup } from "../mail/backup-lifecycle";
@@ -230,6 +231,7 @@ export class BackupOrchestrator {
       return { runId: runIds[0]!, runIds };
     }
     if (policy.sourceKind === "mail_server") {
+      assertMailBackupPlan(policy);
       const runIds = await this.spawnRuns(
         policy,
         destination,
@@ -461,6 +463,7 @@ export class BackupOrchestrator {
       //    an executor and the key/manifest metadata the shared pipeline needs.
       let controlPlane = false;
       if (policy.sourceKind === "mail_server") {
+        assertMailBackupPlan(policy);
         if (!policy.mailServerId) throw new Error("mail_server policy has no mailServerId");
         const built = await this.buildMailSource(
           policy.mailServerId,
@@ -599,8 +602,6 @@ export class BackupOrchestrator {
       let totalBytes = 0;
 
       if (policy.sourceKind === "mail_server") {
-        if (policy.payloadKind !== "custom_command")
-          throw new Error("The mail policy does not target a supported mail host");
         const { prepareMailBackup } = await import("../mail/backup-lifecycle");
         mailCapture = await prepareMailBackup(sourceRuntime, runId, policy.payloadConfig);
         Object.assign(producerOpts, mailCapture.payload.payloadConfig);

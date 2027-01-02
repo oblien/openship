@@ -3086,6 +3086,39 @@ describe("backup HTTP/native parity with retained policy services", () => {
     expect(h.backupRestores.get("restore-a")!.confirmationToken).toBe("in-force-token");
   });
 
+  it("requires project administration for commands and server administration for mail", async () => {
+    h.members.set("org-a:alice", { id: "member-a", role: "member" });
+    h.backupPolicies.set("mail", {
+      ...backupPolicyFixture("mail"), projectId: null, serviceId: null, mailServerId: "server-a",
+      sourceKind: "mail_server", payloadKind: "custom_command",
+    });
+    const local = await native();
+    for (const ops of [local.backups, remote().backups]) {
+      await expect(ops.createPolicy("project-a", { destinationId: "destination-a", preHook: "prepare" }))
+        .rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(ops.updatePolicy("policy-a", { postHook: "finish" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(ops.updatePolicy("policy-a", { payloadKind: "custom_command" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(ops.updatePolicy("mail", { enabled: true })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(ops.run("mail")).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(ops.updatePolicy("policy-a", { retainCount: 4 })).resolves.toMatchObject({ retainCount: 4 });
+    }
+    expect(h.backupEnqueue).not.toHaveBeenCalled();
+  });
+
+  it("keeps the mail payload managed even for administrators and allows disabling old policies", async () => {
+    h.backupPolicies.set("mail", {
+      ...backupPolicyFixture("mail"), projectId: null, serviceId: null, mailServerId: "server-a",
+      sourceKind: "mail_server", payloadKind: "custom_command",
+    });
+    const local = await native();
+    for (const ops of [local.backups, remote().backups]) {
+      for (const change of [{ preHook: "prepare" }, { postHook: "finish" }, { payloadKind: "volume" }, { payloadConfig: {} }]) {
+        await expect(ops.updatePolicy("mail", change)).rejects.toThrow(/Mail settings/);
+      }
+      await expect(ops.updatePolicy("mail", { enabled: false })).resolves.toMatchObject({ enabled: false });
+    }
+  });
+
   it("reuses policy validation, retention defaults, schedule refresh and webhook rotation", async () => {
     const local = await native();
     for (const ops of [local.backups, remote().backups]) {
