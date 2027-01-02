@@ -25,6 +25,7 @@ import { Icon as UiIcon } from "@repo/ui/icons";
  */
 
 import { useCallback, useEffect, useState } from "react";
+import { BackupDestinationLoadError } from "@/components/backup/destinationDisplay";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import Link from "next/link";
@@ -73,7 +74,14 @@ function parseRetention(raw: string): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-export function BackupTab({ serverId, domain }: { serverId: string; domain: string }) {
+type BackupTabProps = { serverId: string; domain: string };
+
+export function BackupTab(props: BackupTabProps) {
+  // Never expose one server's editable settings while the next server is loading.
+  return <MailBackupSettings key={props.serverId} {...props} />;
+}
+
+function MailBackupSettings({ serverId, domain }: BackupTabProps) {
   const { showToast } = useToast();
   const { t } = useI18n();
   // Heading lives in the page header in mail view — see ../../_lib/mail-section.
@@ -84,9 +92,11 @@ export function BackupTab({ serverId, domain }: { serverId: string; domain: stri
   } | null>(null);
 
   const [destinations, setDestinations] = useState<BackupDestinationSummary[]>([]);
-  const [policy, setPolicy] = useState<MailBackupPolicy | null>(null);
   const [runs, setRuns] = useState<BackupRun[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadState, setLoadState] = useState<
+    { status: "loading" | "ready" } | { status: "failed"; error: unknown }
+  >({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
 
   // Form state
   const [destinationId, setDestinationId] = useState("");
@@ -100,42 +110,53 @@ export function BackupTab({ serverId, domain }: { serverId: string; domain: stri
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [destRes, polRes, runsRes] = await Promise.all([
-        backupDestinationsApi.list().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/emails/_components/admin/backup-tab"); return ({ data: [] as BackupDestinationSummary[] }); }),
-        mailAdminApi.backup.getPolicy(serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/emails/_components/admin/backup-tab"); return ({ policy: null }); }),
-        mailAdminApi.backup.listRuns(serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/emails/_components/admin/backup-tab"); return ({ runs: [] as BackupRun[] }); }),
-      ]);
-      setDestinations(destRes.data);
-      setRuns(runsRes.runs);
-      const pol = polRes.policy;
-      setPolicy(pol);
-      if (pol) {
-        setDestinationId(pol.destinationId);
-        setMessageData(pol.payloadConfig?.mail?.messageData === true);
-        setKeys(pol.payloadConfig?.mail?.keys !== false);
-        setSchedule(partsFromCron(pol.cronExpression));
-        setRetainCount(pol.retainCount == null ? "" : String(pol.retainCount));
-        setRetainDays(pol.retainDays == null ? "" : String(pol.retainDays));
-      } else if (destRes.data[0]) {
-        setDestinationId(destRes.data[0].id);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [serverId]);
-
   useEffect(() => {
-    void load();
-  }, [load]);
-
-  const save = useCallback(async (): Promise<MailBackupPolicy | null> => {
-    if (!destinationId) {
-      showToast(t.emailsAdmin.backup.pickDest, "error", t.emailsAdmin.backup.toastTitle);
-      return null;
+    let current = true;
+    setLoadState({ status: "loading" });
+    async function load() {
+      try {
+        const [destRes, polRes, runsRes] = await Promise.all([
+          backupDestinationsApi.list(),
+          mailAdminApi.backup.getPolicy(serverId),
+          mailAdminApi.backup.listRuns(serverId).catch((error) => {
+            observeCaughtError(error, "dashboard/app/(dashboard)/emails/_components/admin/backup-tab");
+            return { runs: [] as BackupRun[] };
+          }),
+        ]);
+        if (!current) return;
+        setDestinations(destRes.data);
+        setRuns(runsRes.runs);
+        const policy = polRes.policy;
+        if (policy === null) {
+          // Only an explicit no-policy response permits first-time settings.
+          setDestinationId(destRes.data[0]?.id ?? "");
+        } else if (policy) {
+          setDestinationId(policy.destinationId);
+          setMessageData(policy.payloadConfig?.mail?.messageData === true);
+          setKeys(policy.payloadConfig?.mail?.keys !== false);
+          setSchedule(partsFromCron(policy.cronExpression));
+          setRetainCount(policy.retainCount == null ? "" : String(policy.retainCount));
+          setRetainDays(policy.retainDays == null ? "" : String(policy.retainDays));
+        } else {
+          setLoadState({ status: "failed", error: null });
+          return;
+        }
+        setLoadState({ status: "ready" });
+      } catch (error) {
+        if (!current) return;
+        observeCaughtError(error, "dashboard/app/(dashboard)/emails/_components/admin/backup-tab");
+        setLoadState({ status: "failed", error });
+      }
     }
+    void load();
+    return () => {
+      current = false;
+    };
+  }, [serverId, attempt]);
+
+  const writable = loadState.status === "ready" && destinations.some((d) => d.id === destinationId);
+  const save = useCallback(async (): Promise<MailBackupPolicy | null> => {
+    if (!writable) return null;
     const cronExpression = cronFromParts(schedule);
     // A blank custom box legitimately means "no schedule". A blank *time* on a
     // daily/weekly/monthly schedule doesn't — saving it would quietly drop the
@@ -157,7 +178,6 @@ export function BackupTab({ serverId, domain }: { serverId: string; domain: stri
         retainCount: parseRetention(retainCount),
         retainDays: parseRetention(retainDays),
       });
-      setPolicy(saved);
       // Round-trip what the server actually stored, so a cron it normalized (or
       // a retention value it clamped) shows here instead of the local guess.
       setSchedule(partsFromCron(saved.cronExpression));
@@ -175,13 +195,14 @@ export function BackupTab({ serverId, domain }: { serverId: string; domain: stri
     } finally {
       setSaving(false);
     }
-  }, [serverId, destinationId, messageData, keys, schedule, retainCount, retainDays, showToast]);
+  }, [writable, serverId, destinationId, messageData, keys, schedule, retainCount, retainDays, showToast, t]);
 
   const backupNow = useCallback(async () => {
+    if (!writable) return;
     setRunning(true);
     try {
       // Persist the current selection first so the run reflects the checkboxes.
-      const saved = policy ? await save() : await save();
+      const saved = await save();
       if (!saved) return;
       await backupsApi.runNow(saved.id);
       showToast(t.emailsAdmin.backup.started, "success", t.emailsAdmin.backup.toastTitle);
@@ -203,13 +224,23 @@ export function BackupTab({ serverId, domain }: { serverId: string; domain: stri
     } finally {
       setRunning(false);
     }
-  }, [policy, save, serverId, showToast]);
+  }, [writable, save, serverId, showToast, t]);
 
-  if (loading) {
+  if (loadState.status === "loading") {
     return (
       <div className="flex items-center justify-center py-16">
         <UiIcon name="spinner" className="size-5 animate-spin text-muted-foreground" />
       </div>
+    );
+  }
+
+  if (loadState.status === "failed") {
+    return (
+      <BackupDestinationLoadError
+        error={loadState.error}
+        retry={() => setAttempt((n) => n + 1)}
+        busy={false}
+      />
     );
   }
 
@@ -476,7 +507,7 @@ export function BackupTab({ serverId, domain }: { serverId: string; domain: stri
       <div className="flex flex-wrap items-center gap-3">
         <button
           onClick={save}
-          disabled={saving || noDestinations || !destinationId}
+          disabled={saving || running || !writable}
           className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-xl bg-muted text-foreground hover:bg-muted/80 border border-border transition-colors disabled:opacity-50"
         >
           {saving ? <UiIcon name="spinner" className="size-3.5 animate-spin" /> : <UiIcon name="save" className="size-3.5" />}
@@ -484,7 +515,7 @@ export function BackupTab({ serverId, domain }: { serverId: string; domain: stri
         </button>
         <button
           onClick={backupNow}
-          disabled={running || noDestinations || !destinationId}
+          disabled={running || saving || !writable}
           className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
         >
           {running ? <UiIcon name="spinner" className="size-3.5 animate-spin" /> : <UiIcon name="play" className="size-3.5" />}
