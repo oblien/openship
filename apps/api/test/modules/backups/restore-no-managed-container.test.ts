@@ -312,7 +312,7 @@ vi.mock("@repo/platform/engine/lib/deployment-runtime", () => ({
   // stubs hold no transport, so the release is a no-op here.
   disposeRuntime: () => {},
   disposePlatform: () => {},
-  resolveDeploymentPlatform: async () => ({ platform: { runtime: { name: "docker" } } }),
+  resolveDeploymentPlatform: async () => ({ platform: { runtime: { name: "docker", supports: (cap: string) => cap === "isolatedExec" } } }),
   resolveTargetPlatform: async () => ({ runtime: { name: "bare" } }),
 }));
 vi.mock("@repo/platform/engine/lib/encryption", () => ({ decryptEnvMap: (v: unknown) => v }));

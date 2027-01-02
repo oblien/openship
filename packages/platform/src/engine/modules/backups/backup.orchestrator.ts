@@ -510,6 +510,7 @@ export class BackupOrchestrator {
         // deployment is recorded as bare, and the bare executor cannot see into a
         // container. See source-platform.ts for the rule and its guards.
         const source = await resolveSourceExecutor({
+          payloads: [policy],
           meta: activeDeployment?.meta ?? {},
           organizationId: destinationRow.organizationId,
           containerId: serviceHandle.containerId,

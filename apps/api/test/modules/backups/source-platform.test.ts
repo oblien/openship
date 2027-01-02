@@ -48,7 +48,7 @@ vi.mock("@repo/platform/engine/lib/deployment-runtime", () => ({
         platform: {
           runtime: {
             name: "docker",
-            supports: (cap: string) => cap === "hostContainerQuery",
+            supports: (cap: string) => cap === "hostContainerQuery" || cap === "isolatedExec",
             listAllContainers: async () => h.hostContainers.map((id) => ({ id })),
           },
         },
@@ -80,6 +80,7 @@ const call = (over: Partial<Parameters<typeof resolveSourceExecutor>[0]> = {}) =
     organizationId: "org_1",
     containerId: "c_pg_full_id",
     serviceName: "postgres",
+    payloads: [{ payloadKind: "volume" }],
     ...over,
   });
 
@@ -180,4 +181,32 @@ describe("the override refuses to guess", () => {
     expect(out.runtime.name).toBe("bare");
     expect(out.executor.runtimeName).toBe("bare");
   });
+});
+
+describe("project backup runtime requirements", () => {
+  it.each([
+    { payloadKind: "path" },
+    { payloadKind: "custom_command" },
+    { payloadKind: "auto", preHook: "prepare" },
+    { payloadKind: "volume", postHook: "finish" },
+  ])("requires isolation for $payloadKind even when the Docker probe fails", async payload => {
+    h.dockerResolveError = "offline";
+    await expect(call({ payloads: [{ payloadKind: "volume" }, payload] })).rejects.toThrow("isolated container");
+    expect(h.executorsFor).toEqual([]);
+    expect(h.disposed).toEqual(["bare"]);
+  });
+
+  it("checks the verified Docker runtime of an adopted service", async () => {
+    h.hostContainers = ["c_pg_full_id"];
+    const source = await call({ payloads: [{ payloadKind: "custom_command" }] });
+    expect(source.runtime.name).toBe("docker");
+  });
+
+  it.each([{ workload: "static" }, { hasServer: false }, { staticServeOutputDir: "" }])(
+    "does not treat a static release as application storage", async meta => {
+      await expect(call({ meta, containerId: null })).rejects.toThrow("Static file serving");
+      expect(h.executorsFor).toEqual([]);
+      expect(h.disposed).toEqual(["bare"]);
+    },
+  );
 });

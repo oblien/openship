@@ -33,7 +33,7 @@ import type { ServiceHandle } from "../src/backup/types";
 
 const service: ServiceHandle = {
   id: "svc_mail",
-  projectId: "prj_mail",
+  projectId: "", // host-owned mail service
   name: "mail",
   image: null,
   env: {},

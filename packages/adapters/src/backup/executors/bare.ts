@@ -1,7 +1,7 @@
 /** Backup capture and restore for bare applications using the shared command transport. */
 
 import { Readable } from "node:stream";
-import { shellQuote, appVolumeTargets, normalizeAppVolumes, parseVolumeMount } from "@repo/core";
+import { shellQuote, normalizeAppVolumes, parseVolumeMount } from "@repo/core";
 import { safeDumpCommand } from "../common/dump-pipeline";
 import {
   backupShellCommand,
@@ -38,9 +38,9 @@ export class BareBackupExecutor implements BackupExecutor {
   }
 
   async listSources(service: ServiceHandle): Promise<BackupSource[]> {
-    const volumes = normalizeAppVolumes(service.volumes);
-    if (this.runtime.scopedProjectId || appVolumeTargets(volumes).length) {
-      return this.runtime.persistentPaths(service.projectId, volumes).map(path => ({
+    // Only a host-owned service (mail) may name host directories directly.
+    if (service.projectId || this.runtime.scopedProjectId) {
+      return this.runtime.persistentPaths(service.projectId, normalizeAppVolumes(service.volumes)).map(path => ({
         id: path.source, source: path.source, target: path.target, type: "bind" as const,
       }));
     }
@@ -134,7 +134,7 @@ export class BareBackupExecutor implements BackupExecutor {
   }
 
   private async assertSource(service: ServiceHandle, source: string) {
-    if (!this.runtime.scopedProjectId) return;
+    if (!service.projectId && !this.runtime.scopedProjectId) return;
     const paths = this.runtime.persistentPaths(service.projectId, normalizeAppVolumes(service.volumes));
     if (!paths.some(path => path.source === source)) throw new Error("Backup path is outside this project");
     const resolved = (await this.executor().exec(`readlink -f -- ${shellQuote(source)}`)).trim();
