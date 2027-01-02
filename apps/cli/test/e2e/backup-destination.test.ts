@@ -29,4 +29,14 @@ describe("backup destination commands through the SDK", () => {
     expect(JSON.parse(result.out)).toEqual({ ok: false, reason: "Destination unavailable" });
     expect(result.err).not.toContain("Command exited");
   });
+
+  it.each(["2222oops", "22.2", "1e3", "-1"])("rejects --ssh-port %s before creating a destination", async value => {
+    fetchStub = stubFetch(() => ({ json: { data: backupDestinationFixture("destination/a") } }));
+    const result = await runCommand(backupCommand, [
+      "destination", "create", "--name", "test", "--kind", "sftp", "--ssh-host", "sample.invalid", "--ssh-port", value,
+    ]);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("--ssh-port");
+    expect(fetchStub.calls).toHaveLength(0);
+  });
 });

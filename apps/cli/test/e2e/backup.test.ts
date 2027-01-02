@@ -155,4 +155,12 @@ describe("backup commands through named SDK operations", () => {
     expect(JSON.parse(result.out)).toEqual(data);
     expect(result.err).toBe("");
   });
+
+  it.each(["10oops", "1e2", "3.5", "-1"])("rejects --limit %s before listing runs", async value => {
+    fetchStub = stubFetch(() => ({ json: { data: [] } }));
+    const result = await runCommand(backupCommand, ["run", "list", "--project", "project-a", "--limit", value]);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("--limit");
+    expect(fetchStub.calls).toHaveLength(0);
+  });
 });
