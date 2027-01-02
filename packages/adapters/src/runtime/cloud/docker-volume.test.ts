@@ -1,24 +1,19 @@
+import type Dockerode from "dockerode";
 import { describe, expect, it, vi } from "vitest";
+import { fakeDockerVolumes, type FixtureVolume } from "../../../test/helpers/docker-volumes";
 import { checkHostBackupVolumes, prepareHostVolumeBinds, projectVolumePrefix, resolveHostVolume } from "../docker-project-volume";
 import { ensureCloudProjectVolume, resolveCloudProjectVolumeName } from "./docker-volume";
 
-type Volume = { Labels?: Record<string, string> };
 type Container = { Labels: Record<string, string>; Mounts: Array<{ Type: string; Name: string }> };
 
-function fixture(initial: Record<string, Volume> = {}, containers: Container[] = []) {
-  const volumes = new Map(Object.entries(initial));
-  const createVolume = vi.fn(async (input: { Name: string; Labels: Record<string, string> }) => {
-    if (!volumes.has(input.Name)) volumes.set(input.Name, { Labels: input.Labels });
-  });
-  const getVolume = vi.fn((name: string) => ({
-    inspect: async () => {
-      const volume = volumes.get(name);
-      if (!volume) throw Object.assign(new Error("missing volume"), { statusCode: 404 });
-      return volume;
-    },
-  }));
-  const docker = { getVolume, createVolume, listContainers: vi.fn(async () => containers) };
-  return { docker: docker as never, volumes, createVolume, getVolume };
+function fixture(initial: Record<string, FixtureVolume> = {}, containers: Container[] = []) {
+  const { volumes, docker: storage } = fakeDockerVolumes(initial);
+  const docker = { ...storage, listContainers: vi.fn(async () => containers) };
+  return {
+    docker: docker as unknown as Pick<Dockerode, "getVolume" | "createVolume" | "listContainers">,
+    volumes,
+    ...storage,
+  };
 }
 
 describe("Cloud project volume identity", () => {
