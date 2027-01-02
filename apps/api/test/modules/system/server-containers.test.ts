@@ -131,7 +131,7 @@ const mocked = {
   repairMail: vi.mocked(repairServerMail),
 };
 
-const server = { id: "srv_1", organizationId: "org_1" } as never;
+const server = { id: "srv_1", organizationId: "org_1", purpose: "deployment" } as never;
 
 beforeEach(() => {
   vi.clearAllMocks();

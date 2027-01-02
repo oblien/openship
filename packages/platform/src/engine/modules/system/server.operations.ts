@@ -372,7 +372,6 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
   const existing = await repos.server.getInOrganization(id, ctx.organizationId, true);
   if (existing?.purpose === "build_only") return updateBuildBudget(ctx, id, body);
   if (!existing) return failServer({ error: "Server not found" }, 404);
-  assertDeploymentServer(existing);
   if (existing.oblienCredentialId) {
     if (!body.name?.trim() || Object.keys(body).some(key => key !== "name"))
       throw new AppError("Only the display name can be changed for an Oblien connection.", 400, "OBLIEN_CONNECTION_IMMUTABLE");
@@ -413,6 +412,8 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
     // A large budget lets build caches hold most of the disk, so it needs host-level access.
     await authorization.authorize(ctx, { resourceType: "server", resourceId: id, action: "admin" });
   }
+
+  assertDeploymentServer(existing);
 
   // #527: an isLocal row's ssh* fields are DISPLAY-ONLY. Every operation on this box goes
   // through the container→host channel, whose credentials come from OPENSHIP_HOST_SSH_*
