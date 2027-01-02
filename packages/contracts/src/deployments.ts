@@ -1,7 +1,7 @@
 import { ComposeRevisionSchema } from "./compose-review";
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
-import { ValidationError } from "@repo/core";
+import { GIT_REVISION_PATTERN, ValidationError } from "@repo/core";
 import type { DeploymentResourceOperations } from "./deployment-resources";
 
 export const UpdateRevisionSchema = Type.String({
@@ -16,7 +16,7 @@ export const CreateDeploymentSchema = Type.Object({
     Type.String({ minLength: 1, description: "Registered server to target." }),
   ),
   branch: Type.Optional(Type.String()),
-  commitSha: Type.Optional(Type.String()),
+  commitSha: Type.Optional(Type.String({ pattern: GIT_REVISION_PATTERN.source })),
   environment: Type.Optional(
     Type.Union([Type.Literal("production"), Type.Literal("preview")], {
       description:

@@ -177,6 +177,7 @@ import {
   parseLogLevel,
   sq,
   assembleGitClone,
+  checkedGitRevision,
   gitShellCommand,
 } from "./build-pipeline";
 import { materializeGitSsh, shellGitSshWriter, type GitSshMaterial } from "./git-ssh-material";
@@ -2181,6 +2182,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
       signal?.throwIfAborted();
       return;
     }
+    const commitSha = checkedGitRevision(config.commitSha);
     const useHelper = !!config.gitCredentialHelperPath;
 
     // Prefer a direct GitHub tarball download on the server (no git, no history,
@@ -2190,7 +2192,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     // consult, so a private repo would 404 (a public one succeeds via the clone
     // path just as cheaply). Falls through to git clone on ANY failure.
     if (!useHelper && !config.gitSsh && !config.gitAmbient && !config.gitTokenIdentity) {
-      const ref = config.commitSha || config.branch;
+      const ref = commitSha || config.branch;
       const tarUrl = githubTarballUrl(config.repoUrl, ref);
       if (tarUrl) {
         try {
@@ -2279,7 +2281,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     try {
       signal?.throwIfAborted();
       await executor.exec(`rm -rf ${dir} && mkdir -p ${dir}`);
-      if (config.commitSha) {
+      if (commitSha) {
         // Clone and commit selection are deliberately separate. A network/auth
         // failure means no repository exists and must surface as-is; treating
         // every clone failure as a shallow-history miss produced the confusing
@@ -2292,13 +2294,13 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
           ),
         );
         const commitPresent = await executor
-          .exec(`cd ${dir} && git ${CRED} cat-file -e ${sq(`${config.commitSha}^{commit}`)}`)
+          .exec(`cd ${dir} && git ${CRED} cat-file -e ${sq(`${commitSha}^{commit}`)}`)
           .then(
             () => true,
             () => { /* diagnostics-ignore: A nonzero file/commit presence probe selects the existing fetch fallback; actual fetch failures are reported. */ return false; },
           );
         if (!commitPresent) {
-          const fetchArgs = exactCommitFetchArgs(config.commitSha);
+          const fetchArgs = exactCommitFetchArgs(commitSha);
           const fetched =
             !!fetchArgs &&
             (await run(
@@ -2314,7 +2316,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
             ));
           if (!fetched) {
             log.log(
-              `Commit ${config.commitSha} not in the shallow clone; unshallowing and retrying.\n`,
+              `Commit ${commitSha} not in the shallow clone; unshallowing and retrying.\n`,
               "warn",
             );
             await run(
@@ -2327,7 +2329,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
           "checkout",
           `cd ${dir} && ${gitShellCommand(
             gitInvocation,
-            `-c advice.detachedHead=false checkout ${sq(config.commitSha)}`,
+            `-c advice.detachedHead=false checkout ${sq(commitSha)}`,
           )}`,
         );
       } else {

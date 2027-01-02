@@ -21,6 +21,7 @@ import {
   injectGitToken,
   assembleGitClone,
   gitShellCommand,
+  checkedGitRevision,
   exactCommitFetchArgs,
   GIT_SUBMODULE_UPDATE_ARGS,
 } from "./git-clone";
@@ -32,6 +33,7 @@ export {
   injectGitToken,
   gitCredentialPair,
   toGitHubSshUrl,
+  checkedGitRevision,
   assembleGitClone,
   gitShellCommand,
 } from "./git-clone";
@@ -338,6 +340,7 @@ export async function runBuildPipeline(
           // so the key bytes never reach the log) and clone over git@github.com.
           // Requires a runtime that can write a secret file; otherwise refuse
           // rather than risk leaking the key.
+          const commitSha = checkedGitRevision(config.commitSha);
           let sshMaterial: GitSshMaterial | undefined;
           if (config.gitSsh) {
             const writeSecretFile = env.writeSecretFile;
@@ -366,7 +369,7 @@ export async function runBuildPipeline(
           const { cloneUrl, credFlag: CRED } = gitInvocation;
 
           try {
-            if (config.commitSha) {
+            if (commitSha) {
               // Depth 50 strikes a balance: deep enough to reach the
               // commit for the vast majority of rollbacks, but still
               // far cheaper than a full history fetch. Other commits are
@@ -378,13 +381,13 @@ export async function runBuildPipeline(
                 ),
               );
               const commitPresent = await exec(
-                `cd ${sq(env.projectDir)} && git ${CRED} cat-file -e ${sq(`${config.commitSha}^{commit}`)}`,
+                `cd ${sq(env.projectDir)} && git ${CRED} cat-file -e ${sq(`${commitSha}^{commit}`)}`,
               ).then(
                 () => true,
                 () => { /* diagnostics-ignore: A nonzero file/commit presence probe selects the existing fetch fallback; actual fetch failures are reported. */ return false; },
               );
               if (!commitPresent) {
-                const fetchArgs = exactCommitFetchArgs(config.commitSha);
+                const fetchArgs = exactCommitFetchArgs(commitSha);
                 const fetched =
                   !!fetchArgs &&
                   (await exec(
@@ -395,7 +398,7 @@ export async function runBuildPipeline(
                   ));
                 if (!fetched) {
                   logger.log(
-                    `Commit ${config.commitSha} is not in the depth-50 clone; fetching full history before checkout.`,
+                    `Commit ${commitSha} is not in the depth-50 clone; fetching full history before checkout.`,
                     "warn",
                   );
                   await exec(
@@ -406,7 +409,7 @@ export async function runBuildPipeline(
               await exec(
                 `cd ${sq(env.projectDir)} && ${gitShellCommand(
                   gitInvocation,
-                  `-c advice.detachedHead=false checkout ${sq(config.commitSha)}`,
+                  `-c advice.detachedHead=false checkout ${sq(commitSha)}`,
                 )}`,
               );
             } else {

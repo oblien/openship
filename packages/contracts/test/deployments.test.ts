@@ -9,6 +9,14 @@ import {
 import { deploymentFixture } from "./fixtures";
 
 describe("deployment contract", () => {
+  it("accepts positional revisions and refuses options at deployment creation", () => {
+    const valid = (commitSha: string) => Value.Check(CreateDeploymentSchema, { projectId: "p1", commitSha });
+    expect(valid("abc1234")).toBe(true);
+    expect(valid("release/v2")).toBe(true);
+    expect(valid("-draft")).toBe(false);
+    expect(valid(" --draft")).toBe(false);
+  });
+
   it("advertises all public controller/CLI flags without exposing internal pipeline controls", () => {
     expect(Object.keys(CreateDeploymentSchema.properties).sort()).toEqual([
       "acceptComposeChanges",

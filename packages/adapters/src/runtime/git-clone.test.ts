@@ -11,6 +11,7 @@ import {
   assembleGitClone,
   gitShellCommand,
   type GitCloneInvocation,
+  checkedGitRevision,
   exactCommitFetchArgs,
 } from "./git-clone";
 
@@ -558,6 +559,15 @@ describe("user token clone scope", () => {
     expect(inv.credArgs.join(" ")).not.toContain("extraHeader");
     expect(inv.env.GIT_ALLOW_PROTOCOL).toBe("https");
     expect(inv.credArgs).toContain("http.followRedirects=false");
+  });
+});
+
+describe("checkedGitRevision", () => {
+  it.each([undefined, "30a396b", "HEAD~1", "release/v2.1.5", "a".repeat(40)])("preserves %j", value => {
+    expect(checkedGitRevision(value)).toBe(value);
+  });
+  it.each(["-draft", " --draft", "two words", "main\n", "bad\0ref"])("rejects %j before cloning", value => {
+    expect(() => checkedGitRevision(value)).toThrow("Invalid Git revision");
   });
 });
 
