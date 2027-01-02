@@ -329,6 +329,7 @@ export function createBackupDestinationRepo(db: Database) {
     async update(
       id: string,
       data: Partial<Omit<NewBackupDestination, "id" | "createdAt">>,
+      expected?: BackupDestination,
     ): Promise<BackupDestination | undefined> {
       return db.transaction(async (tx) => {
         const active = and(eq(backupDestination.id, id), isNull(backupDestination.deletedAt));
@@ -342,6 +343,11 @@ export function createBackupDestinationRepo(db: Database) {
         if (!current) {
           if (data.isDefault) throw new AppError("Destination no longer exists.", 404);
           return undefined;
+        }
+        // A concurrent retarget must not receive credentials validated for an older address.
+        if (expected && (["kind", "endpoint", "region", "bucket", "sshHost", "sshPort", "sshUser"] as const)
+          .some(key => current[key] !== expected[key])) {
+          throw new AppError("Destination changed. Reload it before saving.", 409, "BACKUP_DESTINATION_CHANGED");
         }
         const moved = (["kind", "endpoint", "region", "bucket", "pathPrefix"] as const).some(
           (key) => data[key] !== undefined && data[key] !== current[key],
