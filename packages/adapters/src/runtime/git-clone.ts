@@ -15,9 +15,18 @@
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { AmbientGitVia, BuildConfig } from "../types";
-import { shellQuote } from "@repo/core";
+import { GIT_REVISION_PATTERN, shellQuote } from "@repo/core";
 
 export type { AmbientGitVia };
+
+/** Queued builds and rollbacks can predate the deployment input schema. */
+export function checkedGitRevision(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !GIT_REVISION_PATTERN.test(value)) {
+    throw new Error("Invalid Git revision. Choose a commit ID, tag or branch name.");
+  }
+  return value;
+}
 
 // Initialize only after selecting the parent commit. --checkout honors the
 // recorded gitlink instead of following a submodule branch or merge strategy.

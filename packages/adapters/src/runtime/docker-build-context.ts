@@ -12,7 +12,7 @@ import type { BuildConfig, LogCallback } from "../types";
 
 import { getTarCreateEnv, prepareSourceTarArgs } from "../archive";
 import { assembleGitClone } from "./build-pipeline";
-import { exactCommitFetchArgs, GIT_SUBMODULE_UPDATE_ARGS } from "./git-clone";
+import { checkedGitRevision, exactCommitFetchArgs, GIT_SUBMODULE_UPDATE_ARGS } from "./git-clone";
 import { localGitSshWriter, materializeGitSsh, type GitSshMaterial } from "./git-ssh-material";
 import { generateDockerfile } from "./docker-build-plan";
 import { generatedBuildIgnore } from "./docker-recipes/cache";
@@ -399,6 +399,7 @@ async function cloneGitSource(
   targetPath: string,
   onLog?: LogCallback,
 ): Promise<void> {
+  const commitSha = checkedGitRevision(config.commitSha);
   // SSH mode (per-server key / deploy key): clone over git@github.com with a
   // 0600 key + pinned known_hosts in a local temp dir (removed in finally).
   // Normally SSH clones run ON the server; this is the orchestrator fallback.
@@ -430,7 +431,7 @@ async function cloneGitSource(
         "clone",
         "--progress",
         "--depth",
-        config.commitSha ? "50" : "1",
+        commitSha ? "50" : "1",
         "--branch",
         config.branch,
         cloneUrl,
@@ -439,10 +440,10 @@ async function cloneGitSource(
       { timeoutMs: GIT_CLONE_IDLE_TIMEOUT_MS, onLog, env: gitEnv },
     );
 
-    if (config.commitSha) {
-      const fetchArgs = exactCommitFetchArgs(config.commitSha);
+    if (commitSha) {
+      const fetchArgs = exactCommitFetchArgs(commitSha);
       const commitPresent = await spawnGit(
-        ["-C", targetPath, "cat-file", "-e", `${config.commitSha}^{commit}`],
+        ["-C", targetPath, "cat-file", "-e", `${commitSha}^{commit}`],
         { timeoutMs: GIT_CHECKOUT_IDLE_TIMEOUT_MS, env: gitEnv },
       ).then(
         () => true,
@@ -455,7 +456,7 @@ async function cloneGitSource(
           env: gitEnv,
         });
       }
-      await spawnGit([...credArgs, "-C", targetPath, "checkout", config.commitSha], {
+      await spawnGit([...credArgs, "-C", targetPath, "checkout", commitSha], {
         timeoutMs: GIT_CHECKOUT_IDLE_TIMEOUT_MS,
         onLog,
         env: gitEnv,

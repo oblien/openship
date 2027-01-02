@@ -1,6 +1,9 @@
 import { splitImageTag } from "./image-ref";
 import { DEFAULT_GIT_PROVIDER, GIT_PROVIDERS } from "./git-providers";
 
+/** A single positional Git revision. Preserve short IDs, tags and relative refs. */
+export const GIT_REVISION_PATTERN = /^(?!-)[^\s\x00-\x1f\x7f]+$/;
+
 /**
  * Project source model — the discriminator for WHERE a project's code/dist
  * comes from. Shared by the db schema, API request validation, and deploy
