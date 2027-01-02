@@ -1,5 +1,6 @@
 
 import { useCallback, useEffect, useRef } from 'react';
+import { useMailArrowKeys } from './use-mail-arrow-keys';
 import { useOptimisticActions } from './use-optimistic-actions';
 import { useMail } from '@/components/mail/use-mail';
 import { useHotkeys } from 'react-hotkeys-hook';
@@ -29,7 +30,6 @@ export function useMailNavigation({ items, containerRef, onNavigate }: UseMailNa
 
   const hoveredMailRef = useRef<string | null>(null);
   const keyboardActiveRef = useRef(false);
-  const lastMoveTime = useRef(0);
 
   useEffect(() => {
     if (!keyboardActiveRef.current) {
@@ -146,7 +146,7 @@ export function useMailNavigation({ items, containerRef, onNavigate }: UseMailNa
   }, []);
 
   const moveFocus = useCallback(
-    (direction: 'up' | 'down') => {
+    (direction: 'up' | 'down', behavior: ScrollBehavior = 'smooth') => {
       keyboardActiveRef.current = true;
 
       setFocusedIndex((prevIndex) => {
@@ -167,7 +167,7 @@ export function useMailNavigation({ items, containerRef, onNavigate }: UseMailNa
 
         if (newIndex === prevIndex && prevIndex !== null) return prevIndex;
 
-        scrollIntoView(newIndex, 'smooth');
+        scrollIntoView(newIndex, behavior);
         navigateToThread(newIndex);
         return newIndex;
       });
@@ -196,11 +196,7 @@ export function useMailNavigation({ items, containerRef, onNavigate }: UseMailNa
     keyboardActiveRef.current = false;
   }, [setFocusedIndex, onNavigateRef]);
 
-  useHotkeys('ArrowUp', handleArrowUp, { preventDefault: true, enabled: !isCommandPaletteOpen });
-  useHotkeys('ArrowDown', handleArrowDown, {
-    preventDefault: true,
-    enabled: !isCommandPaletteOpen,
-  });
+  useMailArrowKeys(moveFocus, !isCommandPaletteOpen);
   useHotkeys('j', handleArrowDown, { enabled: !isCommandPaletteOpen });
   useHotkeys('k', handleArrowUp, { enabled: !isCommandPaletteOpen });
   useHotkeys('Enter', handleEnter, { preventDefault: true, enabled: !isCommandPaletteOpen });
@@ -217,63 +213,6 @@ export function useMailNavigation({ items, containerRef, onNavigate }: UseMailNa
     },
     [setFocusedIndex],
   );
-
-  const fastScroll = useCallback(
-    (direction: 'up' | 'down') => {
-      setFocusedIndex((prev) => {
-        const { length } = itemsRef.current;
-        const newIndex =
-          direction === 'up'
-            ? prev === null
-              ? length - 1
-              : Math.max(0, prev - 1)
-            : prev === null
-              ? 0
-              : Math.min(length - 1, prev + 1);
-
-        if (newIndex !== prev || prev === null) {
-          scrollIntoView(newIndex, 'auto');
-        }
-        return newIndex;
-      });
-    },
-    [scrollIntoView, setFocusedIndex],
-  );
-
-  useEffect(() => {
-    let isProcessingKey = false;
-    const MOVE_DELAY = 100;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (isCommandPaletteOpen) return;
-      if (!event.repeat) return;
-      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-
-      event.preventDefault();
-
-      const now = Date.now();
-      if (now - lastMoveTime.current < MOVE_DELAY) return;
-
-      if (isProcessingKey) return;
-      isProcessingKey = true;
-      lastMoveTime.current = now;
-
-      requestAnimationFrame(() => {
-        if (event.key === 'ArrowUp') {
-          fastScroll('up');
-        } else if (event.key === 'ArrowDown') {
-          fastScroll('down');
-        }
-        isProcessingKey = false;
-      });
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [fastScroll, isCommandPaletteOpen]);
 
   useEffect(() => {
     if (isCommandPaletteOpen) {
