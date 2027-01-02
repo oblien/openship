@@ -55,6 +55,9 @@ const h = vi.hoisted(() => ({
   getServer: vi.fn(async () => null as Record<string, unknown> | null),
   cloudBinding: undefined as Record<string, unknown> | undefined,
   resolveCloudPlatform: vi.fn(),
+  findCloudWorkspace: vi.fn(),
+  readCloudWorkspaceHost: vi.fn(),
+  readCloudSubscription: vi.fn(),
 }));
 
 vi.mock("@repo/db", () => ({
@@ -67,6 +70,7 @@ vi.mock("@repo/db", () => ({
     domain: { listByProject: vi.fn(async () => h.domains) },
     server: { getInOrganization: h.getServer },
     cloudDockerWorkspace: { find: vi.fn(async () => undefined) },
+    cloudWorkspace: { findByIdInOrganization: h.findCloudWorkspace },
   },
 }));
 
@@ -98,6 +102,8 @@ vi.mock("@repo/platform/engine/lib/server-reachability", () => ({
 }));
 vi.mock("@repo/platform/engine/lib/cloud/transport", () => ({ resolveOrgCloudUserId: vi.fn(async () => null) }));
 vi.mock("@repo/platform/engine/lib/cloud-docker-workspace", () => ({ cloudDockerWorkspaceForCleanup: vi.fn(async () => h.cloudBinding) }));
+vi.mock("@repo/platform/engine/lib/cloud-workspace-host", () => ({ readCloudWorkspaceHost: h.readCloudWorkspaceHost }));
+vi.mock("@repo/platform/engine/lib/oblien-client", () => ({ getOblienBillingApi: () => ({ getSubscription: h.readCloudSubscription }) }));
 vi.mock("@repo/platform/engine/modules/services/live-state", () => ({ resolveLiveServiceState: () => new Map() }));
 vi.mock("@repo/platform/engine/modules/deployments/pinned-host-ports", () => ({
   convergeTargetHostPortClaims: h.convergeClaims,
@@ -185,6 +191,23 @@ beforeEach(() => {
   h.getServer.mockResolvedValue(null);
   h.cloudBinding = undefined;
   h.resolveCloudPlatform.mockReset().mockRejectedValue(new Error("no cloud workspace in these fixtures"));
+  h.findCloudWorkspace.mockReset();
+  h.readCloudWorkspaceHost.mockReset();
+  h.readCloudSubscription.mockReset();
+});
+
+it("offers renewal in deletion preview only for a stopped VM with expired coverage", async () => {
+  const managed = { ...project, workspaceId: "cws_1" };
+  h.findCloudWorkspace.mockResolvedValue({ id: "cws_1", namespace: "cloud-1", subscriptionStatus: "canceled" });
+  h.readCloudWorkspaceHost.mockResolvedValue({ provider: { workspace: { status: "stopped" } } });
+  h.readCloudSubscription.mockResolvedValue({ subscription: { status: "canceled" } });
+  expect(await previewProjectDeletion(managed as never)).toMatchObject({ renewalWorkspaceId: "cws_1" });
+  expect(h.findCloudWorkspace).toHaveBeenCalledWith("cws_1", "org1");
+
+  h.readCloudSubscription.mockResolvedValue({ subscription: { status: "active" } });
+  expect(await previewProjectDeletion(managed as never)).not.toHaveProperty("renewalWorkspaceId");
+  h.readCloudWorkspaceHost.mockResolvedValue({ provider: { workspace: { status: "running" } } });
+  expect(await previewProjectDeletion(managed as never)).not.toHaveProperty("renewalWorkspaceId");
 });
 
 describe("Cloud Docker project teardown", () => {

@@ -440,6 +440,7 @@ export const projectsApi = {
         projectId: string;
         projectName: string;
         selfHosted: boolean;
+        renewalWorkspaceId?: string;
         services: Array<{
           id: string;
           name: string;
