@@ -409,7 +409,7 @@ import { handleApiError } from "../../../src/middleware/error-handler";
 
 const secret = "secret-that-must-not-leave-the-presenter";
 function storedServerFixture(id?: string) {
-  const server = serverFixture(id);
+  const server = { ...serverFixture(id), purpose: "deployment" };
   return { ...server, createdAt: new Date(server.createdAt) };
 }
 const app = new Hono();

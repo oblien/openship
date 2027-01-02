@@ -42,7 +42,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(h.search),
 }));
 vi.mock("@/lib/api", () => ({
-  systemApi: { listServers: h.servers, probeReachability: h.probe },
+  systemApi: { buildServers: async () => ({ servers: [], canRegister: false }), listServers: h.servers, probeReachability: h.probe },
   getApiErrorMessage: (error: Error) => error.message,
 }));
 vi.mock("@/lib/api/private-networks", () => ({

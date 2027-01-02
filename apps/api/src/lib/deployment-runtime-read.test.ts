@@ -84,14 +84,14 @@ vi.mock("@repo/db", () => ({
     server: {
       getInOrganization: async (id: string) => {
         h.serverGets.push(id);
-        return { id, isLocal: false, sshHost: `host-of-${id}`, sshPort: 22, sshUser: "root" };
+        return { id, purpose: "deployment", isLocal: false, sshHost: `host-of-${id}`, sshPort: 22, sshUser: "root" };
       },
       listByOrganization: async () => {
         h.serverLists++;
         return [
           {
             id: "only-server",
-            isLocal: false,
+            purpose: "deployment", isLocal: false,
             sshHost: "host-of-only-server",
             sshPort: 22,
             sshUser: "root",

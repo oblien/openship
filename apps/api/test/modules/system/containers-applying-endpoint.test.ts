@@ -71,7 +71,7 @@ const nextServer = () => `srv_live_${++n}`;
 beforeEach(() => {
   vi.clearAllMocks();
   mocked.server.listByOrganization.mockResolvedValue([
-    { id: "srv_1", name: "web-1", sshHost: "10.0.0.1" },
+    { id: "srv_1", name: "web-1", purpose: "deployment", sshHost: "10.0.0.1" },
   ] as never);
   mocked.status.listByOrg.mockResolvedValue([] as never);
 });
@@ -114,7 +114,7 @@ describe("listApplyingContainers", () => {
   it("still reports a running swap whose cached row went missing", async () => {
     const id = nextServer();
     mocked.server.listByOrganization.mockResolvedValue([
-      { id, name: null, sshHost: "10.0.0.9" },
+      { id, name: null, purpose: "deployment", sshHost: "10.0.0.9" },
     ] as never);
     const session = createContainerApplySession(id, "mail");
     try {
@@ -142,8 +142,8 @@ describe("listApplyingContainers", () => {
     const ok = nextServer();
     const bad = nextServer();
     mocked.server.listByOrganization.mockResolvedValue([
-      { id: ok, name: "ok-box", sshHost: "10.0.0.2" },
-      { id: bad, name: "bad-box", sshHost: "10.0.0.3" },
+      { id: ok, name: "ok-box", purpose: "deployment", sshHost: "10.0.0.2" },
+      { id: bad, name: "bad-box", purpose: "deployment", sshHost: "10.0.0.3" },
     ] as never);
     const good = createContainerApplySession(ok, "edge");
     const failed = createContainerApplySession(bad, "edge");
@@ -162,7 +162,7 @@ describe("listApplyingContainers", () => {
     const foreign = nextServer();
     // The org owns a different box entirely, so neither store may surface this run.
     mocked.server.listByOrganization.mockResolvedValue([
-      { id: nextServer(), name: "ours", sshHost: "10.0.0.4" },
+      { id: nextServer(), name: "ours", purpose: "deployment", sshHost: "10.0.0.4" },
     ] as never);
     const session = createContainerApplySession(foreign, "edge");
     try {

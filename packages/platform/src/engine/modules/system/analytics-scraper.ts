@@ -269,7 +269,7 @@ export function scrapeServerIfStale(serverId: string): Promise<void> {
     try {
       if (env.CLOUD_MODE) {
         const server = await repos.server.get(serverId);
-        if (!server || server.workspaceId || server.isLocal || server.purpose === "migration_source") return;
+        if (!server || server.workspaceId || server.isLocal || server.purpose !== "deployment") return;
       }
       const store = await cacheStore<number>(SCRAPE_NS, { maxSize: 5_000 });
       const key = `lastAt:${serverId}`;
@@ -335,7 +335,7 @@ export async function runAnalyticsScrapeSweep(): Promise<{
   skipped: number;
 }> {
   const startedAt = Date.now();
-  const servers = (await repos.server.list()).filter(server => !server.workspaceId && server.purpose !== "migration_source" && (!env.CLOUD_MODE || !server.isLocal));
+  const servers = (await repos.server.list()).filter(server => !server.workspaceId && server.purpose === "deployment" && (!env.CLOUD_MODE || !server.isLocal));
   let swept = 0;
 
   for (const server of servers) {

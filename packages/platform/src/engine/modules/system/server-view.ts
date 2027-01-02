@@ -68,20 +68,20 @@ export function serializeServer(
     cloudResource: destination?.credentialId ? { provider: destination.provider, credentialId: destination.credentialId, destinationId: destination.id }
       : attachedProviderAccount(s),
     connection: s.oblienCredentialId ? "oblien" as const : s.workspaceId ? "cloud" as const : s.isLocal ? "local" as const : "ssh" as const,
-    ...(s.oblienCredentialId && s.oblienVmId && !s.workspaceId && s.purpose !== "migration_source" ? { providerConsole: { vmId: s.oblienVmId } } : {}),
+    ...(s.oblienCredentialId && s.oblienVmId && !s.workspaceId && s.purpose === "deployment" ? { providerConsole: { vmId: s.oblienVmId } } : {}),
     managed: cloud,
     // Managed (cloud) servers have no GPU model; everything else gets the annotation.
-    ...(cloud || s.workspaceId ? {} : { gpu: serverGpu(s.gpuOverride, capacity) }),
-    // Only remote deployment servers build in managed BuildKit workers; the local row builds
+    ...(cloud || s.workspaceId || s.purpose === "build_only" ? {} : { gpu: serverGpu(s.gpuOverride, capacity) }),
+    // Remote deployment and dedicated build servers build in managed BuildKit workers; the local row builds
     // through the host daemon's native cache, so a budget there would have no effect.
     ...(supportsBuildCacheBudget(s) ? { buildCacheBudgetBytes: s.buildCacheBudgetBytes ?? null } : {}),
     terminalSessionLimit: cloud || s.oblienCredentialId ? 1 : env.TERMINAL_MAX_SESSIONS_PER_USER,
     capabilities: {
-      monitor: s.purpose !== "migration_source",
-      terminal: s.purpose !== "migration_source",
-      exec: s.purpose !== "migration_source",
-      hostConfiguration: !s.oblienCredentialId && !s.workspaceId && s.purpose !== "migration_source",
-      ssh: !s.oblienCredentialId && !s.workspaceId && !s.isLocal && s.purpose !== "migration_source",
+      monitor: s.purpose === "deployment",
+      terminal: s.purpose === "deployment",
+      exec: s.purpose === "deployment",
+      hostConfiguration: !s.oblienCredentialId && !s.workspaceId && s.purpose === "deployment",
+      ssh: !s.oblienCredentialId && !s.workspaceId && !s.isLocal && s.purpose === "deployment",
       networkSettings: !!cloud,
     },
   };
@@ -91,5 +91,5 @@ export function serializeServer(
 export function supportsBuildCacheBudget(
   s: Pick<NonNullable<Awaited<ReturnType<typeof repos.server.get>>>, "isLocal" | "workspaceId" | "purpose"> & { oblienCredentialId?: string | null },
 ): boolean {
-  return !s.oblienCredentialId && !s.isLocal && !s.workspaceId && s.purpose !== "migration_source";
+  return !s.oblienCredentialId && !s.isLocal && !s.workspaceId && (s.purpose === "deployment" || s.purpose === "build_only");
 }

@@ -131,7 +131,7 @@ const mocked = {
   repairMail: vi.mocked(repairServerMail),
 };
 
-const server = { id: "srv_1", organizationId: "org_1" } as never;
+const server = { id: "srv_1", organizationId: "org_1", purpose: "deployment" } as never;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -390,7 +390,7 @@ describe("detectServerContainers", () => {
 });
 
 describe("applyAllContainers", () => {
-  const box = (id: string) => ({ id, name: id.toUpperCase(), sshHost: `10.0.0.${id.slice(-1)}` });
+  const box = (id: string) => ({ id, name: id.toUpperCase(), purpose: "deployment", sshHost: `10.0.0.${id.slice(-1)}` });
   const behindEdge = (serverId: string) => ({
     serverId,
     component: "edge" as const,
@@ -728,8 +728,8 @@ describe("scanInstanceContainers", () => {
 });
 
 describe("classifyContainerIssues", () => {
-  const srvA = { id: "srv_a", name: "A", sshHost: "10.0.0.1" };
-  const srvB = { id: "srv_b", name: null, sshHost: "10.0.0.2" };
+  const srvA = { id: "srv_a", name: "A", purpose: "deployment", sshHost: "10.0.0.1" };
+  const srvB = { id: "srv_b", name: null, purpose: "deployment", sshHost: "10.0.0.2" };
   type Detail = { down?: boolean; containerMissing?: boolean; lastError?: string | null };
   const edgeRow = (serverId: string, detail?: Detail) => ({
     serverId,
@@ -847,8 +847,8 @@ describe("classifyContainerIssues", () => {
     const servers = [
       srvA, // down edge
       srvB, // absent edge, has projects
-      { id: "srv_c", name: "C", sshHost: "10.0.0.3" }, // absent edge, no projects
-      { id: "srv_d", name: "D", sshHost: "10.0.0.4" }, // healthy edge, down mail
+      { id: "srv_c", name: "C", purpose: "deployment", sshHost: "10.0.0.3" }, // absent edge, no projects
+      { id: "srv_d", name: "D", purpose: "deployment", sshHost: "10.0.0.4" }, // healthy edge, down mail
     ];
     const rows = [
       edgeRow("srv_a", { down: true }),

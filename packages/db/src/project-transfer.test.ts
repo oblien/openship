@@ -79,6 +79,10 @@ describe("project transfer runtime ownership", () => {
 
     expect(result.serverIds).toEqual(["server-a"]);
     expect(result.tables.servers).toEqual([server]);
+    tables.servers = [{ ...server, purpose: "build_only" }];
+    await expect(selectProjectTransfer(read, selection)).rejects.toMatchObject({ code: "SERVER_TARGET_UNAVAILABLE" });
+    tables.servers = [{ ...server, organizationId: "foreign" }];
+    await expect(selectProjectTransfer(read, selection)).rejects.toMatchObject({ code: "SERVER_TARGET_UNAVAILABLE" });
     expect(result.tables.project).toEqual([project]);
   });
 

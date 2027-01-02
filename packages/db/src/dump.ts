@@ -1545,6 +1545,8 @@ export interface RestoreOptions {
    * Secret cells are handled separately, in the SAME transaction. */
   mergeConflictUpdate?: string[];
   mergePreserveColumns?: Record<string, string[]>;
+  /** Locally sealed SSH credentials for roles that require authentication at INSERT. */
+  sealedServerAuth?: ReadonlyMap<string, string>;
   /** Filled with exactly the rows inserted/updated, never conflict-skipped rows. */
   writtenIds?: Map<string, Set<string>>;
   writtenRows?: { count: number };
@@ -1905,6 +1907,10 @@ export async function restoreSubgraphInTransaction(
       if (opts.remapOrgId && spec.sqlName === "project") next.cloudPromotion = null;
       if (encryptedCols) {
         for (const encSpec of encryptedCols) redactEncryptedCell(next, encSpec, colMeta);
+      }
+      if (spec.sqlName === "servers" && (next.purpose === "build_only" || next.purpose === "migration_source")) {
+        const sealed = opts.sealedServerAuth?.get(String(next.id));
+        if (sealed) next[next.sshAuthMethod === "key" ? "sshPrivateKey" : "sshPassword"] = sealed;
       }
       for (const col of dateCols) {
         if (typeof next[col] === "string") next[col] = new Date(next[col] as string);

@@ -13,6 +13,7 @@ import { useManagementPlanPrompt } from "@/components/billing/useManagementPlanP
 import { useResourceScope } from "@/hooks/use-scoped-resource";
 import { SshTransportField } from "./ssh-transport-field";
 import { Input, inputVariants } from "@/components/ui/input";
+import { CustomSelect } from "@/components/ui/CustomSelect";
 import { Button } from "@/components/ui/button";
 import { dockerMigrationApi } from "@/lib/api/server-migration";
 import type { DiscoveredMachine, MigrationSourceInput } from "@repo/contracts";
@@ -24,6 +25,7 @@ const LABEL = "block text-sm font-medium text-muted-foreground mb-1.5";
 interface ServerFormProps {
   /** Same credentials form, with only the capabilities accepted by Cloud import. */
   migrationSource?: boolean;
+  allowBuildOnly?: boolean;
   /** Non-secret suggestions from inventory for a new SSH connection. */
   sourceMachine?: NonNullable<import("@repo/contracts").SshServerInput["sourceMachine"]>;
   defaults?: Pick<DiscoveredMachine, "name" | "sshHost" | "sshUser">;
@@ -87,12 +89,14 @@ function ConnectedServerForm({
   variant = "page",
   onCancel,
   migrationSource = false,
+  allowBuildOnly = false,
 }: ServerFormProps) {
   const { showToast } = useToast();
   const { t } = useI18n();
   const { deployMode, selfHosted } = usePlatform();
   const plan = useManagementPlanPrompt();
-  const restrictedConnection = migrationSource || !selfHosted;
+  const [buildOnly, setBuildOnly] = useState(false);
+  const restrictedConnection = migrationSource || !selfHosted || buildOnly;
   const isEditing = !!server;
   // A workspace switch can update request headers before React replaces the form.
   const organizationId = getActiveOrganizationId();
@@ -282,7 +286,7 @@ function ConnectedServerForm({
 
       const saved = migrationSource ? await dockerMigrationApi.createSource(sourceCredentials()) : isEditing
         ? await systemApi.updateServerEntry(server!.id, data)
-        : await systemApi.createServerEntry({ ...data, ...(sourceMachine && defaults?.sshHost === data.sshHost && { sourceMachine }) });
+        : await systemApi.createServerEntry({ ...data, ...(buildOnly && { purpose: "build_only" }), ...(sourceMachine && defaults?.sshHost === data.sshHost && { sourceMachine }) });
 
       if (!isCurrentRequest(scope)) return;
       showToast(isEditing ? t.servers.form.toastUpdated : t.servers.form.toastSaved, "success", t.servers.toastTitles.server);
@@ -331,6 +335,7 @@ function ConnectedServerForm({
     setTestResult(null);
     try {
       const payload: SshProbeInput = {
+        ...(buildOnly && { purpose: "build_only" }),
         sshHost: sshHost.trim(),
         sshPort: parseInt(sshPort, 10) || 22,
         sshUser: sshUser.trim() || "root",
@@ -378,7 +383,7 @@ function ConnectedServerForm({
   // continue to the install step; the modal saves and hands the row back.
   const defaultSubmit = migrationSource ? t.migration.sources.connect : isEditing
     ? t.servers.form.saveChanges
-    : isModal
+    : isModal || buildOnly
       ? t.servers.form.saveServer
       : t.servers.form.saveAndContinue;
 
@@ -462,6 +467,34 @@ function ConnectedServerForm({
       </div>
 
       <div className={`p-5 space-y-[18px] ${isModal ? "max-h-[70vh] overflow-y-auto" : ""}`}>
+        {allowBuildOnly && selfHosted && !migrationSource && !server && !sourceMachine && (
+          <div className="space-y-2">
+            <label className={LABEL} htmlFor="server-purpose">{t.servers.builder.role}</label>
+            <CustomSelect<"deployment" | "build_only">
+              id="server-purpose"
+              value={buildOnly ? "build_only" : "deployment"}
+              options={[
+                { value: "deployment", label: t.servers.builder.deployment },
+                { value: "build_only", label: t.servers.builder.title },
+              ]}
+              disabled={testing || saving}
+              variant="filled"
+              triggerClassName="bg-muted/60 hover:bg-muted"
+              onChange={value => {
+                setBuildOnly(value === "build_only");
+                setTestResult(null);
+                if (value === "build_only") {
+                  setSshTransport("direct");
+                  setJumpHost("");
+                  setExtraArgs("");
+                  setSshKeyMode("paste");
+                  if (sshAuthMethod === "agent") setSshAuthMethod("key");
+                }
+              }}
+            />
+            {buildOnly && <p className="text-sm text-muted-foreground">{t.servers.builder.trust}</p>}
+          </div>
+        )}
         <div>
           <label className={LABEL}>{t.servers.form.serverName}</label>
           <input

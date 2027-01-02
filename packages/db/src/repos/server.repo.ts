@@ -1,7 +1,26 @@
+import { activeMigration } from "./docker-migration.repo";
+import { isDeepStrictEqual } from "node:util";
 import { eq, and, or, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { AppError, VM_COMPUTE_PROVIDERS } from "@repo/core";
 import type { Database, DatabaseTransaction } from "../client";
-import { servers, serviceIncident, credential, resourceGrant, computeDestination } from "../schema";
+import {
+  project,
+  assistantConnection,
+  assistantAgent,
+  assistantConversation,
+  ingressConnection,
+  computeClusterMember,
+  clusterMember,
+  serverNetworkAttachment,
+  managedNetworkClaim,
+  actionRunner,
+  chatAppConnection,
+  mailServers,
+  mailTenantAccess,
+  backupDestination,
+  job,
+  servers, serviceIncident, credential, resourceGrant, computeDestination, dockerMigrationRun,
+} from "../schema";
 import { lockOrganizationAdmin } from "./member.repo";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -46,6 +65,57 @@ export async function deleteConnectedServer(tx: DatabaseTransaction, id: string,
   }
 }
 
+export function hasServerWorkloads(serverId: string) {
+  return sql<boolean>`exists(select 1 from ${project} where ${project.serverId} = ${serverId} and ${project.deletedAt} is null)
+    or exists(select 1 from ${mailServers} where ${mailServers.serverId} = ${serverId})
+    or exists(select 1 from ${mailTenantAccess} where ${mailTenantAccess.serverId} = ${serverId})
+    or exists(select 1 from ${backupDestination} where ${backupDestination.serverId} = ${serverId})
+    or exists(select 1 from ${assistantAgent} where ${assistantAgent.serverId} = ${serverId})
+    or exists(select 1 from ${assistantConversation} where ${assistantConversation.serverId} = ${serverId})
+    or exists(select 1 from ${ingressConnection} where ${ingressConnection.serverId} = ${serverId})
+    or exists(select 1 from ${computeClusterMember} where ${computeClusterMember.serverId} = ${serverId})
+    or exists(select 1 from ${clusterMember} where ${clusterMember.serverId} = ${serverId})
+    or exists(select 1 from ${serverNetworkAttachment} where ${serverNetworkAttachment.serverId} = ${serverId})
+    or exists(select 1 from ${managedNetworkClaim} where ${managedNetworkClaim.serverId} = ${serverId})
+    or exists(select 1 from ${actionRunner} where ${actionRunner.serverId} = ${serverId})
+    or exists(select 1 from ${assistantConnection} where ${assistantConnection.serverId} = ${serverId})
+    or exists(select 1 from ${chatAppConnection} where ${chatAppConnection.serverId} = ${serverId})
+    or exists(select 1 from ${job} where ${job.actionConfig}->>'serverId' = ${serverId} or (${job.actionConfig}->'serverIds') ? ${serverId})`;
+}
+
+// The FOR UPDATE lock conflicts with project admission and foreign key checks.
+// Check live records again after the remote inspection, without holding a DB
+// transaction open for an SSH round trip.
+async function lockIdleServer(tx: DatabaseTransaction, expected: Server, userId: string) {
+  await lockOrganizationAdmin(tx, expected.organizationId!, userId);
+  const [row] = await tx.select().from(servers).where(and(
+    eq(servers.id, expected.id), eq(servers.organizationId, expected.organizationId!),
+  )).for("update");
+  if (!isDeepStrictEqual(row, expected))
+    throw new AppError("The server changed. Refresh and try again.", 409, "SERVER_CHANGED");
+  const id = expected.id;
+  const [usage] = await tx.select({ busy: sql<boolean>`
+    exists (select from ${dockerMigrationRun} where (${dockerMigrationRun.sourceServerId} = ${id}
+      or ${dockerMigrationRun.targetServerId} = ${id}) and ${activeMigration})
+    or ${hasServerWorkloads(id)}
+    or exists (select from project where server_id = ${id} and deleted_at is not null)
+    or exists (select from server_tunnels where server_id = ${id})
+    or exists (select from compute_destination where server_id = ${id})
+    or exists (select from server_github_auth where server_id = ${id})
+    or exists (select from github_deploy_key where server_id = ${id})
+    or exists (select from orphaned_resource where server_id = ${id})
+    or exists (select from user_settings where default_server_id = ${id})
+    or exists (select from instance_settings where migration_server_id = ${id})
+    or exists (select from terminal_sessions where server_id = ${id} and ended_at is null)
+    or exists (select from server_container_status where server_id = ${id} and (latest_in_progress or running_label is not null))
+    or exists (select from server_module_status where server_id = ${id} and (latest_in_progress or installed_version is not null))
+    or exists (select from job_run where finished_at is null and (server_id = ${id} or ${id} = any(server_ids)))
+    or exists (select from deployment d where d.meta->>'serverId' = ${id}
+      and (d.status not in ('failed', 'cancelled', 'rejected', 'action_required', 'no_changes') or exists (select from project p where p.active_deployment_id = d.id)))
+  ` }).from(servers).where(eq(servers.id, id));
+  if (usage.busy) throw new AppError("Disconnect this server's workloads first.", 409, "BUILD_SERVER_BUSY");
+}
+
 export function createServerRepo(db: Database) {
   return {
     /** Connected-host inventory for SSH maintenance and infrastructure jobs. */
@@ -65,7 +135,7 @@ export function createServerRepo(db: Database) {
       return db
         .select({ id: servers.id, name: sql<string>`coalesce(${servers.name}, ${servers.sshHost})` })
         .from(servers)
-        .where(inArray(servers.id, ids));
+        .where(and(inArray(servers.id, ids), eq(servers.purpose, "deployment")));
     },
 
     /** Managed deployment targets only. Availability checks need no credentials. */
@@ -85,6 +155,7 @@ export function createServerRepo(db: Database) {
         .where(
           and(
             eq(servers.organizationId, organizationId),
+            eq(servers.purpose, "deployment"),
             sql`(${servers.name} ILIKE ${pattern} OR ${servers.sshHost} ILIKE ${pattern})`,
           ),
         )
@@ -125,6 +196,58 @@ export function createServerRepo(db: Database) {
         .orderBy(servers.createdAt);
     },
 
+    listBuildServers(organizationId: string) {
+      return db.query.servers.findMany({
+        where: and(eq(servers.organizationId, organizationId), eq(servers.purpose, "build_only")),
+        orderBy: (s, { asc }) => [asc(s.createdAt)],
+      });
+    },
+
+    registerBuildServer(data: NewServer & { organizationId: string }, userId: string) {
+      return db.transaction(async tx => {
+        await lockOrganizationAdmin(tx, data.organizationId, userId);
+        return insertServer(tx, { ...data, purpose: "build_only" });
+      });
+    },
+
+    designateBuildServer(
+      server: Server, userId: string, sshHostKey: string,
+      verified: { sshHost: string; sshPort: number; sshUser: string },
+    ) {
+      return db.transaction(async tx => {
+        await lockIdleServer(tx, server, userId);
+        const [updated] = await tx.update(servers)
+          .set({
+            purpose: "build_only", sshHostKey, updatedAt: new Date(),
+            sshHost: verified.sshHost, sshPort: verified.sshPort, sshUser: verified.sshUser,
+            sshPassword: server.sshAuthMethod === "password" ? server.sshPassword : null,
+            sshPrivateKey: server.sshAuthMethod === "key" ? server.sshPrivateKey : null,
+            sshKeyPassphrase: server.sshAuthMethod === "key" ? server.sshKeyPassphrase : null,
+          })
+          .where(and(eq(servers.id, server.id), eq(servers.purpose, "deployment"))).returning();
+        if (!updated) throw new AppError("Server cannot be converted", 409, "SERVER_CHANGED");
+        return updated;
+      });
+    },
+
+    removeBuildServer(server: Server, userId: string) {
+      return db.transaction(async tx => {
+        if (server.purpose !== "build_only") throw new AppError("Server cannot be removed", 409, "SERVER_CHANGED");
+        await lockIdleServer(tx, server, userId);
+        await deleteConnectedServer(tx, server.id, server.organizationId!);
+      });
+    },
+
+    async updateBuildBudget(id: string, organizationId: string, userId: string, bytes: number | null) {
+      return db.transaction(async tx => {
+        await lockOrganizationAdmin(tx, organizationId, userId);
+        const [row] = await tx.update(servers).set({ buildCacheBudgetBytes: bytes, updatedAt: new Date() })
+          .where(and(eq(servers.id, id), eq(servers.organizationId, organizationId), eq(servers.purpose, "build_only"))).returning();
+        if (!row) throw new AppError("Server changed", 409, "SERVER_CHANGED");
+        return row;
+      });
+    },
+
     /** Sources live only in the import flow, never in host maintenance or defaults. */
     async listMigrationSources(organizationId: string): Promise<Server[]> {
       return db.query.servers.findMany({
@@ -134,9 +257,9 @@ export function createServerRepo(db: Database) {
     },
 
     /** Org-scoped get. Strict equality — NULL-org rows are invisible. */
-    async getInOrganization(id: string, organizationId: string): Promise<Server | undefined> {
+    async getInOrganization(id: string, organizationId: string, includeBuildOnly = false): Promise<Server | undefined> {
       return db.query.servers.findFirst({
-        where: and(eq(servers.id, id), eq(servers.organizationId, organizationId)),
+        where: and(eq(servers.id, id), eq(servers.organizationId, organizationId), includeBuildOnly ? undefined : inArray(servers.purpose, ["deployment", "migration_source"])),
       });
     },
 
@@ -148,9 +271,9 @@ export function createServerRepo(db: Database) {
     },
 
     /** Get a single server by ID */
-    async get(id: string): Promise<Server | undefined> {
+    async get(id: string, includeBuildOnly = false): Promise<Server | undefined> {
       return db.query.servers.findFirst({
-        where: eq(servers.id, id),
+        where: and(eq(servers.id, id), includeBuildOnly ? undefined : inArray(servers.purpose, ["deployment", "migration_source"])),
       });
     },
 
@@ -180,7 +303,7 @@ export function createServerRepo(db: Database) {
       const rows = await db
         .select()
         .from(servers)
-        .where(inArray(servers.id, ids));
+        .where(and(inArray(servers.id, ids), eq(servers.purpose, "deployment")));
       const out = new Map<string, Server>();
       for (const row of rows) out.set(row.id, row);
       return out;
@@ -255,7 +378,7 @@ export function createServerRepo(db: Database) {
       if (!server.organizationId || !server.sshHost || !server.sshUser || !server.sshPort || !server.sshHostKey) return;
       const [updated] = await db.update(servers).set({ sshPassword: encryptedPassword, mailInstallerBinding, updatedAt: new Date() }).where(and(
         eq(servers.id, server.id), eq(servers.organizationId, server.organizationId), server.name === null ? isNull(servers.name) : eq(servers.name, server.name),
-        eq(servers.sshHost, server.sshHost), eq(servers.sshPort, server.sshPort), eq(servers.sshUser, server.sshUser),
+        eq(servers.purpose, "deployment"), eq(servers.sshHost, server.sshHost), eq(servers.sshPort, server.sshPort), eq(servers.sshUser, server.sshUser),
         eq(servers.sshHostKey, server.sshHostKey), eq(servers.sshAuthMethod, "password"), eq(servers.sshTransport, "direct"),
         isNull(servers.sshArgs), isNull(servers.sshKeyPath), isNull(servers.sshJumpHost),
         isNull(servers.workspaceId), eq(servers.isLocal, false),
@@ -266,22 +389,24 @@ export function createServerRepo(db: Database) {
     /** Update an existing server */
     async update(
       id: string,
-      data: Partial<Omit<NewServer, "id" | "createdAt">>,
+      data: Partial<Omit<NewServer, "id" | "createdAt" | "purpose">>,
     ): Promise<Server> {
       const [row] = await db
         .update(servers)
         .set({ ...data, updatedAt: new Date() })
-        .where(eq(servers.id, id))
+        .where(and(eq(servers.id, id), eq(servers.purpose, "deployment")))
         .returning();
+      if (!row) throw new AppError("Server changed", 409, "SERVER_CHANGED");
       return row;
     },
 
     /** Delete a server by ID */
     async delete(id: string): Promise<void> {
       await db.transaction(async tx => {
-        const [server] = await tx.select({ workspaceId: servers.workspaceId }).from(servers)
+        const [server] = await tx.select({ workspaceId: servers.workspaceId, purpose: servers.purpose }).from(servers)
           .where(eq(servers.id, id)).for("update");
         if (!server) return;
+        if (server.purpose === "build_only") throw new AppError("Use build server removal", 409, "SERVER_CHANGED");
         if (server.workspaceId) throw new AppError(
           "Delete this managed host through its Cloud workspace", 409, "MANAGED_SERVER_LIFECYCLE_REQUIRED");
         await deleteConnectedServer(tx, id);

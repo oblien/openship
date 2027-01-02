@@ -22,7 +22,7 @@ import { PageContainer } from "@/components/ui/PageContainer";
 import { useToast } from "@/context/ToastContext";
 import { useI18n } from "@/components/i18n-provider";
 import { useSetupStream } from "@/hooks/useSetupStream";
-import { useResourceScope } from "@/hooks/use-scoped-resource";
+import { useResourceScope, useScopedResource } from "@/hooks/use-scoped-resource";
 import { getApiRequestScopeVersion } from "@/lib/api/client";
 import { ServerForm } from "@/components/servers/server-form";
 import { AutoSetupFlow } from "./_components/auto-setup-flow";
@@ -96,6 +96,22 @@ export default function AddServerPage() {
   );
 }
 
+function RegistrationForm({ onSaved }: Pick<React.ComponentProps<typeof ServerForm>, "onSaved">) {
+  const { t } = useI18n();
+  const { data, error, refresh } = useScopedResource(systemApi.buildServers);
+  return (
+    <div className="min-w-0 space-y-3">
+      {error && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-danger">
+          {error}
+          <Button variant="secondary" size="sm" onClick={refresh}>{t.servers.networks.retry}</Button>
+        </div>
+      )}
+      <ServerForm allowBuildOnly={data?.canRegister} onSaved={onSaved} />
+    </div>
+  );
+}
+
 function ConnectedServerSetup({ choice }: { choice?: ReactNode }) {
   const router = useRouter();
   const search = useSearchParams();
@@ -110,7 +126,7 @@ function ConnectedServerSetup({ choice }: { choice?: ReactNode }) {
 
   // null = credentials form is rendered. Becomes "choose"/"checking"/
   // "installing"/"results" once the server is saved and the component-setup
-  // flow starts. Servers are just servers - no upfront workload picker.
+  // flow starts. Dedicated builders skip component setup.
   const [step, setStep] = useState<Step | null>(null);
   const [mode, setMode] = useState<SetupMode>(null);
   const [components, setComponents] = useState<ComponentState[]>(() =>
@@ -218,7 +234,7 @@ function ConnectedServerSetup({ choice }: { choice?: ReactNode }) {
   }
 
   function handleSaved({ server, isEditing }: { server: ServerInfo; isEditing: boolean }) {
-    if (isEditing) {
+    if (isEditing || server.purpose === "build_only") {
       router.push("/servers");
       return;
     }
@@ -495,7 +511,7 @@ function ConnectedServerSetup({ choice }: { choice?: ReactNode }) {
           {discovery && machineId ? (
             <DiscoveredServerForm key={JSON.stringify([discovery.credentialId, discovery.region, machineId])}
               {...discovery} machineId={machineId} onSaved={handleSaved} />
-          ) : <ServerForm key={initialServer?.id ?? "new"} server={initialServer} onSaved={handleSaved} />}
+          ) : initialServer ? <ServerForm key={initialServer.id} server={initialServer} onSaved={handleSaved} /> : <RegistrationForm onSaved={handleSaved} />}
         </ServerSetupColumns>
     </PageContainer>
   );

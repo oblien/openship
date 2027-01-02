@@ -27,10 +27,10 @@ vi.mock("@repo/db", () => ({
   repos: {
     server: {
       getMany: async (ids: string[]) => new Map(ids.filter(id => ["srv1", "srvA", "srvB"].includes(id))
-        .map(id => [id, { id, organizationId: "org_1", workspaceId: null, sshHost: "192.0.2.10" }])),
+        .map(id => [id, { id, organizationId: "org_1", workspaceId: null, purpose: "deployment", sshHost: "192.0.2.10" }])),
       getInOrganization: async (id: string, organizationId: string) =>
         organizationId === "org_1" && ["srv1", "srvA", "srvB"].includes(id)
-          ? { id, organizationId, workspaceId: null, sshHost: "192.0.2.10" } : null,
+          ? { id, organizationId, workspaceId: null, purpose: "deployment", sshHost: "192.0.2.10" } : null,
     },
     job: {
       findByKey: async (k: string) => h.jobRows[k] ?? null,

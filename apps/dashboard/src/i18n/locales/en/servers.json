@@ -1,4 +1,27 @@
 {
+  "builder": {
+    "role": "Server role",
+    "deployment": "Deployment",
+    "title": "Build only",
+    "convert": "Use for builds only",
+    "trust": "Only connect an idle Linux Docker host you trust with source code and build secrets. This change is permanent. No Edge installation or deployments.",
+    "notice": "Registration only. Builds are not sent here yet.",
+    "disconnect": "Remove the connection and saved credentials. Files and caches on the host stay intact.",
+    "unknown": "Unknown",
+    "ready": "Ready",
+    "unavailable": "Unavailable",
+    "free": "Free",
+    "disk": "Disk",
+    "reasons": {
+      "ssh": "Check the SSH connection and host identity.",
+      "docker": "Cannot verify the local Docker daemon.",
+      "platform": "Requires Linux on x64 or ARM64.",
+      "buildx": "Buildx is unavailable.",
+      "privileges": "Requires rootful Docker and root or passwordless sudo.",
+      "worker": "Cannot verify the protected BuildKit image.",
+      "unknown": "Could not verify all capabilities."
+    }
+  },
   "accountInventory": {
     "emptyResources": "No resources linked to this account yet.",
     "noInventory": "This connection has no browsable resource inventory.",

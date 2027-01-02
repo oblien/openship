@@ -146,7 +146,7 @@ describe("SSH authentication refresh (#408)", () => {
     let loaded!: (value: ReturnType<typeof row>) => void;
     let started!: () => void;
     const ready = new Promise<void>((resolve) => { started = resolve; });
-    h.get.mockImplementationOnce(() => {
+    h.get.mockResolvedValueOnce(row("remote")).mockImplementationOnce(() => {
       started();
       return new Promise((resolve) => { loaded = resolve; });
     });

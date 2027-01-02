@@ -172,7 +172,7 @@ export function createComputeClusterRepo(db: Database) {
       .select({ id: servers.id })
       .from(servers)
       .where(
-        and(eq(servers.organizationId, org), inArray(servers.id, [...config.serverIds].sort())),
+        and(eq(servers.organizationId, org), eq(servers.purpose, "deployment"), inArray(servers.id, [...config.serverIds].sort())),
       )
       .orderBy(servers.id)
       .for("update");
@@ -234,7 +234,7 @@ export function createComputeClusterRepo(db: Database) {
         const [server] = await tx
           .select()
           .from(servers)
-          .where(and(eq(servers.id, input.manager.serverId), eq(servers.organizationId, org)))
+          .where(and(eq(servers.id, input.manager.serverId), eq(servers.purpose, "deployment"), eq(servers.organizationId, org)))
           .for("update");
         if (!server) throw new NotFoundError("Server");
         const [member] = await tx
@@ -308,7 +308,7 @@ export function createComputeClusterRepo(db: Database) {
             and(
               eq(privateNetwork.organizationId, org),
               eq(servers.organizationId, org),
-              eq(servers.id, serverId),
+              eq(servers.id, serverId), eq(servers.purpose, "deployment"),
             ),
           )
           .orderBy(privateNetwork.name);

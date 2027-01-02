@@ -63,7 +63,7 @@ export interface BuildCacheGcDependencies {
 }
 
 const defaultDependencies: BuildCacheGcDependencies = {
-  listServers: async () => (await repos.server.list()).filter(server => !server.workspaceId && server.purpose !== "migration_source" && (!env.CLOUD_MODE || !server.isLocal)),
+  listServers: async () => (await repos.server.list()).filter(server => !server.workspaceId && server.purpose === "deployment" && (!env.CLOUD_MODE || !server.isLocal)),
   listManagedTargets: async () => {
     if (!env.CLOUD_MODE) return [];
     const targets = new Map<string, BuildCacheTarget>();

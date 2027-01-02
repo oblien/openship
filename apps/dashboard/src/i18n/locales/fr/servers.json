@@ -1,4 +1,27 @@
 {
+  "builder": {
+    "role": "Rôle du serveur",
+    "deployment": "Déploiement",
+    "title": "Compilation uniquement",
+    "convert": "Réserver aux compilations",
+    "trust": "Connectez uniquement un hôte Linux Docker libre auquel vous confiez le code et les secrets de compilation. Ce changement est définitif. Aucun déploiement ni installation d’Edge.",
+    "notice": "Enregistrement uniquement. Aucune compilation n’est encore envoyée ici.",
+    "disconnect": "Supprimer la connexion et les identifiants. Les fichiers et caches restent sur l’hôte.",
+    "unknown": "Inconnu",
+    "ready": "Prêt",
+    "unavailable": "Indisponible",
+    "free": "Libre",
+    "disk": "Disque",
+    "reasons": {
+      "ssh": "Vérifiez la connexion SSH et l’identité de l’hôte.",
+      "docker": "Impossible de vérifier le démon Docker local.",
+      "platform": "Linux sur x64 ou ARM64 requis.",
+      "buildx": "Buildx est indisponible.",
+      "privileges": "Docker en mode root et un accès root ou sudo sans mot de passe sont requis.",
+      "worker": "Impossible de vérifier l’image protégée de BuildKit.",
+      "unknown": "Certaines capacités n’ont pas pu être vérifiées."
+    }
+  },
   "accountInventory": {
     "emptyResources": "Aucune ressource liée à ce compte pour le moment.",
     "noInventory": "Cette connexion ne propose pas d’inventaire de ressources consultable.",

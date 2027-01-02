@@ -26,6 +26,7 @@ import { useResourceScope, useScopedResource } from "@/hooks/use-scoped-resource
 import { privateNetworksApi } from "@/lib/api/private-networks";
 import { ServerClustersPanel } from "@/components/servers/clusters/ServerClustersPanel";
 import { useServerClustersOverview } from "@/hooks/useServerClustersOverview";
+import { BuildServerCard, BuildServerConfirm } from "./_components/build-server";
 import { ServerEmptyState } from "@/components/servers/ServerEmptyState";
 import { ServerDeletionModal } from "@/components/servers/ServerDeletionModal";
 import { ManagedServerStatus } from "@/components/servers/managed/ManagedServerStatus";
@@ -47,6 +48,7 @@ interface ServerEntry {
   host: string;
   port: number;
   user: string;
+  directSsh: boolean;
   auth: "key" | "password" | null;
   country: string | null;
   /** The auto-registered host row ("This Server") — deploys run locally, not SSH. */
@@ -110,6 +112,8 @@ function ServerInventoryPage() {
   const [serverRows, setServers] = useState<ServerEntry[]>([]);
   const [serversOwner, setServersOwner] = useState(resourceKey);
   const servers = serversOwner === resourceKey ? serverRows : [];
+  const builders = useScopedResource(systemApi.buildServers);
+  const [convert, setConvert] = useState<ServerEntry | null>(null);
   const [removeServer, setRemoveServer] = useState<ServerEntry | null>(null);
   const [pendingInventory, setLoading] = useState(true);
   const loading = pendingInventory || serversOwner !== resourceKey;
@@ -144,6 +148,8 @@ function ServerInventoryPage() {
           host: s.connection === "oblien" ? "Oblien VM" : s.sshHost ?? "",
           port: s.sshPort ?? 22,
           user: s.sshUser ?? "root",
+          directSsh: s.connection === "ssh" && !s.cloudResource && !s.sshJumpHost && !s.sshArgs && !s.sshKeyPath &&
+            s.sshTransport === "direct" && (s.sshAuthMethod === "password" || !!s.hasStoredKeyMaterial),
           auth: (s.sshAuthMethod as "key" | "password" | null) ?? null,
           country: s.country ?? null,
           isLocal: s.isLocal ?? false,
@@ -350,6 +356,7 @@ function ServerInventoryPage() {
 
   /** The filter strip only earns its space once the list is long enough to hunt in. */
   const showFilters = infraEnabled && (servers.length > 6 || !!search || segment !== "all");
+  const hasBuilders = selfHosted && !!builders.data?.servers.length;
   const emptyInventory = !loading && !error && servers.length === 0;
 
   const tabs: TabDef<ServersTab>[] = [
@@ -381,8 +388,8 @@ function ServerInventoryPage() {
           <p className="text-sm text-muted-foreground/70 mt-1">{selfHosted ? t.servers.list.subtitle : "Your infrastructure, managed from OpenShip Cloud."}</p>
         </div>
         <div className="flex items-center gap-2">
-        {activeTab === "servers" && <Button variant="ghost" size="icon" disabled={refreshing} aria-label={t.servers.networks.refresh} onClick={() => void fetchServers()}><UiIcon name="refresh" className={`size-4 ${refreshing ? "animate-spin" : ""}`} /></Button>}
-        {activeTab === "servers" && !emptyInventory &&
+        {activeTab === "servers" && <Button variant="ghost" size="icon" disabled={refreshing} aria-label={t.servers.networks.refresh} onClick={() => { void fetchServers(); builders.refresh(); }}><UiIcon name="refresh" className={`size-4 ${refreshing ? "animate-spin" : ""}`} /></Button>}
+        {activeTab === "servers" && (!emptyInventory || hasBuilders) &&
           (canAddThisMachine ? (
             <DropdownMenu
               align="right"
@@ -484,8 +491,21 @@ function ServerInventoryPage() {
           </p>
         ))}
 
+      {selfHosted && activeTab === "servers" && (
+        <>
+          {builders.error && <p className="mb-4 text-sm text-danger" role="alert">{builders.error} <Button variant="ghost" size="sm" onClick={builders.refresh}>{t.servers.networks.retry}</Button></p>}
+          {builders.data?.servers.map(({ server, canManage }) => (
+            <BuildServerCard key={server.id} server={server} canManage={canManage} refresh={builders.refresh} />
+          ))}
+          {convert && servers.includes(convert) && <BuildServerConfirm server={convert} convert onClose={() => setConvert(null)} onDone={() => {
+            setConvert(null);
+            builders.refresh();
+            void fetchServers();
+          }} />}
+        </>
+      )}
       {activeTab === "servers" &&
-        (!loading && error && servers.length === 0 ? null : emptyInventory ? (
+        (!loading && (error || hasBuilders) && servers.length === 0 ? null : emptyInventory ? (
           <ServerEmptyState
             onAdd={addServer}
             onAddThisMachine={canAddThisMachine ? () => void addThisMachine() : undefined}
@@ -523,6 +543,7 @@ function ServerInventoryPage() {
                   </div>
                 )}
                 {!loading && visibleServers.map((server) => {
+                  const canConvert = selfHosted && builders.data?.canRegister && server.directSsh && !server.projectCount;
                   const state = reach[server.id] ?? "checking";
                   const sm = STATUS[state];
                   const authLabel =
@@ -646,8 +667,13 @@ function ServerInventoryPage() {
                         </div>
                       </Link>
                       <DropdownMenu
-                        triggerLabel={`${server.name}: ${t.servers.detail.removeServer}`}
-                        actions={[{
+                        triggerLabel={`${server.name}: ${canConvert ? t.projects.card.more : t.servers.detail.removeServer}`}
+                        actions={[...(canConvert ? [{
+                          id: "build-only",
+                          label: t.servers.builder.convert,
+                          icon: <UiIcon name="server" className="size-4" />,
+                          onClick: () => setConvert(server),
+                        }] : []), {
                           id: "remove",
                           label: server.cloudResource?.destinationId ? t.servers.accountInventory.deleteVm : server.cloudResource ? t.servers.accountInventory.disconnect : t.servers.detail.removeServer,
                           icon: <UiIcon name="trash" className="size-4" />,

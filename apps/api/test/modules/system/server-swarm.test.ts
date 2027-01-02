@@ -33,7 +33,7 @@ beforeEach(() => {
   h.server.mockResolvedValue({
     id: "server-a",
     organizationId: "org-a",
-    sshHost: "server.example.test",
+    purpose: "deployment", sshHost: "server.example.test",
   });
   h.runtime.mockResolvedValue({ docker: { connection: "saved" }, dispose: h.dispose });
   h.inspect.mockResolvedValue(swarmFixture());
@@ -68,9 +68,10 @@ it("refuses Cloud without eligible VMs, foreign servers, managed destinations an
   h.env.CLOUD_MODE = false;
   for (const [server, code] of [
     [null, "NOT_FOUND"],
-    [{ workspaceId: "workspace-a" }, "MANAGED_SERVER_LIFECYCLE_REQUIRED"],
+    [{ purpose: "deployment", workspaceId: "workspace-a" }, "MANAGED_SERVER_LIFECYCLE_REQUIRED"],
     [{ purpose: "migration_source" }, "MIGRATION_SOURCE_ONLY"],
-    [{ sshHost: null }, "SERVER_CONNECTION_MISSING"],
+    [{ purpose: "build_only" }, "NOT_FOUND"],
+    [{ purpose: "deployment", sshHost: null }, "SERVER_CONNECTION_MISSING"],
   ] as const) {
     h.server.mockResolvedValueOnce(server);
     await expect(serverSwarmResources.inspectSwarm(ctx, "server-a")).rejects.toMatchObject({

@@ -53,7 +53,8 @@ import { isLocalHostRow } from "./box-org";
 import { assertOperatorSshAccess } from "./operator-ssh-access";
 import { assertSshDestination, normalizeSshTransport, parseSshTuningArgs, safeErrorMessage } from "@repo/core";
 import { assertNativeSshSettings } from "../native/execution-policy";
-import { resolvePinnedHost } from "./ssrf-guard";
+import { networkInterfaces } from "node:os";
+import { isPrivateIp, resolvePinnedHost } from "./ssrf-guard";
 import { AppError } from "@repo/core";
 
 // ─── Shared SSH config builder ───────────────────────────────────────────────
@@ -106,7 +107,7 @@ export async function buildSshConfig(
   assertSshDestination(config);
   parseSshTuningArgs(config.sshArgs);
 
-  if (env.CLOUD_MODE || settings.purpose === "migration_source" || settings.sshHostKey) {
+  if (env.CLOUD_MODE || settings.purpose === "migration_source" || settings.purpose === "build_only" || settings.sshHostKey) {
     // These are customer-owned sources reached by the SaaS, never operator SSH
     // configuration. Pin the actual dial address on EVERY reconnect (no DNS TOCTOU).
     if (transport !== "direct" || settings.sshKeyPath || settings.sshJumpHost || settings.sshArgs ||
@@ -114,7 +115,17 @@ export async function buildSshConfig(
         (!settings.sshHostKey && !options?.trustOnFirstUse)) {
       throw new AppError("Customer-owned servers require direct SSH with a password or uploaded private key", 400, "INVALID_MIGRATION_CONNECTION");
     }
-    config.host = (await resolvePinnedHost(settings.sshHost)).ip;
+    const builder = settings.purpose === "build_only" && !env.CLOUD_MODE;
+    config.host = (await resolvePinnedHost(settings.sshHost, builder)).ip;
+    if (builder) {
+      // Allow private LANs on self-hosted instances, never control-plane aliases or link-local addresses.
+      const ip = config.host;
+      const lan = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|f[cd][a-f0-9]{2}:)/i.test(ip);
+      if ((isPrivateIp(ip) && !lan) || ip === env.SERVER_IP ||
+          Object.values(networkInterfaces()).some(addrs => addrs?.some(addr => addr.address === ip)) ||
+          /^(host\.docker\.internal|gateway\.docker\.internal|localhost|.*\.localhost)\.?$/i.test(settings.sshHost))
+        throw new AppError("Choose a remote SSH server", 400, "INVALID_BUILD_SERVER");
+    }
     const pinnedKey = settings.sshHostKey;
     config.hostVerifier = pinnedKey ? key => {
       if (pinnedKey.startsWith("SHA256:"))
@@ -455,6 +466,11 @@ export class SshConnectionManager {
 
     const cached = this.servers.get(serverId);
     if (cached) {
+      // Another replica may have converted or removed this host since we connected.
+      if (!env.CLOUD_MODE && !(await repos.server.get(serverId))) {
+        this.invalidate(serverId);
+        throw new AppError("Server not found", 404, "SERVER_NOT_FOUND");
+      }
       this.touchIdleTimer(serverId);
       debugSsh(`acquire:reuse server=${serverId} (${formatDuration(startedAt)})`);
       return cached.executor;
@@ -898,6 +914,12 @@ export class SshConnectionManager {
       throw new Error(r.stderr.trim() || r.stdout.trim() || `Exit code ${r.code}`);
     }
     return r.stdout.trim();
+  }
+
+  isBusy(serverId: string): boolean {
+    const executor = this.servers.get(serverId)?.executor;
+    return this.retainCounts.has(serverId) || this.queues.has(serverId) ||
+      (!!executor && this.activeCalls.has(executor));
   }
 
   /** Whether there's an active connection for a given server. */

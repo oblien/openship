@@ -146,9 +146,11 @@ export function createDockerMigrationRunRepo(db: Database) {
         }
         // Lifecycle requests lock these same rows. A queued/parked migration
         // reserves both hosts before any project or remote command exists.
-        const endpoints = await tx.select({ workspaceId: servers.workspaceId }).from(servers)
+        const endpoints = await tx.select({ id: servers.id, purpose: servers.purpose, workspaceId: servers.workspaceId }).from(servers)
           .where(and(eq(servers.organizationId, data.organizationId),
-            inArray(servers.id, [data.sourceServerId, data.targetServerId].filter((id): id is string => !!id))));
+            inArray(servers.id, [data.sourceServerId, data.targetServerId].filter((id): id is string => !!id)))).orderBy(servers.id).for("share");
+        if (endpoints.some(row => row.purpose === "build_only" || (row.id === data.targetServerId && row.purpose !== "deployment")))
+          throw new AppError("Migration server unavailable", 404, "SERVER_TARGET_UNAVAILABLE");
         for (const workspaceId of [...new Set(endpoints.flatMap(row => row.workspaceId ? [row.workspaceId] : []))].sort()) {
           const [owner] = await tx.select().from(cloudWorkspace).where(and(
             eq(cloudWorkspace.id, workspaceId), eq(cloudWorkspace.organizationId, data.organizationId),
@@ -462,7 +464,7 @@ export function createDockerMigrationRunRepo(db: Database) {
         if (run?.projectId !== current.id || run.targetServerId !== targetServerId) throw new Error("Migration target changed");
         if (run.status !== "adopting" || run.finishedAt) throw new Error("Migration is no longer placing its project");
         const [target] = await tx.select().from(servers).where(and(eq(servers.id, targetServerId), eq(servers.organizationId, organizationId)));
-        if (!target || target.purpose === "migration_source") throw new Error("Migration destination is unavailable");
+        if (!target || target.purpose !== "deployment") throw new Error("Migration destination is unavailable");
         if (run.mode === "project_move" && !run.recovery.sourceProject) {
           if (current.serverId !== run.sourceServerId) throw new Error("Migration source changed");
           const services = await tx.select({ id: service.id, volumes: service.volumes, namespaceVolumes: service.namespaceVolumes })

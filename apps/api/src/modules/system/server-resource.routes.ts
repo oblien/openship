@@ -29,6 +29,19 @@ r.get("/servers/:id/security/runs/:runId/stream", {
 r.get("/servers/:id/security/runs", { tag: "server:admin", mcp: { description: "Read this server's security patch runs, bounded output and verified or reboot-required outcomes." } }, serversCtrl.serverSecurityRuns);
 
 
+r.get("/servers/build-only", {
+  tag: "server:list", authorizationHandledByOperation: true,
+  mcp: { description: "List accessible self-hosted build servers and caller permissions. These are not deployment destinations." },
+}, serversCtrl.buildServers);
+r.get("/servers/:id/build-status", {
+  tag: "server:read", authorizationHandledByOperation: true,
+  mcp: { description: "Inspect a dedicated SSH build server without installing components or starting a build." },
+}, serversCtrl.buildServerStatus);
+r.post("/servers/:id/build-only", {
+  tag: "server:admin", authorizationHandledByOperation: true, auditHandledByOperation: true,
+  mcp: { description: "Permanently designate an idle self-hosted SSH server for builds only. Removes it from deployment destinations." },
+}, serversCtrl.designateBuildServer);
+
 r.get(
   "/servers/destinations",
   {
@@ -86,7 +99,7 @@ r.patch(
     auditHandledByOperation: true,
     mcp: {
       description:
-        "Update this registered server’s name, SSH connection settings or build-cache budget (buildCacheBudgetBytes, remote deployment servers only, server admin required; null returns to the automatic share of the disk). Omitted fields are preserved. Check reachability after changing connection settings.",
+        "Update this registered server’s name, SSH connection settings or build-cache budget (buildCacheBudgetBytes, remote deployment and build servers, server admin required; null returns to the automatic share of the disk). Omitted fields are preserved. Check reachability after changing connection settings.",
     },
   },
   serversCtrl.updateServer,

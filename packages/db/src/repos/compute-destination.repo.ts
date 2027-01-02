@@ -11,24 +11,9 @@ import type { Database } from "../client";
 import {
   computeDestination as table,
   servers,
-  project,
-  assistantConnection,
-  assistantAgent,
-  assistantConversation,
-  ingressConnection,
-  computeClusterMember,
-  clusterMember,
-  serverNetworkAttachment,
-  managedNetworkClaim,
-  actionRunner,
-  chatAppConnection,
-  mailServers,
-  mailTenantAccess,
-  backupDestination,
-  job,
   credential,
 } from "../schema";
-import { deleteConnectedServer, insertServer } from "./server.repo";
+import { deleteConnectedServer, insertServer, hasServerWorkloads } from "./server.repo";
 import { lockOrganizationAdmin } from "./member.repo";
 
 export type ComputeDestination = typeof table.$inferSelect;
@@ -178,21 +163,7 @@ export function createComputeDestinationRepo(db: Database) {
             .for("update");
           const [used] = await tx
             .select({
-              active: sql<boolean>`exists(select 1 from ${project} where ${project.serverId} = ${serverId} and ${project.deletedAt} is null)
-            or exists(select 1 from ${mailServers} where ${mailServers.serverId} = ${serverId})
-            or exists(select 1 from ${mailTenantAccess} where ${mailTenantAccess.serverId} = ${serverId})
-            or exists(select 1 from ${backupDestination} where ${backupDestination.serverId} = ${serverId})
-            or exists(select 1 from ${assistantAgent} where ${assistantAgent.serverId} = ${serverId})
-            or exists(select 1 from ${assistantConversation} where ${assistantConversation.serverId} = ${serverId})
-            or exists(select 1 from ${ingressConnection} where ${ingressConnection.serverId} = ${serverId})
-            or exists(select 1 from ${computeClusterMember} where ${computeClusterMember.serverId} = ${serverId})
-            or exists(select 1 from ${clusterMember} where ${clusterMember.serverId} = ${serverId})
-            or exists(select 1 from ${serverNetworkAttachment} where ${serverNetworkAttachment.serverId} = ${serverId})
-            or exists(select 1 from ${managedNetworkClaim} where ${managedNetworkClaim.serverId} = ${serverId})
-            or exists(select 1 from ${actionRunner} where ${actionRunner.serverId} = ${serverId})
-            or exists(select 1 from ${assistantConnection} where ${assistantConnection.serverId} = ${serverId})
-            or exists(select 1 from ${chatAppConnection} where ${chatAppConnection.serverId} = ${serverId})
-            or exists(select 1 from ${job} where ${job.actionConfig}->>'serverId' = ${serverId} or (${job.actionConfig}->'serverIds') ? ${serverId})`,
+              active: hasServerWorkloads(serverId),
             })
             .from(servers)
             .where(eq(servers.id, serverId));

@@ -21,7 +21,7 @@ vi.mock("@repo/db", () => ({
   repos: {
     server: {
       get: vi.fn(async () => undefined),
-      getInOrganization: vi.fn(async (id: string) => ({ id, organizationId: "org1", isLocal: false, sshHost: "203.0.113.10", sshAuthMethod: "key", sshPrivateKey: "supplied-test-key" })),
+      getInOrganization: vi.fn(async (id: string) => ({ id, organizationId: "org1", purpose: "deployment", isLocal: false, sshHost: "203.0.113.10", sshAuthMethod: "key", sshPrivateKey: "supplied-test-key" })),
       list: vi.fn(async () => []),
     },
     member: { find: vi.fn(async () => null) },

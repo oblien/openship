@@ -492,6 +492,25 @@ describe("project control-plane export and import", () => {
     }));
   });
 
+  it("restores restricted SSH roles from local seals and refuses them as project destinations", async () => {
+    await source();
+    await db.insert(schema.servers).values((["build_only", "migration_source"] as const).map(purpose => ({
+      id: purpose, purpose, organizationId: "org_source", sshHost: "203.0.113.15",
+      sshHostKey: "pinned", sshAuthMethod: "key", sshPrivateKey: encryptSecretField("restricted-test-key"),
+    })));
+    const file = JSON.parse(JSON.stringify(await exportInstance({}))) as DataTransferFile;
+    await expect(importInstance({ file, mode: "wipe", selection: { scope: "instance", includeSecrets: false } }))
+      .rejects.toThrow("Include SSH credentials");
+    await importInstance({ file, mode: "wipe" });
+    for (const id of ["build_only", "migration_source"]) {
+      const [row] = await db.select().from(schema.servers).where(eq(schema.servers.id, id));
+      expect(row).toMatchObject({ purpose: id, organizationId: "org_source", sshHostKey: "pinned" });
+      expect(decryptSecretField(row!.sshPrivateKey)).toBe("restricted-test-key");
+    }
+    const preview = await previewInstanceImport({ file, context: { ...context, organizationId: "org_source" } });
+    expect(preview.availableServers.map(server => server.id).sort()).toEqual(["backup_server", "source_server"]);
+  });
+
   it("preserves passkeys and re-encrypts 2FA through a complete instance transfer", async () => {
     const originalKey = env.BETTER_AUTH_SECRET;
     const sourceKey = "source-account-security-secret-000000000000";

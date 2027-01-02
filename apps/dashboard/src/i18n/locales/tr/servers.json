@@ -1,4 +1,27 @@
 {
+  "builder": {
+    "role": "Sunucu rolü",
+    "deployment": "Dağıtım",
+    "title": "Yalnızca derleme",
+    "convert": "Derlemelere ayır",
+    "trust": "Yalnızca kaynak kodu ve derleme sırları için güvendiğiniz boş bir Linux Docker sunucusunu bağlayın. Bu değişiklik kalıcıdır. Edge kurulmaz, dağıtım yapılmaz.",
+    "notice": "Yalnızca kayıt. Derlemeler henüz buraya gönderilmez.",
+    "disconnect": "Bağlantı ve kayıtlı kimlik bilgileri silinir. Dosyalar ve önbellek sunucuda kalır.",
+    "unknown": "Bilinmiyor",
+    "ready": "Hazır",
+    "unavailable": "Kullanılamıyor",
+    "free": "Boş",
+    "disk": "Disk",
+    "reasons": {
+      "ssh": "SSH bağlantısını ve sunucu kimliğini kontrol edin.",
+      "docker": "Yerel Docker hizmeti doğrulanamadı.",
+      "platform": "x64 veya ARM64 üzerinde Linux gerekir.",
+      "buildx": "Buildx kullanılamıyor.",
+      "privileges": "Docker root olarak çalışmalı ve root veya parolasız sudo erişimi olmalı.",
+      "worker": "Korumalı BuildKit imajı doğrulanamadı.",
+      "unknown": "Tüm özellikler doğrulanamadı."
+    }
+  },
   "accountInventory": {
     "emptyResources": "Bu hesaba henüz kaynak bağlanmadı.",
     "noInventory": "Bu bağlantı için görüntülenebilir bir kaynak envanteri yok.",

@@ -26,7 +26,7 @@ const h = vi.hoisted(() => ({
   reapplyProjectLiveRoutes: vi.fn(),
   localRow: {
     id: "srv-local",
-    isLocal: true,
+    purpose: "deployment", isLocal: true,
     sshHost: "127.0.0.1",
     sshPort: 22,
     sshUser: "root",

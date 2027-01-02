@@ -56,7 +56,7 @@ const h = vi.hoisted(() => ({
     {
       id: "srv1",
       name: "web-1",
-      isLocal: false,
+      purpose: "deployment", isLocal: false,
       sshHost: "203.0.113.10",
       sshPort: 22,
       sshUser: "root",
@@ -65,7 +65,7 @@ const h = vi.hoisted(() => ({
     {
       id: "local",
       name: "This Server",
-      isLocal: true,
+      purpose: "deployment", isLocal: true,
       sshHost: "127.0.0.1",
       sshPort: 22,
       sshUser: "root",

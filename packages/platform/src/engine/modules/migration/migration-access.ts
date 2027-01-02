@@ -7,7 +7,7 @@ import { assertDeploymentServer } from "../system/server-access";
 export async function requireMigrationServer(organizationId: string, id: string, role: "source" | "target" = "source") {
   const server = await repos.server.getInOrganization(id, organizationId);
   if (!server) throw new NotFoundError("Server", id);
-  if (role === "target") assertDeploymentServer(server);
+  if (role === "target" || server.purpose !== "migration_source") assertDeploymentServer(server);
   if (env.CLOUD_MODE && !server.workspaceId && server.purpose !== "migration_source")
     throw new NotFoundError("Server", id);
   return server;

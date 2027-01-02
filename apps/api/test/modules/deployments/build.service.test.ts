@@ -831,7 +831,7 @@ describe("triggerDeployment", () => {
     repos.deployment.createBuildSession.mockResolvedValue(undefined);
     repos.deployment.supersedeReconciling.mockResolvedValue(undefined);
     repos.deployment.supersedePendingDecisions.mockResolvedValue(undefined);
-    repos.server.getInOrganization.mockResolvedValue({ id: "srv_remote" });
+    repos.server.getInOrganization.mockResolvedValue({ purpose: "deployment", id: "srv_remote" });
 
     assertGitHubRepoAccess.mockResolvedValue(undefined);
     resolveProjectRouteState.mockResolvedValue({
@@ -2836,7 +2836,7 @@ describe("requestBuildAccess — folder-upload compose services", () => {
     // No service rows yet — the state right after projects/ensure created it.
     repos.service.listByProject.mockResolvedValue([]);
     repos.service.syncFromCompose.mockResolvedValue([]);
-    repos.server.getInOrganization.mockResolvedValue({ id: "srv_remote" });
+    repos.server.getInOrganization.mockResolvedValue({ purpose: "deployment", id: "srv_remote" });
 
     assertGitHubRepoAccess.mockResolvedValue(undefined);
     getForwardGitToServer.mockResolvedValue(false);

@@ -49,7 +49,7 @@ vi.mock("@repo/db", () => ({
   repos: {
     terminalSession: h.server,
     serviceTerminalSession: h.service,
-    server: { getInOrganization: vi.fn(async () => ({ id: "srv_1" })) },
+    server: { getInOrganization: vi.fn(async () => ({ purpose: "deployment", id: "srv_1" })) },
     service: { findById: vi.fn(async () => ({ id: "svc_1", name: "web", projectId: "p1" })) },
     project: {
       findById: vi.fn(async () => ({

@@ -672,6 +672,7 @@ export {
 } from "./actions/worker";
 
 export {
+  dockerArchitecture,
   assertLinuxDockerPlatform,
   ensureDockerEmulation,
   probeDockerExecutionPlatforms,

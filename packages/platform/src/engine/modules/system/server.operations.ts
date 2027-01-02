@@ -1,3 +1,4 @@
+import { buildServers, buildServerStatus, designateBuildServer, registerBuildServer, removeBuildServer, updateBuildBudget } from "./build-server.operations";
 import { invalidateRemovedServer } from "../../lib/server-cache";
 import { serverSecurityResources } from "./server-security.operations";
 import { assertManagementAccess } from "../billing/management.service";
@@ -204,6 +205,7 @@ async function probeReachability(ctx: ExecutionContext, id: string) {
 
 /** POST /servers - create a new server */
 async function createServer(ctx: ExecutionContext, body: CreateServerInput) {
+  if ("purpose" in body && body.purpose === "build_only") return registerBuildServer(ctx, body);
   if ("oblienCredentialId" in body) {
     const { requireOrganizationAdmin } = await import("../../lib/organization-authorization");
     await requireOrganizationAdmin(ctx);
@@ -227,7 +229,7 @@ async function createServer(ctx: ExecutionContext, body: CreateServerInput) {
   return withServerInventoryLock(ctx.organizationId, async () => {
     await assertManagementAccess(ctx.organizationId);
     const { settings, hostKey } = await verifyCustomerSshConnection(body, "deployment", body.sshHostFingerprint);
-    return createConnectedServer(ctx, { ...body, ...settings }, hostKey);
+    return createConnectedServer(ctx, { ...body, ...settings, purpose: "deployment" }, hostKey);
   });
 }
 
@@ -367,7 +369,8 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
 
   // Primary gate: permission resolver. Updating server config is a write.
   // Org-scoped: refuse to update a server outside the caller's org.
-  const existing = await repos.server.getInOrganization(id, ctx.organizationId);
+  const existing = await repos.server.getInOrganization(id, ctx.organizationId, true);
+  if (existing?.purpose === "build_only") return updateBuildBudget(ctx, id, body);
   if (!existing) return failServer({ error: "Server not found" }, 404);
   if (existing.oblienCredentialId) {
     if (!body.name?.trim() || Object.keys(body).some(key => key !== "name"))
@@ -409,6 +412,8 @@ async function updateServer(ctx: ExecutionContext, id: string, body: UpdateServe
     // A large budget lets build caches hold most of the disk, so it needs host-level access.
     await authorization.authorize(ctx, { resourceType: "server", resourceId: id, action: "admin" });
   }
+
+  assertDeploymentServer(existing);
 
   // #527: an isLocal row's ssh* fields are DISPLAY-ONLY. Every operation on this box goes
   // through the container→host channel, whose credentials come from OPENSHIP_HOST_SSH_*
@@ -670,7 +675,8 @@ async function deleteServerUnderLock(
 
   // Primary gate: deleting a server is admin-tier (destructive).
   // Org-scoped: refuse to delete a server outside the caller's org.
-  const existing = await repos.server.getInOrganization(id, ctx.organizationId);
+  const existing = await repos.server.getInOrganization(id, ctx.organizationId, true);
+  if (existing?.purpose === "build_only") return removeBuildServer(ctx, existing, input.destroyOnSource);
   if (!existing) return failServer({ error: "Server not found" }, 404);
   assertDeploymentServer(existing);
   // Refuse the wrong lifecycle before touching projects, not at the final row
@@ -910,6 +916,7 @@ export const serverDependencies: ServerDependencies = {
   networks: networkSetupStreams,
   collection: {
     list: listServers,
+    buildServers,
 
     async destinations(ctx) {
       const servers = await listServers(ctx, false);
@@ -937,6 +944,8 @@ export const serverDependencies: ServerDependencies = {
     ...infrastructureResources,
     ...serverSwarmResources,
     get: getServer,
+    buildServerStatus,
+    designateBuildServer,
     reachability: probeReachability,
     update: updateServer,
     deletionPreview: serverDeletionPreview,

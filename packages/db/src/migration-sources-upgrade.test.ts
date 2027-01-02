@@ -36,7 +36,11 @@ it("upgrades existing SSH/managed projects and migration history without changin
     ["historic-run", "org", "ssh", "managed", "project-managed", "Existing import", "succeeded"],
   );
 
-  for (const entry of journal.entries.filter(entry => entry.idx >= 161))
+  for (const entry of journal.entries.filter(entry => entry.idx >= 161 && entry.idx < 276))
+    await client.exec(readFileSync(`${directory}/${entry.tag}.sql`, "utf8"));
+  await client.exec(`INSERT INTO servers (id, organization_id, purpose, ssh_host, ssh_host_key, ssh_auth_method, ssh_private_key)
+    VALUES ('source', 'org', 'migration_source', '203.0.113.2', 'key', 'key', 'fixture')`);
+  for (const entry of journal.entries.filter(entry => entry.idx >= 276))
     await client.exec(readFileSync(`${directory}/${entry.tag}.sql`, "utf8"));
 
   const inventory = createServerRepo(db);
@@ -49,12 +53,43 @@ it("upgrades existing SSH/managed projects and migration history without changin
   expect(await createDockerMigrationRunRepo(db).findById("historic-run")).toMatchObject({
     status: "succeeded", projectId: "project-managed", recovery: {},
   });
-  expect(await inventory.listMigrationSources("org")).toEqual([]);
+  expect((await inventory.listMigrationSources("org")).map(row => row.id)).toEqual(["source"]);
+
+  const data = { purpose: "build_only" as const, organizationId: "org", sshHost: "192.168.1.2",
+    sshHostKey: "key", sshAuthMethod: "password", sshPassword: "fixture" };
+  for (const invalid of [{ organizationId: null }, { sshHost: "127.0.0.1" }, { isLocal: true },
+    { sshHostKey: null }, { sshAuthMethod: null }, { sshJumpHost: "bastion" }, { mailInstallerBinding: "mail" }])
+    await expect(inventory.create({ ...data, ...invalid })).rejects.toThrow();
+  const builder = await inventory.create(data);
+  expect((await inventory.listBuildServers("org")).map(row => row.id)).toEqual([builder.id]);
+  expect(await inventory.listBuildServers("other")).toEqual([]);
+  expect(await inventory.getInOrganization(builder.id, "other", true)).toBeUndefined();
+  expect(await inventory.getInOrganization(builder.id, "org")).toBeUndefined();
+  expect((await inventory.listByOrganization("org", true)).map(row => row.id).sort()).toEqual(["managed", "ssh"]);
+  await expect(client.query("UPDATE project SET server_id = $1 WHERE id = 'project-ssh'", [builder.id])).rejects.toThrow("build-only");
+  await expect(client.query("UPDATE servers SET purpose = 'build_only' WHERE id = 'source'")).rejects.toThrow("role transition");
+  await expect(client.query("UPDATE servers SET purpose = 'deployment' WHERE id = $1", [builder.id])).rejects.toThrow("role transition");
+  await client.exec(`INSERT INTO "user" (id,name,email) VALUES ('admin','Owner','test@example.org');
+    INSERT INTO member (id,organization_id,user_id,role) VALUES ('m','org','admin','owner');`);
+  const host = await inventory.create({ ...data, purpose: "deployment", sshPort: null, sshUser: null,
+    sshHost: " 192.168.1.2 ", sshPrivateKey: "" });
+  const verified = { sshHost: data.sshHost, sshPort: 22, sshUser: "root" };
+  await client.query("UPDATE project SET server_id = $1 WHERE id = 'project-ssh'", [host.id]);
+  await expect(inventory.designateBuildServer(host, "admin", "key", verified)).rejects.toMatchObject({ code: "BUILD_SERVER_BUSY" });
+  await client.exec("UPDATE project SET server_id = 'ssh' WHERE id = 'project-ssh'");
+  const converted = await inventory.designateBuildServer(host, "admin", "key", verified);
+  expect(converted).toMatchObject({ ...verified, sshPrivateKey: null, sshPassword: data.sshPassword });
+  await expect(inventory.update(host.id, { sshHost: "elsewhere" })).rejects.toMatchObject({ code: "SERVER_CHANGED" });
+  await expect(inventory.delete(host.id)).rejects.toMatchObject({ code: "SERVER_CHANGED" });
+  await inventory.updateBuildBudget(host.id, "org", "admin", 2 ** 30);
+  await expect(inventory.removeBuildServer(converted, "admin")).rejects.toMatchObject({ code: "SERVER_CHANGED" });
+  await inventory.removeBuildServer((await inventory.getInOrganization(host.id, "org", true))!, "admin");
+  expect(await inventory.getInOrganization(host.id, "org", true)).toBeUndefined();
 
   // The upgraded database enforces the same source/tenant boundary as a fresh install.
   const source = await inventory.create({ organizationId: "org", purpose: "migration_source",
     sshHost: "203.0.113.2", sshHostKey: "fixture-host-key", sshAuthMethod: "key", sshPrivateKey: "fixture-encrypted-key" });
-  expect((await inventory.listMigrationSources("org")).map(row => row.id)).toEqual([source.id]);
+  expect((await inventory.listMigrationSources("org")).map(row => row.id)).toEqual(["source", source.id]);
   expect(await inventory.listMigrationSources("other")).toEqual([]);
   await expect(db.insert(schema.project).values({ id: "forbidden", organizationId: "org", groupId: "group",
     name: "Forbidden destination", slug: "forbidden", environmentSlug: "forbidden", serverId: source.id })).rejects.toThrow();

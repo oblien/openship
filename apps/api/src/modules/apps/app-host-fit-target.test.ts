@@ -17,7 +17,7 @@ const h = vi.hoisted(() => ({
   assertLimits: vi.fn(),
   /** Every getTrustedHostCapacity call: the server asked about, and the claim. */
   probes: [] as Array<{ serverId?: string; isLocalTarget: boolean }>,
-  rows: {} as Record<string, { id: string; isLocal: boolean } | undefined>,
+  rows: {} as Record<string, { id: string; isLocal: boolean; purpose: "deployment" } | undefined>,
 }));
 
 vi.mock("@repo/platform/engine/modules/apps/catalog-source", () => ({
@@ -81,8 +81,8 @@ beforeEach(() => {
   h.assertLimits.mockReset().mockResolvedValue(undefined);
   h.probes = [];
   h.rows = {
-    "srv-local": { id: "srv-local", isLocal: true },
-    "srv-remote": { id: "srv-remote", isLocal: false },
+    "srv-local": { id: "srv-local", purpose: "deployment", isLocal: true },
+    "srv-remote": { id: "srv-remote", purpose: "deployment", isLocal: false },
   };
 });
 

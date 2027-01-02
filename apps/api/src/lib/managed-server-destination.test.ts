@@ -49,7 +49,7 @@ const server = {
   id: "managed-server",
   workspaceId: "owner",
   organizationId: "org",
-  isLocal: false,
+  purpose: "deployment", isLocal: false,
   sshHost: null,
 };
 beforeEach(() => {

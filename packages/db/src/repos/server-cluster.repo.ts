@@ -143,6 +143,7 @@ export function createServerClusterRepo(db: Database) {
       .where(
         and(
           eq(servers.organizationId, org),
+          eq(servers.purpose, "deployment"),
           inArray(servers.id, config.members.map((m) => m.serverId).sort()),
         ),
       )

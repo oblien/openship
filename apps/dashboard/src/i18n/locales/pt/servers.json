@@ -1,4 +1,27 @@
 {
+  "builder": {
+    "role": "Função do servidor",
+    "deployment": "Implantação",
+    "title": "Somente compilação",
+    "convert": "Reservar para compilações",
+    "trust": "Conecte apenas um host Linux Docker livre ao qual confia o código e os segredos da compilação. A mudança é permanente. Sem instalação do Edge ou implantações.",
+    "notice": "Somente cadastro. Ainda não são enviadas compilações para este host.",
+    "disconnect": "Remova a conexão e as credenciais. Arquivos e caches permanecem no host.",
+    "unknown": "Desconhecido",
+    "ready": "Pronto",
+    "unavailable": "Indisponível",
+    "free": "Livre",
+    "disk": "Disco",
+    "reasons": {
+      "ssh": "Confira a conexão SSH e a identidade do host.",
+      "docker": "Não foi possível verificar o daemon local do Docker.",
+      "platform": "Requer Linux em x64 ou ARM64.",
+      "buildx": "Buildx indisponível.",
+      "privileges": "Requer Docker como root e acesso root ou sudo sem senha.",
+      "worker": "Não foi possível verificar a imagem protegida do BuildKit.",
+      "unknown": "Alguns recursos não puderam ser verificados."
+    }
+  },
   "accountInventory": {
     "emptyResources": "Ainda não há recursos vinculados a esta conta.",
     "noInventory": "Esta conexão não disponibiliza um inventário de recursos para consulta.",

@@ -52,11 +52,12 @@ export async function assertServerExecutionTarget(server: Server): Promise<void>
 export function assertDeploymentServer(server: Pick<Server, "purpose">): void {
   if (server.purpose === "migration_source")
     throw new AppError("This connection is available only for project migration", 403, "MIGRATION_SOURCE_ONLY");
+  if (server.purpose !== "deployment") throw new NotFoundError("Server");
 }
 
 /** Connected hosts only. Neither provider destinations nor migration credentials are infrastructure targets. */
 export function isInfrastructureServer(server: Server) {
-  return !server.workspaceId && !server.oblienCredentialId && server.purpose !== "migration_source" &&
+  return !server.workspaceId && !server.oblienCredentialId && server.purpose === "deployment" &&
     (!env.CLOUD_MODE || !server.isLocal);
 }
 

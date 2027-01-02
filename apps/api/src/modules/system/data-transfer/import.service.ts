@@ -254,7 +254,7 @@ export async function previewInstanceImport(opts: {
       action: "create" as const,
     })),
     availableServers: servers
-      .filter((row) => !row.organizationId || row.organizationId === opts.context.organizationId)
+      .filter((row) => row.purpose === "deployment" && (!row.organizationId || row.organizationId === opts.context.organizationId))
       .map((row) => transferServer(row)),
     history: summarizeExportCounts(
       Object.fromEntries(
@@ -337,10 +337,22 @@ export async function importPreparedInstance(opts: {
     );
 
   const secretsSkipped = !bundle;
+  const sealedServerAuth = new Map<string, string>();
 
   // Refuse an incomplete account restore before touching the destination. A
   // missing factor must neither lock out the owner nor silently disable 2FA.
   if (!projectScope) {
+    // Restricted hosts have an immediate credential constraint. Never insert
+    // ciphertext from the wire or temporarily create a deployment server.
+    for (const server of file.dump.tables.servers ?? []) {
+      if (server.purpose !== "build_only" && server.purpose !== "migration_source") continue;
+      const column = server.sshAuthMethod === "key" ? "sshPrivateKey" : "sshPassword";
+      const entry = bundle?.entries.find(e => e.table === "servers" && e.id === server.id && e.column === column);
+      if (!entry?.value)
+        throw new InvalidTransferFileError("Include SSH credentials to restore build servers and migration sources.");
+      const sealed = await sealForInstance(SECRET_SPEC_BY_KEY.get(`servers.${column}`)!, entry);
+      sealedServerAuth.set(entry.id, sealed as string);
+    }
     for (const user of file.dump.tables.user ?? []) {
       if (user.twoFactorEnabled !== true) continue;
       const factor = file.dump.tables.two_factor?.find(row => row.userId === user.id);
@@ -402,6 +414,7 @@ export async function importPreparedInstance(opts: {
         mergeConflictSkip: mode === "merge" ? SINGLETON_AND_AUTH : undefined,
         mergeConflictUpdate: updateTables,
         mergePreserveColumns: preserveColumns,
+        sealedServerAuth,
         writtenIds,
         writtenRows,
       });

@@ -65,7 +65,7 @@ async function resolveSnapshotServerHost(
 ): Promise<string | null> {
   if (snapshot?.serverId) {
     const server = await repos.server.getInOrganization(snapshot.serverId, organizationId);
-    if (server?.sshHost) return server.sshHost;
+    if (server?.purpose === "deployment" && server.sshHost) return server.sshHost;
     return null;
   }
 

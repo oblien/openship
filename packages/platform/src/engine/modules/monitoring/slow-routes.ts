@@ -82,7 +82,7 @@ async function findTarget(serverId: string, projectId: string) {
   const project = await repos.project.findById(projectId);
   if (!project?.activeDeploymentId || project.disabledAt || !project.collectPaths || project.workspaceId) return null;
   const server = await repos.server.getInOrganization(serverId, project.organizationId);
-  if (!server || server.workspaceId || server.purpose === "migration_source") return null;
+  if (!server || server.workspaceId || server.purpose !== "deployment") return null;
   const { deployment, sources } = await resolveProjectTraffic(project);
   if (!deployment) return null;
   if (

@@ -11,10 +11,7 @@ import { cloudWorkspace } from "./cloud-workspace";
  * Execution hosts. Existing hosts use local/SSH connections; a workspace-bound
  * host uses the owning Cloud workspace's provider connection and runtime.
  *
- * One row per configured host. There's no workload role flag - any server
- * can host apps, the mail stack, or both. Whether mail is installed on a
- * given host is derived at runtime from the mail-state.json the install
- * pipeline writes, not from a schema column.
+ * Only deployment rows can host projects and infrastructure.
  *
  * The lone exception is `isLocal`: exactly one row (auto-created on boot when
  * OpenShip runs ON a server) represents the host OpenShip itself sits on. It is
@@ -38,7 +35,7 @@ export const servers = pgTable("servers", {
   oblienVmId: text("oblien_vm_id"),
 
   /** Import connections are never deployment destinations or general host controls. */
-  purpose: text("purpose", { enum: ["deployment", "migration_source"] }).notNull().default("deployment"),
+  purpose: text("purpose", { enum: ["deployment", "migration_source", "build_only"] }).notNull().default("deployment"),
 
   /** Human-readable label - defaults to sshHost when not set */
   name: text("name"),
@@ -69,7 +66,7 @@ export const servers = pgTable("servers", {
   /** Transport is structured; arbitrary local ProxyCommand values are not stored. */
   sshTransport: text("ssh_transport", { enum: ["direct", "cloudflare"] }).notNull().default("direct"),
   sshArgs: text("ssh_args"),
-  /** Public SSH host key pinned when a migration source is first connected. */
+  /** Public SSH host key pinned when a restricted SSH connection is first verified. */
   sshHostKey: text("ssh_host_key"),
   /** Identity verified during dedicated mail VM registration or SSH lease renewal. */
   mailInstallerBinding: text("mail_installer_binding"),
@@ -93,7 +90,21 @@ export const servers = pgTable("servers", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 }, (table) => [
-  check("servers_purpose_check", sql`${table.purpose} IN ('deployment', 'migration_source')`),
+  check("servers_purpose_check", sql`${table.purpose} IN ('deployment', 'migration_source', 'build_only')`),
+  check("servers_build_only_check", sql`
+  ${table.purpose} <> 'build_only' OR (
+    ${table.organizationId} IS NOT NULL AND ${table.workspaceId} IS NULL AND NOT ${table.isLocal}
+    AND ${table.sourceMachine} IS NULL AND ${table.oblienCredentialId} IS NULL AND ${table.mailInstallerBinding} IS NULL
+    AND nullif(btrim(${table.sshHost}), '') IS NOT NULL AND nullif(btrim(${table.sshHostKey}), '') IS NOT NULL
+    AND lower(btrim(${table.sshHost}, ' [].')) !~ '^(localhost|.*[.]localhost|127([.]|$)|0[.]0[.]0[.]0$|::1?$|::ffff:127[.])'
+    AND ${table.sshPort} IS NOT NULL AND ${table.sshPort} BETWEEN 1 AND 65535
+    AND nullif(btrim(${table.sshUser}), '') IS NOT NULL AND ${table.sshTransport} = 'direct'
+    AND ${table.sshKeyPath} IS NULL AND ${table.sshJumpHost} IS NULL AND ${table.sshArgs} IS NULL
+    AND ${table.sshAuthMethod} IS NOT NULL
+    AND ((${table.sshAuthMethod} = 'password' AND nullif(${table.sshPassword}, '') IS NOT NULL AND ${table.sshPrivateKey} IS NULL)
+      OR (${table.sshAuthMethod} = 'key' AND nullif(${table.sshPrivateKey}, '') IS NOT NULL AND ${table.sshPassword} IS NULL))
+  )
+  `),
   check("servers_gpu_override_check", sql`${table.gpuOverride} IS NULL OR ${table.gpuOverride} IN ('yes', 'no')`),
   check("servers_build_cache_budget_check", sql`${table.buildCacheBudgetBytes} IS NULL OR ${table.buildCacheBudgetBytes} BETWEEN 1073741824 AND 70368744177664`),
   check("servers_migration_source_check", sql`

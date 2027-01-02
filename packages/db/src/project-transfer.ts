@@ -185,6 +185,7 @@ export function createTransferReader(
       "resourceId",
       "kind",
       "sshHost",
+      "purpose",
       ...transferReferences.filter((ref) => ref.table === name).map((ref) => ref.column),
     ]);
     const projection = metadataOnly
@@ -443,6 +444,11 @@ export async function selectProjectTransfer(
     ]),
   ].filter((id): id is string => typeof id === "string");
   if (selection.includeServers !== false) {
+    if (tables.servers?.some(server =>
+      (server.purpose !== undefined && server.purpose !== "deployment") ||
+      (server.organizationId && !organizations.includes(server.organizationId)))) {
+      throw new AppError("A referenced server is unavailable for project transfer.", 409, "SERVER_TARGET_UNAVAILABLE");
+    }
     await fetch("server_github_auth", "serverId", serverIds);
     const keys = await read("github_deploy_key", "serverId", serverIds);
     add(
