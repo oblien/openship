@@ -69,7 +69,7 @@ export async function waitForDeployment(operations: DeploymentOperations, id: st
         if (!prompt.actions.some((choice) => choice.id === action))
           throw new AppError("Prompt response is not one of its offered actions", 400, "INVALID_PROMPT_ACTION");
         signal?.throwIfAborted();
-        const response = await operations.respond(id, { action });
+        const response = await abortable(operations.respond(id, { action }), signal);
         if (!response.success) throw new AppError("Deployment prompt expired or was already answered", 409, "PROMPT_UNAVAILABLE");
         answered.add(key);
       }

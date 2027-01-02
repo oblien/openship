@@ -75,6 +75,42 @@ describe("deployment handles", () => {
     expect(s.respond).toHaveBeenCalledExactlyOnceWith("dep-a", { action: "retry" });
   });
 
+  it("times out while a prompt response is still pending", async () => {
+    const s = setup();
+    const prompt = {
+      promptId: "p",
+      title: "Choose",
+      message: "Choose",
+      actions: [{ id: "retry", label: "Retry" }],
+    };
+    s.buildStatus.mockResolvedValue(status({ pendingPrompt: prompt }));
+    const submitted = Promise.withResolvers<void>();
+    const response = Promise.withResolvers<{ success: boolean }>();
+    s.respond.mockImplementationOnce(() => {
+      submitted.resolve();
+      return response.promise;
+    });
+
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+    try {
+      const waiting = s.handle
+        .wait({ timeoutMs: 100, onPrompt: () => "retry" })
+        .catch((error: unknown) => error);
+      await submitted.promise;
+      const reason = new DOMException("Deployment wait expired", "TimeoutError");
+      deadline.abort(reason);
+
+      const nextTurn = new Promise((resolve) => setImmediate(() => resolve("still waiting")));
+      await expect(Promise.race([waiting, nextTurn])).resolves.toBe(reason);
+      expect(s.respond).toHaveBeenCalledExactlyOnceWith("dep-a", { action: "retry" });
+      expect(s.cancel).not.toHaveBeenCalled();
+    } finally {
+      timeout.mockRestore();
+      response.resolve({ success: true });
+    }
+  });
+
   it("cancels waiting even during a stalled read without cancelling the deployment", async () => {
     const s = setup();
     s.buildStatus.mockReturnValue(new Promise(() => {}));
