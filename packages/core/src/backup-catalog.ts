@@ -650,12 +650,12 @@ export function normalizeBackupPath(input: string): string {
  * the operator's stated target is not the one that gets touched.
  */
 export function validateBackupPath(input: string): string | null {
+  if (/[\x00-\x1f\x7f]/.test(input)) return "Backup paths cannot contain control characters.";
   const path = normalizeBackupPath(input);
   if (path === "") return "A backup path cannot be empty.";
   if (!path.startsWith("/")) {
     return `Backup path "${input}" must be absolute — it is resolved inside the service, where there is no meaningful working directory.`;
   }
-  if (path.includes("\0")) return `Backup path "${input}" contains a NUL byte.`;
   if (path.split("/").includes("..")) {
     return `Backup path "${input}" contains "..". Name the directory you mean directly; a traversal segment would archive somewhere other than what is shown here.`;
   }

@@ -113,19 +113,16 @@ import type {
  */
 function guardSourcePath(path: string, serviceName: string): string {
   const q = shellQuote(path);
+  const diagnostic = (message: string) => `printf '%s\\n' ${shellQuote(message)} >&2`;
   return [
     `if [ ! -d ${q} ]; then`,
-    `  echo "openship: ${path} does not exist inside service ${serviceName} (or is not a directory), ` +
-      `so there is nothing to archive. Check the path, or point the policy at a volume instead." >&2`,
-    `  exit 66`,
-    `fi`,
+    diagnostic(`openship: ${path} does not exist inside service ${serviceName} (or is not a directory). Check the path or select a volume instead.`),
+    "exit 66",
+    "fi",
     `if [ -z "$(find ${q} -mindepth 1 -print -quit 2>/dev/null)" ]; then`,
-    `  echo "openship: ${path} exists inside service ${serviceName} but is empty. Refusing to record ` +
-      `an empty archive as a backup — a directory that should hold data and does not usually means ` +
-      `the data lives somewhere else (a volume mounted one level off, or an app that moved its data ` +
-      `directory). Fix the path, or remove it from the policy if it is expected to be empty." >&2`,
-    `  exit 67`,
-    `fi`,
+    diagnostic(`openship: ${path} exists inside service ${serviceName} but is empty. Check the path or remove it from the policy if it is expected to be empty.`),
+    "exit 67",
+    "fi",
   ].join("\n");
 }
 
@@ -288,13 +285,13 @@ class PathArchiveProducerImpl implements BackupProducer {
           `have been produced by a different producer.`,
       );
     }
-    const path = normalizeBackupPath(recorded);
     // The recorded path is about to be interpolated into a shell command, so it is
     // validated on the way IN as well as on the way out — artifact metadata is stored
     // data, and stored data is not a trust boundary.
-    const problem = validateBackupPath(path);
+    const problem = validateBackupPath(recorded);
     if (problem) throw new Error(`Artifact ${artifact.key} records an unusable path. ${problem}`);
 
+    const path = normalizeBackupPath(recorded);
     const codec = recordedCodec(artifact.metadata.compression);
 
     // Clearing is opt-in and separately guarded. `clearTarget` defaults TRUE for a

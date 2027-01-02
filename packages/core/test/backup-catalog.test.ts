@@ -230,6 +230,10 @@ describe("path validation", () => {
   it("refuses what cannot be archived safely", () => {
     expect(validateBackupPath("/var/www")).toBeNull();
     expect(validateBackupPath("/data")).toBeNull();
+    expect(validateBackupPath("/data/Team's files (2026)")).toBeNull();
+    for (const value of ["/data\n", "/data/one\ttwo", "/data/\0"]) {
+      expect(validateBackupPath(value)).toMatch(/control characters/);
+    }
     // Relative: resolved against whatever directory the exec happened to start in.
     expect(validateBackupPath("data/app")).toMatch(/must be absolute/);
     // Traversal: the path shown to the operator is not the path that gets touched.
