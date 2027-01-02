@@ -311,6 +311,49 @@ export async function createDestination(
   return serializeDestination(row);
 }
 
+/** Resolve the same connection for edits and draft checks. Null explicitly
+ * selects the provider default, including AWS and SSH port 22. */
+function destinationConnection(stored: BackupDestination | null, input: UpdateDestinationInput) {
+  return {
+    endpoint: input.endpoint === undefined ? stored?.endpoint ?? null : input.endpoint,
+    region: input.region === undefined ? stored?.region ?? null : input.region,
+    bucket: input.bucket === undefined ? stored?.bucket ?? null : input.bucket,
+    sshHost: input.sshHost === undefined ? stored?.sshHost ?? null : input.sshHost,
+    sshPort: input.sshPort === undefined ? stored?.sshPort ?? null : input.sshPort,
+    sshUser: input.sshUser === undefined ? stored?.sshUser ?? null : input.sshUser,
+  };
+}
+
+function s3Origin(endpoint: string | null) {
+  if (endpoint === null) return null;
+  const url = new URL(endpoint);
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("Expected an HTTP or HTTPS storage endpoint.");
+  return url.origin;
+}
+
+/** Only reuse stored credentials while their connection identity is unchanged. */
+function requiresFreshCredentials(
+  stored: BackupDestination,
+  target: ReturnType<typeof destinationConnection>,
+  input: UpdateDestinationInput,
+): boolean {
+  if (stored.kind === "sftp") {
+    const moved = target.sshHost?.toLowerCase() !== stored.sshHost?.toLowerCase() ||
+      (target.sshPort ?? 22) !== (stored.sshPort ?? 22) || target.sshUser !== stored.sshUser;
+    if (moved && !(input.sftpPassword || input.sftpPrivateKey))
+      throw new Error("Enter a password or private key for the new SFTP connection.");
+    return moved;
+  }
+  if (stored.kind === "s3_compatible") {
+    const moved = (target.endpoint !== stored.endpoint && s3Origin(target.endpoint) !== s3Origin(stored.endpoint)) ||
+      (target.endpoint === null && (target.region !== stored.region || target.bucket !== stored.bucket));
+    if (moved && !(input.accessKeyId && input.secretAccessKey))
+      throw new Error("Enter both access keys for the new S3 connection.");
+    return moved;
+  }
+  return false;
+}
+
 export async function updateDestination(
   ctx: RequestContext,
   id: string,
@@ -335,25 +378,21 @@ export async function updateDestination(
     }
     await validateLocalEndpoint(patch.endpoint);
   }
-  // SSRF (CLOUD_MODE): a PATCH can repoint endpoint/sshHost at an internal target,
-  // bypassing the create-time guard. Re-guard the EFFECTIVE (merged) values.
-  await assertDestinationTargetPublic({
-    kind: existing.kind,
-    endpoint: patch.endpoint !== undefined ? patch.endpoint : existing.endpoint,
-    sshHost: patch.sshHost !== undefined ? patch.sshHost : existing.sshHost,
-  });
+  const connection = destinationConnection(existing, patch);
+  const replaceCredentials = requiresFreshCredentials(existing, connection, patch);
+  await assertDestinationTargetPublic({ kind: existing.kind, ...connection });
 
   // Encrypt only the credential fields that are explicitly set in the
   // patch. undefined = leave unchanged; null = clear; string = replace.
   const update: Parameters<typeof repos.backupDestination.update>[1] = {};
   if (patch.name !== undefined) update.name = patch.name;
-  if (patch.endpoint !== undefined) update.endpoint = patch.endpoint;
-  if (patch.region !== undefined) update.region = patch.region;
-  if (patch.bucket !== undefined) update.bucket = patch.bucket;
+  if (patch.endpoint !== undefined) update.endpoint = connection.endpoint;
+  if (patch.region !== undefined) update.region = connection.region;
+  if (patch.bucket !== undefined) update.bucket = connection.bucket;
   if (patch.pathPrefix !== undefined) update.pathPrefix = patch.pathPrefix;
-  if (patch.sshHost !== undefined) update.sshHost = patch.sshHost;
-  if (patch.sshPort !== undefined) update.sshPort = patch.sshPort;
-  if (patch.sshUser !== undefined) update.sshUser = patch.sshUser;
+  if (patch.sshHost !== undefined) update.sshHost = connection.sshHost;
+  if (patch.sshPort !== undefined) update.sshPort = connection.sshPort;
+  if (patch.sshUser !== undefined) update.sshUser = connection.sshUser;
   if (patch.isDefault !== undefined) update.isDefault = patch.isDefault;
   if (patch.serverId !== undefined) {
     // Was dropped entirely: retargeting an openship_server destination at a different
@@ -368,23 +407,15 @@ export async function updateDestination(
     }
   }
 
-  if (patch.accessKeyId !== undefined) {
-    update.accessKeyIdEnc = encryptSecretField(patch.accessKeyId);
-  }
-  if (patch.secretAccessKey !== undefined) {
-    update.secretAccessKeyEnc = encryptSecretField(patch.secretAccessKey);
-  }
-  if (patch.sftpPassword !== undefined) {
-    update.sftpPasswordEnc = encryptSecretField(patch.sftpPassword);
-  }
-  if (patch.sftpPrivateKey !== undefined) {
-    update.sftpPrivateKeyEnc = encryptSecretField(patch.sftpPrivateKey);
-  }
-  if (patch.sftpKeyPassphrase !== undefined) {
-    update.sftpKeyPassphraseEnc = encryptSecretField(patch.sftpKeyPassphrase);
-  }
+  // Changing a connection replaces the whole credential set, including unused
+  // authentication methods and the passphrase belonging to the previous key.
+  if (replaceCredentials || patch.accessKeyId !== undefined) update.accessKeyIdEnc = encryptSecretField(patch.accessKeyId);
+  if (replaceCredentials || patch.secretAccessKey !== undefined) update.secretAccessKeyEnc = encryptSecretField(patch.secretAccessKey);
+  if (replaceCredentials || patch.sftpPassword !== undefined) update.sftpPasswordEnc = encryptSecretField(patch.sftpPassword);
+  if (replaceCredentials || patch.sftpPrivateKey !== undefined) update.sftpPrivateKeyEnc = encryptSecretField(patch.sftpPrivateKey);
+  if (replaceCredentials || patch.sftpKeyPassphrase !== undefined) update.sftpKeyPassphraseEnc = encryptSecretField(patch.sftpKeyPassphrase);
 
-  const row = await repos.backupDestination.update(id, update);
+  const row = await repos.backupDestination.update(id, update, existing);
   if (!row) throw new Error("Destination not found");
   return serializeDestination(row);
 }
@@ -455,8 +486,10 @@ export async function preflightDraft(
   if (input.managed || stored?.managedProvider || stored?.managedCredentialId)
     throw new Error("Use the saved destination to test managed storage.");
 
-  // SaaS SSRF guard — before the connectivity check touches the network.
-  await assertDestinationTargetPublic(input);
+  if (stored && stored.kind !== input.kind) throw new Error("A saved destination cannot change type.");
+  const connection = destinationConnection(stored, input);
+  const reusable = stored && !requiresFreshCredentials(stored, connection, input) ? stored : null;
+  await assertDestinationTargetPublic({ kind: input.kind, ...connection });
 
   // Non-secret: prefer the submitted value, else the stored one. Blank ("") is
   // treated as "not provided" so it never blanks a stored field mid-test.
@@ -484,19 +517,14 @@ export async function preflightDraft(
         organizationId: ctx.organizationId,
         name: input.name || "draft",
         kind: input.kind,
-        endpoint: val(input.endpoint, stored?.endpoint ?? null),
-        region: val(input.region, stored?.region ?? null),
-        bucket: val(input.bucket, stored?.bucket ?? null),
+        ...connection,
         pathPrefix: val(input.pathPrefix, stored?.pathPrefix ?? null),
-        sshHost: val(input.sshHost, stored?.sshHost ?? null),
-        sshPort: input.sshPort ?? stored?.sshPort ?? null,
-        sshUser: val(input.sshUser, stored?.sshUser ?? null),
         serverId: null,
-        accessKeyIdEnc: enc(input.accessKeyId, stored?.accessKeyIdEnc ?? null),
-        secretAccessKeyEnc: enc(input.secretAccessKey, stored?.secretAccessKeyEnc ?? null),
-        sftpPasswordEnc: enc(input.sftpPassword, stored?.sftpPasswordEnc ?? null),
-        sftpPrivateKeyEnc: enc(input.sftpPrivateKey, stored?.sftpPrivateKeyEnc ?? null),
-        sftpKeyPassphraseEnc: enc(input.sftpKeyPassphrase, stored?.sftpKeyPassphraseEnc ?? null),
+        accessKeyIdEnc: enc(input.accessKeyId, reusable?.accessKeyIdEnc ?? null),
+        secretAccessKeyEnc: enc(input.secretAccessKey, reusable?.secretAccessKeyEnc ?? null),
+        sftpPasswordEnc: enc(input.sftpPassword, reusable?.sftpPasswordEnc ?? null),
+        sftpPrivateKeyEnc: enc(input.sftpPrivateKey, reusable?.sftpPrivateKeyEnc ?? null),
+        sftpKeyPassphraseEnc: enc(input.sftpKeyPassphrase, reusable?.sftpKeyPassphraseEnc ?? null),
       };
     }
     // Local destinations: gate on the disabled/sandbox policy first (same as
