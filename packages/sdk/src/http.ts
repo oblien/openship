@@ -108,6 +108,11 @@ export class HttpClient {
   }
 
   async raw(path: string, options: HttpRequestOptions = {}): Promise<Response> {
+    const { response } = await this.fetchResponse(path, options);
+    return response;
+  }
+
+  private async fetchResponse(path: string, options: HttpRequestOptions = {}) {
     try {
       const url = this.url(path);
       const { timeoutMs = this.options.timeoutMs, ...init } = options;
@@ -133,7 +138,8 @@ export class HttpClient {
         headers.set(SDK_SCOPE_HEADER, "fixed");
       }
       signal?.throwIfAborted();
-      return await this.fetcher(url.href, { ...init, headers, signal, redirect: "error" });
+      const response = await this.fetcher(url.href, { ...init, headers, signal, redirect: "error" });
+      return { response, signal };
     } catch (error) {
       reportError(error, { source: "sdk", kind: "operation", component: "sdk-http", operation: "request", handled: true });
       throw error;
@@ -141,12 +147,13 @@ export class HttpClient {
   }
 
   async request<T = unknown>(path: string, options?: HttpRequestOptions): Promise<T> {
-    const response = await this.raw(path, options);
+    const { response, signal } = await this.fetchResponse(path, options);
     if (!response.ok) throw await responseError(response);
     if (response.status === 204) return undefined as T;
     try {
       return await response.json() as T;
     } catch {
+      signal?.throwIfAborted();
       throw new ApiError("Invalid JSON response", 502, null);
     }
   }

@@ -49,6 +49,68 @@ describe("shared HTTP transport", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it.each(["caller", "deadline"] as const)(
+    "preserves the %s abort reason while reading a JSON response",
+    async (source) => {
+      const abort = new AbortController();
+      const reading = Promise.withResolvers<void>();
+      const reason =
+        source === "caller"
+          ? new Error("Stopped reading")
+          : new DOMException("Request timed out", "TimeoutError");
+      const timeout =
+        source === "deadline"
+          ? vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(abort.signal)
+          : undefined;
+      const client = new HttpClient({
+        baseUrl: "https://ship.test",
+        fetch: async (_url, init) => {
+          const signal = init!.signal!;
+          return new Response(
+            new ReadableStream<Uint8Array>(
+              {
+                start(controller) {
+                  controller.enqueue(new TextEncoder().encode('{"data":'));
+                  signal.addEventListener("abort", () => controller.error(signal.reason), {
+                    once: true,
+                  });
+                },
+                pull() {
+                  reading.resolve();
+                },
+              },
+              { highWaterMark: 0 },
+            ),
+          );
+        },
+      });
+      try {
+        const request = client.request(
+          "/projects",
+          source === "caller" ? { signal: abort.signal } : { timeoutMs: 100 },
+        );
+        const rejected = expect(request).rejects.toBe(reason);
+        await reading.promise;
+        abort.abort(reason);
+        await rejected;
+      } finally {
+        timeout?.mockRestore();
+      }
+    },
+  );
+
+  it("reports a completed malformed JSON body as an invalid response", async () => {
+    const client = new HttpClient({
+      baseUrl: "https://ship.test",
+      fetch: async () => new Response('{"data":'),
+    });
+    await expect(client.request("/projects")).rejects.toMatchObject({
+      name: "ApiError",
+      status: 502,
+      message: "Invalid JSON response",
+    });
+  });
+
   it("keeps pagination filters while replacing page parameters", async () => {
     const fetcher = vi.fn(async (url: string) => {
       const query = new URL(url).searchParams;
