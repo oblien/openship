@@ -11126,8 +11126,12 @@
           "service": "easyappointments",
           "title": "Install and create the administrator",
           "description": "Runs Easy!Appointments' own installer: creates the database tables and the administrator account. Skipped when the app is already installed.",
-          "command": "set -eu\nbase=http://127.0.0.1\njar=$(mktemp)\ncode=$(curl -s -o /dev/null -w '%{http_code}' -c \"$jar\" \"$base/index.php/installation\")\nif [ \"$code\" != 200 ]; then echo \"easyappointments is already installed\"; exit 0; fi\ntoken=$(curl -s -b \"$jar\" -c \"$jar\" \"$base/index.php/installation\" | grep -o '\"csrf_token\":\"[a-f0-9]*\"' | head -1 | cut -d'\"' -f4)\nif [ -z \"$token\" ]; then echo \"ERR: no csrf token on the installer page\"; exit 1; fi\nout=$(curl -s -m 120 -b \"$jar\" -c \"$jar\" -X POST \"$base/index.php/installation/perform\" \\\n  --data-urlencode \"csrf_token=$token\" \\\n  --data-urlencode \"admin[first_name]=Admin\" \\\n  --data-urlencode \"admin[last_name]=User\" \\\n  --data-urlencode \"admin[email]=$EA_ADMIN_EMAIL\" \\\n  --data-urlencode \"admin[phone_number]=\" \\\n  --data-urlencode \"admin[username]=admin\" \\\n  --data-urlencode \"admin[password]=$EA_ADMIN_PASSWORD\" \\\n  --data-urlencode \"company[company_name]=My Company\" \\\n  --data-urlencode \"company[company_email]=$EA_ADMIN_EMAIL\" \\\n  --data-urlencode \"company[company_link]=$BASE_URL\")\ncase \"$out\" in\n  *'\"success\":true'*) echo \"easyappointments administrator ready\" ;;\n  *) echo \"ERR: installation failed: $(echo \"$out\" | cut -c1-160)\"; exit 1 ;;\nesac",
+          "command": "set -eu\nbase=http://127.0.0.1\njar=$(mktemp)\ncode=$(curl -s -o /dev/null -w '%{http_code}' -c \"$jar\" \"$base/index.php/installation\")\nif [ \"$code\" != 200 ]; then echo \"easyappointments is already installed\"; exit 0; fi\ntoken=$(curl -s -b \"$jar\" -c \"$jar\" \"$base/index.php/installation\" | grep -o '\"csrf_token\":\"[a-f0-9]*\"' | head -1 | cut -d'\"' -f4)\nif [ -z \"$token\" ]; then echo \"ERR: no csrf token on the installer page\"; exit 1; fi\nout=$(curl -s -m 120 -b \"$jar\" -c \"$jar\" -X POST \"$base/index.php/installation/perform\" \\\n  --data-urlencode \"csrf_token=$token\" \\\n  --data-urlencode \"admin[first_name]=Admin\" \\\n  --data-urlencode \"admin[last_name]=User\" \\\n  --data-urlencode \"admin[email]=$EA_ADMIN_EMAIL\" \\\n  --data-urlencode \"admin[phone_number]=\" \\\n  --data-urlencode \"admin[username]=admin\" \\\n  --data-urlencode \"admin[password]=$EA_ADMIN_PASSWORD\" \\\n  --data-urlencode \"company[company_name]=My Company\" \\\n  --data-urlencode \"company[company_email]=$EA_ADMIN_EMAIL\" \\\n  --data-urlencode \"company[company_link]=$BASE_URL\")\ncase \"$out\" in\n  *'\"success\":true'*) echo \"easyappointments administrator ready\" ;;\n  *) echo \"ERR: installation failed: $(echo \"$out\" | cut -c1-160)\"; exit 1 ;;\nesac\necho openship_setup=done",
           "capture": "easyappointments_install",
+          "capturePattern": "openship_setup=(done)",
+          "persistAs": {
+            "key": "OPENSHIP_ADMIN_SETUP"
+          },
           "once": true,
           "mustSucceed": true,
           "phase": "post-ready",
@@ -11208,6 +11212,7 @@
             "ea_storage:/var/www/html/storage"
           ],
           "environment": {
+            "EA_ADMIN_EMAIL": "admin@example.com",
             "BASE_URL": "{{publicUrl:easyappointments}}",
             "LANGUAGE": "english",
             "DEBUG_MODE": "FALSE",
