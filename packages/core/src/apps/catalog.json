@@ -11127,6 +11127,10 @@
             "documenso_home:/home/nodejs"
           ],
           "environment": {
+            "NEXT_PUBLIC_DISABLE_SIGNUP": "false",
+            "NEXT_PRIVATE_SMTP_SECURE": "false",
+            "NEXT_PRIVATE_SMTP_PORT": "587",
+            "ADMIN_EMAIL": "admin@example.com",
             "PORT": "3000",
             "NEXT_PUBLIC_WEBAPP_URL": "{{publicUrl:documenso}}",
             "NEXT_PRIVATE_INTERNAL_WEBAPP_URL": "http://127.0.0.1:3000",
@@ -11337,8 +11341,12 @@
           "service": "documenso",
           "title": "Create the administrator",
           "description": "Creates the administrator through Documenso's own sign-up, then marks it verified and gives it the admin role.",
-          "command": "cd /app/apps/remix && node -e 'const b=process.env.NEXT_PRIVATE_INTERNAL_WEBAPP_URL,o=process.env.NEXT_PUBLIC_WEBAPP_URL;fetch(b+\"/api/auth/email-password/signup\",{method:\"POST\",headers:{\"content-type\":\"application/json\",origin:o},body:JSON.stringify({name:process.env.ADMIN_NAME,email:process.env.ADMIN_EMAIL,password:process.env.ADMIN_PASSWORD})}).then(async r=>{const t=await r.text();console.log(\"signup\",r.status,t.slice(0,120));process.exit(r.status===201?0:1)}).catch(e=>{console.log(\"signup failed\",e.message);process.exit(1)})' && E=$(printf %s \"$ADMIN_EMAIL\" | sed \"s/'/''/g\") && echo \"UPDATE \\\"User\\\" SET \\\"emailVerified\\\" = now(), roles = ARRAY['USER','ADMIN']::\\\"Role\\\"[] WHERE lower(email) = lower('$E');\" | npx prisma db execute --stdin --schema ../../packages/prisma/schema.prisma",
+          "command": "cd /app/apps/remix && node -e 'const b=process.env.NEXT_PRIVATE_INTERNAL_WEBAPP_URL,o=process.env.NEXT_PUBLIC_WEBAPP_URL;fetch(b+\"/api/auth/email-password/signup\",{method:\"POST\",headers:{\"content-type\":\"application/json\",origin:o},body:JSON.stringify({name:process.env.ADMIN_NAME,email:process.env.ADMIN_EMAIL,password:process.env.ADMIN_PASSWORD})}).then(async r=>{const t=await r.text();console.log(\"signup\",r.status,t.slice(0,120));process.exit(r.status===201?0:1)}).catch(e=>{console.log(\"signup failed\",e.message);process.exit(1)})' && E=$(printf %s \"$ADMIN_EMAIL\" | sed \"s/'/''/g\") && echo \"UPDATE \\\"User\\\" SET \\\"emailVerified\\\" = now(), roles = ARRAY['USER','ADMIN']::\\\"Role\\\"[] WHERE lower(email) = lower('$E');\" | npx prisma db execute --stdin --schema ../../packages/prisma/schema.prisma && echo openship_setup=done",
           "capture": "documenso_admin_setup",
+          "capturePattern": "openship_setup=(done)",
+          "persistAs": {
+            "key": "OPENSHIP_ADMIN_SETUP"
+          },
           "once": true,
           "mustSucceed": true,
           "phase": "post-ready",
