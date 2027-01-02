@@ -354,8 +354,7 @@ export async function copyPlatformData(input: {
               409,
               "IMPORT_VOLUME_NOT_EMPTY",
             );
-          // The executor resolves the same storage identity as deployment:
-          // immutable project names on Cloud and scoped names on SSH servers.
+          // Use the same project volume that deployment will mount on this host.
           const name = destination.source;
           await runtime.docker.createVolume({
             Name: name,

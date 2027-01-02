@@ -7,13 +7,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   CommandSourceBackupExecutor,
   DockerRuntime,
+  projectVolumeName,
   resolveExecutor,
-  scopedVolumeName,
   type CommandExecutor,
   type ServiceHandle,
 } from "@repo/adapters";
 import { shellQuote } from "@repo/core";
-import { resolveCloudProjectVolumeName } from "../../../../packages/adapters/src/runtime/cloud/docker-volume";
 import type { PlannedImportService } from "@repo/platform/engine/modules/migration/platform-import-plan";
 import { describeDockerE2E, requireDocker, dockerSocketPath } from "../helpers/docker-e2e";
 
@@ -301,10 +300,7 @@ describeDockerE2E("generic stopped-volume provider import", () => {
       await runtime.pullImage(fixture.image);
       const projectId = `${tag}-${fixture.name}-${fixture.transport}`,
         sourceVolume = `${projectId}-source`,
-        targetVolume =
-          fixture.transport === "cloud"
-            ? await resolveCloudProjectVolumeName(runtime.docker, projectId, projectId, "data-0")
-            : scopedVolumeName(projectId, "data-0");
+        targetVolume = projectVolumeName(projectId, projectId, "data-0");
       await runtime.docker.createVolume({ Name: sourceVolume, Labels: { "openship.test": tag } });
       volumes.push(sourceVolume, targetVolume);
       const start = async (volume: string, image = fixture.image, command = fixture.command) => {
@@ -398,6 +394,9 @@ describeDockerE2E("generic stopped-volume provider import", () => {
       await expect(copyPlatformData(args)).rejects.toMatchObject({
         code: "IMPORT_VOLUME_NOT_EMPTY",
       });
+      // Inspect first so the verification container cannot create a missing volume.
+      const imported = await runtime.docker.getVolume(targetVolume).inspect();
+      expect(imported.Labels).toMatchObject({ "openship.project": projectId, "openship.migration": tag });
       const inspectTarget = await start(targetVolume, "alpine:3", ["sleep", "infinity"]);
       expect(
         await exec(inspectTarget.id, [
