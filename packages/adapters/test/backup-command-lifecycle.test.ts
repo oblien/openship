@@ -3,9 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { captureCommandOutput } from "../src/backup/common/command-stream";
 import type { ServiceHandle } from "../src/backup/types";
 import { BareBackupExecutor } from "../src/backup/executors/bare";
-import type { BareRuntime } from "../src/runtime/bare";
+import { BareRuntime } from "../src/runtime/bare";
+import { LocalExecutor } from "../src/system/local-executor";
 import { spawn } from "node:child_process";
-import { mkdtemp, symlink, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -100,6 +101,32 @@ const service: ServiceHandle = {
 };
 
 describe("bare capture and restore keep the source bytes and status", () => {
+  it.skipIf(process.platform === "win32")("restores a gzip archive captured from a Bare project's storage", async () => {
+    const workDir = await realpath(await mkdtemp(join(tmpdir(), "openship-bare-volume-")));
+    try {
+      const runtime = new BareRuntime({ workDir, executor: new LocalExecutor() });
+      const executor = new BareBackupExecutor(runtime);
+      const app = { ...service, projectId: "app", volumes: ["uploads"] };
+      const [source] = await executor.listSources(app);
+      const dir = join(workDir, "shared", app.projectId, "uploads");
+      expect(source.source).toBe(dir);
+      await mkdir(dir, { recursive: true });
+      const file = join(dir, "record.txt");
+      await writeFile(file, "saved data");
+
+      const capture = await executor.streamPath(app, source.id, { compression: "gzip" });
+      const bytes = await collect(capture.stdout);
+      const result = await capture.awaitExit;
+      expect(result.code, result.stderr).toBe(0);
+
+      await writeFile(file, "new data");
+      await executor.receiveStream(app, source.id, Readable.from([bytes]), { compression: "gzip" });
+      expect(await readFile(file, "utf8")).toBe("saved data");
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+    }
+  });
+
   it("limits project data to the runtime's persistent paths on shared bare hosts", async () => {
     const source = "/srv/shared/app/storage";
     const runtime = {
