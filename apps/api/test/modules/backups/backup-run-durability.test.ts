@@ -218,6 +218,7 @@ vi.mock("@repo/db", () => ({
       },
     },
     project: {
+      getEnvMap: async () => ({}),
       findById: async () => ({ id: "proj_1", organizationId: "org_1", appTemplateId: h.controlPlane ? "openship" : null }),
     },
     service: {
@@ -304,7 +305,7 @@ vi.mock("@repo/platform/engine/lib/deployment-runtime", () => ({
   // stubs hold no transport, so the release is a no-op here.
   disposeRuntime: () => {},
   disposePlatform: () => {},
-  resolveDeploymentPlatform: async () => ({ platform: { runtime: { name: "bare" } } }),
+  resolveDeploymentPlatform: async () => ({ platform: { runtime: { name: "docker", supports: (cap: string) => cap === "isolatedExec" } } }),
   resolveTargetPlatform: async () => ({ runtime: { name: "bare" } }),
 }));
 
@@ -365,7 +366,7 @@ beforeEach(() => {
     projectId: null,
     serviceId: null,
     payloadKind: "auto",
-    preHook: "pg_dump > /tmp/d.sql",
+    preHook: null,
     postHook: null,
     hookTimeoutSeconds: 30,
     payloadConfig: {},
@@ -533,7 +534,29 @@ describe("a terminal status is final — one owner per verdict", () => {
   });
 });
 
+function wireProjectHook(): PgFake {
+  const pg = wireRun();
+  const source = { sourceKind: "service", projectId: "proj_1", serviceId: "svc_1", mailServerId: null };
+  h.run = { ...h.run, ...source };
+  h.policy = { ...h.policy, ...source, preHook: "prepare" };
+  return pg;
+}
+
 describe("BackupOrchestrator.execute — hook output cannot fail the backup", () => {
+  it.each([{ preHook: "prepare" }, { postHook: "finish" }, { payloadKind: "path" }])(
+    "refuses stale mail policies before any hook or capture for %j", async change => {
+      const pg = wireRun();
+      h.policy = { ...h.policy, ...change };
+      await expect(new BackupOrchestrator().enqueue({
+        policyId: "pol_1", trigger: { source: "cron", userId: "system" },
+      })).rejects.toThrow("built-in plan");
+      await new BackupOrchestrator().execute("bkr_live");
+      expect(pg.row.status).toBe("failed");
+      expect(pg.row.errorMessage).toContain("built-in plan");
+      expect(pg.row.hookLog ?? "").not.toContain("hook ran");
+    },
+  );
+
   it("refuses a stored self-app hook at execution before opening a service", async () => {
     const pg = wireRun();
     h.controlPlane = true;
@@ -612,7 +635,7 @@ describe("BackupOrchestrator.execute — hook output cannot fail the backup", ()
 
   it("records a successful backup as succeeded when the pre-hook printed a NUL", async () => {
     h.hookStdout = "snapshot done\u0000 (pg_dump)\n";
-    const pg = wireRun();
+    const pg = wireProjectHook();
 
     await new BackupOrchestrator().execute("bkr_live");
 
@@ -643,7 +666,7 @@ describe("BackupOrchestrator.execute — hook output cannot fail the backup", ()
 
   it("scrubs the failure reason on every column it lands in", async () => {
     h.hookExit = { code: 3, stderr: "fatal:\u0000 role does not exist" };
-    const pg = wireRun();
+    const pg = wireProjectHook();
 
     await new BackupOrchestrator().execute("bkr_live");
 
@@ -662,7 +685,7 @@ describe("BackupOrchestrator.execute — hook output cannot fail the backup", ()
     // The docker backup executor maps a null `ExitCode` to 0; a pre-hook is what
     // guarantees the snapshot is consistent, so "don't know" must not pass.
     h.hookExit = { code: null, stderr: "" };
-    const pg = wireRun();
+    const pg = wireProjectHook();
 
     await new BackupOrchestrator().execute("bkr_live");
 

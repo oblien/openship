@@ -75,6 +75,7 @@ describe("mail backup policy defaults and scope", () => {
     mocks.existing = { id: "policy", payloadConfig: { mail: { messageData: false, keys: false } } };
     expect((await save({ messageData: true, keys: true })).status).toBe(200);
     expect(mocks.saved.mock.calls[0]![0].payloadConfig.mail.messageData).toBe(true);
+    expect(mocks.saved.mock.calls[0]![0]).toMatchObject({ preHook: null, postHook: null });
   });
   it("rejects a foreign destination before touching the mail host", async () => {
     mocks.destinationOrg = "foreign";

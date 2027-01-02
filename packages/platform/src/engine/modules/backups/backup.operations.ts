@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { AppError, NotFoundError, OperationError, ValidationError } from "@repo/contracts";
+import { AppError, NotFoundError, OperationError, ValidationError, type UpdateBackupPolicyInput } from "@repo/contracts";
 import { safeErrorMessage } from "@repo/core";
 import { repos } from "@repo/db";
 import type { ExecutionContext } from "../../../context";
@@ -15,6 +15,7 @@ import { triggerManualBackup } from "./triggers/manual";
 import { withBackupRunLock } from "./backup-lock";
 import { presentBackupRun, presentBackupRestore, presentBackupArtifacts } from "./backup.presenters";
 import * as service from "./backup.service";
+import { hasBackupCommands } from "./policy-payload";
 
 async function result<T>(work: () => Promise<T>, status = 400): Promise<T> {
   try { return await work(); }
@@ -29,12 +30,17 @@ function record(ctx: ExecutionContext, type: "backup_policy" | "backup_run" | "b
 async function authorize(ctx: ExecutionContext, resourceType: "project" | "server" | "backup_destination", resourceId: string, action: "write" | "admin") {
   return authorization.authorize({ ...ctx, scopeMode: "fixed" }, { resourceType, resourceId, action });
 }
-async function policyAccess(ctx: ExecutionContext, id: string, action: "write" | "admin") {
+async function policyAccess(ctx: ExecutionContext, id: string, action: "write" | "admin", patch?: UpdateBackupPolicyInput) {
   const policy = await repos.backupPolicy.findById(id);
   if (!policy) throw new NotFoundError("Backup policy", id);
-  if (policy.projectId) await authorize(ctx, "project", policy.projectId, action);
-  else if (policy.mailServerId) await authorize(ctx, "server", policy.mailServerId, action);
-  return policy;
+  if (policy.sourceKind === "mail_server") {
+    if (!policy.mailServerId || policy.projectId) throw new NotFoundError("Backup policy", id);
+    await authorize(ctx, "server", policy.mailServerId, "admin");
+  } else {
+    if (!policy.projectId || policy.mailServerId) throw new NotFoundError("Backup policy", id);
+    const commands = hasBackupCommands(policy) || (patch && hasBackupCommands(patch));
+    await authorize(ctx, "project", policy.projectId, commands ? "admin" : action);
+  }
 }
 async function run(ctx: ExecutionContext, id: string) {
   const row = await repos.backupRun.findById(id);
@@ -57,6 +63,7 @@ export const backupDependencies: BackupDependencies = {
   projects: {
     listPolicies: (ctx, id) => result(() => service.listPoliciesByProject(ctx, id), 404),
     async createPolicy(ctx, projectId, input) {
+      if (hasBackupCommands(input)) await authorize(ctx, "project", projectId, "admin");
       await authorize(ctx, "backup_destination", input.destinationId, "write");
       if (input.serviceId) {
         const child = await repos.service.findById(input.serviceId);
@@ -72,7 +79,7 @@ export const backupDependencies: BackupDependencies = {
   },
   policies: {
     async updatePolicy(ctx, id, input) {
-      await policyAccess(ctx, id, "write");
+      await policyAccess(ctx, id, "write", input);
       if (input.destinationId) await authorize(ctx, "backup_destination", input.destinationId, "write");
       const policy = await result(() => service.updatePolicy(ctx, id, input));
       record(ctx, "backup_policy", id, "update", { fields: Object.keys(input) });

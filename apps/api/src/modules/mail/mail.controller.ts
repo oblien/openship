@@ -1431,6 +1431,8 @@ export const saveMailBackupPolicy = localHandler(async (c) => {
     cronExpression,
     retainCount,
     retainDays,
+    preHook: null,
+    postHook: null,
     payloadKind: payload.payloadKind,
     payloadConfig: payload.payloadConfig,
   };

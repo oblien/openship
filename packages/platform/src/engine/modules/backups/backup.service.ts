@@ -9,9 +9,10 @@
  */
 
 import { repos } from "@repo/db";
+import { assertMailBackupPlan } from "./policy-payload";
 import { assertBackupCommandAccess } from "./project-source";
 import type { ListBackupRunsInput } from "@repo/contracts";
-import { DEFAULT_RETAIN_COUNT, validatePolicyPayload } from "@repo/core";
+import { DEFAULT_RETAIN_COUNT, validatePolicyPayload, ValidationError } from "@repo/core";
 import crypto from "node:crypto";
 import { assertResourceInOrg } from "@repo/platform/engine/lib/resource-access";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
@@ -177,11 +178,18 @@ export async function updatePolicy(
   // Recheck the effective policy. Leave disabling or deleting old policies possible.
   if (patch.enabled || patch.preHook !== undefined || patch.postHook !== undefined ||
       patch.payloadKind !== undefined || patch.payloadConfig !== undefined) {
-    assertBackupCommandAccess(owner, {
+    const effective = {
       preHook: patch.preHook === undefined ? policy.preHook : patch.preHook,
       postHook: patch.postHook === undefined ? policy.postHook : patch.postHook,
       payloadKind: patch.payloadKind ?? policy.payloadKind,
-    });
+    };
+    if (policy.sourceKind === "mail_server") {
+      assertMailBackupPlan(effective);
+      if (patch.payloadConfig !== undefined)
+        throw new ValidationError("Configure mail backup contents in Mail settings.");
+    } else {
+      assertBackupCommandAccess(owner, effective);
+    }
   }
 
   if (patch.destinationId) {
