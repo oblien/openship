@@ -40,8 +40,8 @@
  *    id exists is, and it costs one list call on a path that is about to stream
  *    gigabytes.
  *
- * When the probe says no, the bare runtime is kept and the run proceeds exactly as
- * before. This can only ever upgrade a source that really is containerized.
+ * An unavailable daemon never authorizes a host command. Check the resulting
+ * runtime before constructing an executor for either capture or restore.
  */
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
@@ -51,7 +51,7 @@ import {
   type DeploymentMeta,
 } from "../../lib/deployment-runtime";
 import { resolveExecutor, type BackupExecutor, type RuntimeAdapter } from "@repo/adapters";
-import { safeErrorMessage, withTimeout } from "@repo/core";
+import { resolveWorkload, safeErrorMessage, ValidationError, withTimeout } from "@repo/core";
 
 /**
  * Ceiling on the "is this really a container?" probe.
@@ -97,26 +97,44 @@ async function containerExists(
  * `containerId` is the LIVE id the caller already resolved (verified against the
  * host by `liveContainerIdForService`), or null when the service has none.
  */
-export async function resolveSourceExecutor(args: {
+interface ProjectSource {
   meta: unknown;
   organizationId: string;
   containerId: string | null;
   /** Only for the log line when the override fires. */
   serviceName: string;
-}): Promise<ResolvedSourceExecutor> {
-  const snapshotMeta = args.meta as DeploymentMeta;
+  /** The saved policy for capture, or every recorded artifact for restore. */
+  payloads: readonly { payloadKind: string; preHook?: string | null; postHook?: string | null }[];
+}
+
+export async function resolveSourceExecutor(args: ProjectSource): Promise<ResolvedSourceExecutor> {
+  const meta = (args.meta ?? {}) as DeploymentMeta;
+  const runtime = await resolveSourceRuntime(args, meta);
+  try {
+    if (runtime.name === "bare" && (typeof meta.staticServeOutputDir === "string" ||
+        resolveWorkload(meta.workload, meta.hasServer) === "static")) {
+      throw new ValidationError("Static file serving has no application storage to back up or restore.");
+    }
+    const needsIsolation = args.payloads.some(p =>
+      p.preHook || p.postHook || p.payloadKind === "custom_command" || p.payloadKind === "path",
+    );
+    if (needsIsolation && !runtime.supports("isolatedExec")) {
+      throw new ValidationError("Project backup hooks, commands and folder paths require an isolated container. Use a volume backup for bare applications.");
+    }
+    return { runtime, executor: resolveExecutor(runtime.name, runtime) };
+  } catch (error) {
+    disposeRuntime(runtime);
+    throw error;
+  }
+}
+
+async function resolveSourceRuntime(args: ProjectSource, snapshotMeta: DeploymentMeta): Promise<RuntimeAdapter> {
   const snapshot = await resolveDeploymentPlatform(snapshotMeta, {
     organizationId: args.organizationId,
   });
   const snapshotRuntime = snapshot.platform.runtime;
 
-  const worthProbing = snapshotRuntime.name === "bare" && !!args.containerId;
-  if (!worthProbing) {
-    return {
-      runtime: snapshotRuntime,
-      executor: resolveExecutor(snapshotRuntime.name, snapshotRuntime),
-    };
-  }
+  if (snapshotRuntime.name !== "bare" || !args.containerId) return snapshotRuntime;
 
   let dockerRuntime: RuntimeAdapter | null = null;
   try {
@@ -127,17 +145,14 @@ export async function resolveSourceExecutor(args: {
     dockerRuntime = asDocker.platform.runtime;
     if (
       dockerRuntime.name === "docker" &&
-      (await containerExists(dockerRuntime, args.containerId!))
+      (await containerExists(dockerRuntime, args.containerId))
     ) {
       console.log(
-        `[backup] service "${args.serviceName}" is a container (${args.containerId!.slice(0, 12)}) ` +
+        `[backup] service "${args.serviceName}" is a container (${args.containerId.slice(0, 12)}) ` +
           `but its deployment snapshot says runtimeMode=bare — backing it up through Docker.`,
       );
       disposeRuntime(snapshotRuntime);
-      return {
-        runtime: dockerRuntime,
-        executor: resolveExecutor(dockerRuntime.name, dockerRuntime),
-      };
+      return dockerRuntime;
     }
   } catch (err) {
     // No reachable daemon, no permission, a target that can't produce one — all of
@@ -150,8 +165,5 @@ export async function resolveSourceExecutor(args: {
   }
 
   disposeRuntime(dockerRuntime);
-  return {
-    runtime: snapshotRuntime,
-    executor: resolveExecutor(snapshotRuntime.name, snapshotRuntime),
-  };
+  return snapshotRuntime;
 }

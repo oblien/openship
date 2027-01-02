@@ -18,7 +18,7 @@ const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 
 const service = {
   id: "svc_1",
-  projectId: "prj_1",
+  projectId: "", // host-owned mail service
   projectSlug: "mail",
   name: "mail-server",
   image: "iredmail",

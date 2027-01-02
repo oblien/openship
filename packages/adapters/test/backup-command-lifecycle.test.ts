@@ -89,7 +89,7 @@ describe("command capture lifecycle", () => {
 
 const service: ServiceHandle = {
   id: "service",
-  projectId: "project",
+  projectId: "", // host-owned source
   name: "db",
   image: "postgres:17",
   env: {},
@@ -100,6 +100,20 @@ const service: ServiceHandle = {
 };
 
 describe("bare capture and restore keep the source bytes and status", () => {
+  it("limits project data to the runtime's persistent paths on shared bare hosts", async () => {
+    const source = "/srv/shared/app/storage";
+    const runtime = {
+      persistentPaths: vi.fn(() => [{ source, target: "/app/storage" }]),
+      commandExecutor: { rawExec: vi.fn(), exec: vi.fn(async () => "/srv/other") },
+    };
+    const executor = new BareBackupExecutor(runtime as unknown as BareRuntime);
+    const app = { ...service, projectId: "app", volumes: ["storage"] };
+    await expect(executor.streamPath(app, source)).rejects.toThrow("persistent directory");
+    await expect(executor.receiveStream(app, source, Readable.from([]))).rejects.toThrow("persistent directory");
+    expect(runtime.persistentPaths).toHaveBeenCalledWith("app", ["storage:/app/storage"]);
+    expect(runtime.commandExecutor.rawExec).not.toHaveBeenCalled();
+  });
+
   it("reads a host-level source whose mount carries a combined mode list", async () => {
     const executor = new BareBackupExecutor({
       commandExecutor: {},
