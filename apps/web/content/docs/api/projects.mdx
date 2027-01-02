@@ -156,7 +156,12 @@ See the [database workflow](/docs/guides/mcp-clusters-and-scaling#database-and-b
 Send only the settings you want to change, such as `name`, `gitBranch`, `port`, or `buildCommand`.
 An unsupported top-level field causes the entire PATCH to fail with HTTP 400.
 
-Renaming a project leaves its `slug` unchanged. To change repositories, [link a git repo](#link-a-git-repo)
+Choose the project `slug` at creation. Renaming the project keeps this slug so existing Docker
+networks and older named volumes remain available. When `projects.ensure` matches an existing
+project, omit `slug` or send its current value. A different slug returns HTTP 409 before any
+settings change. Use Domains to change the public hostname.
+
+To change repositories, [link a git repo](#link-a-git-repo)
 instead of sending `gitOwner`, `gitRepo`, `gitProvider`, or `installationId` in a PATCH.
 The update body also excludes `releaseSource`, `serverId`, `awsRelease`, and `cloudflareRelease`.
 
