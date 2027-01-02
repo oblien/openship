@@ -12,7 +12,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { TextEffect } from '@/components/motion-primitives/text-effect';
 import { managedAttachmentUsage, senderDisplayNameSchema } from '@zero/server/schemas';
 import { ComposerSender } from './composer-sender';
-import { ScheduleSendPicker } from './schedule-send-picker';
+import { canSendWithSchedule, ScheduleSendPicker } from './schedule-send-picker';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEmailAliases } from '@/hooks/use-email-aliases';
 import { useComposerContent } from './composer-content';
@@ -357,7 +357,8 @@ export function EmailComposer({
         return;
       }
 
-      if (!isScheduleValid) {
+      // A previously valid schedule can expire while the composer stays open.
+      if (!canSendWithSchedule(scheduleAt, isScheduleValid)) {
         toast.error('Please choose a valid date & time for scheduling');
         return;
       }

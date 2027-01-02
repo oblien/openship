@@ -11,6 +11,11 @@ const pad2 = (n: number) => n.toString().padStart(2, '0');
 const getLocalTimeFromDate = (d: Date) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 const getNowTime = () => getLocalTimeFromDate(new Date());
 
+/** Re-check the selected instant at submission, not just when the picker last changed. */
+export function canSendWithSchedule(value: string | undefined, isValid: boolean): boolean {
+  return isValid && (!value || Date.parse(value) > Date.now());
+}
+
 interface ScheduleSendPickerProps {
   value?: string | undefined;
   onChange: (value?: string) => void;
@@ -33,10 +38,11 @@ export const ScheduleSendPicker: React.FC<ScheduleSendPickerProps> = ({
 
   const emitChange = useCallback((datePart: Date | undefined, timePart: string, validate: boolean = false) => {
     if (!datePart) {
+      // A cleared schedule means ordinary sending, even after a validation error.
       onChange(undefined);
-      if (validate) {
-        onValidityChange?.(true);
-      }
+      onValidityChange?.(true);
+      setDatePickerOpen(false);
+      setTimePickerOpen(false);
       return;
     }
 
@@ -44,24 +50,26 @@ export const ScheduleSendPicker: React.FC<ScheduleSendPickerProps> = ({
     const hours = Number(hhStr);
     const minutes = Number(mmStr);
 
-    if (Number.isNaN(hours) || Number.isNaN(minutes) || hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
-      if (validate) {
-        onValidityChange?.(false);
-      }
+    if (!/^\d{2}:\d{2}$/.test(timePart) || hours > 23 || minutes > 59) {
+      onValidityChange?.(false);
       return;
     }
 
     const combinedDate = new Date(datePart);
     combinedDate.setHours(hours, minutes, 0, 0);
-
-    if (validate && combinedDate.getTime() < Date.now()) {
-      toast.error('Scheduled time cannot be in the past');
+    const timestamp = combinedDate.getTime();
+    if (!Number.isFinite(timestamp)) {
       onValidityChange?.(false);
       return;
     }
 
-    if (validate) {
-      onValidityChange?.(true);
+    // Update the composer's Send gate as soon as a date or time changes; do not
+    // wait for a popover to close. Only the error toast waits until then.
+    const valid = timestamp > Date.now();
+    onValidityChange?.(valid);
+    if (validate && !valid) {
+      toast.error('Scheduled time cannot be in the past');
+      return;
     }
     onChange(combinedDate.toISOString());
   }, [onChange, onValidityChange]);
@@ -91,12 +99,15 @@ export const ScheduleSendPicker: React.FC<ScheduleSendPickerProps> = ({
 
   const handleToggleScheduling = useCallback(() => {
     if (isScheduling) {
-      onChange(undefined);
+      emitChange(undefined, time);
     } else {
-      const now = new Date();
-      emitChange(now, getNowTime());
+      // The time input has minute precision; the current minute may already
+      // have elapsed. Start at the next minute, including across midnight.
+      const nextMinute = new Date((Math.floor(Date.now() / 60_000) + 1) * 60_000);
+      onChange(nextMinute.toISOString());
+      onValidityChange?.(true);
     }
-  }, [isScheduling, onChange, emitChange]);
+  }, [isScheduling, time, onChange, onValidityChange, emitChange]);
 
   const formatTime12Hour = (timeStr: string) => {
     try {
