@@ -74,6 +74,7 @@
         "penpot_assets:/opt/data/assets"
       ],
       "environment": {
+        "PENPOT_ADMIN_EMAIL": "admin@example.com",
         "PENPOT_HTTP_SERVER_MAX_BODY_SIZE": "367001600",
         "PENPOT_HTTP_SERVER_MAX_MULTIPART_BODY_SIZE": "367001600",
         "PENPOT_FLAGS": "disable-email-verification enable-prepl-server disable-secure-session-cookies",
@@ -248,8 +249,10 @@
       "service": "penpot-backend",
       "title": "Create the administrator",
       "description": "Creates the administrator through Penpot's own command line and marks the tutorial as viewed.",
-      "command": "cd /opt/penpot/backend && python3 manage.py create-profile --fullname 'Admin' --email \"$PENPOT_ADMIN_EMAIL\" --password \"$PENPOT_ADMIN_PASSWORD\" --skip-tutorial --skip-walkthrough",
+      "command": "cd /opt/penpot/backend && python3 manage.py create-profile --fullname 'Admin' --email \"$PENPOT_ADMIN_EMAIL\" --password \"$PENPOT_ADMIN_PASSWORD\" --skip-tutorial --skip-walkthrough && echo openship_setup=done",
       "capture": "penpot_admin_setup",
+      "capturePattern": "openship_setup=(done)",
+      "persistAs": { "key": "OPENSHIP_ADMIN_SETUP" },
       "once": true,
       "mustSucceed": true,
       "phase": "post-ready",
